@@ -1,0 +1,122 @@
+# MRXS (3DHISTECH MIRAX)
+
+**Status: not yet supported.** Phase 0 (survey) of the reader plan,
+[`docs/superpowers/plans/2026-12-11-mrxs-reader-plan.md`](../superpowers/plans/2026-12-11-mrxs-reader-plan.md)
+(#6). This page records what was *measured* on real files; it is the
+reference for building the reader.
+
+Sources: OpenSlide's format description (<https://openslide.org/formats/mirax/>,
+CC BY-SA 4.0; facts re-derived, not copied), the files themselves, and
+OpenSlide 4.0.1's output as a black-box oracle. OpenSlide's code (LGPL) and its
+ImHex patterns are not read.
+
+## Samples measured
+
+From openslide-testdata `Mirax/`, each zip checked against `index.yaml`'s
+SHA-256, extracted to `sample_files/mrxs/` (local, gitignored):
+
+| Sample | Version | Notes |
+|---|---|---|
+| CMU-1 | 1.9 | full-resolution scan; the canonical case |
+| CMU-1-Saved-1_2 | 1.9 | quick save at 1/2 |
+| CMU-1-Saved-1_16 | 1.9 | quick save at 1/16 |
+| Mirax2.2-1 | 2.2 | compressed positions, different camera |
+| Mirax2-Fluorescence-1 | 2 | fluorescence (out of scope) |
+
+Not yet measured: CMU-2/3 (1.9, expected like CMU-1), CMU-1-Exported (2.3,
+"overlaps resolved"), Mirax2.2-4-BMP/-PNG (non-JPEG tiles).
+
+## Files
+
+- **`X.mrxs` is a JPEG**: a ~42 KB preview picture, not a container or index.
+  Detection must go by name: a `.mrxs` file with a sibling folder `X/`
+  holding `Slidedat.ini`. Never sniff the `.mrxs` bytes for a format.
+- **`X/Slidedat.ini`**: UTF-8 **with BOM**, CRLF, `KEY = VALUE` lines in
+  `[SECTIONS]`. Lists every other file.
+- **`X/Index.dat`** (name from `[HIERARCHICAL] INDEXFILE`) and
+  **`X/DataNNNN.dat`** (names from `[DATAFILE] FILE_n`).
+
+## Slidedat.ini keys a reader needs
+
+| Section / key | Meaning (measured) |
+|---|---|
+| `GENERAL.SLIDE_ID` | 32 hex chars; repeated in the index and data-file headers |
+| `GENERAL.CURRENT_SLIDE_VERSION` | 1.9, 2, 2.2, 2.3 seen; gates the position encoding |
+| `GENERAL.IMAGENUMBER_X/Y` | the image grid, in **full-resolution** image units (also for quick saves) |
+| `GENERAL.CameraImageDivisionsPerSide` | images per camera frame per side (4 in every sample) |
+| `GENERAL.SLIDE_TYPE` | `SLIDE_TYPE_BRIGHTFIELD` or `SLIDE_TYPE_FLUORESCENCE` |
+| `GENERAL.OBJECTIVE_MAGNIFICATION` | e.g. 20 |
+| `HIERARCHICAL.HIER_n_*`, `NONHIER_n_*` | layer/record names, counts, sections; record order = index order |
+| `LAYER_0_LEVEL_k_SECTION.DIGITIZER_WIDTH/HEIGHT` | stored image size (340×256 CMU, 338×254 Mirax2.2, 347×260 fluorescence) |
+| `…MICROMETER_PER_PIXEL_X/Y` | per-level MPP |
+| `…OVERLAP_X/Y` | camera overlap **in that level's pixels**, halving per level, fractional at high levels (120 → 0.234) |
+| `…IMAGE_CONCAT_FACTOR` | camera positions per stored image per side at a quick save's base level (4 at 1/16); absent (0) on full scans, 1 elsewhere |
+| `…IMAGE_FORMAT` | JPEG (PNG/BMP in the -4 samples) |
+| `…IMAGE_FILL_COLOR_BGR` | background (16777215 = white) |
+
+Only hierarchical layer 0 ("Slide zoom level") holds image data in brightfield
+samples; the "filter level" and "scan info" layers are empty.
+
+## Index file — confirmed
+
+Every claim on OpenSlide's page held: a 5-char version (`01.02`/`01.03`),
+`SLIDE_ID`, then two little-endian int32 root pointers (hierarchical,
+non-hierarchical) at offset `5 + len(SLIDE_ID)`; each record points to a
+linked list of pages (count, next; first page empty). Hierarchical items:
+image index = `y * IMAGENUMBER_X + x`, offset, length, file number.
+Non-hierarchical items: two zeros, offset, length, file number. At zoom level
+k, every image coordinate is a multiple of 2^k (zero exceptions in four
+samples). Level 0 may span several data files (Mirax2.2-1: two).
+
+## Data files
+
+Header `01.01` + `SLIDE_ID` as UTF-16LE **truncated to half its length**
+(even in a 2009 v1.9 file), then the file number and padding; data starts at
+296 in every record seen.
+
+## Camera positions
+
+- One 9-byte entry per **camera position**: flag, x, y (int32 LE). Count =
+  `(IMAGENUMBER_X / divisions) × (IMAGENUMBER_Y / divisions)` (88×244 = 21,472;
+  81×239 = 19,359). Flag 1 = scanned; the flagged count equals
+  `NONHIERLAYER_0_SECTION.SCANNED_FOV_COUNT`.
+- v1.9: `VIMSLIDE_POSITION_BUFFER/default`, raw. v2.2:
+  `StitchingIntensityLayer/StitchingIntensityLevel`, **raw DEFLATE** (no zlib
+  header).
+- **Units: the file's base-level pixels.** The 1/2 save's positions are
+  exactly 8× the 1/16 save's.
+- **They are measured stitching positions, not a grid.** Steps cluster at
+  frame − overlap (CMU-1: ~1,240 right, ~904 down) with ±15 px jitter, and
+  Mirax2.2-1's vertical steps drift 3–4 px sideways. Because each camera's
+  position is absolute, that drift needs no integration (unlike BIF joints).
+- OpenSlide's `bounds-x/y` equal the minimum flagged position exactly.
+
+## Geometry
+
+- Camera frame = `divisions × DIGITIZER_WIDTH` × `divisions × DIGITIZER_HEIGHT`
+  at full resolution (CMU-1: 1,360 × 1,024).
+- **Canvas (full scans):** `cols × (frameW − overlapX) + overlapX` by the
+  same in y, with cols/rows = camera grid. Exact against OpenSlide for CMU-1
+  (109,240 × 220,696) and Mirax2.2-1 (101,832 × 219,976).
+- **Quick saves differ.** A save at 1/2ⁿ drops the n finest levels: CMU-1's
+  levels 1–9 equal the 1/2 save's 0–8 (same items, files, overlaps). Index
+  coordinates stay in the full-resolution grid. OpenSlide's canvas for saves
+  doesn't follow the full-scan formula with the save's own level-0 overlap
+  (1/2: 57,230 matches `88 × (680 − 30) + 30`, i.e. the next level's
+  overlap; 1/16: 7,436 = 22 × 338). Not yet explained.
+- Level n+1 = 2×2 level-n images downsampled, overlaps baked in (as
+  documented; same structure as BIF's reduced levels).
+
+## Associated images
+
+Non-hierarchical `Scan data layer` records, sizes/types declared in
+`NONHIERLAYER_0_LEVEL_k_SECTION`: `ScanDataLayer_SlideBarcode` (label, JPEG),
+`ScanDataLayer_SlideThumbnail` (OpenSlide "macro", JPEG),
+`ScanDataLayer_SlidePreview` (OpenSlide "thumbnail", JPEG). Other records
+(scan maps, histograms, XML, stitching and status maps) aren't images a reader
+exposes.
+
+## Oracle
+
+`openslide-python` + `openslide-bin` (OpenSlide 4.0.1, official Windows build)
+from pip in an isolated virtualenv reads every sample; no WSL needed.
