@@ -2,8 +2,10 @@
 
 **v0.32 shipped the 11th wsireader format — a DICOM WSI reader for VL Whole Slide
 Microscopy Image series.** wsireader reads DICOM WSM via `OpenFile` on either a
-directory (scans all WSM instances in it) or any one `.dcm` file (bounded sibling-scan
-within the same directory for the same `SeriesInstanceUID`). This is the first
+directory (scans all WSM instances in it) or any one DICOM file (bounded sibling-scan
+within the same directory for the same `SeriesInstanceUID`). Files are recognized by
+their DICM preamble, not their name: `.dcm` or no extension at all (3DHISTECH
+SlideMaster writes `4_1`, `4_2`, …; #28). This is the first
 multi-file format wsireader reads; upstream Python opentile does not support DICOM
 (it is TIFF-only via tifffile), so DICOM is firmly in the "superset of opentile,
 openslide-like" territory. The reference readers are
@@ -23,7 +25,9 @@ associated image.
 | Capability | Status | Notes |
 |---|---|---|
 | `OpenFile(dir)` — open a whole directory | ✅ | Scans all WSM instances; non-WSM skipped |
-| `OpenFile(any .dcm)` — open a single instance | ✅ | Bounded sibling-scan for the same SeriesUID in the same directory |
+| `OpenFile(any DICOM file)` — open a single instance | ✅ | Bounded sibling-scan for the same SeriesUID in the same directory; any file name (#28) |
+| Concatenations (`ConcatenationUID 0020,9161`) — a level split across instances (#28) | ✅ | Parts ordered by In-concatenation Number and joined into one level; each part's Concatenation Frame Offset Number must equal the frames before it, parts must match in size, tiling, transfer syntax and series, and In-concatenation Total Number (when present) must equal the parts found — otherwise the series doesn't open. Counted as one level in listing and the dominant-series rule. Verified on openslide-testdata 3DHISTECH-2 (local-only, 2.4 GB) by cross-level registration |
+| Sparse layout without the `TILED_SPARSE` token (#28) | ✅ | Every Dimension Organization Type but `TILED_FULL`, including an absent one, takes frame positions from the per-frame Plane Position (Slide), as wsidicom and libdicom do. Before #28 an absent type was read as raster order, which scrambled sparse levels. A sparse level without a position for every frame (required by PS3.3 A.32.8.4) doesn't open rather than being guessed into raster order |
 | Duplicate / conflicting instances (#15) | ✅ | Files sharing a SOP Instance UID and describing the same image (series, total and tile size, frames, samples per pixel; transfer syntax and Photometric Interpretation are storage) are reduced to one: decodable in this build, then usable offset table, then first by path. Same UID, different image → the series fails to open with `ErrDICOMConflict`; listing reports it |
 | TILED_FULL organization | ✅ | Raster frame-index (`ty*tilesAcross + tx`); 3DHISTECH + Grundium |
 | TILED_SPARSE organization | ✅ | Per-frame `(ColumnPosition, RowPosition)` map built at Open; Leica GT450 |
@@ -44,7 +48,6 @@ associated image.
 
 | Capability | Status |
 |---|---|
-| Concatenations (`ConcatenationUID 0020,9161`) — a level split across multiple instances | ❌ deferred; absent in all 3 fixture scanners |
 | Multi-fragment-per-frame pixel data | ❌ deferred; not present in fixture corpus |
 | JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`) and HTJ2K (`.201`–`.203`) now supported, JPEG-LS / RLE remain deferred |
 | Multi-optical-path / Z-stack / multi-pyramid series | ❌ deferred; wsireader reads single-path brightfield WSM series |
@@ -144,7 +147,7 @@ Example (`scan_621_grundium_dicom`):
 `OpenFile(folder)` opens the series with the **most VOLUME instances**; a tie
 goes to the **lexicographically first Series Instance UID**. One function
 (`dominantSeriesUID`) decides it for both `OpenSeries` and `ListWSMSeries`, over
-the same scan — `.dcm` files with the DICM preamble, parsed in parallel, kept
+the same scan — files with the DICM preamble (any name), parsed in parallel, kept
 only when they are WSM (`1.2.840.10008.5.1.4.1.1.77.1.6`) with a positive total
 pixel matrix, ordered by path — so `dominant: true` is exactly what a plain
 folder open picks. A single-`.dcm` listing has one entry, always dominant.
@@ -160,7 +163,7 @@ default) makes `OpenFile` try only the DICOM reader:
 | folder without it | `ErrDICOMSeriesNotFound` (C `WR_ERR_RANGE`) |
 | `.dcm` of that series | opens it |
 | `.dcm` of another series | `ErrDICOMSeriesNotFound` — the file decides the series |
-| not DICOM (e.g. an `.svs`, or a folder with no `.dcm`) | error wrapping `ErrUnsupportedFormat` (C `WR_ERR_FORMAT`); no fall-through to the other readers |
+| not DICOM (e.g. an `.svs`, or a folder with no DICOM file) | error wrapping `ErrUnsupportedFormat` (C `WR_ERR_FORMAT`); no fall-through to the other readers |
 | missing path | the stat error (C `WR_ERR_IO`) |
 
 In Go the same is available as `dicom.OpenSeriesUID(path, uid)`.

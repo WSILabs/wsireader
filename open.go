@@ -53,7 +53,7 @@ var dicomSeriesOpenHook func(path, seriesUID string) (any, error)
 
 // SetDICOMSeriesOpenHook registers the DICOM open-by-series-UID function.
 // Called once from formats/dicom's init(). The hook receives a path (folder
-// or .dcm file) and a non-empty Series Instance UID and returns a
+// or DICOM file) and a non-empty Series Instance UID and returns a
 // slideReader (as any) or an error: one wrapping [ErrUnsupportedFormat] when
 // the path is not DICOM, or [ErrDICOMSeriesNotFound] when the series isn't
 // there. Unlike [SetDICOMPathOpenHook]'s hook, OpenFile never falls through
@@ -133,9 +133,9 @@ func Open(r io.ReaderAt, size int64, opts ...Option) (*Slide, error) {
 // OpenFile detects DICOM before the normal single-file dispatch:
 //
 //   - Directory path: opens the directory's dominant WSM series (the one
-//     with the most VOLUME instances; ties go to the lexicographically
+//     with the most pyramid levels; ties go to the lexicographically
 //     first Series Instance UID).
-//   - Single .dcm path (Contract 2): performs a bounded sibling-scan —
+//   - Single DICOM file (Contract 2): performs a bounded sibling-scan —
 //     same directory only, same SeriesUID only, WSM-filtered — so that
 //     passing any one instance opens the full series.
 //   - [WithDICOMSeriesUID] picks a series by UID instead (see there).

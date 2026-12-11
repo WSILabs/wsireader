@@ -151,8 +151,8 @@ typedef struct {
     int32_t  ndpi_no_synthesized_label;   /* nonzero: don't synthesize an NDPI label */
     /* DICOM Series Instance UID to open (UTF-8, NUL-terminated). Since API
      * 1.2; older libraries ignore it, so check wr_api_version. NULL or "" =
-     * default: a folder opens its dominant series, a .dcm its own series.
-     * Not DICOM -> WR_ERR_FORMAT; no such series (or a .dcm of another
+     * default: a folder opens its dominant series, a DICOM file its own series.
+     * Not DICOM -> WR_ERR_FORMAT; no such series (or a DICOM file of another
      * series) -> WR_ERR_RANGE. See wr_dicom_list_series. */
     const char* dicom_series_uid;
 } wr_open_opts;                           /* NULL opts = all defaults */
@@ -237,7 +237,7 @@ WR_API int wr_open(const char* path_utf8, const wr_open_opts* opts, wr_slide* ou
 WR_API int wr_close(wr_slide s);
 
 /* ---- DICOM ---- */
-/* The DICOM WSM series under path_utf8 (a folder, or one .dcm whose series
+/* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
  *   {"api_version": [1, 2], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
@@ -250,6 +250,10 @@ WR_API int wr_close(wr_slide s);
  * opens. A folder without WSM instances lists no series. Unreadable path
  * -> WR_ERR_IO; a file that isn't a DICOM WSM instance -> WR_ERR_FORMAT.
  * Since API 1.2.
+ *
+ * DICOM files are found by their DICM preamble, whatever their name (many
+ * have no extension); a pyramid level stored as a concatenation of several
+ * instances is one level. Both since library v0.70.0, still API 1.2.
  *
  * Duplicates (library v0.69.0 and later, still API 1.2): files that share a
  * SOP Instance UID and describe the same image are copies; one is kept and

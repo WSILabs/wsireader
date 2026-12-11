@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/wsilabs/wsireader"
 	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
 
@@ -58,15 +59,23 @@ func selectDominantSeries(parsed []idicom.Instance) []idicom.Instance {
 // ListWSMSeries (SeriesInfo.Dominant) both use it, so they always agree.
 func dominantSeriesUID(insts []idicom.Instance) string {
 	vols := map[string]int{}
+	seen := map[string]bool{} // concatenations counted: each is one level
 	var uids []string
 	for _, in := range insts {
 		if _, ok := vols[in.SeriesUID]; !ok {
 			vols[in.SeriesUID] = 0
 			uids = append(uids, in.SeriesUID)
 		}
-		if roleOfInstance(in) == "VOLUME" {
-			vols[in.SeriesUID]++
+		if roleOfInstance(in) != "VOLUME" {
+			continue
 		}
+		if k := concatenationKey(in); k != "" {
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+		}
+		vols[in.SeriesUID]++
 	}
 	if len(uids) == 0 {
 		return ""
@@ -82,8 +91,13 @@ func dominantSeriesUID(insts []idicom.Instance) string {
 	return best
 }
 
+// levelInfo is one pyramid level. inst describes the whole level; for a
+// concatenation (#28) it is the first part with NumFrames and
+// FramePositions covering every part, and parts lists the parts in frame
+// order. For a single instance, parts holds just inst.
 type levelInfo struct {
 	inst       idicom.Instance
+	parts      []idicom.Instance
 	downsample float64
 }
 
@@ -117,12 +131,117 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 	if len(vols) == 0 {
 		return series{}, fmt.Errorf("dicom: no VOLUME level in series")
 	}
-	sort.SliceStable(vols, func(i, j int) bool { return vols[i].TotalCols > vols[j].TotalCols })
-	l0 := float64(vols[0].TotalCols)
-	for _, v := range vols {
-		s.levels = append(s.levels, levelInfo{inst: v, downsample: l0 / float64(v.TotalCols)})
+	levels, err := volumeLevels(vols)
+	if err != nil {
+		return series{}, err
 	}
+	sort.SliceStable(levels, func(i, j int) bool { return levels[i].inst.TotalCols > levels[j].inst.TotalCols })
+	l0 := float64(levels[0].inst.TotalCols)
+	for i := range levels {
+		levels[i].downsample = l0 / float64(levels[i].inst.TotalCols)
+	}
+	s.levels = levels
 	return s, nil
+}
+
+// concatenationKey is the key the parts of one concatenation share, or ""
+// for an instance that isn't part of one (a level of its own).
+func concatenationKey(in idicom.Instance) string {
+	if in.ConcatenationUID == "" {
+		return ""
+	}
+	return in.SeriesUID + "|" + in.ConcatenationUID
+}
+
+// volumeLevels groups VOLUME instances into levels (concatenationKey), merging each
+// concatenation. Levels come out in first-seen order.
+func volumeLevels(vols []idicom.Instance) ([]levelInfo, error) {
+	var order []string
+	groups := map[string][]idicom.Instance{}
+	for i, in := range vols {
+		k := concatenationKey(in)
+		if k == "" {
+			k = fmt.Sprintf("instance %d", i)
+		}
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], in)
+	}
+	out := make([]levelInfo, 0, len(order))
+	for _, k := range order {
+		parts := groups[k]
+		if len(parts) == 1 && parts[0].ConcatenationUID == "" {
+			if err := checkPositions(parts[0]); err != nil {
+				return nil, err
+			}
+			out = append(out, levelInfo{inst: parts[0], parts: parts})
+			continue
+		}
+		li, err := mergeConcatenation(parts)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, li)
+	}
+	return out, nil
+}
+
+// checkPositions refuses a sparse instance (any Dimension Organization Type
+// but TILED_FULL) without one Plane Position (Slide) per frame. The standard
+// requires them (PS3.3 A.32.8.4: the macro is "Required if Dimension
+// Organization Type (0020,9311) is not TILED_FULL"), and without them the
+// frames' places are unknown: laying them out in raster order would be a
+// guess, and a wrong one scrambles the level (#28).
+func checkPositions(in idicom.Instance) error {
+	if !in.Sparse() || len(in.FramePositions) == in.NumFrames {
+		return nil
+	}
+	return fmt.Errorf("dicom: %s: Dimension Organization Type %q needs a Plane Position (Slide) per frame, but it has %d for %d frames: %w",
+		in.Path, in.DimOrg, len(in.FramePositions), in.NumFrames, wsireader.ErrUnsupportedFormat)
+}
+
+// mergeConcatenation joins the parts of one concatenation (PS3.3
+// C.7.6.16.2.2) into a level. The parts are ordered by In-concatenation
+// Number; each must describe the same image (series, total and tile size,
+// transfer syntax, dimension organization), and each Concatenation Frame
+// Offset Number must equal the frames of the parts before it, so the frames
+// join without gaps or overlaps. A concatenation that fails any check, or
+// with fewer parts than its In-concatenation Total Number, doesn't open:
+// the tiles of a missing part would silently be blank.
+func mergeConcatenation(parts []idicom.Instance) (levelInfo, error) {
+	parts = append([]idicom.Instance(nil), parts...)
+	sort.SliceStable(parts, func(i, j int) bool { return parts[i].InConcatenationNumber < parts[j].InConcatenationNumber })
+	first := parts[0]
+	fail := func(format string, a ...any) (levelInfo, error) {
+		return levelInfo{}, fmt.Errorf("dicom: concatenation %s: "+format+": %w",
+			append(append([]any{first.ConcatenationUID}, a...), wsireader.ErrUnsupportedFormat)...)
+	}
+	if t := first.InConcatenationTotal; t > 0 && t != len(parts) {
+		return fail("%d of %d parts present", len(parts), t)
+	}
+	merged := first
+	merged.NumFrames = 0
+	merged.FramePositions = nil
+	for i, p := range parts {
+		if p.SeriesUID != first.SeriesUID || p.TotalCols != first.TotalCols || p.TotalRows != first.TotalRows ||
+			p.TileCols != first.TileCols || p.TileRows != first.TileRows ||
+			p.TransferSyntax != first.TransferSyntax || p.DimOrg != first.DimOrg {
+			return fail("part %s doesn't match part %s (size, tiling, transfer syntax or series)", p.Path, first.Path)
+		}
+		if i > 0 && p.InConcatenationNumber == parts[i-1].InConcatenationNumber {
+			return fail("parts %s and %s have the same In-concatenation Number %d", parts[i-1].Path, p.Path, p.InConcatenationNumber)
+		}
+		if p.ConcatenationFrameOffset != merged.NumFrames {
+			return fail("part %s starts at frame %d, but the parts before it hold %d frames (a part is missing?)", p.Path, p.ConcatenationFrameOffset, merged.NumFrames)
+		}
+		if err := checkPositions(p); err != nil {
+			return levelInfo{}, err
+		}
+		merged.NumFrames += p.NumFrames
+		merged.FramePositions = append(merged.FramePositions, p.FramePositions...)
+	}
+	return levelInfo{inst: merged, parts: parts}, nil
 }
 
 // roleOfInstance mirrors internal/dicom role classification at the format layer.

@@ -62,7 +62,7 @@ def open(path, series_uid=None):  # noqa: A001 - shadows the builtin on purpose
 def dicom_list_series(path):
     """List the DICOM whole-slide series under ``path`` without opening them.
 
-    ``path`` is a folder (every series in it) or one ``.dcm`` file (its own
+    ``path`` is a folder (every series in it) or one DICOM file (its own
     series). Returns a list of dicts sorted by ``series_uid``, with keys
     ``series_uid``, ``study_uid``, ``frame_of_reference_uid``,
     ``container_identifier``, ``specimen_identifiers`` (list),

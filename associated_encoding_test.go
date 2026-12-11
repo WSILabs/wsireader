@@ -190,7 +190,7 @@ func TestAssociatedEncodingRoundtrip(t *testing.T) {
 // TestAssociatedBytesStandalone: a JPEG associated image's Bytes() must be one
 // self-contained JPEG of the declared size whose pixels match Decode(), as
 // decoded by an independent decoder (stdlib image/jpeg). Before
-// WSILabs/wsitools#59/#61, Bytes() of an Aperio-style striped thumbnail had a
+// WSILabs/wsitools#59/#61, Bytes() of an Aperio-style stripped thumbnail had a
 // restart interval one MCU short (SVS), lacked the JPEGTables (generic TIFF /
 // COG-WSI), or was strip 0 alone (OME-TIFF).
 func TestAssociatedBytesStandalone(t *testing.T) {

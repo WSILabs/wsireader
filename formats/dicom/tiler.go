@@ -21,13 +21,14 @@ type instanceOpener func(path string) (src *io.SectionReader, closeFn func() err
 
 type levelEngine struct {
 	info    levelInfo
-	frames  *frameIndex
+	frames  *levelFrames
 	tileMap map[tileKey]int
 	grid    wsireader.Size
 }
 
-// Tiler is the formats/dicom reader. It keeps one open file per pyramid
-// level, reads each frame from it on demand, and closes them in Close().
+// Tiler is the formats/dicom reader. It keeps one open file per instance a
+// pyramid level is stored in (more than one for a concatenation), reads each
+// frame from it on demand, and closes them in Close().
 type Tiler struct {
 	img        wsireader.Pyramid
 	levels     []*levelEngine
@@ -46,23 +47,28 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 	t := &Tiler{}
 	l0 := s.levels[0].inst
 	for i, li := range s.levels {
-		src, closeFn, err := open(li.inst.Path)
-		if err != nil {
-			t.Close()
-			return nil, err
-		}
-		t.closers = append(t.closers, closeFn)
-		frames, err := newFrameIndex(src, src.Size(), li.inst.PixelData)
-		if err != nil {
-			t.Close()
-			return nil, fmt.Errorf("dicom: level %d (%s): %w", i, li.inst.Path, err)
+		frames := &levelFrames{}
+		for _, part := range li.parts {
+			src, closeFn, err := open(part.Path)
+			if err != nil {
+				t.Close()
+				return nil, err
+			}
+			t.closers = append(t.closers, closeFn)
+			fi, err := newFrameIndex(src, src.Size(), part.PixelData)
+			if err != nil {
+				t.Close()
+				return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
+			}
+			frames.parts = append(frames.parts, fi)
+			frames.starts = append(frames.starts, part.ConcatenationFrameOffset)
 		}
 		across := ceilDiv(li.inst.TotalCols, li.inst.TileCols)
 		down := ceilDiv(li.inst.TotalRows, li.inst.TileRows)
 		eng := &levelEngine{
 			info:    li,
 			frames:  frames,
-			tileMap: buildTileMap(li.inst.DimOrg, across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
+			tileMap: buildTileMap(li.inst.Sparse(), across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
 			grid:    wsireader.Size{W: across, H: down},
 		}
 		t.levels = append(t.levels, eng)
@@ -195,10 +201,14 @@ func (t *Tiler) WarmLevel(imageIdx, level int) error {
 	if err != nil {
 		return err
 	}
-	if e.frames.offsets == nil {
-		_, _, err = e.frames.walk() // no offset table: index the frames now
+	for _, fi := range e.frames.parts {
+		if fi.offsets == nil {
+			if _, _, err := fi.walk(); err != nil { // no offset table: index the frames now
+				return err
+			}
+		}
 	}
-	return err
+	return nil
 }
 
 func (t *Tiler) ImageRangeTiles(ctx context.Context, imageIdx, level int) iter.Seq2[wsireader.Point, wsireader.TileResult] {
