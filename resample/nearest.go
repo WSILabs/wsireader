@@ -2,12 +2,15 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
-func nearestInto(src, dst *decoder.Image) error {
+func nearestInto(src, dst *decoder.Image, done func() error) error {
 	bpp := 3
 	if src.Format == decoder.PixelFormatRGBA {
 		bpp = 4
 	}
 	for dy := 0; dy < dst.Height; dy++ {
+		if err := checkDone(done, dy); err != nil {
+			return err
+		}
 		sy := dy * src.Height / dst.Height
 		if sy >= src.Height {
 			sy = src.Height - 1

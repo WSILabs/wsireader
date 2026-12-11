@@ -12,7 +12,7 @@ import "github.com/wsilabs/wsireader/decoder"
 // dimensions, RGB-only). This version generalizes to arbitrary output
 // dimensions and handles both PixelFormatRGB (3 bytes/pixel) and
 // PixelFormatRGBA (4 bytes/pixel) using src.Stride / dst.Stride.
-func boxInto(src, dst *decoder.Image) error {
+func boxInto(src, dst *decoder.Image, done func() error) error {
 	bpp := 3
 	if src.Format == decoder.PixelFormatRGBA {
 		bpp = 4
@@ -22,6 +22,9 @@ func boxInto(src, dst *decoder.Image) error {
 	scaleY := float64(src.Height) / float64(dst.Height)
 
 	for dy := 0; dy < dst.Height; dy++ {
+		if err := checkDone(done, dy); err != nil {
+			return err
+		}
 		// Determine the range of source rows that map to dst row dy.
 		srcY0f := float64(dy) * scaleY
 		srcY1f := float64(dy+1) * scaleY

@@ -140,7 +140,7 @@ func TestLanczosSeparableEquivalence(t *testing.T) {
 				t.Fatalf("naive ref: %v", err)
 			}
 			got := decoder.NewImageFormat(c.dw, c.dh, c.format)
-			if err := lanczosSeparableInto(src, got); err != nil {
+			if err := lanczosSeparableInto(src, got, nil); err != nil {
 				t.Fatalf("separable: %v", err)
 			}
 			if d := maxChannelDiff(ref, got); d > 1 {

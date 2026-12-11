@@ -186,6 +186,12 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		it.mu.Unlock()
 		return nil, io.EOF
 	}
+	// A cancelled context ends the iteration even when every tile this strip
+	// needs is already decoded (then nothing below waits on it; #14).
+	if err := it.cancelCtx.Err(); err != nil {
+		it.mu.Unlock()
+		return nil, err
+	}
 	stripIdx := it.nextStrip
 	it.nextStrip++
 	it.mu.Unlock()
@@ -207,13 +213,20 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	fillWhite(stripImg)
 
 	// Compute source-level region covering this strip, in EFFECTIVE
-	// (codec-scaled) coordinates so scaled tiles blit correctly.
+	// (codec-scaled) coordinates so scaled tiles blit correctly. A resample
+	// gets one extra source row and column of context; at identity scale the
+	// strip is a plain copy of the source, so there is none (#14).
+	identity := it.isIdentity()
+	margin := 1
+	if identity {
+		margin = 0
+	}
 	scaleY := float64(it.l0Rect.Dy()) / (it.effDownsample * float64(it.outSize.Y))
 	levelY0 := int(float64(outY0)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample)
-	levelY1 := int(float64(outY1)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample) + 1
+	levelY1 := int(float64(outY1)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample) + margin
 	scaleX := 1.0 / it.effDownsample
 	levelX0 := int(float64(it.l0Rect.Min.X) * scaleX)
-	levelX1 := int(float64(it.l0Rect.Max.X)*scaleX) + 1
+	levelX1 := int(float64(it.l0Rect.Max.X)*scaleX) + margin
 
 	// Clip to effective level bounds.
 	cy0 := levelY0
@@ -352,11 +365,23 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		}
 	}
 
+	if identity {
+		// Output pixel (x, y) is source pixel (x, y) of the strip's region:
+		// copy the gathered pixels into place, whatever the kernel. Resampling
+		// here was slow (seconds per wide strip) and, with the context margin,
+		// not exact (Lanczos changed most rows).
+		blitInto(intermediate, 0, 0, intermediate.Width, intermediate.Height, stripImg, cx0-levelX0, cy0-levelY0)
+		return stripImg, nil
+	}
+
 	// Resample intermediate → stripImg's dimensions.
+	if err := it.cancelCtx.Err(); err != nil {
+		return nil, err
+	}
 	scratch := decoder.NewImageFormat(it.outSize.X, stripH, decoder.PixelFormatRGB)
 	fillWhite(scratch)
 	if intermediate.Width > 0 && intermediate.Height > 0 {
-		if err := resampleImageIntoUsing(intermediate, scratch, it.cfg.kernel); err != nil {
+		if err := resampleImageIntoUsing(it.cancelCtx, intermediate, scratch, it.cfg.kernel); err != nil {
 			return nil, fmt.Errorf("wsireader: ScaledStrips: resample: %w", err)
 		}
 	}
@@ -364,6 +389,12 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	copy(stripImg.Pix, scratch.Pix)
 
 	return stripImg, nil
+}
+
+// isIdentity reports whether the output is the source at scale 1: read from
+// level 0 without codec scaling, at the region's own size.
+func (it *StripIterator) isIdentity() bool {
+	return it.effDownsample == 1 && it.outSize.X == it.l0Rect.Dx() && it.outSize.Y == it.l0Rect.Dy()
 }
 
 // Close releases the iterator's workers + cache. Safe to call

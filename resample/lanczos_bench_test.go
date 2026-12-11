@@ -23,17 +23,22 @@ func benchLanczos(b *testing.B, fn func(src, dst *decoder.Image) error, sw, sh, 
 // Separable (production) vs Naive (pre-opentile-go#9 reference) at representative WSI
 // downsample ratios. Expect ~an order of magnitude at 2x, more at 4x.
 func BenchmarkLanczosSeparable2xRGB(b *testing.B) {
-	benchLanczos(b, lanczosSeparableInto, 512, 512, 256, 256, decoder.PixelFormatRGB)
+	benchLanczos(b, noDone(lanczosSeparableInto), 512, 512, 256, 256, decoder.PixelFormatRGB)
 }
 func BenchmarkLanczosNaive2xRGB(b *testing.B) {
 	benchLanczos(b, lanczosNaiveRef, 512, 512, 256, 256, decoder.PixelFormatRGB)
 }
 func BenchmarkLanczosSeparable4xRGB(b *testing.B) {
-	benchLanczos(b, lanczosSeparableInto, 512, 512, 128, 128, decoder.PixelFormatRGB)
+	benchLanczos(b, noDone(lanczosSeparableInto), 512, 512, 128, 128, decoder.PixelFormatRGB)
 }
 func BenchmarkLanczosNaive4xRGB(b *testing.B) {
 	benchLanczos(b, lanczosNaiveRef, 512, 512, 128, 128, decoder.PixelFormatRGB)
 }
 func BenchmarkLanczosSeparable2xRGBA(b *testing.B) {
-	benchLanczos(b, lanczosSeparableInto, 512, 512, 256, 256, decoder.PixelFormatRGBA)
+	benchLanczos(b, noDone(lanczosSeparableInto), 512, 512, 256, 256, decoder.PixelFormatRGBA)
+}
+
+// noDone adapts a kernel to the benchmark's signature with no done check.
+func noDone(f func(src, dst *decoder.Image, done func() error) error) func(src, dst *decoder.Image) error {
+	return func(src, dst *decoder.Image) error { return f(src, dst, nil) }
 }

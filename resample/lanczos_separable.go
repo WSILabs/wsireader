@@ -59,7 +59,7 @@ func buildLanczosWeights(dstLen, srcLen int, scale, support float64) []weightRow
 // the naive convolution to within 1 LSB per channel (see
 // TestLanczosSeparableEquivalence). Rounding happens only once, at the end of
 // the vertical pass, to avoid double-rounding.
-func lanczosSeparableInto(src, dst *decoder.Image) error {
+func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {
 	bpp := 3
 	if src.Format == decoder.PixelFormatRGBA {
 		bpp = 4
@@ -85,6 +85,9 @@ func lanczosSeparableInto(src, dst *decoder.Image) error {
 	// rows, each row holding dst.Width packed pixels of bpp channels.
 	tmp := make([]float64, src.Height*dst.Width*bpp)
 	for sy := 0; sy < src.Height; sy++ {
+		if err := checkDone(done, sy); err != nil {
+			return err
+		}
 		srcRow := sy * src.Stride
 		tmpRow := sy * dst.Width * bpp
 		for dx := 0; dx < dst.Width; dx++ {
@@ -107,6 +110,9 @@ func lanczosSeparableInto(src, dst *decoder.Image) error {
 	// once at the end.
 	rowStride := dst.Width * bpp
 	for dy := 0; dy < dst.Height; dy++ {
+		if err := checkDone(done, dy); err != nil {
+			return err
+		}
 		wr := yw[dy]
 		dstRow := dy * dst.Stride
 		for dx := 0; dx < dst.Width; dx++ {

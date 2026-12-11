@@ -245,22 +245,37 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 	return nil
 }
 
+// fillWhite sets every pixel of img to opaque white: all channel bytes 0xFF
+// (RGB, and RGBA's alpha too). Bytes past each row's pixels (Stride
+// padding) are left alone. It fills with doubling copies (memmove speed):
+// the per-byte loop it replaces took ~0.2 s per 40 MB strip (#14).
 func fillWhite(img *decoder.Image) {
 	bpp := 3
 	if img.Format == decoder.PixelFormatRGBA {
 		bpp = 4
 	}
-	for y := 0; y < img.Height; y++ {
-		off := y * img.Stride
-		for x := 0; x < img.Width; x++ {
-			img.Pix[off+0] = 0xFF
-			img.Pix[off+1] = 0xFF
-			img.Pix[off+2] = 0xFF
-			if bpp == 4 {
-				img.Pix[off+3] = 0xFF
-			}
-			off += bpp
-		}
+	rowBytes := img.Width * bpp
+	if rowBytes <= 0 || img.Height <= 0 {
+		return
+	}
+	if img.Stride == rowBytes {
+		fill0xFF(img.Pix[:rowBytes*img.Height])
+		return
+	}
+	fill0xFF(img.Pix[:rowBytes])
+	for y := 1; y < img.Height; y++ {
+		copy(img.Pix[y*img.Stride:y*img.Stride+rowBytes], img.Pix[:rowBytes])
+	}
+}
+
+// fill0xFF sets every byte of b to 0xFF.
+func fill0xFF(b []byte) {
+	if len(b) == 0 {
+		return
+	}
+	b[0] = 0xFF
+	for n := 1; n < len(b); n *= 2 {
+		copy(b[n:], b[:n])
 	}
 }
 
