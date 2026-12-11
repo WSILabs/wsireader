@@ -71,6 +71,18 @@ func cloneSeries(t *testing.T, src, dst, prefix, oldUID, newUID string, n int) {
 			t.Fatalf("%s does not contain series UID %s", p, oldUID)
 		}
 		b = bytes.ReplaceAll(b, []byte(oldUID), []byte(newUID))
+		if newUID != oldUID {
+			// A different series needs its own SOP Instance UIDs: sharing the
+			// originals' would make its files conflicting instances (#15).
+			in, err := idicom.ParseInstance(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sop := in.SOPInstanceUID
+			d := sop[len(sop)-1]
+			nd := '0' + (d-'0'+1)%10
+			b = bytes.ReplaceAll(b, []byte(sop), []byte(withLastDigit(sop, nd)))
+		}
 		if err := os.WriteFile(filepath.Join(dst, prefix+filepath.Base(p)), b, 0o644); err != nil {
 			t.Fatal(err)
 		}

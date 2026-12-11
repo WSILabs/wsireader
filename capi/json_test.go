@@ -15,7 +15,8 @@ func TestSeriesListJSON(t *testing.T) {
 			StudyUID: "1.1", FrameOfReferenceUID: "1.2", ContainerIdentifier: "C1",
 			SpecimenIdentifiers: []string{"S1", "S2"}, AccessionNumber: "A", SeriesDescription: "D",
 			SeriesNumber: 4, HasSeriesNumber: true, Roles: []string{"VOLUME", "LABEL"},
-			OpenPath: "/data/x.dcm", Dominant: true},
+			OpenPath: "/data/x.dcm", Dominant: true, DuplicateCount: 2,
+			Conflicts: []dicom.Conflict{{SOPInstanceUID: "9.9", Paths: []string{"/data/a.dcm", "/data/b.dcm"}}}},
 		{SeriesUID: "1.10"}, // every optional value missing; sorts first
 	}
 	b, err := seriesListJSON(list)
@@ -33,7 +34,7 @@ func TestSeriesListJSON(t *testing.T) {
 	if len(series) != 2 {
 		t.Fatalf("series = %v", series)
 	}
-	wantKeys := []string{"accession_number", "container_identifier", "dominant", "frame_of_reference_uid",
+	wantKeys := []string{"accession_number", "conflicts", "container_identifier", "dominant", "duplicate_count", "frame_of_reference_uid",
 		"instance_count", "magnification", "manufacturer", "model", "open_path", "roles",
 		"series_description", "series_number", "series_uid", "specimen_identifiers", "study_uid",
 		"volume_level_count"}
@@ -55,6 +56,7 @@ func TestSeriesListJSON(t *testing.T) {
 		"series_number": nil, "magnification": nil, "study_uid": "", "container_identifier": "",
 		"specimen_identifiers": []any{}, "roles": []any{}, "dominant": false,
 		"instance_count": float64(0), "volume_level_count": float64(0), "open_path": "",
+		"duplicate_count": float64(0), "conflicts": []any{},
 	} {
 		if !reflect.DeepEqual(empty[k], want) {
 			t.Errorf("empty %s = %#v, want %#v", k, empty[k], want)
@@ -66,6 +68,8 @@ func TestSeriesListJSON(t *testing.T) {
 		"series_number": float64(4), "instance_count": float64(6), "volume_level_count": float64(3),
 		"roles": []any{"VOLUME", "LABEL"}, "open_path": "/data/x.dcm", "dominant": true,
 		"manufacturer": "Acme", "model": "X", "magnification": float64(20),
+		"duplicate_count": float64(2),
+		"conflicts":       []any{map[string]any{"sop_instance_uid": "9.9", "paths": []any{"/data/a.dcm", "/data/b.dcm"}}},
 	} {
 		if !reflect.DeepEqual(full[k], want) {
 			t.Errorf("full %s = %#v, want %#v", k, full[k], want)

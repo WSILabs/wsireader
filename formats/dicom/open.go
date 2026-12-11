@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/wsilabs/wsireader"
 )
@@ -95,10 +96,11 @@ func OpenSeriesUID(path, seriesUID string) (*Tiler, error) {
 }
 
 func openSeries(path, uid string) (*Tiler, error) {
-	dir, anchor, insts, err := scanPath(path)
+	dir, anchor, scan, err := scanPath(path)
 	if err != nil {
 		return nil, err
 	}
+	insts := scan.kept
 	seriesCount := countSeries(insts)
 	switch {
 	case anchor != "":
@@ -118,11 +120,17 @@ func openSeries(path, uid string) (*Tiler, error) {
 		}
 		return nil, fmt.Errorf("dicom: no WSM instances under %s", dir)
 	}
+	if cs := scan.conflicts[uid]; len(cs) > 0 {
+		c := cs[0]
+		return nil, fmt.Errorf("dicom: series %s: %d SOP Instance UID(s) carried by files that describe different images, e.g. %s in %s; remove the wrong copies: %w",
+			uid, len(cs), c.SOPInstanceUID, strings.Join(c.Paths, ", "), wsireader.ErrDICOMConflict)
+	}
 	t, err := openSeriesFromInstances(sel, fileOpener)
 	if err != nil {
 		return nil, err
 	}
 	t.setSeriesCount(seriesCount)
+	t.setDuplicateCount(scan.duplicates[uid])
 	return t, nil
 }
 

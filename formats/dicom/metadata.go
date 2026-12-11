@@ -18,6 +18,10 @@ type Metadata struct {
 	// including the opened one. More than 1 means OpenSeries chose one of
 	// several (see ListWSMSeries); also in Properties as dicom.series_count.
 	SeriesCount int
+	// DuplicateCount is the number of files in the opened series dropped as
+	// copies of another (same SOP Instance UID, same image; #15); also in
+	// Properties as dicom.duplicate_count when non-zero.
+	DuplicateCount int
 }
 
 // Properties keys set on an opened DICOM slide (each only when non-empty).
@@ -29,6 +33,7 @@ const (
 	PropSeriesDescription   = "dicom.SeriesDescription"
 	PropSeriesNumber        = "dicom.SeriesNumber"
 	PropSeriesCount         = "dicom.series_count"
+	PropDuplicateCount      = "dicom.duplicate_count"
 )
 
 func buildMetadata(l0 idicom.Instance, s series) (wsireader.Metadata, Metadata) {
@@ -70,6 +75,17 @@ func (t *Tiler) setSeriesCount(n int) {
 		v := strconv.Itoa(n)
 		t.meta.Properties[PropSeriesCount] = v
 		t.dmeta.Properties[PropSeriesCount] = v
+	}
+}
+
+// setDuplicateCount records how many files of the opened series were dropped
+// as copies of another.
+func (t *Tiler) setDuplicateCount(n int) {
+	t.dmeta.DuplicateCount = n
+	if n > 0 {
+		v := strconv.Itoa(n)
+		t.meta.Properties[PropDuplicateCount] = v
+		t.dmeta.Properties[PropDuplicateCount] = v
 	}
 }
 

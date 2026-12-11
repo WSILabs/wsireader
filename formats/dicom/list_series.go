@@ -49,6 +49,13 @@ type SeriesInfo struct {
 	// folder (the most VOLUME instances, ties → lexicographically first
 	// SeriesUID). For a single-.dcm path the one entry is always dominant.
 	Dominant bool
+	// DuplicateCount is the number of files dropped as copies of another
+	// file in the series: same SOP Instance UID, same image (#15).
+	DuplicateCount int
+	// Conflicts lists SOP Instance UIDs carried by files that describe
+	// different images. A series with conflicts doesn't open
+	// (wsireader.ErrDICOMConflict); nil when there are none.
+	Conflicts []Conflict
 }
 
 // roleOrder is the fixed order of SeriesInfo.Roles.
@@ -179,27 +186,27 @@ func scanWSMInstances(dir string) []idicom.Instance {
 // SeriesUID; a file that isn't a DICOM WSM instance fails with an error
 // wrapping wsireader.ErrUnsupportedFormat. A stat failure is returned as is
 // (an *fs.PathError).
-func scanPath(path string) (dir, anchorUID string, insts []idicom.Instance, err error) {
+func scanPath(path string) (dir, anchorUID string, scan dedupeResult, err error) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("dicom: stat %s: %w", path, err)
+		return "", "", dedupeResult{}, fmt.Errorf("dicom: stat %s: %w", path, err)
 	}
 	dir = path
 	if !fi.IsDir() {
 		dir = filepath.Dir(path)
 		if !hasDICMMagic(path) {
-			return "", "", nil, fmt.Errorf("dicom: %s is not a DICOM file: %w", path, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, fmt.Errorf("dicom: %s is not a DICOM file: %w", path, wsireader.ErrUnsupportedFormat)
 		}
 		in, err := idicom.ParseInstance(path)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("dicom: parse %s: %v: %w", path, err, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, fmt.Errorf("dicom: parse %s: %v: %w", path, err, wsireader.ErrUnsupportedFormat)
 		}
 		if in.SOPClassUID != idicom.WSMStorageUID {
-			return "", "", nil, fmt.Errorf("dicom: %s is not a WSM instance (SOP class %s): %w", path, in.SOPClassUID, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, fmt.Errorf("dicom: %s is not a WSM instance (SOP class %s): %w", path, in.SOPClassUID, wsireader.ErrUnsupportedFormat)
 		}
 		anchorUID = in.SeriesUID
 	}
-	return dir, anchorUID, scanWSMInstances(dir), nil
+	return dir, anchorUID, dedupeInstances(scanWSMInstances(dir)), nil
 }
 
 // filterSeries returns the instances of insts whose SeriesUID is uid.
@@ -236,16 +243,21 @@ func countSeries(insts []idicom.Instance) int {
 // same dominant rule), and its output is deterministic: the same folder
 // always lists the same entries with the same values.
 func ListWSMSeries(path string) ([]SeriesInfo, error) {
-	_, anchor, insts, err := scanPath(path)
+	_, anchor, scan, err := scanPath(path)
 	if err != nil {
 		return nil, err
 	}
+	insts := scan.kept
 	dominant := dominantSeriesUID(insts)
 	if anchor != "" {
 		insts = filterSeries(insts, anchor)
 		dominant = anchor
 	}
 	out := seriesInfosFromInstances(insts, dominant)
+	for i := range out {
+		out[i].DuplicateCount = scan.duplicates[out[i].SeriesUID]
+		out[i].Conflicts = scan.conflicts[out[i].SeriesUID]
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SeriesUID < out[j].SeriesUID })
 	return out, nil
 }

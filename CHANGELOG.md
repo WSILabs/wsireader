@@ -15,6 +15,26 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM: duplicate and conflicting instances** (#15). Files in a folder
+  that share a SOP Instance UID were each counted, so a folder holding two
+  copies of a series listed doubled counts and assembled each level twice.
+  - Copies of the same image are reduced to one. "Same image" means
+    the same series, total and tile size, frame count and samples per pixel;
+    transfer syntax and Photometric Interpretation are storage, so a JPEG 2000
+    copy and its HTJ2K re-encoding are duplicates. The copy kept is one this
+    build can decode, then one with a usable offset table, then the first by
+    path. `SeriesInfo.DuplicateCount`, `duplicate_count` in the
+    `wr_dicom_list_series` JSON and the slide property
+    `dicom.duplicate_count` report how many were dropped.
+  - Files that share a UID but describe different images are a conflict:
+    nothing says which is right, so opening that series fails with the new
+    `wsireader.ErrDICOMConflict` (C: `WR_ERR_FORMAT`), naming the files.
+    Listing still succeeds and reports them in `SeriesInfo.Conflicts` /
+    `conflicts`.
+  - The C API stays 1.2; the two JSON keys are new.
+
 ### Fixed
 
 - **DICOM: opening and listing read only headers; tiles are read from the
