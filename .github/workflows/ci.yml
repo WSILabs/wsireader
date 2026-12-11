@@ -77,6 +77,18 @@ jobs:
           packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
           version: '1'
 
+      - name: Ensure cgo deps (Linux)
+        if: runner.os == 'Linux'
+        # cache-apt-pkgs-action reports success even when its cold install
+        # fails (a mirror 404 on libjxl-dev did exactly that), so check that
+        # pkg-config finds the libraries and install them directly if not.
+        run: |
+          if ! pkg-config --exists libturbojpeg libopenjp2 libjxl libjxl_threads libavif libwebp lcms2; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          fi
+          pkg-config --modversion libturbojpeg libopenjp2 libjxl libavif libwebp lcms2
+
       - name: go vet
         if: runner.os == 'macOS'
         run: go vet ./...
@@ -126,6 +138,18 @@ jobs:
         with:
           packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
           version: '1'
+
+      - name: Ensure cgo deps (Linux)
+        if: runner.os == 'Linux'
+        # cache-apt-pkgs-action reports success even when its cold install
+        # fails (a mirror 404 on libjxl-dev did exactly that), so check that
+        # pkg-config finds the libraries and install them directly if not.
+        run: |
+          if ! pkg-config --exists libturbojpeg libopenjp2 libjxl libjxl_threads libavif libwebp lcms2; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          fi
+          pkg-config --modversion libturbojpeg libopenjp2 libjxl libavif libwebp lcms2
       # AddressSanitizer over the cgo codec decoders. The committed
       # decoder/jpeg2000/testdata fixtures (incl. the 4:2:2 subsampled tile
       # that triggered the opentile-go#7 heap over-read) are decoded here, so a
@@ -168,6 +192,18 @@ jobs:
         with:
           packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
           version: '1'
+
+      - name: Ensure cgo deps (Linux)
+        if: runner.os == 'Linux'
+        # cache-apt-pkgs-action reports success even when its cold install
+        # fails (a mirror 404 on libjxl-dev did exactly that), so check that
+        # pkg-config finds the libraries and install them directly if not.
+        run: |
+          if ! pkg-config --exists libturbojpeg libopenjp2 libjxl libjxl_threads libavif libwebp lcms2; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          fi
+          pkg-config --modversion libturbojpeg libopenjp2 libjxl libavif libwebp lcms2
 
       - name: Download public fixture corpus (WSILabs/wsi-fixtures)
         env:
@@ -217,6 +253,18 @@ jobs:
         with:
           packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
           version: '1'
+
+      - name: Ensure cgo deps (Linux)
+        if: runner.os == 'Linux'
+        # cache-apt-pkgs-action reports success even when its cold install
+        # fails (a mirror 404 on libjxl-dev did exactly that), so check that
+        # pkg-config finds the libraries and install them directly if not.
+        run: |
+          if ! pkg-config --exists libturbojpeg libopenjp2 libjxl libjxl_threads libavif libwebp lcms2; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          fi
+          pkg-config --modversion libturbojpeg libopenjp2 libjxl libavif libwebp lcms2
 
       - name: Build the binding + run pytest
         env:
