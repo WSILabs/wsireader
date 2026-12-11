@@ -9,7 +9,13 @@ The single source of truth for "what was deferred and why" is
 front-page summary; the deferred file has the full reasoning,
 upstream references, and retirement audit per milestone.
 
+Versions up to v0.67.0 were released as opentile-go. Their entries keep that
+name, and their issue references are written `opentile-go#N`; that repository
+is archived.
+
 ## [Unreleased]
+
+## [0.68.0] — 2026-12-10
 
 ### Changed
 
@@ -28,10 +34,13 @@ upstream references, and retirement audit per milestone.
   - Environment variables `WSIREADER_*` (was `OPENTILE_*`, e.g.
     `WSIREADER_READ_MEMORY_BUDGET`). The old names are no longer read.
   - Error messages start with `wsireader:` (was `opentile:`).
+- The 16 open opentile-go issues moved to this repository (opentile-go#1–3
+  kept their numbers; the rest became #4–#16).
 
-Entries below were released as opentile-go. Their issue references are written
-`opentile-go#N`; that repository is archived.
+### Fixed
 
+- CI: the Linux jobs install the codec packages directly when
+  `cache-apt-pkgs-action` reports success without installing them (#18).
 
 ## [0.67.0] — 2026-12-10
 

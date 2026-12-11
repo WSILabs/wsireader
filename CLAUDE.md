@@ -66,6 +66,13 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   series UID (`wr_dicom_list_series`, `wr_open_opts.dicom_series_uid`,
   `WithDICOMSeriesUID`), one shared scan so `dominant` is what opens. Also
   NDPI slide-center offset (opentile-go#142), DICOM out-of-grid tiles (opentile-go#154).
+- **v0.68.0 (2026-12-10):** **renamed opentile-go → wsireader** (new repo
+  `WSILabs/wsireader`, one snapshot commit, no Apache-era history). Module
+  `github.com/wsilabs/wsireader`, `libwsireader`/`wsireader.h`, C prefix
+  `wr_`/`WR_` (API stays 1.2, layouts unchanged), Python `wsireader`,
+  env `WSIREADER_*`. Output byte-identical to v0.67.0. Open issues moved
+  (#1–#16); `opentile-go#N` refers to the archived tracker. Migration guide:
+  `docs/migrations/2026-12-10-opentile-go-to-wsireader.md`.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
