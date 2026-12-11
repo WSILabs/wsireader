@@ -58,7 +58,7 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   struct's frozen API 1.0 size (`capi/internal.h`; a new field never sits in
   an older version's tail padding) (opentile-go#151). opentile-go#146: `ThumbnailSize`/`MacroSize`,
   size queries don't render, `WithScale` ignored on scaled reads, and
-  `ReadRegion` scale > 1 → `ErrUnsupportedScale` on every format (opentile-go#153 —
+  `ReadRegion` scale > 1 → `ErrUnsupportedScale` on every format (#16 —
   support may come later). opentile-go#147: associated images never use the slide's
   ICC profile (own profile converts: DICOM, TIFF 34675; none → unconverted),
   `RenderMacro`/`wr_macro` convert only the tissue; `wr_associated_info`

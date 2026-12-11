@@ -112,7 +112,7 @@ func TestRenderSizesMatchFixture(t *testing.T) {
 // return ErrUnsupportedScale (as StitchedTile does) on every format. On a
 // stitched BIF level they used to composite half-size tiles at
 // full-resolution origins (opentile-go#146); on a regular grid (SVS, NDPI) they failed
-// with a size-mismatch decode error (opentile-go#153).
+// with a size-mismatch decode error (#16).
 func TestReadRegionScaleUnsupported(t *testing.T) {
 	for _, rel := range []string{"bif/Ventana-1.bif", "bif/OS-1.bif",
 		"svs/CMU-1-Small-Region.svs", "ndpi/CMU-1.ndpi"} {
