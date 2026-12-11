@@ -49,9 +49,35 @@ type associatedImage struct {
 func (a *associatedImage) Type() wsireader.AssociatedType     { return a.imageType }
 func (a *associatedImage) Size() wsireader.Size               { return a.size }
 func (a *associatedImage) Compression() wsireader.Compression { return a.compression }
+
+// Bytes returns the associated image's compressed bytes. A JPEG is returned
+// as one self-contained stream (WSILabs/wsitools#59): stripped JPEGs keep
+// their DQT/DHT in JPEGTables (347) and may be one JPEG per strip, so the raw
+// strip concatenation isn't decodable on its own. Other codecs are unchanged.
 func (a *associatedImage) Bytes() ([]byte, error) {
+	if a.compression == wsireader.CompressionJPEG {
+		return a.standaloneJPEG()
+	}
 	out := make([]byte, len(a.bytes))
 	copy(out, a.bytes)
+	return out, nil
+}
+
+// separateJPEGStrips reports the libtiff "one complete JPEG per strip" layout
+// (strip 1 starts with SOI), as opposed to one JPEG split across strips at
+// restart markers.
+func (a *associatedImage) separateJPEGStrips() bool {
+	return len(a.rawStrips) > 1 && len(a.rawStrips[1]) >= 2 &&
+		a.rawStrips[1][0] == 0xFF && a.rawStrips[1][1] == 0xD8
+}
+
+// standaloneJPEG returns the associated JPEG as one decodable stream: the
+// strips joined (either layout) with JPEGTables spliced in. See jpeg.JoinStrips.
+func (a *associatedImage) standaloneJPEG() ([]byte, error) {
+	out, err := jpeg.JoinStrips(a.rawStrips, a.size.W, a.size.H, a.info.jpegTables, a.info.photometric == 2)
+	if err != nil {
+		return nil, fmt.Errorf("generic: associated %s: %w", a.imageType, err)
+	}
 	return out, nil
 }
 
@@ -199,29 +225,12 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		// JPEG across strips → concat + splice tables + patch SOF height;
 		// (2) one complete JPEG per strip (strip[1] starts with SOI) → decode
 		// each and stack. Try (1) and fall back to (2).
-		separateJPEGs := len(a.rawStrips) > 1 && len(a.rawStrips[1]) >= 2 &&
-			a.rawStrips[1][0] == 0xFF && a.rawStrips[1][1] == 0xD8
-		if separateJPEGs {
+		if a.separateJPEGStrips() {
 			return a.decodeJPEGStripStack(opts)
 		}
-		data := a.bytes
-		if len(a.info.jpegTables) > 0 {
-			var err error
-			if a.info.photometric == 2 { // RGB stored
-				data, err = jpeg.InsertTablesAndAPP14(a.bytes, a.info.jpegTables)
-			} else {
-				data, err = jpeg.InsertTables(a.bytes, a.info.jpegTables)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("generic: splice JPEGTables for associated %s: %w", a.imageType, err)
-			}
-		}
-		// A restart-marker-split multi-strip JPEG's SOF carries the first
-		// strip's height (RowsPerStrip); patch it to the full image size.
-		if a.size.W <= 0xFFFF && a.size.H <= 0xFFFF {
-			if patched, perr := jpeg.ReplaceSOFDimensions(data, uint16(a.size.W), uint16(a.size.H)); perr == nil {
-				data = patched
-			}
+		data, err := a.standaloneJPEG()
+		if err != nil {
+			return nil, err
 		}
 		if img, err := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts); err == nil {
 			return img, nil

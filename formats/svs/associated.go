@@ -159,44 +159,27 @@ func (a *strippedJPEGAssociated) Bytes() ([]byte, error) {
 	})
 }
 
-// computeRestartInterval matches Python opentile's Jpeg.concatenate_scans
-// computation:
+// computeRestartInterval returns the restart interval for joining the strips:
+// the MCU count of one strip, from the first strip's own SOF dimensions (W × H,
+// NOT the TIFF ImageWidth/RowsPerStrip, which differ when the encoder pads) and
+// the MCU size derived from its sampling factors (computed once at construction
+// via jpeg.MCUSizeOf and threaded through here). See jpeg.StripRestartInterval.
 //
-//	restart_interval = scan_size.area // mcu_area
-//
-// where scan_size is the first strip's JPEG SOF dimensions (W × H from
-// the strip's own SOF, NOT the TIFF ImageWidth/RowsPerStrip, which
-// differ when the encoder pads) and mcu_area is mcuW * mcuH (derived from
-// the strip's luma sampling factors, computed once at construction time
-// via jpeg.MCUSizeOf and threaded through here).
-//
-// This deviates from the original Go implementation which used
-// TIFF ImageWidth and a hard-coded 16×16 MCU (Aperio 4:2:0 assumption);
-// CMU-1-Small-Region.svs uses 4:4:4 (subsample=0, MCU 8×8), so the
-// hardcoded value produced an incorrect DRI payload and a single-byte
-// divergence from Python.
+// Python opentile's Jpeg.concatenate_scans uses scan_size.area // mcu_area,
+// which undercounts when the strip width isn't a multiple of the MCU width
+// (CMU-1-Small-Region's 574-px thumbnail: 143 instead of 144), making Bytes()
+// undecodable (WSILabs/wsitools#59). This deliberately departs from Python's
+// bytes for such images.
 func computeRestartInterval(fragments [][]byte, mcuW, mcuH int) (int, error) {
 	if len(fragments) == 0 {
 		return 0, nil
-	}
-	if mcuW <= 0 || mcuH <= 0 {
-		return 0, fmt.Errorf("invalid MCU size %dx%d", mcuW, mcuH)
-	}
-	if len(fragments) < 2 {
-		// Single strip: Python emits restart_interval = scan_size.area /
-		// mcu_size. For a correctly-sized single-strip image this is
-		// effectively redundant but Python does emit it. We match
-		// unconditionally to avoid byte divergence on edge cases where
-		// the page has >1 strip but the caller never gets multi-strip.
-		// If it's a single fragment AND only one strip total, Python's
-		// behavior still writes the DRI. Return the computed value, not 0.
 	}
 	sof, err := parseFirstSOF(fragments[0])
 	if err != nil {
 		return 0, fmt.Errorf("parse first strip SOF: %w", err)
 	}
-	// scan_size = (sof.Width, sof.Height) — the first strip's own SOF.
-	return (int(sof.Width) * int(sof.Height)) / (mcuW * mcuH), nil
+	// A single strip still gets a DRI (as Python opentile emits): harmless.
+	return jpeg.StripRestartInterval(sof, mcuW, mcuH, len(fragments) > 1)
 }
 
 // parseFirstSOF returns the first SOF0 payload from frag, parsed.

@@ -183,3 +183,78 @@ func TestAssociatedEncodingRoundtrip(t *testing.T) {
 		})
 	}
 }
+
+// TestAssociatedBytesStandalone: a JPEG associated image's Bytes() must be one
+// self-contained JPEG of the declared size whose pixels match Decode(), as
+// decoded by an independent decoder (stdlib image/jpeg). Before
+// WSILabs/wsitools#59/#61, Bytes() of an Aperio-style striped thumbnail had a
+// restart interval one MCU short (SVS), lacked the JPEGTables (generic TIFF /
+// COG-WSI), or was strip 0 alone (OME-TIFF).
+func TestAssociatedBytesStandalone(t *testing.T) {
+	for _, rel := range []string{
+		"svs/CMU-1-Small-Region.svs",
+		"svs/590_crop_jpeg70_imagescope.svs",
+		"ome-tiff/CMU-1-Small-Region.ome.tiff",
+		"cog-wsi/CMU-1-Small-Region_cog-wsi.tiff",
+		"cog-wsi/CMU-1_cog-wsi.tiff",
+		"generic-tiff/CMU-1.stripped.tiff",
+	} {
+		rel := rel
+		t.Run(rel, func(t *testing.T) {
+			s, err := wsireader.OpenFile(crossFixture(t, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			checked := 0
+			for _, a := range s.AssociatedImages() {
+				if a.Compression() != wsireader.CompressionJPEG {
+					continue
+				}
+				b, err := a.Bytes()
+				if err != nil {
+					t.Errorf("%q Bytes: %v", a.Type(), err)
+					continue
+				}
+				img, err := stdjpeg.Decode(bytes.NewReader(b))
+				if err != nil {
+					t.Errorf("%q: Bytes() isn't a decodable JPEG: %v", a.Type(), err)
+					continue
+				}
+				w, h := a.Size().W, a.Size().H
+				if img.Bounds().Dx() != w || img.Bounds().Dy() != h {
+					t.Errorf("%q: Bytes() decodes to %dx%d, want %dx%d", a.Type(), img.Bounds().Dx(), img.Bounds().Dy(), w, h)
+					continue
+				}
+				checked++
+				ref, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+				testutil.SkipIfNoDecode(t, err)
+				if err != nil {
+					t.Fatalf("%q Decode: %v", a.Type(), err)
+				}
+				var diff, n int64
+				for y := 0; y < h; y += 2 {
+					for x := 0; x < w; x += 2 {
+						r, g, bb, _ := img.At(img.Bounds().Min.X+x, img.Bounds().Min.Y+y).RGBA()
+						dp := y*ref.Stride + x*4
+						for c, v := range []uint32{r >> 8, g >> 8, bb >> 8} {
+							d := int(v) - int(ref.Pix[dp+c])
+							if d < 0 {
+								d = -d
+							}
+							diff += int64(d)
+							n++
+						}
+					}
+				}
+				// libjpeg-turbo vs stdlib differ slightly in IDCT/upsampling.
+				if mean := float64(diff) / float64(n); mean > 3.0 {
+					t.Errorf("%q: Bytes() pixels differ from Decode(): mean abs diff %.2f", a.Type(), mean)
+				}
+			}
+			if checked == 0 {
+				t.Skip("no JPEG associated image")
+			}
+		})
+	}
+}
