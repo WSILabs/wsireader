@@ -91,6 +91,22 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   and the 0028,2110 lossy flag is history, not a ranking signal) → keep one;
   otherwise `ErrDICOMConflict` on open, reported by listing. No real
   TILED_SPARSE fixture runs anywhere (#23).
+- **v0.70.0 (2026-12-11):** **DICOM concatenations + sparse fixes** (#28),
+  found on openslide-testdata 3DHISTECH-2 (SlideMaster output, local-only
+  2.4 GB): level 0 split across two instances now joins into one level (strict
+  offset/size checks, refuse on mismatch); files found by DICM preamble, not
+  `*.dcm`; and an **absent Dimension Organization Type means sparse**, not
+  raster (PS3.3: it's Type 3; Plane Position is required unless TILED_FULL) —
+  the old reader silently scrambled such levels. A sparse level without a
+  position per frame now refuses to open rather than guess. Principle: read
+  what the standard allows in full; work around writer errors only when the
+  answer is unambiguous (and report them in `Validate`); refuse when
+  ambiguous. Pixel gate without ground truth = cross-level registration
+  (downsample L0 tiles vs L1). Also #27: frame positions read by an own
+  parser (Leica-4 list/open 285 → 33 ms; rest is a 13 MB ICC per instance,
+  left by choice); #23: wsi-fixtures v9 adds Leica-4, CI fails on a missing
+  public fixture. #32/#33 (another session) change associated `Bytes()` on
+  purpose — not byte-identical to v0.69.0.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

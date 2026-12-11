@@ -15,6 +15,12 @@ is archived.
 
 ## [Unreleased]
 
+## [0.70.0] — 2026-12-11
+
+Raw associated-image bytes change on purpose in this release (see the
+`AssociatedImage.Bytes()` and OME-TIFF Predictor entries under Fixed); pyramid
+tiles of existing slides are unchanged. The C API stays 1.2.
+
 ### Added
 
 - **DICOM: concatenations** (#28). A pyramid level stored as several
