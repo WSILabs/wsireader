@@ -63,6 +63,7 @@ func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
 		RowsPerStrip: a.rowsPerStrip,
 		Samples:      a.samples,
 		Photometric:  a.photometric,
+		Predictor:    a.predictor,
 	}, true
 }
 
@@ -324,6 +325,24 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 func (a *associatedImage) Bytes() ([]byte, error) {
 	if len(a.stripOffsets) == 0 {
 		return nil, fmt.Errorf("ome: associated %s has no strips", a.imageType)
+	}
+	// A chunky multi-strip JPEG (e.g. an Aperio-style thumbnail/overview,
+	// 16-row strips) is joined into one stream at its full size
+	// (WSILabs/wsitools#61: returning strip 0 alone gave a 574×16 JPEG for a
+	// 574×768 thumbnail).
+	if a.compression == wsireader.CompressionJPEG && a.planar != 2 && len(a.stripOffsets) > 1 {
+		strips := make([][]byte, len(a.stripOffsets))
+		for i := range a.stripOffsets {
+			strips[i] = make([]byte, a.stripCounts[i])
+			if err := tiff.ReadAtFull(a.reader, strips[i], int64(a.stripOffsets[i])); err != nil {
+				return nil, fmt.Errorf("ome: read associated %s strip %d: %w", a.imageType, i, err)
+			}
+		}
+		out, err := jpeg.JoinStrips(strips, a.size.W, a.size.H, a.jpegTables, a.photometric == 2)
+		if err != nil {
+			return nil, fmt.Errorf("ome: associated %s: %w", a.imageType, err)
+		}
+		return out, nil
 	}
 	// OME associated images on planar=2 pages carry rowsperstrip *
 	// samplesperpixel strips (e.g. Leica-1 macro: 14004 strips for a
