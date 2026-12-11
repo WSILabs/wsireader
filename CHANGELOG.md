@@ -42,6 +42,13 @@ is archived.
   `tests/fixtures` were re-pinned, and `TestAssociatedBytesStandalone` decodes
   each JPEG associated image's `Bytes()` with stdlib `image/jpeg` and compares
   it with `Decode()`.
+- **OME-TIFF: `AssociatedImage.Encoding()` now reports the Predictor.** It
+  returned an LZW label's strips without its Predictor (317), unlike the SVS,
+  generic-TIFF, Philips and BIF readers, so a consumer that re-emits the
+  strips verbatim wrote a label without horizontal differencing and got
+  garbage (WSILabs/wsitools#60: an OME-TIFF label converted to svs/tiff/
+  ome-tiff/cog-wsi decoded at 5 dB PSNR). `Decode()` was unaffected.
+  `TestAssociatedEncodingRoundtrip` now covers an OME-TIFF fixture.
 - **DICOM: large TILED_SPARSE instances list and open ~9× faster** (#27).
   The Leica GT450 series Leica-4 took ~285 ms for each of
   `ListWSMSeries` / `wr_dicom_list_series` and `OpenSeries` / `wr_open`; it
