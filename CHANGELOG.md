@@ -15,6 +15,33 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- `resample.ImageIntoContext`: `ImageInto` that stops when its context is
+  done (it checks every 16 rows).
+
+### Fixed
+
+- **`ScaledStrips` honors cancellation, and is exact and ~20× faster at
+  scale 1** (#14). Cancelling a strip read's context (`WithStripContext`)
+  could take seconds or not be seen at all; wsitools' `convert --to dzi`
+  ignored Ctrl-C on NDPI. Three causes, each measured on CMU-1.ndpi
+  (51,200-px strips):
+  - `Next` noticed the context only while waiting for a tile, and here the
+    workers had decoded every tile first. It now checks on entry and before
+    resampling, and resamples with `resample.ImageIntoContext`.
+  - At scale 1 each strip was resampled from one extra source row: 2.2 s of
+    Lanczos per strip, and not the source pixels. Lanczos (the default)
+    changed ~10% of bytes, Bilinear and Box a row. Identity strips are now
+    copied: exact with every kernel, ~120 ms per strip. Downscaled strips are
+    unchanged.
+  - `fillWhite` set one byte at a time (~0.2 s per 40 MB strip); it now
+    fills with doubling copies. `ReadRegion` uses it too.
+
+  A cancel now ends a strip read within ~0.1 s at scale 1, and within
+  ~0.3 s for a 2/3-scale read with 2,048-row strips. The NDPI
+  `ScaledStrips` memory gate holds (CMU-1 peak heap 1,965 MiB, limit 2,300).
+
 ## [0.70.0] — 2026-12-11
 
 Raw associated-image bytes change on purpose in this release (see the

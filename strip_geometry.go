@@ -1,6 +1,7 @@
 package wsireader
 
 import (
+	"context"
 	"image"
 
 	"github.com/wsilabs/wsireader/decoder"
@@ -10,12 +11,12 @@ import (
 // resampleImageIntoUsing is a thin wrapper over resample.ImageInto that
 // preserves the kernel choice. Allows future no-op fast-path when src
 // dims match dst dims.
-func resampleImageIntoUsing(src, dst *decoder.Image, kernel resample.Kernel) error {
+func resampleImageIntoUsing(ctx context.Context, src, dst *decoder.Image, kernel resample.Kernel) error {
 	if src.Width == dst.Width && src.Height == dst.Height {
 		copy(dst.Pix, src.Pix)
 		return nil
 	}
-	return resample.ImageInto(src, dst, kernel)
+	return resample.ImageIntoContext(ctx, src, dst, kernel)
 }
 
 // stripCacheCapacity converts a byte budget into a tile-count cap for

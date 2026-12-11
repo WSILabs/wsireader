@@ -2,7 +2,7 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
-func bilinearInto(src, dst *decoder.Image) error {
+func bilinearInto(src, dst *decoder.Image, done func() error) error {
 	bpp := 3
 	if src.Format == decoder.PixelFormatRGBA {
 		bpp = 4
@@ -10,6 +10,9 @@ func bilinearInto(src, dst *decoder.Image) error {
 	sx := float64(src.Width) / float64(dst.Width)
 	sy := float64(src.Height) / float64(dst.Height)
 	for dy := 0; dy < dst.Height; dy++ {
+		if err := checkDone(done, dy); err != nil {
+			return err
+		}
 		fy := (float64(dy)+0.5)*sy - 0.5
 		y0 := int(fy)
 		if y0 < 0 {
