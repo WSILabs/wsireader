@@ -89,7 +89,7 @@ slide is missing. To match CI, unpack the newest `v*` release of
 `WSILabs/wsi-fixtures` into `sample_files/`:
 
 ```sh
-gh release download v8 --repo WSILabs/wsi-fixtures --pattern '*.tar' --dir /tmp/wsi-tars
+gh release download v9 --repo WSILabs/wsi-fixtures --pattern '*.tar' --dir /tmp/wsi-tars
 for t in /tmp/wsi-tars/*.tar; do /c/Windows/System32/tar.exe -xf "$(cygpath -w "$t")" -C sample_files; done
 ```
 

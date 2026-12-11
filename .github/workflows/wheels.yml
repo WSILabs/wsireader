@@ -240,7 +240,7 @@ jobs:
           # The public CMU-1-Small-Region.svs, as the libwsireader C tests use.
           # Relative paths: Git Bash's GNU tar reads "D:" in a Windows path as a
           # remote host.
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/svs.tar" -o svs.tar
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v9/svs.tar" -o svs.tar
           mkdir -p test-fixtures && tar xf svs.tar -C test-fixtures
           export WSIREADER_TESTDIR="$PWD/test-fixtures"
           command -v cygpath >/dev/null && WSIREADER_TESTDIR=$(cygpath -w "$WSIREADER_TESTDIR")
