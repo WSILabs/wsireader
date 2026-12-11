@@ -30,25 +30,26 @@ import (
 // Slide for DICOM, with no fileCloser/mmapCloser wrapper).
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 	for level, e := range t.levels {
-		fi := e.frames
-		path := e.info.inst.Path
-		if fi.rejected != "" {
-			code := wsireader.CheckUnverifiedIndex
-			if fi.malformed {
-				code = wsireader.CheckNonConformantFormat
+		for pi, fi := range e.frames.parts {
+			path := e.info.parts[pi].Path
+			if fi.rejected != "" {
+				code := wsireader.CheckUnverifiedIndex
+				if fi.malformed {
+					code = wsireader.CheckNonConformantFormat
+				}
+				p.Flag(code, 0, level,
+					fmt.Sprintf("level %d (%s): %s; frames located by walking the items instead", level, path, fi.rejected))
 			}
-			p.Flag(code, 0, level,
-				fmt.Sprintf("level %d (%s): %s; frames located by walking the items instead", level, path, fi.rejected))
-		}
-		bad, err := fi.tableMismatches()
-		if err != nil {
-			p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
-				fmt.Sprintf("level %d (%s): %v", level, path, err))
-			continue
-		}
-		for _, m := range bad {
-			p.Flag(wsireader.CheckNonConformantFormat, 0, level,
-				fmt.Sprintf("level %d (%s): %s", level, path, m))
+			bad, err := fi.tableMismatches()
+			if err != nil {
+				p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
+					fmt.Sprintf("level %d (%s): %v", level, path, err))
+				continue
+			}
+			for _, m := range bad {
+				p.Flag(wsireader.CheckNonConformantFormat, 0, level,
+					fmt.Sprintf("level %d (%s): %s", level, path, m))
+			}
 		}
 	}
 }

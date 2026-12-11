@@ -22,7 +22,7 @@ import (
 // path.
 type SeriesInfo struct {
 	SeriesUID     string
-	LevelCount    int    // number of VOLUME instances (≈ pyramid levels)
+	LevelCount    int    // number of pyramid levels: VOLUME instances, a concatenation counted once
 	InstanceCount int    // number of WSM instances in the series (all roles)
 	Manufacturer  string // from the level-0 VOLUME instance
 	Model         string
@@ -46,8 +46,8 @@ type SeriesInfo struct {
 	// VOLUME file when it has one); OpenSeries(OpenPath) opens this series.
 	OpenPath string
 	// Dominant reports whether this is the series OpenSeries opens for the
-	// folder (the most VOLUME instances, ties → lexicographically first
-	// SeriesUID). For a single-.dcm path the one entry is always dominant.
+	// folder (the most pyramid levels, ties → lexicographically first
+	// SeriesUID). For a single-file path the one entry is always dominant.
 	Dominant bool
 	// DuplicateCount is the number of files dropped as copies of another
 	// file in the series: same SOP Instance UID, same image (#15).
@@ -110,12 +110,20 @@ func seriesInfosFromInstances(insts []idicom.Instance, dominant string) []Series
 			si.OpenPath = abs
 		}
 		present := map[string]bool{}
+		concats := map[string]bool{} // a concatenation is one level
 		for _, in := range g.insts {
 			role := roleOfInstance(in)
 			present[role] = true
-			if role == "VOLUME" {
-				si.LevelCount++
+			if role != "VOLUME" {
+				continue
 			}
+			if k := concatenationKey(in); k != "" {
+				if concats[k] {
+					continue
+				}
+				concats[k] = true
+			}
+			si.LevelCount++
 		}
 		for _, r := range roleOrder {
 			if present[r] {
@@ -134,9 +142,8 @@ func seriesInfosFromInstances(insts []idicom.Instance, dominant string) []Series
 // Instances that fail to parse, aren't WSM, or have no total pixel matrix
 // are skipped. OpenSeries and ListWSMSeries both scan through here.
 func scanWSMInstances(dir string) []idicom.Instance {
-	entries, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))
 	var candidates []string
-	for _, p := range entries {
+	for _, p := range folderFiles(dir) {
 		if hasDICMMagic(p) {
 			candidates = append(candidates, p)
 		}
@@ -181,7 +188,7 @@ func scanWSMInstances(dir string) []idicom.Instance {
 	return out
 }
 
-// scanPath resolves path — a folder or one .dcm file — to its folder and
+// scanPath resolves path — a folder or one DICOM file — to its folder and
 // scans every WSM instance there. For a file, anchorUID is that file's
 // SeriesUID; a file that isn't a DICOM WSM instance fails with an error
 // wrapping wsireader.ErrUnsupportedFormat. A stat failure is returned as is
@@ -232,7 +239,7 @@ func countSeries(insts []idicom.Instance) int {
 // ListWSMSeries enumerates the WSM series under a path without opening a
 // slide. For a directory it returns one SeriesInfo per distinct WSM
 // SeriesUID, sorted by SeriesUID, with Dominant set on the series
-// OpenSeries(dir) opens. For a single .dcm it returns exactly one entry,
+// OpenSeries(dir) opens. For a single file it returns exactly one entry,
 // anchored to that file's SeriesUID (same-series siblings only), flagged
 // Dominant. A valid directory with no WSM instances returns an empty slice
 // and nil error; a stat error returns an error (an *fs.PathError), and a

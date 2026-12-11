@@ -334,3 +334,42 @@ func readFirstFrame(src io.ReaderAt, size int64, pd idicom.PixelData) (data []by
 	}
 	return b, false, nil
 }
+
+// levelFrames is a level's frames across the instances that hold them: one
+// instance, or the parts of a concatenation (#28) in frame order. Frame i of
+// the level is frame i-starts[p] of part p.
+type levelFrames struct {
+	parts  []*frameIndex
+	starts []int // the level frame index of each part's first frame
+}
+
+// locate maps a level frame index to its part and the frame within it. The
+// last part takes every index from its start on; its frameIndex bounds it.
+func (lf *levelFrames) locate(i int) (*frameIndex, int, error) {
+	if i < 0 {
+		return nil, 0, fmt.Errorf("dicom: frame %d out of range", i)
+	}
+	p := len(lf.starts) - 1
+	for p > 0 && i < lf.starts[p] {
+		p--
+	}
+	return lf.parts[p], i - lf.starts[p], nil
+}
+
+// frame returns a copy of level frame i's bytes.
+func (lf *levelFrames) frame(i int) ([]byte, error) {
+	fi, j, err := lf.locate(i)
+	if err != nil {
+		return nil, err
+	}
+	return fi.frame(j)
+}
+
+// maxLength returns the largest frame length over every part.
+func (lf *levelFrames) maxLength() int {
+	m := 0
+	for _, fi := range lf.parts {
+		m = max(m, fi.maxLength())
+	}
+	return m
+}

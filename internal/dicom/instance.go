@@ -21,7 +21,8 @@ import (
 const WSMStorageUID = "1.2.840.10008.5.1.4.1.1.77.1.6"
 
 // FramePos is the 1-based top-left pixel position of a frame in the total
-// pixel matrix (TILED_SPARSE only).
+// pixel matrix, from the per-frame Plane Position (Slide). Read for every
+// instance that isn't TILED_FULL (see Instance.Sparse).
 type FramePos struct{ Col, Row int }
 
 // Instance is the parsed metadata of one WSM SOP instance.
@@ -37,7 +38,7 @@ type Instance struct {
 	TileCols        int
 	TileRows        int
 	NumFrames       int
-	DimOrg          string // TILED_FULL | TILED_SPARSE
+	DimOrg          string // 0020,9311: TILED_FULL, TILED_SPARSE, or "" (absent)
 	Photometric     string
 	SamplesPerPixel int // 0028,0002 (1 monochrome, 3 RGB); authoritative for native decode
 	PixelSpacingX   float64
@@ -48,7 +49,18 @@ type Instance struct {
 	Software        string
 	Writer          string
 	ICCProfile      []byte
-	FramePositions  []FramePos // len == NumFrames for SPARSE; nil for FULL
+	FramePositions  []FramePos // one per frame when Sparse; nil for TILED_FULL
+
+	// Concatenation (PS3.3 C.7.6.16.2.2): one image split across several
+	// instances sharing ConcatenationUID (0020,9161), ordered by
+	// InConcatenationNumber (0020,9162); ConcatenationFrameOffset
+	// (0020,9228) counts the frames in the parts before this one, and
+	// InConcatenationTotal (0020,9163) the parts, when present. Empty / 0
+	// for an instance that is not part of one.
+	ConcatenationUID         string
+	InConcatenationNumber    int
+	InConcatenationTotal     int
+	ConcatenationFrameOffset int
 
 	// PixelData is where the Pixel Data element and its offset tables are.
 	// Not Located when the header walk couldn't run (see ParseInstance).
@@ -83,6 +95,10 @@ var (
 	tPhotometric    = tag.Tag{Group: 0x0028, Element: 0x0004}
 	tSamplesPerPix  = tag.Tag{Group: 0x0028, Element: 0x0002}
 	tDimOrg         = tag.Tag{Group: 0x0020, Element: 0x9311}
+	tConcatUID      = tag.Tag{Group: 0x0020, Element: 0x9161}
+	tInConcatNumber = tag.Tag{Group: 0x0020, Element: 0x9162}
+	tInConcatTotal  = tag.Tag{Group: 0x0020, Element: 0x9163}
+	tConcatOffset   = tag.Tag{Group: 0x0020, Element: 0x9228}
 	tObjective      = tag.Tag{Group: 0x0048, Element: 0x0112}
 	tPixelSpacing   = tag.Tag{Group: 0x0028, Element: 0x0030}
 	tPerFrameFG     = tag.Tag{Group: 0x5200, Element: 0x9230}
@@ -146,7 +162,7 @@ func ParseInstance(path string) (inst Instance, err error) {
 		return Instance{}, err
 	}
 	in := instanceFromDataset(ds, path, h.pixelData)
-	if in.DimOrg == "TILED_SPARSE" {
+	if in.Sparse() {
 		if in.FramePositions, err = readFramePositions(f, fi.Size(), h); err != nil {
 			return Instance{}, err
 		}
@@ -189,6 +205,10 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	}
 	in.NumFrames = atoiSafe(firstStr(ds, tNumFrames))
 	in.SOPInstanceUID = cleanStr(firstStr(ds, tSOPInstance))
+	in.ConcatenationUID = cleanStr(firstStr(ds, tConcatUID))
+	in.InConcatenationNumber = firstInt(ds, tInConcatNumber)
+	in.InConcatenationTotal = firstInt(ds, tInConcatTotal)
+	in.ConcatenationFrameOffset = firstInt(ds, tConcatOffset)
 	in.StudyUID = cleanStr(firstStr(ds, tStudy))
 	in.FrameOfReferenceUID = cleanStr(firstStr(ds, tFrameOfReference))
 	in.ContainerIdentifier = cleanStr(firstStr(ds, tContainerID))
@@ -203,7 +223,7 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	if sx, sy, ok := nestedPixelSpacing(ds); ok {
 		in.PixelSpacingX, in.PixelSpacingY = sx, sy
 	}
-	if in.DimOrg == "TILED_SPARSE" {
+	if in.Sparse() {
 		// Empty when the caller cut the sequence out (ParseInstance reads it
 		// with readFramePositions); filled from a whole-file parse.
 		in.FramePositions = parseFramePositions(ds)
@@ -215,6 +235,12 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	}
 	return in
 }
+
+// Sparse reports whether frame positions come from the per-frame Plane
+// Position (Slide) rather than raster order: every Dimension Organization
+// Type but TILED_FULL, including an absent one (3DHISTECH SlideMaster
+// writes none; #28). wsidicom and libdicom read it the same way.
+func (in Instance) Sparse() bool { return in.DimOrg != "TILED_FULL" }
 
 // roleOf returns the WSM role token from ImageType, or "" if none present.
 func roleOf(imageType []string) string {

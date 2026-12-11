@@ -15,7 +15,33 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM: concatenations** (#28). A pyramid level stored as several
+  instances sharing a Concatenation UID (0020,9161) now opens as one level:
+  parts are ordered by In-concatenation Number and their frames joined.
+  - Each part's Concatenation Frame Offset Number must equal the frames
+    before it, the parts must match in size, tiling, transfer syntax and
+    series, and In-concatenation Total Number (when present) must equal the
+    parts found. Otherwise the series doesn't open (an error wrapping
+    `ErrUnsupportedFormat`) rather than showing a missing part as blank.
+  - Listing's `volume_level_count` and the dominant-series rule count a
+    concatenation once.
+  - Verified on openslide-testdata's 3DHISTECH-2 (CC0, 2.4 GB, local-only):
+    level 0 is 41,382 frames in two parts. Tiles from both parts register
+    with level 1 (mean difference ≤4 vs 6–59 one tile over).
+- **DICOM files are found by their DICM preamble, whatever their name**
+  (#28). Folders were scanned for `*.dcm` only; DICOM files often have no
+  extension (3DHISTECH SlideMaster writes `4_1`, `4_2`, …).
+
 ### Fixed
+
+- **DICOM: a sparse level without the `TILED_SPARSE` token is no longer
+  scrambled** (#28). An absent Dimension Organization Type was read as
+  raster order, laying sparse frames out in the wrong places. Every type but
+  `TILED_FULL` now takes frame positions from the per-frame Plane Position
+  (Slide), as wsidicom and libdicom do. Every DICOM fixture declares its
+  type, so their output is unchanged (byte-identical).
 
 - **DICOM: large TILED_SPARSE instances list and open ~9× faster** (#27).
   The Leica GT450 series Leica-4 took ~285 ms for each of

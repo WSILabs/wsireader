@@ -153,13 +153,13 @@ func WithMemoryBudget(bytes int64) Option {
 
 // WithDICOMSeriesUID makes [OpenFile] open the DICOM WSM series with this
 // Series Instance UID. Surrounding whitespace and NUL padding are trimmed;
-// "" restores the default (a folder opens its dominant series, a .dcm file
+// "" restores the default (a folder opens its dominant series, a DICOM file
 // its own series).
 //
 // With a UID set, OpenFile only tries the DICOM reader:
 //   - a path that is not DICOM fails with an error wrapping
 //     [ErrUnsupportedFormat] (no fall-through to the other formats);
-//   - a folder with no WSM series of that UID, or a .dcm file of another
+//   - a folder with no WSM series of that UID, or a DICOM file of another
 //     series, fails with [ErrDICOMSeriesNotFound].
 //
 // It needs the DICOM reader (formats/dicom, included in formats/all). List

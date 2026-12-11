@@ -11,16 +11,16 @@ import (
 )
 
 // IsDICOM reports whether path is openable as a DICOM WSM series: either a
-// directory containing at least one WSM instance with DICM magic, or a
-// single .dcm file with the DICM magic preamble.
+// directory containing at least one file with the DICM magic preamble, or a
+// single such file. File names don't matter: DICOM files often have no
+// extension (3DHISTECH SlideMaster writes 4_1, 4_2, ...; #28).
 func IsDICOM(path string) bool {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
 	if fi.IsDir() {
-		entries, _ := filepath.Glob(filepath.Join(path, "*.dcm"))
-		for _, p := range entries {
+		for _, p := range folderFiles(path) {
 			if hasDICMMagic(p) {
 				return true
 			}
@@ -55,6 +55,23 @@ func openSeriesForHook(path, seriesUID string) (any, error) {
 	return OpenSeriesUID(path, seriesUID)
 }
 
+// folderFiles lists the regular files directly in dir, sorted. Callers keep
+// those with the DICM magic (hasDICMMagic); names and extensions are not
+// checked.
+func folderFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
 // hasDICMMagic reads the 4-byte "DICM" preamble at offset 128 of the file.
 func hasDICMMagic(path string) bool {
 	f, err := os.Open(path)
@@ -71,8 +88,8 @@ func hasDICMMagic(path string) bool {
 
 // OpenSeries opens a WSM series given a directory or a single instance path.
 // The sibling-scan contract is bounded: same directory only, same SeriesUID
-// only, WSM-filtered. When a directory is given, all WSM .dcm files in that
-// directory are parsed and the dominant series (most VOLUME instances) is
+// only, WSM-filtered. When a directory is given, all WSM DICOM files in that
+// directory are parsed and the dominant series (most pyramid levels) is
 // opened. When a single instance is given, the series is expanded to all
 // sibling instances sharing the same SeriesUID.
 //
@@ -87,7 +104,7 @@ func OpenSeries(path string) (*Tiler, error) {
 
 // OpenSeriesUID opens the WSM series with Series Instance UID seriesUID.
 // For a directory it opens that series of the directory, or fails with
-// wsireader.ErrDICOMSeriesNotFound when there is none. For a single .dcm the
+// wsireader.ErrDICOMSeriesNotFound when there is none. For a single file the
 // file decides the series: a file of another series fails with
 // wsireader.ErrDICOMSeriesNotFound. An empty seriesUID behaves like
 // OpenSeries.

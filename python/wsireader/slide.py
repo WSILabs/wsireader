@@ -194,8 +194,8 @@ class Slide:
     series_uid : str, optional
         DICOM only: the Series Instance UID of the series to open (see
         :func:`wsireader.dicom_list_series`). By default a folder opens its
-        dominant series and a ``.dcm`` file its own series. A path that isn't
-        DICOM, a UID with no series in the folder, or a ``.dcm`` of another
+        dominant series and a DICOM file its own series. A path that isn't
+        DICOM, a UID with no series in the folder, or a DICOM file of another
         series raises :class:`WSIReaderError`, as does a library older than
         API 1.2.
 
