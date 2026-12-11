@@ -125,7 +125,10 @@ func reconstructFromEncoding(t *testing.T, src wsireader.AssociatedEncoding, w, 
 // tags from AssociatedEncoding, written into a standalone IFD, decode
 // correctly via an independent reader and match AssociatedImage.Decode().
 func TestAssociatedEncodingRoundtrip(t *testing.T) {
-	for _, rel := range []string{"svs/CMU-1-Small-Region.svs", "svs/CMU-1.svs", "generic-tiff/CMU-1.stripped.tiff", "cog-wsi/CMU-1_cog-wsi.tiff", "bif/Ventana-1.bif", "philips-tiff/Philips-3.tiff", "ndpi/OS-2.ndpi"} {
+	// ome-tiff/CMU-1-Small-Region.ome.tiff: its label is LZW + Predictor 2, which
+	// Encoding() left out until WSILabs/wsitools#60 (the reconstruction then
+	// skips un-differencing and doesn't match Decode()).
+	for _, rel := range []string{"svs/CMU-1-Small-Region.svs", "svs/CMU-1.svs", "generic-tiff/CMU-1.stripped.tiff", "cog-wsi/CMU-1_cog-wsi.tiff", "bif/Ventana-1.bif", "philips-tiff/Philips-3.tiff", "ndpi/OS-2.ndpi", "ome-tiff/CMU-1-Small-Region.ome.tiff"} {
 		rel := rel
 		t.Run(rel, func(t *testing.T) {
 			s, err := wsireader.OpenFile(crossFixture(t, rel))
