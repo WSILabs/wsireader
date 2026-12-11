@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **DICOM: large TILED_SPARSE instances list and open ~9× faster** (#27).
+  The Leica GT450 series Leica-4 took ~285 ms for each of
+  `ListWSMSeries` / `wr_dicom_list_series` and `OpenSeries` / `wr_open`; it
+  now takes ~33 ms. Almost all of the time went to the DICOM library building
+  a generic element for every nested attribute of the Per-Frame Functional
+  Groups Sequence: 8,004 frames on level 0. The header walk now records where
+  that sequence is, the library parses the header without it, and a small
+  parser reads each frame's Plane Position (Slide) Column/Row directly.
+  Frame positions are unchanged: they match the library's on every fixture
+  and on synthetic defined/undefined-length, explicit/implicit-VR sequences,
+  and Leica-4's tiles are byte-identical.
+
 ## [0.69.0] — 2026-12-11
 
 ### Added

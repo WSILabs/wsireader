@@ -53,13 +53,37 @@ const maxNesting = 64
 // supported (every WSM transfer syntax is one of them); Deflated and Big
 // Endian return an error.
 func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
+	h, err := walkHeader(r, size)
+	return h.pixelData, err
+}
+
+// elementSpan is where one top-level data element sits in the file.
+type elementSpan struct {
+	start      int64 // first byte of the tag; 0 when absent
+	valueStart int64
+	end        int64 // first byte after the value
+	el         element
+}
+
+// headerLayout is what walkHeader finds: Pixel Data and the top-level
+// Per-Frame Functional Groups Sequence (5200,9230), which ParseInstance
+// keeps away from the dataset parser (#27).
+type headerLayout struct {
+	pixelData PixelData
+	perFrame  elementSpan
+	implicit  bool // Implicit VR Little Endian data set
+}
+
+// walkHeader walks the data elements like LocatePixelData and also records
+// the Per-Frame Functional Groups Sequence span.
+func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	c := &cursor{r: r, size: size}
 	pre, err := c.read(132)
 	if err != nil {
-		return PixelData{}, err
+		return headerLayout{}, err
 	}
 	if string(pre[128:132]) != "DICM" {
-		return PixelData{}, errNotDICM
+		return headerLayout{}, errNotDICM
 	}
 	c.off = 132
 
@@ -71,24 +95,24 @@ func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
 		}
 		h, err := c.read(2)
 		if err != nil {
-			return PixelData{}, fmt.Errorf("dicom: file meta group: %w", err)
+			return headerLayout{}, fmt.Errorf("dicom: file meta group: %w", err)
 		}
 		if binary.LittleEndian.Uint16(h) != 0x0002 {
 			break
 		}
 		el, err := c.header(false)
 		if err != nil {
-			return PixelData{}, err
+			return headerLayout{}, err
 		}
 		if el.tag == 0x00020010 {
 			v, err := c.read(int(el.length))
 			if err != nil {
-				return PixelData{}, err
+				return headerLayout{}, err
 			}
 			ts = strings.TrimRight(string(v), "\x00 ")
 		}
 		if err := c.skipValue(el, false, 0); err != nil {
-			return PixelData{}, err
+			return headerLayout{}, err
 		}
 	}
 
@@ -97,15 +121,16 @@ func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
 	case "1.2.840.10008.1.2":
 		implicit = true
 	case "1.2.840.10008.1.2.1.99", "1.2.840.10008.1.2.2":
-		return PixelData{}, fmt.Errorf("%w (transfer syntax %s)", errUnsupportedEncoding, ts)
+		return headerLayout{}, fmt.Errorf("%w (transfer syntax %s)", errUnsupportedEncoding, ts)
 	}
 
-	var pd PixelData
+	h := headerLayout{implicit: implicit}
+	pd := &h.pixelData
 	for c.off < size {
 		start := c.off
 		el, err := c.header(implicit)
 		if err != nil {
-			return PixelData{}, err
+			return headerLayout{}, err
 		}
 		switch el.tag {
 		case 0x7FE00010:
@@ -113,14 +138,14 @@ func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
 			pd.ValueOffset = c.off
 			pd.Length = el.length
 			pd.Encapsulated = el.length == UndefinedLength
-			return pd, nil
+			return h, nil
 		case 0x7FE00001, 0x7FE00002:
 			if el.length == UndefinedLength || el.length%8 != 0 || int64(el.length) > size-c.off {
-				return PixelData{}, fmt.Errorf("dicom: bad offset table (%08X) length %d", el.tag, el.length)
+				return headerLayout{}, fmt.Errorf("dicom: bad offset table (%08X) length %d", el.tag, el.length)
 			}
 			v, err := c.read(int(el.length))
 			if err != nil {
-				return PixelData{}, err
+				return headerLayout{}, err
 			}
 			tbl := make([]uint64, len(v)/8)
 			for i := range tbl {
@@ -132,11 +157,15 @@ func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
 				pd.ExtendedLengths = tbl
 			}
 		}
+		valueStart := c.off
 		if err := c.skipValue(el, implicit, 0); err != nil {
-			return PixelData{}, err
+			return headerLayout{}, err
+		}
+		if el.tag == 0x52009230 {
+			h.perFrame = elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
 		}
 	}
-	return PixelData{}, errNoPixelData
+	return headerLayout{}, errNoPixelData
 }
 
 // element is one data element header; the cursor sits on its value.
