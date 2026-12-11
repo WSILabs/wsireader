@@ -15,7 +15,13 @@ is archived.
 
 ## [Unreleased]
 
+## [0.69.0] — 2026-12-11
+
 ### Added
+
+- `wsireader.CheckUnverifiedIndex` (`"unverified-index"`), a Warning-level
+  validation code: a frame index the file's specification allows but the
+  reader couldn't verify and so didn't use. The slide reads correctly.
 
 - **DICOM: duplicate and conflicting instances** (#15). Files in a folder
   that share a SOP Instance UID were each counted, so a folder holding two

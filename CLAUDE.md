@@ -73,6 +73,24 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   env `WSIREADER_*`. Output byte-identical to v0.67.0. Open issues moved
   (#1–#16); `opentile-go#N` refers to the archived tracker. Migration guide:
   `docs/migrations/2026-12-10-opentile-go-to-wsireader.md`.
+- **v0.69.0 (2026-12-11):** **DICOM reads only headers** (#21, for
+  openscope-qt's folder gallery). An own header walk
+  (`internal/dicom/header.go`) finds Pixel Data without reading values, and
+  the attribute parse sees only the bytes before it; level files stay open
+  and frames are read with `ReadAt` (no in-memory copy). Open ~1.5 s → ~10 ms
+  and ~400 MB → 4 MB on the 352 MB CMU-2 instance; byte-identical output.
+  Frame positions: Extended Offset Table → Basic → one-time item walk.
+  **Never trust an offset table blindly**: wsitools wrote zero-filled BOTs
+  (wsitools#49) and trusting one returned the wrong tiles — caught only by
+  hashing every tile against the previous release. `Validate` reports
+  tables that break PS3.5 §A.4 as `non-conformant-format` (Error), valid
+  but unusable ones as the new `CheckUnverifiedIndex` Warning. Also #15:
+  files sharing a SOP Instance UID are copies when the image matches
+  (series, sizes, frames, samples per pixel — **not** Photometric
+  Interpretation, which is per-encoding: JP2K `YBR_FULL` vs HTJ2K `RGB`;
+  and the 0028,2110 lossy flag is history, not a ranking signal) → keep one;
+  otherwise `ErrDICOMConflict` on open, reported by listing. No real
+  TILED_SPARSE fixture runs anywhere (#23).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
