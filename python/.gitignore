@@ -1,0 +1,9 @@
+wsireader/libwsireader.*
+wsireader/LICENSE
+wsireader/NOTICE
+wsireader/licenses/
+*.h
+build/
+dist/
+*.egg-info/
+__pycache__/

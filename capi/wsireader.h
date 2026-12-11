@@ -1,0 +1,325 @@
+/* wsireader.h — libwsireader: the C API over wsireader.
+ *
+ * Reads tiles, regions and metadata from whole-slide images (SVS, NDPI,
+ * Philips-TIFF, OME-TIFF, BIF, Leica-SCN, generic-TIFF, COG-WSI, IFE, SZI,
+ * DICOM-WSI, DZI) and decodes them with native codecs.
+ *
+ * Conventions (docs/superpowers/specs/2026-11-23-capi-design.md):
+ *   - Every function returns an int status: WR_OK (0) or a negative WR_ERR_*.
+ *     wr_last_error() / wr_last_error_code() give the calling thread's most
+ *     recent failure; success does not clear them.
+ *   - Slides are wr_slide handles; 0 is never valid. Handles are not reused.
+ *   - The library never allocates memory for the caller. Byte/string outputs
+ *     take (dst, capacity, out_len): dst == NULL is a size query; a too-small
+ *     buffer returns WR_ERR_BUFFER with *out_len set. Strings are UTF-8 and
+ *     NUL-terminated (capacity must be >= *out_len + 1). Pixels go through
+ *     wr_image (see below).
+ *   - Every struct starts with struct_size: set it to sizeof(the struct).
+ *     Structs only grow, by appending fields in minor versions. A library
+ *     accepts any struct_size from the struct's API 1.0 size up: it reads and
+ *     writes only the prefix both sides know, an input field the caller's
+ *     struct lacks counts as 0 (its default), and the tail of a struct newer
+ *     than the library is zeroed on output and ignored on input.
+ *   - Enum values are int32_t constants, frozen once released.
+ *   - All functions are safe to call concurrently from any thread.
+ *     wr_close blocks until calls in flight on that handle have returned.
+ *   - Do not unload the library (FreeLibrary/dlclose): the Go runtime it
+ *     contains cannot be torn down.
+ *
+ * Inside the library this header is included with WR_NO_PROTOTYPES defined
+ * (types only), because cgo generates its own prototypes.
+ */
+#ifndef WSIREADER_H
+#define WSIREADER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(_WIN32) && !defined(WR_STATIC)
+#  ifdef WR_BUILDING
+#    define WR_API __declspec(dllexport)
+#  else
+#    define WR_API __declspec(dllimport)
+#  endif
+#elif defined(__GNUC__)
+#  define WR_API __attribute__((visibility("default")))
+#else
+#  define WR_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WR_API_VERSION_MAJOR 1
+#define WR_API_VERSION_MINOR 2
+
+typedef uint64_t wr_slide;
+
+/* ---- status codes ---- */
+#define WR_OK                0
+#define WR_ERR              -1  /* unclassified failure */
+#define WR_ERR_HANDLE       -2  /* unknown or closed handle */
+#define WR_ERR_ARG          -3  /* NULL required pointer, bad struct_size/enum/flag/size */
+#define WR_ERR_BUFFER       -4  /* destination too small; required size reported */
+#define WR_ERR_RANGE        -5  /* pyramid/level/tile/associated index or region out of range */
+#define WR_ERR_FORMAT       -6  /* not a readable whole-slide image */
+#define WR_ERR_IO           -7  /* file system / read error */
+#define WR_ERR_CODEC        -8  /* codec not available in this build */
+#define WR_ERR_CORRUPT      -9  /* corrupt tile or codestream */
+#define WR_ERR_UNSUPPORTED -10  /* operation not meaningful for this slide/format */
+#define WR_ERR_SPARSE      -11  /* no stored tile at this position */
+
+/* ---- enums ---- */
+#define WR_FORMAT_UNKNOWN       0
+#define WR_FORMAT_SVS           1
+#define WR_FORMAT_NDPI          2
+#define WR_FORMAT_PHILIPS_TIFF  3
+#define WR_FORMAT_OME_TIFF      4
+#define WR_FORMAT_BIF           5
+#define WR_FORMAT_IFE           6
+#define WR_FORMAT_GENERIC_TIFF  7
+#define WR_FORMAT_LEICA_SCN     8
+#define WR_FORMAT_SZI           9
+#define WR_FORMAT_COG_WSI      10
+#define WR_FORMAT_DICOM        11
+#define WR_FORMAT_DZI          12
+
+#define WR_COMPRESSION_UNKNOWN  0
+#define WR_COMPRESSION_NONE     1
+#define WR_COMPRESSION_JPEG     2
+#define WR_COMPRESSION_JP2K     3
+#define WR_COMPRESSION_LZW      4
+#define WR_COMPRESSION_AVIF     5
+#define WR_COMPRESSION_IRIS     6
+#define WR_COMPRESSION_DEFLATE  7
+#define WR_COMPRESSION_WEBP     8
+#define WR_COMPRESSION_JPEGXL   9
+#define WR_COMPRESSION_HTJ2K   10
+#define WR_COMPRESSION_PNG     11
+
+#define WR_OVERLAP_NONE      0  /* Grid tiles Size cleanly */
+#define WR_OVERLAP_BORDERED  1  /* tiles carry a redundant border */
+#define WR_OVERLAP_STITCHED  2  /* tiles are overlapping frames (BIF); use stitched/region reads */
+
+#define WR_PIXEL_RGB8   0  /* 3 bytes/pixel (default) */
+#define WR_PIXEL_RGBA8  1  /* 4 bytes/pixel, alpha = 0xFF */
+
+#define WR_KERNEL_DEFAULT   0
+#define WR_KERNEL_NEAREST   1
+#define WR_KERNEL_BILINEAR  2
+#define WR_KERNEL_LANCZOS   3
+#define WR_KERNEL_BOX       4
+
+#define WR_BACKING_DEFAULT  0  /* mmap, falling back to pread if mapping fails */
+#define WR_BACKING_MMAP     1  /* mmap only */
+#define WR_BACKING_PREAD    2  /* positional reads */
+
+#define WR_CORRUPT_TILE_ERROR  0  /* corrupt tiles fail with WR_ERR_CORRUPT */
+#define WR_CORRUPT_TILE_BLANK  1  /* corrupt tiles read as blank */
+
+/* Which ICC profile describes an associated image (wr_associated_info.
+ * color_source). Since API 1.2. */
+#define WR_COLOR_SOURCE_UNKNOWN  0  /* not reported (a library older than 1.2 leaves 0) */
+#define WR_COLOR_SOURCE_NONE     1  /* no profile: WR_DECODE_SRGB returns it unconverted */
+#define WR_COLOR_SOURCE_OWN      2  /* its own profile (DICOM instance, TIFF tag 34675) */
+#define WR_COLOR_SOURCE_SLIDE    3  /* the slide's profile; reserved, not reported today */
+
+/* Convert decoded pixels to sRGB from the ICC profile that describes them.
+ *  - Pyramid pixels (tiles, regions, wr_thumbnail, and the tissue of
+ *    wr_macro, whose white background is left at 255): the slide's profile.
+ *    A slide with no profile passes through unconverted (taken as sRGB;
+ *    color_managed = 0). A profile that can't be applied (no lcms2 in this
+ *    build, or one lcms2 can't use) fails the call with WR_ERR_UNSUPPORTED;
+ *    wr_srgb_check reports that up front.
+ *  - Associated images (wr_associated_decode), since API 1.2: never the
+ *    slide's profile, which describes the pyramid. An image with its own
+ *    profile (color_source WR_COLOR_SOURCE_OWN) is converted with it, under
+ *    the same failure rule (wr_associated_srgb_check); one without
+ *    (WR_COLOR_SOURCE_NONE) is returned unconverted, color_managed = 0.
+ *    (API 1.1 libraries converted associated images with the slide's
+ *    profile.) */
+#define WR_DECODE_SRGB  (1u << 0)
+
+/* ---- structs ---- */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  tile_w, tile_h;              /* caller-chosen tile size; 0 = native */
+    int64_t  memory_budget;               /* read-path budget in bytes; 0 = default */
+    int32_t  backing;                     /* WR_BACKING_* */
+    int32_t  corrupt_tile_policy;         /* WR_CORRUPT_TILE_* */
+    int32_t  ndpi_no_synthesized_label;   /* nonzero: don't synthesize an NDPI label */
+    /* DICOM Series Instance UID to open (UTF-8, NUL-terminated). Since API
+     * 1.2; older libraries ignore it, so check wr_api_version. NULL or "" =
+     * default: a folder opens its dominant series, a .dcm its own series.
+     * Not DICOM -> WR_ERR_FORMAT; no such series (or a .dcm of another
+     * series) -> WR_ERR_RANGE. See wr_dicom_list_series. */
+    const char* dicom_series_uid;
+} wr_open_opts;                           /* NULL opts = all defaults */
+
+typedef struct {
+    uint32_t struct_size;
+    int32_t  format;                      /* WR_FORMAT_* */
+    int32_t  pyramid_count;
+    int32_t  associated_count;
+    double   magnification;               /* 0 = unknown */
+    double   mpp_x, mpp_y;                /* microns/pixel at base resolution; 0 = unknown */
+    uint64_t icc_size;                    /* bytes; 0 = no embedded profile */
+} wr_slide_info;
+
+typedef struct {
+    uint32_t struct_size;
+    int32_t  level_count;                 /* pyramid name: see wr_metadata_json */
+} wr_pyramid_info;
+
+typedef struct {
+    uint32_t struct_size;
+    int32_t  width, height;               /* level size (stitched content hull for BIF) */
+    int32_t  tile_w, tile_h;              /* stored tile size */
+    int32_t  grid_w, grid_h;              /* stored tile grid */
+    int32_t  stitched_grid_w, stitched_grid_h; /* grid for wr_tile_stitched */
+    int32_t  overlap_mode;                /* WR_OVERLAP_* */
+    int32_t  tile_overlap_x, tile_overlap_y;
+    int32_t  compression;                 /* WR_COMPRESSION_* */
+    double   downsample;                  /* relative to level 0 */
+    double   mpp_x, mpp_y;                /* 0 = unknown */
+    double   focal_plane;
+    uint64_t tile_max_bytes;              /* upper bound for wr_tile_raw; 0 = unknown */
+} wr_level_info;
+
+typedef struct {
+    uint32_t struct_size;
+    char     type[32];                    /* "label", "overview", "thumbnail", "map", ... */
+    int32_t  width, height;
+    int32_t  compression;                 /* WR_COMPRESSION_* */
+    /* Since API 1.2 (a 1.0/1.1 caller's struct_size omits them): */
+    int32_t  color_source;                /* WR_COLOR_SOURCE_* */
+    uint64_t icc_size;                    /* own profile bytes; 0 unless WR_COLOR_SOURCE_OWN */
+} wr_associated_info;
+
+typedef struct {
+    uint32_t struct_size;
+    int32_t  pixel_format;                /* WR_PIXEL_* */
+    uint32_t flags;                       /* WR_DECODE_* */
+    int32_t  scale;                       /* codec-domain downscale: 0/1 = none, 2, 4, 8;
+                                             ignored by scaled reads, thumbnail, macro */
+    int32_t  kernel;                      /* WR_KERNEL_*: resampling for scaled reads */
+} wr_decode_opts;                         /* NULL opts = all defaults */
+
+/* Pixel output. The caller sets struct_size, data, capacity and stride;
+ * the library sets width, height, stride, pixel_format and color_managed
+ * (also on WR_ERR_BUFFER and on a data == NULL size query).
+ * Required bytes: stride * (height - 1) + width * bytes_per_pixel. */
+typedef struct {
+    uint32_t struct_size;
+    uint8_t* data;                        /* in: destination, NULL = size query */
+    size_t   capacity;                    /* in: bytes available at data */
+    int32_t  stride;                      /* in: row pitch, 0 = tight; out: pitch used */
+    int32_t  width, height;               /* out */
+    int32_t  pixel_format;                /* out: WR_PIXEL_* */
+    int32_t  color_managed;               /* out: 1 if ICC -> sRGB was applied */
+} wr_image;
+
+#ifndef WR_NO_PROTOTYPES
+
+/* ---- library ---- */
+WR_API int wr_api_version(int32_t* major, int32_t* minor);
+WR_API int wr_library_version(char* dst, size_t capacity, size_t* out_len);
+WR_API int wr_codec_available(int32_t compression, int32_t* out_available);
+WR_API int wr_color_management_available(int32_t* out_available);
+
+/* ---- errors (per calling thread) ---- */
+WR_API int wr_last_error_code(void);
+WR_API int wr_last_error(char* dst, size_t capacity, size_t* out_len);
+
+/* ---- lifecycle ---- */
+WR_API int wr_open(const char* path_utf8, const wr_open_opts* opts, wr_slide* out);
+WR_API int wr_close(wr_slide s);
+
+/* ---- DICOM ---- */
+/* The DICOM WSM series under path_utf8 (a folder, or one .dcm whose series
+ * alone is listed), as a JSON object, without opening a slide:
+ *   {"api_version": [1, 2], "series": [ ... ]}
+ * one entry per series, sorted by series_uid, with keys series_uid,
+ * study_uid, frame_of_reference_uid, container_identifier,
+ * specimen_identifiers, accession_number, series_description,
+ * series_number, instance_count, volume_level_count, roles, open_path,
+ * dominant, manufacturer, model, magnification. Missing strings are "",
+ * missing numbers null, arrays never null. open_path is a file wr_open
+ * resolves to that series; dominant marks the series wr_open(folder)
+ * opens. A folder without WSM instances lists no series. Unreadable path
+ * -> WR_ERR_IO; a file that isn't a DICOM WSM instance -> WR_ERR_FORMAT.
+ * Since API 1.2. */
+WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacity, size_t* out_len);
+
+/* ---- metadata ---- */
+WR_API int wr_slide_info_get(wr_slide s, wr_slide_info* out);
+WR_API int wr_pyramid_info_get(wr_slide s, int32_t pyramid, wr_pyramid_info* out);
+WR_API int wr_level_info_get(wr_slide s, int32_t pyramid, int32_t level, wr_level_info* out);
+WR_API int wr_metadata_json(wr_slide s, char* dst, size_t capacity, size_t* out_len);
+WR_API int wr_icc_profile(wr_slide s, uint8_t* dst, size_t capacity, size_t* out_len);
+/* WR_OK when WR_DECODE_SRGB calls will succeed (a usable profile, or none);
+ * otherwise the WR_ERR_UNSUPPORTED they would return. Fixed per slide.
+ * Since API 1.1. */
+WR_API int wr_srgb_check(wr_slide s);
+/* WR_ERR_UNSUPPORTED for non-TIFF formats. */
+WR_API int wr_tiff_tags_json(wr_slide s, int32_t pyramid, int32_t level,
+                             char* dst, size_t capacity, size_t* out_len);
+
+/* ---- tiles & regions ---- */
+/* Stored (compressed) tile bytes. */
+WR_API int wr_tile_raw(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
+                       uint8_t* dst, size_t capacity, size_t* out_len);
+/* Decoded stored tile at full tile size (edge tiles are not cropped). */
+WR_API int wr_tile_decoded(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
+                           const wr_decode_opts* opts, wr_image* img);
+/* Display tile (x, y) on the level's stitched grid; composites overlapping frames. */
+WR_API int wr_tile_stitched(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
+                            const wr_decode_opts* opts, wr_image* img);
+/* Region in the level's own pixel coordinates; out-of-bounds pixels are white.
+ * opts->scale > 1 returns WR_ERR_UNSUPPORTED on every format, as with
+ * wr_tile_stitched; use wr_read_region_scaled for scaled reads. */
+WR_API int wr_read_region(wr_slide s, int32_t pyramid, int32_t level,
+                          int64_t x, int64_t y, int32_t w, int32_t h,
+                          const wr_decode_opts* opts, wr_image* img);
+/* Region in level-0 coordinates, resampled to out_w x out_h. opts->scale is
+ * ignored: the output size is fixed and the codec scale is chosen automatically. */
+WR_API int wr_read_region_scaled(wr_slide s, int32_t pyramid,
+                                 int64_t x, int64_t y, int64_t w, int64_t h,
+                                 int32_t out_w, int32_t out_h,
+                                 const wr_decode_opts* opts, wr_image* img);
+
+/* ---- rendered & associated images ---- */
+/* Thumbnail / macro fitted into max_w x max_h, keeping the aspect ratio.
+ * 0 leaves that axis unconstrained; at least one must be positive.
+ * A size query (img->data == NULL) does not render. opts->scale is ignored,
+ * as for wr_read_region_scaled. */
+WR_API int wr_thumbnail(wr_slide s, int32_t max_w, int32_t max_h,
+                        const wr_decode_opts* opts, wr_image* img);
+WR_API int wr_macro(wr_slide s, int32_t max_w, int32_t max_h,
+                    const wr_decode_opts* opts, wr_image* img);
+WR_API int wr_associated_info_get(wr_slide s, int32_t index, wr_associated_info* out);
+/* WR_DECODE_SRGB converts only an image with its own profile; see
+ * WR_DECODE_SRGB. */
+WR_API int wr_associated_decode(wr_slide s, int32_t index,
+                                const wr_decode_opts* opts, wr_image* img);
+WR_API int wr_associated_raw(wr_slide s, int32_t index,
+                             uint8_t* dst, size_t capacity, size_t* out_len);
+WR_API int wr_associated_tiff_tags_json(wr_slide s, int32_t index,
+                                        char* dst, size_t capacity, size_t* out_len);
+/* The associated image's own ICC profile; *out_len = 0 when it has none
+ * (it is never the slide's profile). Since API 1.2. */
+WR_API int wr_associated_icc_profile(wr_slide s, int32_t index,
+                                     uint8_t* dst, size_t capacity, size_t* out_len);
+/* WR_OK when wr_associated_decode with WR_DECODE_SRGB will succeed for this
+ * image (it has no profile of its own, or one lcms2 can use); otherwise the
+ * WR_ERR_UNSUPPORTED that call would return. Since API 1.2. */
+WR_API int wr_associated_srgb_check(wr_slide s, int32_t index);
+
+#endif /* WR_NO_PROTOTYPES */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* WSIREADER_H */

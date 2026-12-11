@@ -1,0 +1,135 @@
+package wsireader
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/internal/tiff"
+)
+
+var (
+	ErrUnsupportedFormat      = errors.New("wsireader: unsupported format")
+	ErrUnsupportedCompression = errors.New("wsireader: unsupported compression")
+	ErrTileOutOfBounds        = errors.New("wsireader: tile position out of bounds")
+	ErrCorruptTile            = errors.New("wsireader: corrupt tile")
+	ErrLevelOutOfRange        = errors.New("wsireader: level index out of range")
+	ErrImageIndexOutOfRange   = errors.New("wsireader: image index out of range")
+	ErrInvalidTIFF            = errors.New("wsireader: invalid TIFF structure")
+
+	// ErrTooManyIFDs is returned when a TIFF IFD chain exceeds the safety cap
+	// (1024 IFDs) before terminating. Either the file is corrupt, presents a
+	// cycle, or is malicious. Re-exports internal/tiff.ErrTooManyIFDs so
+	// callers can errors.Is(err, wsireader.ErrTooManyIFDs).
+	ErrTooManyIFDs = tiff.ErrTooManyIFDs
+
+	// Returned (wrapped in TileError) when internal/jpeg cannot parse a JPEG
+	// bitstream or assemble a valid one from TIFF fragments.
+	ErrBadJPEGBitstream = errors.New("wsireader: invalid JPEG bitstream")
+
+	// Returned when an operation requires an MCU-aligned region and the
+	// computed or requested region is not. Primarily an internal invariant
+	// guard; consumers encounter it only on malformed slides.
+	ErrMCUAlignment = errors.New("wsireader: operation requires MCU alignment")
+
+	// ErrCGORequired matches any error caused by a codec missing from this
+	// build: a nocgo build (CGO_ENABLED=0 or -tags nocgo), or a cgo build
+	// with a no<codec> tag. Without cgo that covers decoded tiles, regions,
+	// thumbnails and associated images, plus NDPI stripped / one-frame raw
+	// tiles, the NDPI label and Philips sparse-tile fill (all cropped
+	// losslessly through libjpeg-turbo).
+	//
+	// It is the same value as decoder.ErrCodecUnavailable, so
+	// errors.Is(err, ErrCGORequired) and
+	// errors.Is(err, decoder.ErrCodecUnavailable) are interchangeable.
+	ErrCGORequired = decoder.ErrCodecUnavailable
+
+	// Reserved for future use; currently unfired because v0.2 defaults the
+	// NDPI tile size to 512 rather than erroring. Predefined so exporting
+	// it later is not a breaking change.
+	ErrTileSizeRequired = errors.New("wsireader: tile size not representable for this format")
+
+	// ErrDimensionUnavailable is returned (wrapped in TileError) when a
+	// caller asks for a non-zero Z, C, or T axis on a TileCoord but the
+	// underlying Image's SizeZ/SizeC/SizeT is 1 (the format / slide
+	// doesn't carry that dimension at all). Distinct from
+	// ErrTileOutOfBounds: that error means "this axis exists but the
+	// requested index is past its size"; this means "the axis itself
+	// doesn't exist on this slide / format / milestone."
+	//
+	// Added in v0.7 alongside Level.TileAt and the multi-dim Image
+	// dimension accessors.
+	ErrDimensionUnavailable = errors.New("wsireader: dimension not supported on this format/image")
+
+	// ErrSparseTile is returned (wrapped in TileError) when a tile
+	// position falls within the level's grid but the underlying file
+	// has no compressed bytes at that cell — the format encodes
+	// "absent / blank tile" as a sentinel offset rather than empty
+	// content. Iris IFE uses NULL_TILE (0xFFFFFFFFFF in the 40-bit
+	// offset field); other formats may add later. Consumers typically
+	// translate this into an HTTP 404 or a fixed blank image. Distinct
+	// from ErrTileOutOfBounds (the position itself is past the grid).
+	//
+	// Added in v0.8 alongside the Iris IFE format package.
+	ErrSparseTile = errors.New("wsireader: sparse tile (no compressed bytes at this position)")
+
+	// ErrMmapUnavailable is returned by [OpenFile] when called with
+	// [WithBacking](BackingMmap) but the underlying memory-map
+	// operation fails — typically because the file is on a filesystem
+	// that doesn't support mmap (some FUSE or network mounts) or the
+	// platform lacks `golang.org/x/exp/mmap` support. Wraps the
+	// underlying error from `mmap.Open`. A file that can't be opened at
+	// all returns its open error instead.
+	//
+	// The default backing, [BackingAuto], falls back to the os.File /
+	// pread path on this error, so callers no longer need to retry.
+	//
+	// Added in v0.9 alongside the mmap-default OpenFile change.
+	ErrMmapUnavailable = errors.New("wsireader: memory-map unavailable for this file")
+
+	// ErrCodecNotRegistered is returned by Level.DecodedTile and friends
+	// when no decoder is registered for the level's Compression. The
+	// wrapping error message names the compression and the suggested
+	// blank-import that fixes it.
+	//
+	// Added in v0.24 alongside the DecodedTile family.
+	ErrCodecNotRegistered = errors.New("wsireader: codec not registered for this slide's tile compression")
+
+	// ErrRegionEmpty is returned by Level.ReadRegion / Pyramid.ReadRegionScaled
+	// when the requested rectangle has no in-bounds pixels.
+	//
+	// Added in v0.25 alongside the ReadRegion family.
+	ErrRegionEmpty = errors.New("wsireader: region has no in-bounds pixels")
+
+	// ErrColorManagementUnavailable fails a WithSRGB read of a slide that
+	// has an ICC profile when the build has no color management (no lcms2:
+	// -tags nolcms2, nocgo, or decoder/all not imported). See
+	// ColorManagementAvailable and Slide.CheckSRGB.
+	ErrColorManagementUnavailable = errors.New("wsireader: color management unavailable in this build (no lcms2)")
+
+	// ErrICCProfileUnusable fails a WithSRGB read when lcms2 can't build an
+	// sRGB transform from the slide's ICC profile (corrupt, or not an RGB
+	// profile). See Slide.CheckSRGB.
+	ErrICCProfileUnusable = errors.New("wsireader: ICC profile can't be converted to sRGB")
+
+	// ErrDICOMSeriesNotFound is returned by [OpenFile] with
+	// [WithDICOMSeriesUID] when the folder holds no WSM series with that
+	// UID, or when the path is a .dcm file of a different series (the file
+	// decides the series).
+	ErrDICOMSeriesNotFound = errors.New("wsireader: DICOM series not found")
+)
+
+// TileError wraps a per-tile failure with the (level, x, y) that produced it.
+// Consumers use errors.As to extract the coordinates and errors.Is against the
+// exported sentinels to branch on the underlying cause.
+type TileError struct {
+	Level int
+	X, Y  int
+	Err   error
+}
+
+func (e *TileError) Error() string {
+	return fmt.Sprintf("wsireader: tile (%d,%d) on level %d: %v", e.X, e.Y, e.Level, e.Err)
+}
+
+func (e *TileError) Unwrap() error { return e.Err }

@@ -1,0 +1,467 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  gofmt:
+    name: gofmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # gofmt comes from setup-go's Go, not the go.mod toolchain, so pin
+          # it to go.mod's version explicitly.
+          go-version-file: go.mod
+          cache: false
+
+      - name: gofmt -l (all modules)
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on:"; echo "$unformatted"
+            echo "Fix with: gofmt -w ."
+            exit 1
+          fi
+
+  test:
+    name: test (Go ${{ matrix.go }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        go: ['1.23']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: Cache Homebrew bottles (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: brew-bottles-${{ runner.os }}-codecs-v1
+
+      - name: Install cgo deps (macOS)
+        if: runner.os == 'macOS'
+        # v0.22+ decoder subpackages add jpeg2000 (openjp2), jpegxl (libjxl),
+        # avif (libavif), webp (libwebp), htj2k (openjph).
+        # HOMEBREW_NO_AUTO_UPDATE skips the slow formula-index refresh; bottles
+        # are restored from the cache above.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install jpeg-turbo openjpeg jpeg-xl libavif webp openjph little-cms2 pkg-config
+
+      - name: Install cgo deps (Linux, cached)
+        if: runner.os == 'Linux'
+        # Ubuntu apt has all the codec libs EXCEPT openjph (HTJ2K); Linux
+        # test/build steps use -tags nohtj2k to skip it. cache-apt-pkgs-action
+        # caches the .debs and skips `apt-get update` on a hit — replacing the
+        # transient-mirror retry loop (cache hit = no network).
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          version: '1'
+
+      - name: go vet
+        if: runner.os == 'macOS'
+        run: go vet ./...
+
+      - name: go vet (Linux, nohtj2k)
+        if: runner.os == 'Linux'
+        run: go vet -tags nohtj2k ./...
+
+      - name: go test (cgo, with race) — macOS
+        if: runner.os == 'macOS'
+        run: go test ./... -race -count=1 -timeout 5m
+
+      - name: go test (cgo, with race, nohtj2k) — Linux
+        if: runner.os == 'Linux'
+        # openjph not packaged in Ubuntu apt; htj2k cgo path skipped via
+        # the per-codec opt-out tag. The stub still registers; only the
+        # cgo decoder bytes are excluded.
+        run: go test -tags nohtj2k ./... -race -count=1 -timeout 5m
+
+      - name: go test (cgo, nolcms2) — Linux
+        if: runner.os == 'Linux'
+        # Color management left out: WithSRGB is accepted and reports not
+        # applied, with no error.
+        run: go test -tags 'nohtj2k nolcms2' . ./decoder/... ./internal/color -count=1 -timeout 5m
+
+      - name: go build (nocgo)
+        env:
+          CGO_ENABLED: '0'
+        run: go build ./...
+
+      - name: go test (nocgo)
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./... -tags nocgo -count=1 -timeout 5m
+
+  asan:
+    name: asan (cgo decoders)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Install cgo deps (Linux, cached)
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          version: '1'
+      # AddressSanitizer over the cgo codec decoders. The committed
+      # decoder/jpeg2000/testdata fixtures (incl. the 4:2:2 subsampled tile
+      # that triggered the opentile-go#7 heap over-read) are decoded here, so a
+      # regression of that bug class — in ANY cgo decoder exercised by a
+      # test — fails the build. Linux uses nohtj2k (openjph not in apt);
+      # the remaining cgo decoders (jpeg, jpeg2000, webp, avif, jpegxl) are
+      # covered. Leak detection is off (Go runtime + cgo are noisy there).
+      - name: go test -asan ./decoder/...
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: go test -asan -tags nohtj2k ./decoder/... -count=1 -timeout 10m
+
+  # Integration against the public WSILabs/wsi-fixtures corpus. The full local
+  # sample set is ~10 GB and gitignored; wsi-fixtures ships small CC0 versions
+  # of a subset. The integration-backed tests (TestSlideParity, per-format
+  # reader/decoder tests) skip-if-missing, so they exercise whatever the corpus
+  # provides. Both jobs run ONLY the fixture-env-gated packages (root, formats,
+  # internal, tests) — the rest already run under -race in the `test` job, so
+  # re-running them here adds nothing.
+  #
+  # Linux runs on every push + PR. The macOS variant (full codec set incl.
+  # HTJ2K via openjph) runs on push only — HTJ2K stays gated on every merge to
+  # main, just not on every PR iteration, keeping PR turnaround fast.
+  #
+  # `make parity` (full oracle) and `make cover` (80%/pkg gate) still need the
+  # complete local sample set and remain release-readiness-only.
+  integration:
+    name: integration (public fixtures, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Install cgo deps (Linux, cached)
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          version: '1'
+
+      - name: Download public fixture corpus (WSILabs/wsi-fixtures)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars" "$RUNNER_TEMP/wsi-fixtures"
+          # Resolve the newest fixture-corpus release (v1, v2, …) explicitly
+          # instead of trusting the repo's "Latest" pointer: a non-corpus
+          # release (e.g. a tools-* validator-binary mirror) can grab Latest
+          # and carry no *.tar, which would silently break this download.
+          TAG="$(gh release list --repo WSILabs/wsi-fixtures --json tagName \
+            --jq '.[].tagName' | grep -E '^v[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
+          echo "fixture corpus tag: ${TAG:?no v* corpus release found}"
+          gh release download "$TAG" --repo WSILabs/wsi-fixtures \
+            --pattern '*.tar' --dir "$RUNNER_TEMP/tars"
+          for t in "$RUNNER_TEMP/tars"/*.tar; do
+            tar xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
+          done
+          echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
+
+      - name: go test (fixture-backed packages, nohtj2k)
+        run: go test -tags nohtj2k . ./formats/... ./internal/... ./tests/... -count=1 -timeout 15m
+
+  # The Python binding's pytest suite against a dev build of libwsireader
+  # (system codecs + lcms2, nohtj2k as above). The Wheels workflow runs the
+  # same suite against each installed wheel, but only when dispatched or
+  # tagged.
+  python:
+    name: python binding (pytest, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cgo deps (Linux, cached)
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libturbojpeg0-dev libopenjp2-7-dev libjxl-dev libavif-dev libwebp-dev liblcms2-dev pkg-config
+          version: '1'
+
+      - name: Build the binding + run pytest
+        env:
+          GOFLAGS: -tags=nohtj2k # applies to build_dev.sh and test_parity's go run
+        run: |
+          set -euo pipefail
+          python -m pip install numpy pytest setuptools
+          python/build_dev.sh
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/svs.tar" -o "$RUNNER_TEMP/svs.tar"
+          mkdir -p "$RUNNER_TEMP/fixtures" && tar xf "$RUNNER_TEMP/svs.tar" -C "$RUNNER_TEMP/fixtures"
+          # test_dicom.py needs only 3DHISTECH-JP2K (2.7 MB); stream the DICOM
+          # tarball and extract just that folder, so nothing else hits disk.
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/dicom.tar" \
+            | tar x -C "$RUNNER_TEMP/fixtures" dicom/3DHISTECH-JP2K
+          ls "$RUNNER_TEMP/fixtures/dicom/3DHISTECH-JP2K"
+          cd python
+          WSIREADER_TESTDIR="$RUNNER_TEMP/fixtures" python -m pytest tests -p no:cacheprovider -v
+
+  # macOS integration — adds HTJ2K (openjph) coverage. Push-only (skipped on
+  # PRs) so PR turnaround isn't gated on the slower macOS runner.
+  integration-htj2k:
+    name: integration (public fixtures, macOS + HTJ2K)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          # Do NOT persist the Go build cache for this job. It links openjph
+          # (HTJ2K) via `#cgo pkg-config: openjph`, and Go's build cache does
+          # not track pkg-config output as a cache input — so a restored cache
+          # replays stale cgo LDFLAGS that embed the *versioned* Homebrew Cellar
+          # path (e.g. .../openjph/0.27.4/lib). When brew later installs a newer
+          # openjph (0.30.1), that path is gone and every cgo link fails with
+          # `ld: library 'openjph' not found`. A fresh GOCACHE forces cgo to
+          # re-run pkg-config against the currently-installed openjph.
+          cache: false
+
+      - name: Cache Homebrew bottles (macOS)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: brew-bottles-${{ runner.os }}-codecs-v1
+
+      - name: Install cgo deps (macOS)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install jpeg-turbo openjpeg jpeg-xl libavif webp openjph little-cms2 pkg-config
+
+      - name: Download public fixture corpus (WSILabs/wsi-fixtures)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars" "$RUNNER_TEMP/wsi-fixtures"
+          # Resolve the newest fixture-corpus release (v1, v2, …) explicitly
+          # instead of trusting the repo's "Latest" pointer: a non-corpus
+          # release (e.g. a tools-* validator-binary mirror) can grab Latest
+          # and carry no *.tar, which would silently break this download.
+          TAG="$(gh release list --repo WSILabs/wsi-fixtures --json tagName \
+            --jq '.[].tagName' | grep -E '^v[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
+          echo "fixture corpus tag: ${TAG:?no v* corpus release found}"
+          gh release download "$TAG" --repo WSILabs/wsi-fixtures \
+            --pattern '*.tar' --dir "$RUNNER_TEMP/tars"
+          for t in "$RUNNER_TEMP/tars"/*.tar; do
+            tar xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
+          done
+          echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
+
+      - name: go test (fixture-backed packages, full codecs incl HTJ2K)
+        run: go test . ./formats/... ./internal/... ./tests/... -count=1 -timeout 20m
+
+  # macOS+HTJ2K's sibling on Windows — full-codec coverage via vcpkg
+  # x64-mingw-static (openjph is not an msys2 package; vcpkg is the only path
+  # that builds it for MinGW). Push-only (skipped on PRs) — the vcpkg codec
+  # build is heavy; the binary cache keeps warm runs fast. Static-linked MinGW
+  # libs; no -race (cgo+race on Windows Go is brittle — covered on Linux/macOS).
+  integration-windows:
+    name: integration (public fixtures, Windows + all codecs)
+    if: github.event_name != 'pull_request'
+    # Toolchain: winlibs GCC 15.3 (MSYS2's GCC 16 can't be ABI-probed by released
+    # CMake for the vcpkg codec build). Two Windows-specific hazards, both fixed:
+    #  1. Runtime shadowing (0xc0000139): Strawberry Perl's and Git Bash's own
+    #     /mingw64/bin libstdc++-6 get loaded instead of winlibs'. Strawberry is
+    #     renamed away; each Go step re-prepends WINLIBS_BIN to PATH.
+    #  2. GCC bug 54412 (intermittent access violation at 0xffffffffffffffff in
+    #     libjxl decode / openjph encode): aligned AVX stores to a 16-byte-
+    #     aligned Win64 stack. Codecs build with the .github/vcpkg-triplets
+    #     overlay and cgo with -Wa,-muse-unaligned-vector-move.
+    runs-on: windows-latest
+    env:
+      # cgo's own C/C++ (codec shims) gets the same 54412 guard as the codecs.
+      CGO_CFLAGS: -O2 -g -Wa,-muse-unaligned-vector-move
+      CGO_CXXFLAGS: -O2 -g -Wa,-muse-unaligned-vector-move
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Neutralize Strawberry Perl MinGW runtime
+        shell: bash
+        run: |
+          # The windows-latest image bakes Strawberry Perl (with an ancient
+          # GCC 8 runtime: libstdc++-6/libgcc_s/libwinpthread) onto PATH. Those
+          # DLLs shadow winlibs' GCC-15.3 runtime at test runtime AND during
+          # delvewheel's bundling → entry-point-not-found (0xc0000139 / WinError
+          # 127). Rename it away so winlibs is the only MinGW runtime present.
+          mv /c/Strawberry /c/Strawberry.disabled 2>/dev/null || true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          # Go's build cache doesn't track pkg-config output, so a cache built
+          # against older vcpkg codecs replays their cgo link flags (switching
+          # libavif from aom to dav1d failed with "cannot find -laom"). Key the
+          # cache on the codec inputs too.
+          cache-dependency-path: |
+            go.sum
+            vcpkg.json
+            .github/vcpkg-triplets/x64-mingw-static.cmake
+
+      # Windows MinGW toolchain = winlibs GCC 15.3 ONLY (no MSYS2). MSYS2 now
+      # ships GCC 16, which (a) no released CMake can ABI-probe and (b) whose
+      # runtime DLLs, when on PATH alongside a winlibs-GCC-15 binary, get loaded
+      # instead of winlibs' and crash the C++ codecs (libjxl decode, openjph
+      # encoder). Keeping winlibs as the sole MinGW runtime lets us link
+      # DYNAMICALLY against a single consistent runtime. vcpkg brings its own
+      # cmake/ninja; pkg-config comes from chocolatey.
+      - name: Install pkg-config (chocolatey)
+        shell: pwsh
+        run: choco install pkgconfiglite -y --no-progress
+
+      - name: Install MinGW GCC 15.3 (winlibs, sole toolchain)
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/brechtsanders/winlibs_mingw/releases/download/15.3.0posix-14.0.0-msvcrt-r1/winlibs-x86_64-posix-seh-gcc-15.3.0-mingw-w64msvcrt-14.0.0-r1.zip"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/winlibs.zip"
+          python -c "import zipfile; zipfile.ZipFile(r'$RUNNER_TEMP/winlibs.zip').extractall(r'$RUNNER_TEMP/winlibs')"
+          echo "$RUNNER_TEMP\\winlibs\\mingw64\\bin" >> "$GITHUB_PATH"
+          # GITHUB_PATH alone isn't enough at runtime: Git Bash's launcher
+          # prepends its own /mingw64/bin (Git for Windows' libstdc++-6 /
+          # libgcc_s / libwinpthread) ahead of it in every bash step, so the
+          # Go steps below re-prepend this to PATH (see "Use winlibs runtime").
+          echo "WINLIBS_BIN=$(cygpath -u "$RUNNER_TEMP")/winlibs/mingw64/bin" >> "$GITHUB_ENV"
+          # Force cgo to use chocolatey's pkg-config (absolute path) over the
+          # runner's Strawberry-Perl pkg-config stub.
+          echo "PKG_CONFIG=C:\\ProgramData\\chocolatey\\bin\\pkg-config.exe" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/winlibs/mingw64/bin/gcc.exe" --version | head -1
+
+      - name: Bootstrap vcpkg (pinned baseline)
+        run: |
+          set -euo pipefail
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          BASELINE=$(python -c "import json;print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$BASELINE"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vcpkg-bincache"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-bincache" >> "$GITHUB_ENV"
+
+      - name: Restore vcpkg codec cache
+        id: vcpkgcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-mingw-static-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-mingw-static.cmake') }}
+
+      - name: Install codec libs (vcpkg, x64-mingw-static)
+        run: |
+          set -euo pipefail
+          "$VCPKG_ROOT/vcpkg" install \
+            --triplet x64-mingw-static \
+            --overlay-triplets="$PWD/.github/vcpkg-triplets" \
+            --x-install-root="$PWD/vcpkg_installed"
+          echo "PKG_CONFIG_PATH=$PWD/vcpkg_installed/x64-mingw-static/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Save vcpkg codec cache
+        # Save right after the slow codec build so the static libs are cached
+        # even when a later step (fixtures / test) fails — keeps CI bring-up
+        # iterations fast. No-op when the key already exists.
+        if: always() && steps.vcpkgcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-x64-mingw-static-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-mingw-static.cmake') }}
+
+      - name: Download public fixture corpus (WSILabs/wsi-fixtures)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tars" "$RUNNER_TEMP/wsi-fixtures"
+          # Resolve the newest fixture-corpus release (v1, v2, …) explicitly
+          # instead of trusting the repo's "Latest" pointer: a non-corpus
+          # release (e.g. a tools-* validator-binary mirror) can grab Latest
+          # and carry no *.tar, which would silently break this download.
+          TAG="$(gh release list --repo WSILabs/wsi-fixtures --json tagName \
+            --jq '.[].tagName' | grep -E '^v[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)"
+          echo "fixture corpus tag: ${TAG:?no v* corpus release found}"
+          gh release download "$TAG" --repo WSILabs/wsi-fixtures \
+            --pattern '*.tar' --dir "$RUNNER_TEMP/tars"
+          for t in "$RUNNER_TEMP/tars"/*.tar; do
+            # Use Windows' native bsdtar (System32), not git-bash's GNU tar:
+            # GNU tar mis-parses the drive-letter colon as an rcp host:path
+            # ("Cannot connect to D:") and, even with --force-local, can't chdir
+            # to the backslashed -C path. bsdtar takes Windows paths directly.
+            /c/Windows/System32/tar.exe -xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
+          done
+          echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
+
+      # Use winlibs runtime: every Go step re-prepends WINLIBS_BIN because Git
+      # Bash puts Git for Windows' /mingw64/bin first on PATH, and its older
+      # libstdc++-6.dll then gets loaded by the test binaries instead of
+      # winlibs' → 0xc0000139 (entry point not found) for every binary linking
+      # openjph (decoder/htj2k and everything importing decoder/all).
+      - name: go build (all six codecs)
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          export PATH="$WINLIBS_BIN:$PATH"
+          go build ./...
+
+      - name: go vet (all six codecs)
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          export PATH="$WINLIBS_BIN:$PATH"
+          go vet ./...
+
+      - name: go test (fixture-backed, full codecs incl HTJ2K, no -race)
+        env:
+          CGO_ENABLED: '1'
+        # Dynamic linking against winlibs' consistent MinGW runtime — the C++
+        # codec tests (jpegxl decode, htj2k encode/roundtrip) run and validate
+        # the toolchain. No -static (static libstdc++ broke C++ exception/TLS
+        # and crashed those codecs).
+        run: |
+          export PATH="$WINLIBS_BIN:$PATH"
+          echo "libstdc++-6.dll resolution order (first wins):"
+          where.exe libstdc++-6.dll || true
+          go test ./... -count=1 -timeout 30m

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wsireader"
+version = "0.1.0.dev0"
+description = "Python bindings for wsireader — whole-slide-image tile reader"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["wsireader"]
+
+[tool.setuptools.package-data]
+wsireader = ["py.typed", "libwsireader.*", "LICENSE", "NOTICE", "licenses/**/*"]

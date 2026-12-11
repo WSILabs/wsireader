@@ -1,0 +1,678 @@
+# wsireader
+
+**Formerly opentile-go** (`github.com/wsilabs/opentile-go`, renamed at v0.68.0; that repo is archived). Issue references written `opentile-go#N` point to the old tracker; plain `#N` means this repo. Historical records (`CHANGELOG.md` entries before v0.68.0, `docs/superpowers/`, `docs/migrations/`, `docs/deferred.md`) keep the old name verbatim.
+
+Began as a Go port of [imi-bigpicture/opentile](https://github.com/imi-bigpicture/opentile) (Apache 2.0, Sectra AB); its functionality is now a **superset of opentile, additionally incorporating openslide-like decoded-region reading** — 12 WSI formats (SVS, NDPI, Philips-TIFF, OME-TIFF, BIF, Leica-SCN, generic-TIFF, COG-WSI, IFE, SZI, DICOM-WSI, bare-DZI) with `ReadRegion`/scaled-strip (DZI), memory-budget, associated-image, and raw-tag APIs beyond upstream's raw-tile scope. Reads tiles from WSI (whole-slide imaging) files used in digital pathology. cgo is used only for codec decode (libjpeg-turbo core; optional OpenJPEG/JPEG2000, JPEG-XL, WebP, AVIF, HTJ2K, each `no<codec>`-disableable); raw-tile reads are pure Go except NDPI stripped/one-frame levels, Philips sparse tiles and OME-TIFF one-frame levels (lossless libjpeg-turbo crop/fill), and under `nocgo` every codec-dependent path returns an error wrapping `decoder.ErrCodecUnavailable` (opentile-go#104). Note: the DICOM reader uses `github.com/WSILabs/dicom` (a maintained pure-Go fork of `suyashkumar/dicom`, no new cgo) for cold-path attribute parsing.
+
+## Current milestone — libwsireader C API + Python preview (shipped 2026-11-24, v0.64.0)
+
+**opentile-go#120 steps 1–2 — one C API for all non-Go consumers.** New separate Go
+module `capi/` (`github.com/wsilabs/wsireader/capi`, `replace ../`) builds
+`libwsireader` (`c-shared`/`c-archive`) behind a hand-written MSVC-compatible
+`capi/wsireader.h`; `header_test.go` keeps the header, exports, constants and
+generated `libwsireader.def` in sync (`go test -run TestDefFile -update`).
+Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
+
+- **Shape:** `uint64` handle table, per-entry in-flight `WaitGroup` →
+  `wr_close` blocks until calls drain; thread-local last-error in C (a cgo
+  export runs on the caller's thread); size-query buffers (no `wr_free`);
+  `struct_size`-versioned structs; frozen `int32` codes/enums.
+- **Color:** per-call `WR_DECODE_SRGB` → lcms2 ICC→sRGB, lazily built per
+  slide per pixel format (`cmsFLAGS_NOCACHE`); `nolcms2` drops it. Since
+  opentile-go#130 this lives in the core (`wsireader.WithSRGB`, `Slide.ToSRGB`,
+  `internal/color`); capi only passes the flag through. No profile → pixels
+  pass through (taken as sRGB); a profile that can't be applied (no lcms2,
+  or lcms2 rejects it) **fails** the read (`ErrColorManagementUnavailable` /
+  `ErrICCProfileUnusable`, C `WR_ERR_UNSUPPORTED`, `Slide.CheckSRGB` /
+  `wr_srgb_check`) rather than returning non-sRGB pixels.
+- **Python:** `python/` `wsireader` preview binding (Go `c-shared` shim +
+  ctypes/numpy) and a 5-target `Wheels` workflow. **Never publishes unless
+  asked:** PyPI only on a `py-v*` tag, TestPyPI only on dispatch with
+  `publish` (default off). Go `v*` tags only run `release.yml`.
+- **Windows CI blocking again** (v0.63.0 added it non-blocking): winlibs
+  `bin` must precede Git Bash's `/mingw64/bin` (`0xc0000139` libstdc++
+  shadowing), and `-Wa,-muse-unaligned-vector-move` (vcpkg overlay triplet in
+  `.github/vcpkg-triplets/` + `CGO_CFLAGS`) works around GCC bug 54412 —
+  aligned AVX stack stores faulting at `0xffffffffffffffff` in libjxl/openjph.
+  Found by reproducing locally and disassembling the fault, not by guessing.
+- **opentile-go#121 IFE ICC fix:** Iris encoders before upstream `c7e3070` stored the
+  ICC length with a 16-bit write; the reader recovers the true size from the
+  ICC header under a strict guard.
+- **v0.64.1 (2026-11-24):** per-platform libwsireader release binaries
+  (opentile-go#120 step 3; AVIF through dav1d, no AV1 encoder); the Python pytest suite
+  in CI (opentile-go#127); `python/` moved onto libwsireader and `python/cshim` dropped
+  (opentile-go#120 step 4) — wheels bundle the static release build. openscope-qt
+  uses the release (opentile-go#120 closed).
+- **v0.65.0 (2026-11-27):** capi logic moved into the core —
+  `wsireader.WithSRGB` / `Slide.ToSRGB` / `Slide.CheckSRGB` (opentile-go#130; lcms2 now
+  links through `decoder/all`, and a profile that can't be applied fails the
+  read instead of returning non-sRGB pixels), `BackingAuto` as `OpenFile`'s
+  default (opentile-go#132), `wsireader.CodecAvailable` (opentile-go#133). C API 1.1 adds
+  `wr_srgb_check`.
+- **v0.66.0 (2026-12-09):** first release under **PolyForm Noncommercial
+  1.0.0** (v0.65.0 and earlier stay Apache 2.0; their GitHub releases were
+  withdrawn, tags kept); legacy-BIF coarse-level seam fix (opentile-go#137) and stitched
+  `ReadRegion` through the frame cache (opentile-go#140).
+- **v0.67.0 (2026-12-10):** **C API 1.2** + the openscope-qt issues.
+  Structs can now grow: the library accepts `struct_size` down to each
+  struct's frozen API 1.0 size (`capi/internal.h`; a new field never sits in
+  an older version's tail padding) (opentile-go#151). opentile-go#146: `ThumbnailSize`/`MacroSize`,
+  size queries don't render, `WithScale` ignored on scaled reads, and
+  `ReadRegion` scale > 1 → `ErrUnsupportedScale` on every format (opentile-go#153 —
+  support may come later). opentile-go#147: associated images never use the slide's
+  ICC profile (own profile converts: DICOM, TIFF 34675; none → unconverted),
+  `RenderMacro`/`wr_macro` convert only the tissue; `wr_associated_info`
+  gains `color_source`/`icc_size`. opentile-go#148: DICOM series listing + open by
+  series UID (`wr_dicom_list_series`, `wr_open_opts.dicom_series_uid`,
+  `WithDICOMSeriesUID`), one shared scan so `dominant` is what opens. Also
+  NDPI slide-center offset (opentile-go#142), DICOM out-of-grid tiles (opentile-go#154).
+
+## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
+
+**opentile-go#112 — expose the decoded-plane colorspace.** New
+`decoder.CodestreamInfo.DecodedColorSpace ColorEncoding` reports the colorspace
+of the sample planes the decode library hands back **before** wsireader's own
+reader-side YCbCr→RGB normalization — the decoded-pixel counterpart to the
+existing `ColorEncoding`, which is the **stored** codestream colorspace (what a
+frame-copy preserves). The two genuinely diverge: a raw Aperio-33003 JP2K tile
+stores `RGB` (no MCT / no colr box → the stored-default rule) yet decodes as
+`YCbCr` (OpenJPEG hands back YCbCr, wsireader converts); a baseline JPEG stores
+`YCbCr` yet decodes as `RGB` (libjpeg converts). Only ever takes the
+decoded-pixel subset (`Grayscale`/`RGB`/`YCbCr`/`Unknown`), never the
+`YBR_ICT`/`YBR_RCT` stored transforms.
+
+- **Four inspector codecs** (the only ones implementing `CodestreamInspector`):
+  jpeg + jpegxl color → `RGB` (their libs convert); jpeg2000 → the
+  decode-policy rule (MCT→RGB, sRGB-box→RGB, sYCC-box→YCbCr,
+  no-MCT-no-box→YCbCr [Aperio-33003], 1-comp→Grayscale); **htj2k → `RGB`/
+  `Grayscale` by component count** — openjph reconstructs planes and wsireader
+  applies **no** chroma conversion, so decoded is always RGB even for the
+  no-MCT synthetic fixture. That htj2k must **not** reuse the jpeg2000 rule was
+  caught by *measuring* the fixture (`shim.cpp` `set_color_transform(false)`),
+  not reasoning — the recurring lesson again.
+- **One source of truth.** The decode-time `decodeIsYCbCr` (opentile-go#53) and the new
+  inspect-time value now share a build-tag-free `decoder/jpeg2000/color.go`
+  (`decodedColorSpaceFromHeader`), so they can't drift. Byte-neutral refactor:
+  additive field, no `Decode` output change (pinned by a parity truth-table
+  test + the existing decode/RGBA/MCT pixel tests). Subagent-driven (7 tasks).
+- **CI fix shipped alongside** (`ci: don't persist Go build cache for
+  macOS+HTJ2K`): Go's build cache doesn't track `pkg-config` output, so the
+  restored cache replayed cgo LDFLAGS pinned to a versioned Homebrew Cellar path
+  (`openjph/0.27.4/lib`); a brew bump to 0.30.1 made that path vanish →
+  `ld: library 'openjph' not found` reddened main since opentile-go#109. `cache: false` on
+  that push-only job forces cgo to re-run pkg-config against the live openjph.
+
+**Recent releases since the BIF arc** (CHANGELOG is canonical): **v0.61.0**
+reader-metadata fixes (opentile-go#106 OME `<Microscope>` scanner identity, opentile-go#108
+generic-TIFF provenance-date time component, opentile-go#110 JP2K tag 33005 + more
+compression tags); **v0.60.2** fixed JPEG-XL decode (it never worked —
+subscribed to the return-only `JXL_DEC_NEED_IMAGE_OUT_BUFFER` status instead of
+`BASIC_INFO|FULL_IMAGE`; "registered + Inspect works" ≠ "decode works", so a
+real end-to-end decode test was added); **v0.60.1** BIF `OverlapMode` on
+stitched levels; **v0.60.0** bare DZI/SZI `Overlap>0` support + the
+`wsireader.OverlapMode` enum (`None`/`Bordered`/`Stitched`; `Overlapping`
+retained as derived `!= None`) + a pre-existing edge-tile `ReadRegion` fix.
+
+## Previous milestone — BIF stitching completed (shipped 2026-06-26, v0.59.1)
+
+The BIF overlap-aware stitching arc (begun v0.46.0) is **complete** — the
+whole backlog (opentile-go#60/opentile-go#63/#67/#68/#80/#83) is closed and OS-1/OS-2 render
+clean across zoom in openscope. BIF tiles are overlapping camera frames;
+the displayed slide is the *stitched* result. Per-tile raw/decoded bytes
+and the 11 non-BIF formats are unchanged throughout.
+
+The four layers, each found by **measuring pixels, not guessing** (render /
+cross-correlate before theorizing — the recurring lesson; sign errors hid
+in every reasoned-only hypothesis):
+
+- **L0 stitching (v0.46.0, opentile-go#60/opentile-go#63).** DP generation (`"VENTANA DP*"`):
+  pixel-exact, byte-identical to bio-formats — `buildDPLayout` reads the
+  `<Frame XY="C,R">` nodes + `<TileJointInfo>` overlap compaction. Legacy
+  iScan (Coreo/HT, no `<Frame>` nodes): clean-room `buildLegacyLayout`
+  reconstructs placement from the `<TileJointInfo>` graph. `Level.Size` →
+  stitched content hull; `Grid` keeps the raw frame grid.
+- **Reduced levels — subtile model (v0.56.0, opentile-go#80/opentile-go#83).** A stored reduced
+  tile is the downsample of a 2ⁱ×2ⁱ L0-frame block with overlap baked
+  *inside*; decompose into per-frame **subtiles** placed at `L0pos>>i`.
+  Internal `subtileLayout` (`UnitSize`+`SubtileSource`) honored by all
+  three pixel paths (`ReadRegion`, `StitchedTile`, `ScaledStrips`).
+- **Multi-AOI (v0.58.0, opentile-go#67).** A legacy slide may carry several scanned
+  Areas of Interest; each is placed at its own `(Pos-X, Pos-Y)` anchor
+  (Pos-Y measured from the AOI bottom → Y-flip), union hull. Single-AOI
+  (OS-1) is the degenerate, byte-identical case.
+- **Cross-axis drift (v0.59.0, opentile-go#68) + precise subtile crop (v0.59.1).**
+  Joints encode a per-column vertical (and per-row horizontal) scanner
+  skew; integrate the full 2-D join vector so tile `(c,r)` lands at
+  `(X[c]+xRow[r], Y[r]+yCol[c])`. Then the subtile crop origin uses the
+  precise `round(q·Dim/2ⁱ)` — legacy tiles are **non-square 1024×1360**, so
+  `1360/32=42.5` drifted the L5+ vertical crop ~15px (TileW=1024 is a power
+  of two → clean X). Cross-level registration is now ≤1px at every level.
+
+- **Compositing:** the internal `regionLayout`/`subtileLayout` capability
+  (discovered via the `UnwrapReader` chain) makes `ReadRegion`/
+  `ReadRegionScaled`/`ScaledStrips`/`StitchedTile` composite stitched
+  output; non-BIF formats bit-identical. `Level.Overlapping` (opentile-go#71) signals
+  that `Grid` no longer tiles `Size` (consumers route per-tile reassembly
+  through the region API).
+- **Validation philosophy:** placement-fidelity is the headline gate
+  (per-join residual, seam-continuity pixel MAD, **whole-region & cross-level
+  registration** vs downsampled L0), dims secondary. Deep/fractional levels
+  need their OWN gate — the L5 non-square-tile bug survived because the
+  whole-region gate only checked the (exact) L1/L2.
+- **Clean-room:** algorithm from the Roche whitepaper
+  (`sample_files/bif/Roche-Digital-Pathology-BIF-Whitepaper.pdf`) + the
+  file's own joints; bio-formats (GPL) / openslide (LGPL) are black-box
+  oracle constants only, never translated. The opentile-go#68 cross-axis drift and the
+  legacy height residual it resolved are derived from the file's joints —
+  NOT a translation of openslide's `columnYAdjust`.
+- **Consumer note:** legacy BIF `Level.Size`/`Downsample` now slightly
+  exceed openslide's nominal de-sheared extent (honoring the skew makes the
+  hull a faint parallelogram; openslide is the lower bound). Fixtures
+  (OS-1/OS-2/AC1.592/1_19/S12-18199-1A) are PHI/local-only → all legacy
+  pixel/dims/geometry gates skip in CI.
+- **Docs:** `docs/formats/bif.md` (current); deferred L36 retired.
+
+> **Version history note:** the CHANGELOG (`CHANGELOG.md`) is the
+> canonical per-release record. The milestone sections here are a
+> curated subset and skip v0.32–v0.45 and v0.47–v0.57 (DICOM 11th-format
+> reader, codec-domain scaled decode, `Validate()` API, decoder
+> codestream-inspect, render-thumbnail APIs, bare-DZI 12th-format reader,
+> StitchedTile display tiles, caller-chosen tile size, and assorted format
+> fixes) — see the CHANGELOG for those. v0.60–v0.62 are summarized under
+> the current milestone above.
+
+## Previous milestone — v1.0 API breaking pass (shipped 2026-06-13, v0.41.0)
+
+- **Scope:** Mechanical API restructure to the v1.0 public surface. No
+  new format support or behavior changes — purely a naming and receiver
+  reorganization to achieve the stable v1.0 shape.
+- **Breaking changes (summary):**
+  - `wsireader.Image` → `wsireader.Pyramid`; `slide.Images()` →
+    `slide.Pyramids()`; `slide.Image(i)` → `slide.Pyramid(i)`.
+  - `slide.Associated()` → `slide.AssociatedImages()`.
+  - All tile/region reads moved from `*Slide` to `*Level` /
+    `*Pyramid`: `level.Tile(tx,ty)`, `level.DecodedTile(...)`,
+    `level.ReadRegion(Region,...)`, `pyr.ReadRegionScaled(...)`,
+    `pyr.ScaledStrips(...)`. The `Slide.ImageRawTile` /
+    `ImageDecodedTile` / `ImageReadRegion` / `LevelTIFFTags` twin
+    methods are removed.
+  - `Encoding()` / `TIFFTags()` / `IFDOffset()` moved from Slide-level
+    methods onto the `AssociatedImage` interface.
+  - `AssociatedImage.Type()` returns `AssociatedType`
+    (string-underlying), not bare `string`.
+  - `level.MPP` and `md.MPP` are now `wsireader.MPP{X,Y float64}`
+    (microns); `SizeMm`-typed MPP and `MicronsPerPixel*` float64 fields
+    removed.
+  - Geometry unified: `TilePos` removed; `Tiles` yields `Point`;
+    `ReadRegion` takes `wsireader.Region`; stdlib `image.*` types gone
+    from public surface.
+  - `wsireader.TIFFDirectoriesOf(s)` → `s.TIFFDirectories()`.
+- **API additions:** all prior additive additions (constants,
+  options) unchanged. (A `Pyramid.LevelPtrs()` convenience was
+  proposed but dropped in final review — it does not exist; use
+  `Slide.Levels()`, which returns `[]*Level` directly.)
+- **Correctness bar:** `make test` green under `-race`; all 11 format
+  readers compile against the new surface.
+- **Migration note:** docs/migrations/2026-06-12-v1-api-breaking-pass.md
+- **Work branch:** feat/v1-api-breaking-pass
+
+## Previous milestone — v0.31 (shipped 2026-06-01)
+
+- **Scope:** Raw TIFF tag exposure (public API headline), plus a
+  standing cross-format benchmark suite and the restored byte-parity
+  oracle. Three things that merged since v0.30: the tag API, the bench
+  suite, and the `tests/oracle` build-fix.
+- **API additions (public):** `TIFFTag` (`Number`, `Name`, `Type`,
+  `Count`, `Raw []byte`, getters `ASCII`/`Uints`/`Rationals`),
+  `TIFFType` (+consts), `Rational`, `TIFFTags` (`Tag`/`ByName`),
+  `TIFFDirectory`/`DirectoryType`, `TIFFDirectoriesOf`, and
+  `Slide.LevelTIFFTags`/`ImageLevelTIFFTags`/`AssociatedTIFFTags` — tags
+  anchored to the same `(image, level)` coords as `ImageRawTile`, with a
+  `TIFFDirectoriesOf` completeness view over orphan IFDs. Internal:
+  `internal/tiff.Page.RawTags()`, `TIFFTagsFromPage` bridge.
+- **API breaks:** none. All tag API is additive; RawTile / DecodedTile /
+  ReadRegion / ScaledStrips unchanged.
+- **Architecture:** lazy type-assertion provider — TIFF readers
+  implement exported `TIFFDirectories()`; the Slide walks the
+  `UnwrapReader` chain (the `MetadataOf` pattern). Decode on call,
+  nothing at Open. Implemented for all 8 TIFF formats (SVS, NDPI,
+  Philips, OME-TIFF multi-image, BIF, generic-TIFF, Leica-SCN; COG-WSI
+  **free** via its existing `UnwrapReader` delegation to inner
+  generic-TIFF). Pixel-pointer tags (273/279/324/325) excluded;
+  best-effort name dictionary; non-TIFF (IFE/SZI) → `ok=false`.
+- **Benchmark suite:** `bench/` — `go test ./bench/ -bench BenchmarkRead`
+  (10 formats × Tile/DecodedTile/ReadRegion × single/parallel),
+  `make bench-all` per-format gate, `make bench-compare` competitive
+  report vs openslide (in-process build-tagged cgo shim,
+  `//go:build openslidebench`) + python opentile (subprocess). Measured:
+  wsireader ReadRegion **3–12× openslide**; RawTile **5–17× python
+  opentile**. One-cgo-dep invariant preserved (shim tagged out by
+  default).
+- **Oracle restored:** `tests/oracle` (`-tags parity`) builds + passes
+  again (Level/Image struct API drift fixed). Green on **Python ≤3.12**
+  (3.14 breaks ome-types/xsdata OME-XML parsing — pinned in
+  requirements.txt). wsireader verified byte-identical to tifffile +
+  python opentile. `-tags bfparity` (Leica/Bio-Formats) still separate
+  (uses removed `Image.SizeC`).
+- **Correctness bar:** `make test` green under `-race` (39 packages);
+  `TestTIFFTagsAllFormats` cross-format sufficiency gate over all 8 TIFF
+  formats + non-TIFF exclusion + ASCII/Raw fidelity. CI green mac+linux.
+- **Design:** docs/superpowers/specs/2026-05-31-tiff-tag-exposure-design.md;
+  docs/superpowers/specs/2026-05-30-comprehensive-benchmark-suite-design.md
+- **Plans:** docs/superpowers/plans/2026-05-31-tiff-tag-exposure.md (+ -all-readers.md)
+- **Work branches:** feat/tiff-tags, feat/bench-suite, fix/oracle-parity-build
+
+## Previous milestone — v0.30 (shipped 2026-05-30)
+
+- **Scope:** Read-path memory-budget milestone. Bounds NDPI
+  `ScaledStrips` (DZI conversion) peak memory to ~2 GB regardless of
+  slide width, closing a `wsitools convert --to dzi` system-memory
+  panic on wide NDPI slides. The OOM predates and is independent of
+  v0.29 (v0.26 vs v0.29 had identical peaks).
+- **Corrected root cause (heap-profiled):** the dominant consumer is
+  **C1, the `StripIterator` decoded-tile cache** (count-based, grew
+  with slide width — ~2 GB CMU-1, ~6 GB OS-2), NOT the NDPI
+  `pixelCache` (C2) the original geometry hypothesis blamed. C2 is the
+  *smallest* term (~0.1–0.7 GB); the "OS-2 = C2" reading was an
+  artifact of measuring total wsitools RSS (which includes wsitools'
+  own DZI level-builder cascade). Profiled via the new in-tree
+  `cmd/bench/ndpi-strips` harness.
+- **Fix (4 layers, priority C1 ≫ C3 > C4 > C2):**
+  - **C1:** `StripIterator` tile-cache capacity re-expressed from a
+    width-proportional count to byte-derived (`budget/bytesPerTile`,
+    floored `max(workers,8)`, capped at the old count formula).
+  - **C3:** NDPI `framesByKey` (was **unbounded**) → 128 MiB
+    `frameByteLRU`.
+  - **GOMEMLIMIT:** default budget shrinks to ≤ half an externally-set
+    `GOMEMLIMIT` (floor 128 MiB); library never *sets* it.
+  - **C2:** deferred (already count-bounded, smallest term).
+- **API additions:** `WithMemoryBudget(bytes int64) Option` (public,
+  additive); `WSIREADER_READ_MEMORY_BUDGET` env (precedence option > env
+  > default 1 GiB); `Slide.readBudget` (internal); `make bench-ndpi-mem`
+  peak-memory gate (asserts `HeapInuse`).
+- **API breaks:** none. RawTile / DecodedTile / ReadRegion /
+  ScaledStrips byte-identical.
+- **Concurrency fix:** the smaller cache exposed a latent deadlock —
+  `tileCache.evictLocked` evicted in-flight (reserved, `ready`-open)
+  entries, orphaning `waitGet` waiters; now it skips in-flight entries.
+  Also `tileReqs` is never closed (workers exit via cancel ctx),
+  removing a shutdown send-on-closed-channel race.
+- **Active limitations:** **C4** — the irreducible full-width output
+  strip buffer scales with width × DZI-tile-size; at dziTile 1024 on
+  very wide slides it's the residual term (Hamamatsu-1 ~3.5 GB @1024,
+  still no OOM; default 256 tiles → ~2 GB). C2 byte-budgeting deferred.
+  `StripIterator.Next` doesn't `acquire`-pin around `waitGet`
+  (pre-existing spurious-"tile missing" window). Workers now strictly
+  require `Close()` (contractually mandatory). wsitools DZI cascade is
+  co-dominant on wide slides and outside the library fix.
+- **Correctness bar:** `make test` green under `-race`; new tests
+  (frame byte-LRU ×4, budget resolution ×6, capacity helper ×4);
+  `ScaledStrips` green under `-race -count=3` (the deadlock
+  reproducer). `make bench-ndpi-mem` gate (CMU-1 ≤2300, OS-2 ≤3300 MiB
+  under `GOMEMLIMIT=2GiB`). `make bench-ndpi` ≥270 (measured 293).
+- **Bench reality (worst case, `GOMEMLIMIT=2GiB`):**
+  - CMU-1 @256: 2633 → **1948 MiB**
+  - OS-2 @256: 6643 → **2037 MiB** (2.5× wider, ~same peak — width-
+    independent), 157 → 241 Mpix/s
+  - OS-2 @1024: 7852 → **2751 MiB**
+  - Hamamatsu-1 @1024: completes at **3470 MiB** (was suspected hard-OOM)
+- **Design:** docs/superpowers/specs/2026-05-30-wsireader-v30-ndpi-memory-budget-design.md
+- **Plan:** docs/superpowers/plans/2026-05-30-wsireader-v30-ndpi-memory-budget.md
+- **Work branch:** feat/v0.30-memory-budget
+
+## Previous milestone — v0.29 (shipped 2026-05-29)
+
+- **Scope:** ReadRegion allocation-elimination perf milestone. Two
+  layers shipped (of three planned):
+  - **Layer 1:** `imageReadRegionImpl` skips `fillWhite(dst)` when
+    the requested region is fully in-bounds and doesn't touch an
+    edge tile.
+  - **Layer 2:** module-level `sync.Pool` of per-tile decode-output
+    `*decoder.Image` buffers, keyed by `(W, H, Format)`. ReadRegion
+    borrows once per call via `ImageDecodedTileInto`. Required
+    `strippedImage.DecodedTile` to honor `opts.Dst`.
+  - **Layer 3 (abandoned):** NDPI pixelCache scratchPool implemented
+    then reverted within v0.29. Race detected (evicted-buffer-recycled
+    while a cache-hit reader still held the pointer). Deferred
+    pending refcount or alternative cache topology.
+- **API additions:** none public. Internal: `borrowTileScratch` /
+  `returnTileScratch` in new `decoded_tile_scratch.go`.
+- **API breaks:** none. RawTile / DecodedTile / ReadRegion /
+  ScaledStrips behave bit-identically.
+- **Active limitations:** bench-svs unchanged because it calls
+  `DecodedTile` directly (bypasses Layer 1+2's ReadRegion-only
+  scope). 11 GB of NDPI pixelCache frame allocations remain (was
+  Layer 3's target).
+- **Correctness bar:** `make test` green; new tests under
+  `-race -count=3`: 5 scratch-pool tests, 2 fillWhite-skip tests
+  with synthetic `knownPixelReader`, 2 NDPI fast-path Dst tests.
+  v0.27 + v0.28 regression suite green. `make bench-ndpi` ≥270
+  Mpix/s (up from 220); `make bench-svs` ≥475 Mpix/s (unchanged).
+- **Sealed Q-decisions** (per spec): see design doc. Spec's Layer 3
+  Q-decisions effectively void after JIT abandonment.
+- **Deferred forward:** Layer 3 (NDPI pixelCache scratchPool) needs
+  refcount design or alternative; direct DecodedTile allocation
+  pooling; ScaledStrips internal cache profile.
+- **Bench reality (v0.29 final, Layer 1+2 only):**
+  - bench-ndpi: ~300 Mpix/s single-thread (vs 251 v0.28: **+19%**)
+  - bench-ndpi-mt: 593 Mpix/s multi-thread (vs 539 v0.28: **+10%**)
+  - bench-svs: unchanged at ~577 Mpix/s (no `ReadRegion`)
+  - bench-svs-mt: unchanged at ~2117 Mpix/s
+  - Allocation: 38.7 GB → 17 GB on bench-ndpi-mt (**-57%**)
+- **Layer 3 lessons:** the v0.27 promise pattern protects
+  population but doesn't track readers post-population. Any pool
+  reuse of cached buffers needs explicit reader-lifetime tracking
+  (refcount) — by-design future work, not a bug to chase.
+- **Design:** docs/superpowers/specs/2026-05-29-wsireader-v29-readregion-perf-design.md
+- **Plan:** docs/superpowers/plans/2026-05-29-wsireader-v29-readregion-perf.md
+- **Work branch:** feat/v0.29
+
+## Previous milestone — v0.28 (shipped 2026-05-29)
+
+- **Scope:** Cross-format decoder-handle pool. New
+  `internal/decoderhandle.Pool` primitive — a fixed-size pool of
+  long-lived `decoder.Decoder` instances per `(Slide, codec)`, sized
+  `min(NumCPU, 8)`. NDPI's v0.27 per-`strippedImage` `decoderHandle`
+  migrates to the same shared primitive (instance ownership stays
+  per-level). `Slide.ImageDecodedTile` slow path replaces per-call
+  `fac.New() / dec.Close()` with `pool.Borrow() / pool.Return()`.
+  `Slide.Close` drains every cached pool. v0.27 NDPI fast path gains
+  multi-core parallelism (was capped at single-thread by mutex).
+  Cross-format slow paths (SVS, OME-TIFF tiled, BIF, Leica SCN, IFE,
+  SZI, COG-WSI, generictiff, Philips) get measurable bulk throughput
+  improvement from eliminated `tjInit + tjDestroy` churn
+  (~290 µs/call avoided, dominated by `tjDestroy`).
+- **API additions:** none public. Internal: `decoderhandle.Pool`,
+  `Slide.decoderFor`, `Slide.handlesMu`, `Slide.handles`,
+  `Slide.HandleCountForTest` (test-only via export_test.go).
+- **API breaks:** none. RawTile bit-for-bit unchanged.
+- **Active limitations:** NDPI handle instance scope stays
+  per-strippedImage (no Slide-level consolidation). Pool capacity is
+  hardcoded at `min(NumCPU, 8)` — no public knob.
+- **Correctness bar:** `make test` green; new pool unit tests
+  (`internal/decoderhandle/handle_test.go`, 8 tests) and Slide
+  integration tests (`slide_handle_test.go`, 3 tests) pass under
+  `-race -count=3`. v0.27 NDPI fast-path tests
+  (`TestNDPIFastPathPixelParity`, `TestNDPIFastPathConcurrent`,
+  `TestNDPIDecodedTilePathParity`) pass unchanged. `make bench-ndpi`
+  ≥220 Mpix/s (tightened from 130). `make bench-svs` ≥566 Mpix/s
+  (new gate, 95% of measured 596 baseline).
+- **Sealed Q-decisions** (per spec): 10 sealed Qs covering scope,
+  primitive migration, concurrency shape, lazy vs eager init, API
+  surface, instance scope, bench coverage, gate level, multi-thread
+  bench validation, Close lifecycle.
+- **Deferred forward:** NDPI Slide-level handle consolidation;
+  sync.Pool migration; NDPI oneframe fast path (confirmed
+  unprofitable during v0.28 brainstorm); JPEG-frame cache bounding;
+  `WithScale != 1` integration. `tests/oracle/` build break stays
+  pre-existing.
+- **Bench reality:**
+  - bench-ndpi: 251 Mpix/s single-thread (v0.27 was 243; ~3% diff
+    is noise), 539 Mpix/s multi-thread (2.15× — masked by
+    ReadRegion's fillWhite Go-side allocation).
+  - bench-svs: 596 Mpix/s single-thread, **2121 Mpix/s
+    multi-thread (3.56× single-thread)** — clean validation of the
+    pool's deliverable on the slow path.
+- **Design:** docs/superpowers/specs/2026-05-29-wsireader-v28-cross-format-decoder-pool-design.md
+- **Plan:** docs/superpowers/plans/2026-05-29-wsireader-v28-cross-format-decoder-pool.md
+- **Work branch:** feat/v0.28
+
+## Previous milestone — v0.27 (shipped 2026-05-28)
+
+- **Scope:** NDPI striped fast pixel path
+  (decode-once-per-strip + blit). Closes the ~5× per-thread perf gap
+  between wsireader and openslide on NDPI tile decode. Adds a
+  decoded-pixel-frame LRU cache (`formats/ndpi.pixelFrameCache`,
+  bounded `max(NumCPU, 16)` with promise-pattern population) plus a
+  reusable long-lived decoder handle (`formats/ndpi.decoderHandle`)
+  on `strippedImage`. `Slide.ImageDecodedTile` type-asserts on a new
+  unexported `decodedTiler` interface; non-NDPI readers, non-striped
+  NDPI levels, and `WithScale != 1` calls fall through to the v0.26
+  path. Critical wrapper-delegation fix on `fileCloser`/`mmapCloser`
+  so the type assertion finds the underlying `*ndpi.tiler`. Measured
+  CMU-1.ndpi single-thread: 44.25 s → 8.03 s (44.1 → 243.1 Mpix/s);
+  v0.27 is now 0.96× of openslide.
+- **API additions:** none public. Internal: unexported `decodedTiler`
+  interface; `internal/fastpath.ErrUnsupported` sentinel;
+  `(*strippedImage).DecodedTile`, `(*tiler).ImageDecodedTile`,
+  `(*fileCloser).ImageDecodedTile`, `(*mmapCloser).ImageDecodedTile`.
+  `(*tiler).Close` now releases decoder handles (was no-op).
+- **API breaks:** none. RawTile (compressed bytes API) bit-for-bit
+  unchanged; `ScaledStrips`/`ReadRegion` inherit the speedup
+  transparently.
+- **Active limitations:** NDPI oneframe path
+  (`internal/oneframe`, Hamamatsu-1.ndpi) still uses the v0.26 slow
+  path through the dispatch fallback. RawTile + assembled JPEG-frame
+  cache unchanged. `WithScale != 1` keeps the slow path per call.
+- **Correctness bar:** `make test` green across 25 packages including
+  the 104s fixture suite; new `TestNDPIFastPathPixelParity`,
+  `TestNDPIFastPathConcurrent` (32-way fanout), cross-fixture
+  `TestNDPIDecodedTilePathParity` (CMU-1, OS-2, Hamamatsu-1 all
+  levels) all green; `make bench-ndpi` PASS at 243 Mpix/s (gate is
+  ≥130). Plan execution included a foundational pre-gate (T1.1)
+  that confirmed the design assumption (decode-then-blit ==
+  crop-then-decode at the pixel level) before building anything.
+- **Sealed Q-decisions** (per spec): see design doc §3 (10 sealed
+  Qs). Q1 architectural lever; Q2 striped only; Q3 purely internal
+  API; Q4 small bounded LRU; Q5 edge tiles keep current path;
+  Q6 RawTile + JPEG cache unchanged; Q7 mutex-serialized single
+  handle (pool deferred); Q8 type-assertion dispatch with
+  `ErrUnsupported` fallthrough; Q9 single canonical RGB frame at
+  frame resolution; Q10 `WithScale != 1` falls to slow path.
+- **Deferred forward:** NDPI oneframe fast path (next obvious lever);
+  tactical handle pooling for RawTile + ScaledStrips; JPEG-frame
+  cache bounding; `WithScale` integration. Pre-existing
+  `tests/oracle/` build break (v0.24 Level API drift) flagged as not
+  v0.27 introduced.
+- **Bench reality:** wsireader is now per-thread competitive with
+  openslide on NDPI. wsitools' multi-thread `convert --to dzi/szi`
+  inherits the win automatically through `ScaledStrips`.
+- **Design:** docs/superpowers/specs/2026-05-28-wsireader-v27-ndpi-pixel-cache-design.md
+- **Plan:** docs/superpowers/plans/2026-05-28-wsireader-v27-ndpi-pixel-cache.md
+- **Work branch:** feat/v0.27
+
+## Previous milestone — v0.26 (shipped 2026-05-26)
+
+ScaledStrips iterator — the libvips-speed primitive that dzsave / tile-
+server / region-extract tools consume. `*Slide.ScaledStrips` emits
+horizontal strips of a slide scaled to a target resolution, with
+internal parallel decode workers, per-iterator LRU tile cache, and
+lookahead pre-fetch. Per-thread throughput inherits from
+`Slide.ImageDecodedTile`, which v0.27 has now made competitive with
+openslide on NDPI.
+
+## Previous milestone — v0.20 (shipped 2026-05-20)
+
+- **Scope:** Cross-format `Writer` typed field — closes R22.
+  Adds `Writer string` to `wsireader.Metadata` carrying the
+  file-producer identifier (distinct from `ScannerManufacturer`
+  scanner-OEM and `ScannerSoftware []string` broader stack).
+  Per-format population in all 10 readers (SVS canonical +
+  Grundium detection from v0.18; NDPI; Philips; OME-TIFF
+  promoting ome.creator; Leica SCN; BIF; IFE; SZI; Generic-TIFF
+  with wsi-tools override; COG-WSI from WSIToolsVersion private
+  tag 65084). 5 plan tasks single-batch execution. Pure-additive;
+  no API or behavior breakage.
+- **API additions:** `wsireader.Metadata.Writer string` typed
+  field. No new sentinels, packages, or interface methods.
+- **API breaks:** none.
+- **Active limitations:** unchanged from v0.19. No new L items.
+- **Deviations from upstream Python opentile** (canonical list at
+  docs/deferred.md §1a): unchanged — v0.20 is a typed-field
+  surfacing of values wsireader already reads.
+- **Correctness bar:** make test green; TestSlideParity 40 fixtures
+  green; TestCrossFormatMetadata extended with per-fixture
+  `wantWriterContains` substring assertions (Aperio Image
+  Library, Grundium Ocus, NanoZoomer, "4.0.3", Bio-Formats,
+  iScan 1.1, GT450, 1.4.0 SCN, "Scan it", wsitools); all green.
+  `make cover` ≥80% per package.
+- **Sealed Q-decisions** (per spec): typed `Writer` (Q1);
+  per-format population at the same site as existing
+  ScannerSoftware logic (Q2); Properties keys retained
+  backward-compat (Q3); converted-file semantics — writer is the
+  converter, scanner attribution preserved (Q5); R23 derived
+  bug filed for separate fix (out-of-scope).
+- **Deferred forward:** R19 (bare DZI), R23 (re-apply v0.18 SVS
+  detectWriter to Grundium-source COG-WSI). L19, L20, L23-L25,
+  L26-L29, L30-L34, R4/R6/R9, R15.
+- **R22 retired:** cross-format Writer typed field — shipped
+  (see deferred.md §8n).
+- **Bench reality:** no perf-axis work; pure metadata-surfacing
+  milestone.
+- **Design:** docs/superpowers/specs/2026-05-20-wsireader-v20-writer-typed-field-design.md
+- **Plan:** docs/superpowers/plans/2026-05-20-wsireader-v20-writer-typed-field.md
+- **Work branch:** feat/v0.20
+
+## Previous milestone — v0.19 (shipped 2026-05-20)
+
+COG-WSI support. Closed the user's two GH issues
+([opentile-go#5](https://github.com/wsilabs/opentile-go/issues/5) generic-
+TIFF WSI-tag awareness + integer-multiple pyramid ratio
+relaxation; [opentile-go#6](https://github.com/wsilabs/opentile-go/issues/6)
+dedicated `cogwsi` reader). New `formats/cogwsi/` package +
+`internal/cog/` ghost-area parser + 8 typed WSI private-tag
+accessors on `*tiff.Page` (tags 65080-65087). cogwsi wraps an
+inner generictiff Tiler (Option A); validation at Open returns
+`ErrNotConformantCOGWSI`. Added `wsireader.FormatCOGWSI`.
+TestSlideParity grew 30 → 40 fixtures. R21 retired — plain
+geospatial COG permanently YAGNI for wsireader.
+
+**Patch v0.19.1 (shipped 2026-05-20):** coverage cleanup —
+cogwsi 77.5% → 91.2%; szi 76.8% → 92.8%; oneframe 70.4% →
+93.1% (new `internal/oneframe/oneframe_test.go` from scratch).
+No API or behavior changes. Flagged `internal/oneframe.warm()`
+as dead-code candidate.
+
+## Previous milestone — v0.18 (shipped 2026-05-09)
+
+SVS writer-vendor detection. Closes misattribution bug where
+Grundium-written SVS files (and any other non-Aperio writer)
+reported ScannerManufacturer="Aperio". v0.18 detects the actual
+writer from ImageDescription first-line + TIFF Software/Make
+tags; namespaces Properties keys per detected writer. Documents
+recognized writer set explicitly. OME-TIFF audited (already
+correct; docs extended). 3 plan tasks single batch.
+
+## Previous milestone — v0.17 (shipped 2026-05-09)
+
+Cross-format Metadata expansion — closes R20. Hybrid: typed
+additions (MicronsPerPixel + per-axis X/Y; ImageDescription) +
+Properties map[string]string for wsireader-canonical extensions
+and vendor-namespaced passthrough. Every format reader updated
+to populate the new fields. Format-specific Metadata structs
+cleaned up per Q4 Option B.
+
+## Previous milestone — v0.16 (shipped 2026-05-09)
+
+Smart Zoom Image (SZI) reader. Closes R18. New formats/szi/ +
+internal/dzi/ packages; wsireader.FormatSZI + wsireader.CompressionPNG
+enums; mmap-aliased ZIP-entry tile fetch; szi.MetadataOf accessor +
+szi.Metadata with VendorProperties map; 2 fixtures (CMU-1.szi +
+scan_618_grundium 709 MB) wired into TestSlideParity (28 → 30).
+Bare DZI (R19) still parked but pre-prepared via internal/dzi.
+
+## Earlier milestones
+
+- v0.15 (2026-05-08): Naming cleanup — AssociatedImage.Kind() →
+  Type() (DICOM convention); generic-TIFF + Leica SCN emitted
+  "macro" → "overview" (aligns with DICOM + Python opentile + 6
+  sibling format readers). IFE preserves both. Breaking change;
+  pre-1.0; sole-consumer sign-off.
+- v0.14 (2026-05-08): Novel-codec milestone — generic-TIFF reader
+  recognizes 4 new tile compression tag values (WebP / JPEG XL /
+  AVIF / HTJ2K) produced by the user's wsi-tools transcoder. Plus
+  a wsi-tools ImageDescription parser. Additive — no breaking
+  changes.
+- v0.13 (2026-05-08): Bandwidth-deduplication API — Level.TilePrefix
+  + TileBodyInto + TileBodyMaxSize + wsireader.SpliceJPEGTile helper.
+  Additive (no breaking changes).
+- v0.12 (2026-05-07): Naming cleanup — striped→stripped; Format-
+  Philips→FormatPhilipsTIFF; FormatOME→FormatOMETIFF; package
+  renames formats/philips→philipstiff and formats/ome→ometiff.
+  First milestone using subagent-driven-development skill.
+- v0.11 (2026-05-06): Leica SCN reader; first real-fixture multi-
+  channel; first multi-region "discontinuous scanning" reader.
+- v0.10 (2026-05-06): generic-TIFF catch-all reader.
+- v0.9 (2026-05-01): perf milestone — mmap default + TileInto +
+  WarmLevel + splice template.
+- v0.8: Iris IFE — first non-TIFF format.
+- v0.7: Ventana BIF — first format beyond upstream coverage.
+- v0.6: OME-TIFF — closes upstream Python opentile's format set.
+- v0.5: Philips TIFF (third format).
+- v0.4: NDPI completeness (L12 OOB-fill + L17 label crop).
+- v0.3: polish, settled the public API shape.
+- v0.2: NDPI + BigTIFF + associated images + Python parity oracle.
+- v0.1: Aperio SVS tiled-level passthrough.
+
+## Invariants
+
+- **Don't gratuitously break the public API.** The sibling projects `wsitools` and `openscope` import this package directly ([[project_wsi_ecosystem]]), so renaming/moving/removing exported names breaks real consumers — coordinate such a change with the owner. Adding new exported names is always fine. (This is a practical consumer-compat note, not an API freeze: there is no v1.0 ceremony and no version-bump gate — refactor freely as long as the exported surface keeps working.)
+- **Don't guess format behavior — read upstream.** This is a **direct port** of Python opentile (which delegates format details to tifffile). Whenever classification, layout, tag semantics, or edge-case handling is unclear: **read `imi-bigpicture/opentile` first, then `cgohlke/tifffile`**. Guessed behavior cost v0.2 five separate debugging cycles (NDPI IFD layout, NDPI metadata tag numbers, NDPI StripOffsets tag, NDPI striped vs. oneframe gate, APP14 byte values) — every one fixed by reading the actual upstream source. The v0.4 plan elevates this to a structural per-task `Step 0: Confirm upstream` action that the executor must run before any production-code edit. The rule: if you catch yourself reasoning from first principles about a WSI format quirk, stop and find the upstream code that handles it. Port directly, adapt for Go idioms, but preserve the logic.
+- **No cutting corners; no active users yet.** Complete things we know are broken before moving on. When a bug is identified, the rule is: fix it, don't defer. Plan thoroughly for v0.3+ rather than race.
+- **Architectural placement of ported logic:** format-specific quirks belong in the format package (`formats/ndpi/`, `formats/svs/`), not `internal/tiff`. `internal/tiff` stays a generic TIFF/BigTIFF/NDPI-IFD parser. Examples: NDPI page-series grouping, SVS ImageDescription quirks, Philips sparse-tile filling.
+- **cgo is for codec decode only.** `internal/jpegturbo/` links libjpeg-turbo (also the `tjTransform` lossless DCT-domain crops); it is the only codec linked under *every* `cgo` build. `decoder/jpeg2000` (OpenJPEG) and `decoder/{jpegxl,webp,avif,htj2k}` (libjxl/libwebp/libavif/openjph) are each disableable via a `no<codec>` build tag — `nojp2k`, `nojxl`, `nowebp`, `noavif`, `nohtj2k` (Linux CI builds `nohtj2k`; macOS + Windows CI build all six). `internal/openslideshim/` (build tag `openslidebench`) links libopenslide for the benchmark suite only. The one non-codec cgo dependency is **lcms2** for ICC→sRGB color management (`wsireader.WithSRGB` / `Slide.ToSRGB`, opentile-go#130): `internal/color`, linked through `decoder/all` and dropped by `-tags nolcms2` (or `nocgo`) like a codec, so importers that pick codec packages individually never link it. The separate `capi/` module uses cgo for the C ABI itself and passes `WR_DECODE_SRGB` through to that; the Python binding (`python/`) is pure ctypes over that library. Library importers never link capi. Raw-tile reads are pure Go except NDPI stripped/one-frame levels, the NDPI label, Philips sparse tiles and OME-TIFF one-frame levels, which crop/fill through libjpeg-turbo. Under `nocgo` / `CGO_ENABLED=0` every codec-dependent path returns an error wrapping `decoder.ErrCodecUnavailable` (tests skip on it via `internal/testutil.SkipIfNoDecode`) and the rest works. (`wsireader.ErrCGORequired` is the same value, so either name works.) The same six codecs build on Windows (x86-64) via vcpkg's `x64-mingw-static` triplet with a MinGW-w64 toolchain — the `integration-windows` CI job runs the full suite there (openjph is not an MSYS2 package, so vcpkg is the only MinGW HTJ2K path). See `docs/windows-dev.md`.
+- **License: PolyForm Noncommercial 1.0.0** (Toby C. Cornish). Material derived from opentile (Apache 2.0, Sectra AB) and tifffile (BSD 3-Clause, Christoph Gohlke) is used under those licenses: keep their attribution in `NOTICE` and their texts in `third_party/` (license obligations — keep them even as the project grows independent), and credit any newly ported code the same way. Not affiliated with or endorsed by Sectra AB or the BigPicture project.
+- **Parity with upstream is the correctness bar.** Upstream's pytest cases are ported to Go tests; a fixture-backed integration suite compares tile bytes against a committed snapshot. An opt-in `//go:build parity` harness that shells out to Python opentile is v0.2.
+- **Lock-free hot path for metadata.** Parsed IFDs, per-tile offset/length arrays, and metadata are populated at `Open()` time and immutable thereafter. `Tile()` is safe to call concurrently from many goroutines — the shared-state caches in `formats/ndpi/stripped.go` (per-frame assembly cache) and `formats/ndpi/oneframe.go` (extended-frame cache) use double-checked locking and `sync.Once` respectively and produce byte-deterministic results regardless of which goroutine populates them first.
+
+## Conventions
+
+- Module path: `github.com/wsilabs/wsireader`
+- Go 1.23+ (for `iter.Seq2`)
+- `internal/tiff` and `internal/jpeg` are internal — both shaped for wsireader's needs, not general-purpose libraries. `internal/jpegturbo` is the only cgo package in the module.
+- Format subpackages (`formats/svs/`, `formats/ndpi/`, …) are public; `formats/all` is the umbrella registration package
+- `io.ReaderAt` + `int64` size is the core input (stdlib `*os.File` satisfies concurrent-use semantics)
+- Public tile methods: `Level.Tile(x, y int)` returns raw compressed bytes; `Level.TileReader(x, y)` streams via `io.SectionReader`; `Level.Tiles(ctx)` is serial row-major via `iter.Seq2`
+- **Spelling: a strip-organized TIFF level is `stripped`, never `striped`.** The TIFF spec word is `strip` (`StripOffsets`/`StripByteCounts`/`RowsPerStrip`), so the past participle is `stripped`; `striped` derives from `stripe` (a color band) and is the legacy v0.2 misspelling the v0.12 rename retired. The wrong spelling *looks* right, so it keeps creeping back into fresh identifiers/comments — don't reintroduce it. (Historical records — CHANGELOG, `docs/deferred.md §terminology`, milestone notes above — deliberately keep the old spelling verbatim.)
+
+## Sample slides
+
+Local slides live in `/sample_files/` (gitignored). v0.6 fixture set:
+- `sample_files/svs/CMU-1-Small-Region.svs` (1.9 MB, JPEG) — primary fixture
+- `sample_files/svs/CMU-1.svs` (177 MB, JPEG) — full-slide fixture
+- `sample_files/svs/JP2K-33003-1.svs` (63 MB, JPEG 2000 passthrough) — proves JP2K path works without a codec
+- `sample_files/svs/scan_620_.svs` (270 MB, BigTIFF JPEG, Grundium) — full-walk fixture exercising L18 (no shared JPEGTables)
+- `sample_files/svs/svs_40x_bigtiff.svs` (4.8 GB, BigTIFF JPEG, Grundium) — sampled fixture; first BigTIFF SVS in the suite
+- `sample_files/ndpi/CMU-1.ndpi` (188 MB) — small NDPI fixture
+- `sample_files/ndpi/OS-2.ndpi` (931 MB) — medium NDPI with multiple series + a Map page
+- `sample_files/ndpi/Hamamatsu-1.ndpi` (6.6 GB) — **NDPI 64-bit offset extension**; sampled fixture; carries a Map page
+- `sample_files/philips-tiff/Philips-1.tiff` (311 MB, 8 levels) — Hamamatsu-scanned, no associated images
+- `sample_files/philips-tiff/Philips-2.tiff` (872 MB, 10 levels) — 3D Histech-scanned, Macro-only
+- `sample_files/philips-tiff/Philips-3.tiff` (3.1 GB, 9 levels, BigTIFF) — Hamamatsu-scanned, Macro + Label
+- `sample_files/philips-tiff/Philips-4.tiff` (277 MB, 9 levels) — Philips-scanned, exercises sparse-tile blank-tile path heavily
+- `sample_files/ome-tiff/Leica-1.ome.tiff` (689 MB, 5 levels, BigTIFF) — single main pyramid + macro
+- `sample_files/ome-tiff/Leica-2.ome.tiff` (1.2 GB, 6 levels × 4 main pyramids, BigTIFF) — multi-image OME; exercises the v0.6 multi-image deviation
+- `sample_files/bif/Ventana-1.bif` (227 MB) — DP 200 spec-compliant; tifffile parity oracle target
+- `sample_files/bif/OS-1.bif` (3.6 GB) — legacy iScan Coreo; sampled fixture
+- `sample_files/ife/cervix_2x_jpeg.iris` (2.16 GB, 9 levels, JPEG) — first non-TIFF fixture; downloaded from Iris's public S3 bucket; original-download SHA256 `b080859913d2…`. Sampled fixture (cervix is too large for full-walk under the 5 MB per-fixture cap). **NOTE:** the S3 file ships a stale resolution header (opentile-go#81 — computed for a 4-layer max_scale=64 pyramid but the file is 9-layer max_scale=256); after downloading, make it conformant with `go run ./cmd/ifefixheader -appmag 40 -mpp 0.262968 sample_files/ife/cervix_2x_jpeg.iris` (this changes the SHA). The IFE resolution tests expect the patched header.
+- `sample_files/szi/CMU-1.szi` (1.5 MB, 16 levels, JPEG) — canonical CMU-1 re-encoded as SZI by smartinmedia spec authors; first ZIP-backed fixture
+- `sample_files/szi/scan_618_grundium_SZI.szi` (709 MB, 19 levels, JPEG) — Grundium-scanner-produced SZI; sampled fixture
+
+## Commands
+
+The Makefile bundles every gate. Prefer it over typing the env-var dance manually:
+
+```sh
+make test     # go test ./... -race -count=1
+make cover    # ≥80% per package; WSIREADER_TESTDIR auto-set
+make parity   # batched parity oracle vs Python opentile 0.20.0
+make vet      # go vet ./...
+make bench    # NDPI per-tile throughput regression gate
+```
+
+Direct invocations (when the Makefile-implicit env defaults aren't right):
+
+```sh
+# regenerate parity fixtures from real slides (walks svs/ and ndpi/)
+WSIREADER_TESTDIR="$PWD/sample_files" \
+  go test ./tests -tags generate -run TestGenerateFixtures -generate -v
+
+# byte-parity vs Python opentile 0.20.0 with custom Python interpreter
+WSIREADER_ORACLE_PYTHON=/private/tmp/opentile-py/bin/python \
+WSIREADER_TESTDIR="$PWD/sample_files" \
+  go test ./tests/oracle/... -tags parity -v
+```
+
+## Execution mode
+
+Plan execution uses `superpowers:subagent-driven-development`: one fresh implementer subagent per plan task, followed by a spec-compliance review subagent and a code-quality review subagent. Tasks are batched 4–6 at a time; after each batch, execution halts for a controller checkpoint before the next batch begins.

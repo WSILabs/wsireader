@@ -1,0 +1,26 @@
+# Go build artifacts
+*.exe
+*.test
+*.out
+
+# IDE / agent local state
+.idea/
+.vscode/
+.claude/
+
+# Local test data
+/testdata/slides/
+/sample_files/
+
+# macOS
+.DS_Store
+
+# Local direnv env (machine-specific paths)
+.envrc
+/compare
+
+# C API build output
+/capi/build/
+
+# vcpkg manifest-mode install tree (scripts/devenv.sh, Windows CI)
+/vcpkg_installed/

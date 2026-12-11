@@ -1,0 +1,371 @@
+{
+  "slide": "Ventana-1.bif",
+  "format": "bif",
+  "levels": [
+    {
+      "index": 0,
+      "size": [
+        23432,
+        21504
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        24,
+        21
+      ],
+      "compression": "jpeg",
+      "mpp_um": 0.25,
+      "pyramid_index": 0
+    },
+    {
+      "index": 1,
+      "size": [
+        11716,
+        10752
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        12,
+        11
+      ],
+      "compression": "jpeg",
+      "mpp_um": 0.5,
+      "pyramid_index": 0
+    },
+    {
+      "index": 2,
+      "size": [
+        5858,
+        5376
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        6,
+        6
+      ],
+      "compression": "jpeg",
+      "mpp_um": 1,
+      "pyramid_index": 0
+    },
+    {
+      "index": 3,
+      "size": [
+        2929,
+        2688
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        3,
+        3
+      ],
+      "compression": "jpeg",
+      "mpp_um": 2,
+      "pyramid_index": 0
+    },
+    {
+      "index": 4,
+      "size": [
+        1464,
+        1344
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        2,
+        2
+      ],
+      "compression": "jpeg",
+      "mpp_um": 4,
+      "pyramid_index": 0
+    },
+    {
+      "index": 5,
+      "size": [
+        732,
+        672
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "jpeg",
+      "mpp_um": 8,
+      "pyramid_index": 0
+    },
+    {
+      "index": 6,
+      "size": [
+        366,
+        336
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "jpeg",
+      "mpp_um": 16,
+      "pyramid_index": 0
+    },
+    {
+      "index": 7,
+      "size": [
+        183,
+        168
+      ],
+      "tile_size": [
+        1024,
+        1024
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "jpeg",
+      "mpp_um": 32,
+      "pyramid_index": 0
+    }
+  ],
+  "metadata": {
+    "magnification": 40,
+    "scanner_manufacturer": "Roche",
+    "scanner_serial": "2000515",
+    "acquisition_rfc3339": "2022-07-21T15:32:47Z"
+  },
+  "sampled_tiles": {
+    "0:0:0": {
+      "sha256": "c6f3eafd1cf4fcc8c7fed950ae411cf1c9e080bac27e408598d968eaec93934a",
+      "reason": "top-left corner"
+    },
+    "0:0:20": {
+      "sha256": "f2ff3119e5e04b18bee60c67f3b9e61fea59278631cf3d065249c07166c04d3a",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "0:12:1": {
+      "sha256": "5ca6c25293ccff3f8d7ba907c8456f39613d39ba337a92fd48f9943c2ccac702",
+      "reason": "near-top mid-column"
+    },
+    "0:12:10": {
+      "sha256": "b8fb372cf0ae96a422dbb304b26441db2d31ddbddd4fbcdbc61ff224d87c44d0",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "0:18:15": {
+      "sha256": "b86f4e6e9fad99fe2707216cb4261bef92b5fcc64f331198ddc07699a99a7fa3",
+      "reason": "interior diagonal q3"
+    },
+    "0:1:10": {
+      "sha256": "8b4536724c129da687b46f21e7bd6a728a109c18c0e67355a10318dfcbbdf4e5",
+      "reason": "near-left mid-row"
+    },
+    "0:23:0": {
+      "sha256": "a75a49bd24d65c39f1c95982cd1c3fc1f9e2c75683a6b7a99b437b632caff5c7",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "0:23:10": {
+      "sha256": "eb22615fd87c5a0d0a06536aff73b0f2db380bb7a30bba37af6a1aa552f57b50",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "0:23:20": {
+      "sha256": "4824955ae5eb5052af2a8433087af137e05f4cb7fa84ca47d4b5449518b3547f",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "0:6:5": {
+      "sha256": "898cfc21ff6b383b0ee74479eb67f7e6676fca41b911d1dc428649890ce50ff5",
+      "reason": "interior diagonal q1"
+    },
+    "1:0:0": {
+      "sha256": "d2197761de6146b79feed6e91852e02ae13b139ebb7247538153c95ff8949b88",
+      "reason": "top-left corner"
+    },
+    "1:0:10": {
+      "sha256": "855f872e4e07698c720f1275dbbebafb23c39ba40a4958f64b9cfc0de5ffaf62",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "1:11:0": {
+      "sha256": "595fa568751065fecafb8184fedd733215a87e1486dd9999bdd84b099b269543",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "1:11:10": {
+      "sha256": "43ec236da00003082f44e045de1a2a2fd5bc1cc53ffbf3596287c114f4bb932a",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "1:11:5": {
+      "sha256": "83a1296652384546235d98e272b32277091fe7b8716653ff47f0639294144dbe",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "1:1:5": {
+      "sha256": "075ea187dad3e8514333be988200b163049b09aa2a051086854bdfed2d0b7037",
+      "reason": "near-left mid-row"
+    },
+    "1:3:2": {
+      "sha256": "7af7577a17921b7400104c2a04d4beb65bb78445ecd7b3fc8a87077c3bb434f9",
+      "reason": "interior diagonal q1"
+    },
+    "1:6:1": {
+      "sha256": "81e762a42a3763a9220e8a86a88d4a0cc5cbc6d18674b01a623ce57ff1096792",
+      "reason": "near-top mid-column"
+    },
+    "1:6:10": {
+      "sha256": "81c853b626e515f92ed6343dec66d7bcf456aa09d99a727156bcb04ec7749d1f",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "1:6:5": {
+      "sha256": "1689465b8c66d7d388b49f616c95fda7cb5018746b003f2c128c7a8aafecc930",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "1:9:8": {
+      "sha256": "e2e2c6b34726d13d240bb94175af0b2214301f8d5cdd9edd603d1c0368474eff",
+      "reason": "interior diagonal q3"
+    },
+    "2:0:0": {
+      "sha256": "c1aa4a847ab8056c63a3b03753b6e8fad4ac8ba7f7a8e7480f67e256b85f4ff0",
+      "reason": "top-left corner"
+    },
+    "2:0:5": {
+      "sha256": "e53d5051c2a3215a6847f14b2c17fdbf5744a954f3d3fe021ead19f29c3d1f45",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "2:1:1": {
+      "sha256": "59aebc8de8ac5afb4c31a492611af8ecfa02aaf352cd415629257dd6942c6449",
+      "reason": "interior diagonal q1"
+    },
+    "2:1:3": {
+      "sha256": "8fc9eae81195ccbcec78487ab11e6f53feab50ea9851a44e450861af0e9d33cd",
+      "reason": "near-left mid-row"
+    },
+    "2:3:1": {
+      "sha256": "79463884c4ae2ee76c2e3091a8b9ee6305c73db623954d81fb8b3da4e33ed944",
+      "reason": "near-top mid-column"
+    },
+    "2:3:3": {
+      "sha256": "9fce652b4a9201b0ccb145a73f11763306b2e08855020ce415a788f72415b10f",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "2:3:5": {
+      "sha256": "c50cad57aab595c99512dc75f98d2ef1db12b0336ae5378203c895096e314307",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "2:4:4": {
+      "sha256": "1782875cea74ae6bbea80c85c0c37f2f3d7b78280873397abcba407d8d5f0701",
+      "reason": "interior diagonal q3"
+    },
+    "2:5:0": {
+      "sha256": "3ef45188915873ca6bd21b75b43ea1bab26911ac9da1699459e9e3442183cc4a",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "2:5:3": {
+      "sha256": "c54de8b35164797dab5c5f4231452e66fc4c4feaeba80f752283b20360746a5b",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "2:5:5": {
+      "sha256": "70f5ec9f89b0b19d3ccd19489c08b08cfa275aa5b8cb51beed64427eda60f01a",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "3:0:0": {
+      "sha256": "e4e5c3a1ae26b00a173451a667fa9e6ac5b5a5f650c27813229c1d01a0b2db45",
+      "reason": "top-left corner"
+    },
+    "3:0:2": {
+      "sha256": "396139ab8688b6d7c74a2595de6e5c60863e741ec0c0fe4eea31dde7b353ddf0",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "3:1:1": {
+      "sha256": "5afba73f5b6b65256dcc77d1a19e053d24d14c83efe2bdd77c2ba04b10d1e36b",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "3:1:2": {
+      "sha256": "a47cf35972485a34d106b2e349fdd09247230318ee157475c6f92cc6088b01cb",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "3:2:0": {
+      "sha256": "824d6450889c914173fe1247d90f29397efd509ad82fa4eb6fa3e88ec7346249",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "3:2:1": {
+      "sha256": "e7cd157e8732f13dddbf1bbaf87fb1c3cacf59d51ade38767a1386796c7c776d",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "3:2:2": {
+      "sha256": "2ff552f9063db17867d2d06e3e92032f7617e05bf04c60844e7aa8bfd253489b",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "4:0:0": {
+      "sha256": "05b453eed615c1e9192c9788ec1533d02e95aa7916f43d0cbc8197f714ca58ca",
+      "reason": "top-left corner"
+    },
+    "4:0:1": {
+      "sha256": "4155eb74e176c06cd0442ff6f4420960afb4a7ad291b907b65134b3f5e8c7d10",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "4:1:0": {
+      "sha256": "c56c0b7afd341c8046e4912d8a02ecc7e4683d33bc049f94955b48f8066236c5",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "4:1:1": {
+      "sha256": "0f4b7dabf629e119b6eb8bb6fa154027ef6c8f54115fd43c324ccaf4a1a93232",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "5:0:0": {
+      "sha256": "8655e80e97c0897e5bd9828c1da45aebfad8938ea8ba4f04689f50ad65d98f51",
+      "reason": "top-left corner"
+    },
+    "6:0:0": {
+      "sha256": "e6180af6ce9735baaf3b9e4f8add68192c75ca3b87c20d74b4ab938f187bf501",
+      "reason": "top-left corner"
+    },
+    "7:0:0": {
+      "sha256": "3fa3dadcfdcf3666c454b1b2748f2e83fb61016cadbcf1b1bbb41f6ccadc92ac",
+      "reason": "top-left corner"
+    }
+  },
+  "associated": [
+    {
+      "type": "overview",
+      "size": [
+        1251,
+        3685
+      ],
+      "compression": "none",
+      "sha256": "4cf1d4afe22752b69a770554607fa8ffeb82060f4da0cff9beed3d137e90c990"
+    },
+    {
+      "type": "label",
+      "size": [
+        1251,
+        1228
+      ],
+      "compression": "none",
+      "sha256": "b0581f5947d91162baaff8f1e7783b8ed20f977905baca5b98fb7d9a83052596"
+    },
+    {
+      "type": "probability",
+      "size": [
+        1251,
+        3685
+      ],
+      "compression": "lzw",
+      "sha256": "79d896edac963d3559d7140729c0e8d6fa340f00a7e1ec07546bf85a850fed30"
+    }
+  ]
+}

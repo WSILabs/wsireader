@@ -1,0 +1,251 @@
+package dicom
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"sync"
+
+	"github.com/wsilabs/wsireader"
+	idicom "github.com/wsilabs/wsireader/internal/dicom"
+)
+
+// SeriesInfo summarizes one WSM series discovered under a path.
+//
+// The series-level attributes (StudyUID through SeriesNumber, and
+// Manufacturer / Model / Magnification) come from the series' level-0
+// VOLUME instance: the one with the largest TotalPixelMatrixColumns, ties
+// broken by path. A series without a VOLUME instance uses its first file by
+// path.
+type SeriesInfo struct {
+	SeriesUID     string
+	LevelCount    int    // number of VOLUME instances (≈ pyramid levels)
+	InstanceCount int    // number of WSM instances in the series (all roles)
+	Manufacturer  string // from the level-0 VOLUME instance
+	Model         string
+	Magnification float64 // ObjectivePower
+
+	StudyUID            string   // 0020,000D Study Instance UID
+	FrameOfReferenceUID string   // 0020,0052 Frame of Reference UID
+	ContainerIdentifier string   // 0040,0512 Container Identifier (the slide ID)
+	SpecimenIdentifiers []string // 0040,0560 > 0040,0551, non-empty, deduplicated; nil if none
+	AccessionNumber     string   // 0008,0050
+	SeriesDescription   string   // 0008,103E
+	// SeriesNumber is 0020,0011; HasSeriesNumber is false when it is
+	// absent, empty or not an integer.
+	SeriesNumber    int
+	HasSeriesNumber bool
+
+	// Roles lists the WSM image types present, in the fixed order VOLUME,
+	// LABEL, OVERVIEW, THUMBNAIL.
+	Roles []string
+	// OpenPath is an absolute path to one of the series' files (its level-0
+	// VOLUME file when it has one); OpenSeries(OpenPath) opens this series.
+	OpenPath string
+	// Dominant reports whether this is the series OpenSeries opens for the
+	// folder (the most VOLUME instances, ties → lexicographically first
+	// SeriesUID). For a single-.dcm path the one entry is always dominant.
+	Dominant bool
+}
+
+// roleOrder is the fixed order of SeriesInfo.Roles.
+var roleOrder = []string{"VOLUME", "LABEL", "OVERVIEW", "THUMBNAIL"}
+
+// seriesRep returns the instance a series' attributes come from: the
+// level-0 VOLUME (largest TotalCols, ties → first by path), else the first
+// instance by path. insts must be sorted by path and non-empty.
+func seriesRep(insts []idicom.Instance) idicom.Instance {
+	best := -1
+	for i, in := range insts {
+		if roleOfInstance(in) != "VOLUME" {
+			continue
+		}
+		if best < 0 || in.TotalCols > insts[best].TotalCols {
+			best = i
+		}
+	}
+	if best < 0 {
+		best = 0
+	}
+	return insts[best]
+}
+
+// seriesInfosFromInstances groups WSM instances by SeriesUID and summarizes
+// each; dominant names the series to flag Dominant. insts must be sorted by
+// path (scanWSMInstances does this) so the summary is deterministic.
+func seriesInfosFromInstances(insts []idicom.Instance, dominant string) []SeriesInfo {
+	groups := groupBySeriesUID(insts)
+	out := make([]SeriesInfo, 0, len(groups))
+	for _, g := range groups {
+		rep := seriesRep(g.insts)
+		si := SeriesInfo{
+			SeriesUID:           g.uid,
+			InstanceCount:       len(g.insts),
+			Manufacturer:        rep.Manufacturer,
+			Model:               rep.Model,
+			Magnification:       rep.ObjectivePower,
+			StudyUID:            rep.StudyUID,
+			FrameOfReferenceUID: rep.FrameOfReferenceUID,
+			ContainerIdentifier: rep.ContainerIdentifier,
+			SpecimenIdentifiers: append([]string(nil), rep.SpecimenIdentifiers...),
+			AccessionNumber:     rep.AccessionNumber,
+			SeriesDescription:   rep.SeriesDescription,
+			OpenPath:            rep.Path,
+			Dominant:            g.uid == dominant,
+		}
+		if n, err := strconv.Atoi(rep.SeriesNumber); err == nil {
+			si.SeriesNumber, si.HasSeriesNumber = n, true
+		}
+		if abs, err := filepath.Abs(rep.Path); err == nil {
+			si.OpenPath = abs
+		}
+		present := map[string]bool{}
+		for _, in := range g.insts {
+			role := roleOfInstance(in)
+			present[role] = true
+			if role == "VOLUME" {
+				si.LevelCount++
+			}
+		}
+		for _, r := range roleOrder {
+			if present[r] {
+				si.Roles = append(si.Roles, r)
+			}
+		}
+		out = append(out, si)
+	}
+	return out
+}
+
+// scanWSMInstances parses all valid WSM instances in dir, sorted by path.
+// It fast-rejects non-DICOM files with the DICM magic pre-filter and parses
+// the survivors with a bounded worker pool. The parse is metadata-only
+// (ParseInstance skips PixelData), so per-file cost is a small header read.
+// Instances that fail to parse, aren't WSM, or have no total pixel matrix
+// are skipped. OpenSeries and ListWSMSeries both scan through here.
+func scanWSMInstances(dir string) []idicom.Instance {
+	entries, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))
+	var candidates []string
+	for _, p := range entries {
+		if hasDICMMagic(p) {
+			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan string)
+	var mu sync.Mutex
+	var out []idicom.Instance
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for p := range jobs {
+				in, err := idicom.ParseInstance(p)
+				if err != nil || in.SOPClassUID != idicom.WSMStorageUID ||
+					in.TotalCols <= 0 || in.TotalRows <= 0 {
+					continue
+				}
+				mu.Lock()
+				out = append(out, in)
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, p := range candidates {
+		jobs <- p
+	}
+	close(jobs)
+	wg.Wait()
+	// Workers finish in any order; sort so every consumer sees one order.
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// scanPath resolves path — a folder or one .dcm file — to its folder and
+// scans every WSM instance there. For a file, anchorUID is that file's
+// SeriesUID; a file that isn't a DICOM WSM instance fails with an error
+// wrapping wsireader.ErrUnsupportedFormat. A stat failure is returned as is
+// (an *fs.PathError).
+func scanPath(path string) (dir, anchorUID string, insts []idicom.Instance, err error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("dicom: stat %s: %w", path, err)
+	}
+	dir = path
+	if !fi.IsDir() {
+		dir = filepath.Dir(path)
+		if !hasDICMMagic(path) {
+			return "", "", nil, fmt.Errorf("dicom: %s is not a DICOM file: %w", path, wsireader.ErrUnsupportedFormat)
+		}
+		in, err := idicom.ParseInstance(path)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("dicom: parse %s: %v: %w", path, err, wsireader.ErrUnsupportedFormat)
+		}
+		if in.SOPClassUID != idicom.WSMStorageUID {
+			return "", "", nil, fmt.Errorf("dicom: %s is not a WSM instance (SOP class %s): %w", path, in.SOPClassUID, wsireader.ErrUnsupportedFormat)
+		}
+		anchorUID = in.SeriesUID
+	}
+	return dir, anchorUID, scanWSMInstances(dir), nil
+}
+
+// filterSeries returns the instances of insts whose SeriesUID is uid.
+func filterSeries(insts []idicom.Instance, uid string) []idicom.Instance {
+	var kept []idicom.Instance
+	for _, in := range insts {
+		if in.SeriesUID == uid {
+			kept = append(kept, in)
+		}
+	}
+	return kept
+}
+
+// countSeries returns the number of distinct SeriesUIDs in insts.
+func countSeries(insts []idicom.Instance) int {
+	seen := map[string]bool{}
+	for _, in := range insts {
+		seen[in.SeriesUID] = true
+	}
+	return len(seen)
+}
+
+// ListWSMSeries enumerates the WSM series under a path without opening a
+// slide. For a directory it returns one SeriesInfo per distinct WSM
+// SeriesUID, sorted by SeriesUID, with Dominant set on the series
+// OpenSeries(dir) opens. For a single .dcm it returns exactly one entry,
+// anchored to that file's SeriesUID (same-series siblings only), flagged
+// Dominant. A valid directory with no WSM instances returns an empty slice
+// and nil error; a stat error returns an error (an *fs.PathError), and a
+// single file that isn't a DICOM WSM instance an error wrapping
+// wsireader.ErrUnsupportedFormat.
+//
+// It scans exactly like OpenSeries (same DICM pre-filter, same WSM filter,
+// same dominant rule), and its output is deterministic: the same folder
+// always lists the same entries with the same values.
+func ListWSMSeries(path string) ([]SeriesInfo, error) {
+	_, anchor, insts, err := scanPath(path)
+	if err != nil {
+		return nil, err
+	}
+	dominant := dominantSeriesUID(insts)
+	if anchor != "" {
+		insts = filterSeries(insts, anchor)
+		dominant = anchor
+	}
+	out := seriesInfosFromInstances(insts, dominant)
+	sort.Slice(out, func(i, j int) bool { return out[i].SeriesUID < out[j].SeriesUID })
+	return out, nil
+}

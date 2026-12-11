@@ -1,0 +1,287 @@
+name: Wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload the built wheels to TestPyPI. Off = build + validate only. TestPyPI never accepts a file twice, so publish a given version once."
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'py-v*.*.*'   # dedicated Python-binding release tags, distinct from the Go module's v*.*.*
+
+permissions:
+  contents: read
+  id-token: write   # OIDC for PyPI trusted publishing
+
+jobs:
+  build:
+    name: wheel ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64,   runner: ubuntu-latest,    container: 'quay.io/pypa/manylinux_2_28_x86_64', triplet: x64-linux-static,   repair: auditwheel }
+          - { name: linux-aarch64,  runner: ubuntu-24.04-arm, container: 'quay.io/pypa/manylinux_2_28_aarch64', triplet: arm64-linux-static, repair: auditwheel }
+          - { name: macos-arm64,    runner: macos-latest,     container: '',                                    triplet: arm64-osx-static,  repair: delocate }
+          - { name: macos-x86_64,   runner: macos-latest,     container: '',                                    triplet: x64-osx-static,    repair: delocate, macos_cross: '1' }
+          - { name: windows-x86_64, runner: windows-latest,   container: '',                                    triplet: x64-mingw-static,  repair: delvewheel }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Neutralize Strawberry Perl MinGW runtime (Windows)
+        if: matrix.name == 'windows-x86_64'
+        shell: bash
+        run: |
+          # Strawberry Perl's ancient GCC-8 runtime DLLs on the base PATH shadow
+          # winlibs' GCC-15.3 runtime during delvewheel bundling + at import
+          # (0xc0000139 / WinError 127). Rename it so winlibs is the only MinGW
+          # runtime present.
+          mv /c/Strawberry /c/Strawberry.disabled 2>/dev/null || true
+
+      # --- toolchain: Go + Python + per-OS build prereqs ---
+      - name: Set up Go + Python (manylinux container)
+        if: startsWith(matrix.name, 'linux')
+        shell: bash
+        run: |
+          set -euo pipefail
+          yum install -y nasm autoconf-archive perl-IPC-Cmd zip
+          curl -sSL "https://go.dev/dl/go1.25.0.linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" -o /tmp/go.tgz
+          tar -C /usr/local -xzf /tmp/go.tgz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+          echo "/opt/python/cp310-cp310/bin" >> "$GITHUB_PATH"   # a Python to drive `build`
+
+      - name: Set up Go
+        if: "!startsWith(matrix.name, 'linux')"
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          # Go's build cache doesn't track pkg-config output; a stale one
+          # replays old codec link flags (e.g. -laom after the dav1d switch).
+          cache: false
+
+      - name: Set up Python
+        if: "!startsWith(matrix.name, 'linux')"
+        uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+
+      - name: Install prereqs (macOS)
+        if: startsWith(matrix.name, 'macos')
+        run: |
+          brew install nasm pkg-config
+          # Lower the min-macOS floor so wheels aren't tagged for the runner's OS
+          # (macOS 26). Must match VCPKG_OSX_DEPLOYMENT_TARGET in the osx triplets
+          # so the static codec .a's and the Go lib share one deployment target.
+          echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_cross == '1' && '10.13' || '11.0' }}" >> "$GITHUB_ENV"
+
+      # Windows MinGW toolchain = winlibs GCC 15.3 ONLY (no MSYS2). MSYS2's GCC 16
+      # fails CMake's ABI probe, and its runtime DLLs on PATH crash the C++ codecs
+      # (libjxl decode, openjph encoder) when a winlibs-GCC-15 binary loads them.
+      # winlibs as the sole MinGW runtime lets us link dynamically against one
+      # consistent runtime (delvewheel bundles its DLLs into the wheel).
+      - name: Install pkg-config (chocolatey, Windows)
+        if: matrix.name == 'windows-x86_64'
+        shell: pwsh
+        run: choco install pkgconfiglite -y --no-progress
+
+      - name: Install MinGW GCC 15.3 (winlibs, sole toolchain, Windows)
+        if: matrix.name == 'windows-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://github.com/brechtsanders/winlibs_mingw/releases/download/15.3.0posix-14.0.0-msvcrt-r1/winlibs-x86_64-posix-seh-gcc-15.3.0-mingw-w64msvcrt-14.0.0-r1.zip"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/winlibs.zip"
+          python -c "import zipfile; zipfile.ZipFile(r'$RUNNER_TEMP/winlibs.zip').extractall(r'$RUNNER_TEMP/winlibs')"
+          echo "$RUNNER_TEMP\\winlibs\\mingw64\\bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG=C:\\ProgramData\\chocolatey\\bin\\pkg-config.exe" >> "$GITHUB_ENV"
+          # Git Bash prepends its own /mingw64/bin (Git for Windows' libstdc++-6
+          # etc.) ahead of GITHUB_PATH in every bash step; the build / repair /
+          # validate steps re-prepend this so cgo, delvewheel and the import see
+          # winlibs' runtime, not Git's.
+          echo "WINLIBS_BIN=$(cygpath -u "$RUNNER_TEMP")/winlibs/mingw64/bin" >> "$GITHUB_ENV"
+          # GCC bug 54412 guard for cgo's own C/C++ (the codecs get it from the
+          # .github/vcpkg-triplets/x64-mingw-static.cmake overlay).
+          echo "CGO_CFLAGS=-O2 -g -Wa,-muse-unaligned-vector-move" >> "$GITHUB_ENV"
+          echo "CGO_CXXFLAGS=-O2 -g -Wa,-muse-unaligned-vector-move" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/winlibs/mingw64/bin/gcc.exe" --version | head -1
+
+      - name: macOS x86_64 cross-build flags + Rosetta (build Intel wheel on arm64)
+        if: matrix.macos_cross == '1'
+        shell: bash
+        run: |
+          # Cross-target x86_64 on the plentiful Apple-Silicon runner (macos-13
+          # Intel runners queue for hours). GOARCH=amd64 so cgo's -arch x86_64
+          # doesn't clash with a default arm64; the x64-osx-static triplet already
+          # pins VCPKG_OSX_ARCHITECTURES=x86_64. The x86_64 wheel tag comes from
+          # MACOSX_DEPLOYMENT_TARGET (set above) + setup.py's universal2->arch
+          # retag. Rosetta lets an x86_64 python validate the wheel.
+          echo "GOARCH=amd64" >> "$GITHUB_ENV"
+          echo "CGO_CFLAGS=-arch x86_64"  >> "$GITHUB_ENV"
+          echo "CGO_CXXFLAGS=-arch x86_64" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS=-arch x86_64" >> "$GITHUB_ENV"
+          softwareupdate --install-rosetta --agree-to-license || true
+
+      # --- vcpkg static codecs ---
+      - name: Bootstrap vcpkg (pinned baseline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          BASELINE=$(python3 -c "import json;print(json.load(open('vcpkg.json'))['builtin-baseline'])" 2>/dev/null || python -c "import json;print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$BASELINE"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics || "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vcpkg-bincache"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-bincache" >> "$GITHUB_ENV"
+
+      - name: Restore vcpkg codec cache
+        id: vcpkgcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: wheels-vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', format('.github/vcpkg-triplets/{0}.cmake', matrix.triplet)) }}
+
+      - name: Install codec libs (static)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # --x-feature=capi adds lcms2 (libwsireader's ICC -> sRGB).
+          "$VCPKG_ROOT/vcpkg" install --triplet ${{ matrix.triplet }} --x-feature=capi \
+            --overlay-triplets="$PWD/.github/vcpkg-triplets" \
+            --x-install-root="$PWD/vcpkg_installed"
+          echo "PKG_CONFIG_PATH=$PWD/vcpkg_installed/${{ matrix.triplet }}/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Save vcpkg codec cache
+        # Save right after the slow codec build so it persists even when a later
+        # step (wheel build / validate) fails — keeps bring-up iterations fast.
+        if: always() && steps.vcpkgcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: wheels-vcpkg-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', format('.github/vcpkg-triplets/{0}.cmake', matrix.triplet)) }}
+
+      # --- build + repair + validate wheel ---
+      - name: Build libwsireader (static release build, checked)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${WINLIBS_BIN:-}" ]; then export PATH="$WINLIBS_BIN:$PATH"; fi
+          # The same build as the GitHub release archives: codecs + lcms2
+          # static, OS-only dependencies, every export present, no AV1 encoder.
+          v="py-${GITHUB_SHA::7}"
+          bash capi/scripts/build-release.sh "$v" "${{ matrix.name }}" \
+            "vcpkg_installed/${{ matrix.triplet }}" libwsireader-stage
+          stage="$PWD/libwsireader-stage/libwsireader-$v-${{ matrix.name }}"
+          command -v cygpath >/dev/null && stage=$(cygpath -w "$stage") # Python on Windows
+          echo "WSIREADER_STAGE=$stage" >> "$GITHUB_ENV"
+
+      - name: Build wheel
+        shell: bash
+        working-directory: python
+        run: |
+          set -euo pipefail
+          if [ -n "${WINLIBS_BIN:-}" ]; then export PATH="$WINLIBS_BIN:$PATH"; fi
+          PY=python3; command -v python3 >/dev/null || PY=python
+          $PY -m pip install --upgrade build
+          # setup.py copies the staged library and its notices (WSIREADER_STAGE).
+          $PY -m build --wheel --outdir dist
+          ls -la dist
+
+      - name: Repair wheel (auditwheel / delocate / delvewheel)
+        shell: bash
+        working-directory: python
+        run: |
+          set -euo pipefail
+          if [ -n "${WINLIBS_BIN:-}" ]; then export PATH="$WINLIBS_BIN:$PATH"; fi
+          case "${{ matrix.repair }}" in
+            auditwheel)
+              python3 -m pip install auditwheel
+              for w in dist/*.whl; do auditwheel repair "$w" -w wheelhouse; done ;;
+            delocate)
+              python3 -m pip install delocate
+              for w in dist/*.whl; do delocate-wheel -w wheelhouse "$w"; done ;;
+            delvewheel)
+              python -m pip install delvewheel
+              for w in dist/*.whl; do delvewheel repair "$w" -w wheelhouse; done ;;
+          esac
+          ls -la wheelhouse
+
+      - name: Validate wheel (install the repaired wheel + import from site-packages)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${WINLIBS_BIN:-}" ]; then export PATH="$WINLIBS_BIN:$PATH"; fi
+          PY=python3; command -v python3 >/dev/null || PY=python
+          # macos-x86_64 is a cross-built Intel wheel; validate it via an x86_64
+          # Python under Rosetta so the arm64 host can install + dlopen it.
+          if [ "${{ matrix.macos_cross }}" = "1" ]; then PY="arch -x86_64 python3"; fi
+          $PY -m pip install numpy
+          $PY -m pip install python/wheelhouse/*.whl
+          # Import from the repo root — NOT python/ — so the INSTALLED (repaired)
+          # wheel in site-packages is loaded, not the un-repaired source-tree lib.
+          $PY -c "import wsireader, os; print('wsireader', wsireader.__version__, 'from', os.path.dirname(wsireader.__file__)); assert 'site-packages' in wsireader.__file__, wsireader.__file__"
+
+      - name: Test wheel (pytest against the installed wheel)
+        shell: bash
+        env:
+          WSIREADER_EXPECT_INSTALLED: '1'
+          # test_parity's `go run` reference needs the codecs; Go turns cgo off
+          # by default when cross-compiling (macos-x86_64 on the arm64 runner).
+          CGO_ENABLED: '1'
+        run: |
+          set -euo pipefail
+          if [ -n "${WINLIBS_BIN:-}" ]; then export PATH="$WINLIBS_BIN:$PATH"; fi
+          PY=python3; command -v python3 >/dev/null || PY=python
+          if [ "${{ matrix.macos_cross }}" = "1" ]; then PY="arch -x86_64 python3"; fi
+          $PY -m pip install pytest setuptools # test_build_backend loads setup.py
+          # The public CMU-1-Small-Region.svs, as the libwsireader C tests use.
+          # Relative paths: Git Bash's GNU tar reads "D:" in a Windows path as a
+          # remote host.
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/svs.tar" -o svs.tar
+          mkdir -p test-fixtures && tar xf svs.tar -C test-fixtures
+          export WSIREADER_TESTDIR="$PWD/test-fixtures"
+          command -v cygpath >/dev/null && WSIREADER_TESTDIR=$(cygpath -w "$WSIREADER_TESTDIR")
+          # importlib mode keeps python/ off sys.path, so the installed wheel is
+          # what's tested (conftest asserts it). test_parity's `go run` reference
+          # builds with this job's codec environment.
+          $PY -m pytest python/tests --import-mode=importlib -p no:cacheprovider -v
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.name }}
+          path: python/wheelhouse/*.whl
+          retention-days: 3
+
+  publish-testpypi:
+    name: publish to TestPyPI
+    # Manual runs only, and only when asked: a plain dispatch just builds and
+    # validates the wheels.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  publish-pypi:
+    name: publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/py-v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: wheel-*, path: dist, merge-multiple: true }
+      - uses: pypa/gh-action-pypi-publish@release/v1

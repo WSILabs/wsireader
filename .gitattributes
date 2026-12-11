@@ -1,0 +1,5 @@
+# Go sources are LF in the working tree too (gofmt rejects CRLF), regardless
+# of core.autocrlf.
+*.go text eol=lf
+# Shell scripts must be LF for bash.
+*.sh text eol=lf

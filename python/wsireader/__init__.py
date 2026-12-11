@@ -1,0 +1,86 @@
+"""wsireader — Python bindings for the Go wsireader whole-slide-image reader.
+
+Read whole-slide pathology images as numpy arrays::
+
+    from wsireader import Slide
+
+    with Slide("slide.svs") as s:
+        print(s.format, s.mpp, s.magnification)
+        region = s.levels[0].read_region(0, 0, 1024, 1024)  # numpy (H, W, 3) uint8
+        raw    = s.levels[0].tile(0, 0)                      # bytes (compressed)
+        label  = s.associated_images["label"]               # numpy
+        thumb  = s.thumbnail(width=1024)                     # numpy
+
+A folder of DICOM files can hold several slides (series); list them and open
+one by UID::
+
+    import wsireader
+
+    for series in wsireader.dicom_list_series("case_folder"):
+        with wsireader.open("case_folder", series_uid=series["series_uid"]) as s:
+            ...
+
+Public API: :class:`Slide`, :class:`Level`, :class:`WSIReaderError`,
+:func:`color_management_available`, :func:`dicom_list_series` and
+:func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
+shadow the builtin ``open``).
+"""
+
+__version__ = "0.1.0.dev0"
+
+
+class WSIReaderError(Exception):
+    """Raised for any error from the binding.
+
+    Covers open failures, out-of-range tiles/regions, unavailable codecs, and
+    use of a slide after :meth:`Slide.close`.
+    """
+
+
+from .slide import Slide, Level  # noqa: E402
+from . import _ffi  # noqa: E402
+
+
+def color_management_available():
+    """Report whether the library can convert ICC profiles to sRGB (lcms2).
+
+    Without it, ``srgb=True`` reads of a slide that has an ICC profile raise
+    :class:`WSIReaderError`; see :meth:`Slide.check_srgb`.
+    """
+    return _ffi.color_management_available()
+
+
+def open(path, series_uid=None):  # noqa: A001 - shadows the builtin on purpose
+    """Open a slide; the same as ``Slide(path, series_uid=series_uid)``.
+
+    ``series_uid`` picks a DICOM series by its Series Instance UID; see
+    :class:`Slide`.
+    """
+    return Slide(path, series_uid=series_uid)
+
+
+def dicom_list_series(path):
+    """List the DICOM whole-slide series under ``path`` without opening them.
+
+    ``path`` is a folder (every series in it) or one ``.dcm`` file (its own
+    series). Returns a list of dicts sorted by ``series_uid``, with keys
+    ``series_uid``, ``study_uid``, ``frame_of_reference_uid``,
+    ``container_identifier``, ``specimen_identifiers`` (list),
+    ``accession_number``, ``series_description``, ``series_number`` (int or
+    ``None``), ``instance_count``, ``volume_level_count``, ``roles`` (list of
+    ``"VOLUME"``/``"LABEL"``/``"OVERVIEW"``/``"THUMBNAIL"``), ``open_path``
+    (a file that opens this series), ``dominant`` (the series a plain
+    ``Slide(folder)`` opens), ``manufacturer``, ``model`` and
+    ``magnification`` (float or ``None``). Missing strings are ``""``.
+
+    Raises
+    ------
+    WSIReaderError
+        If the path can't be read, is a file that isn't a DICOM whole-slide
+        instance, or the library is older than API 1.2.
+    """
+    return _ffi.dicom_list_series(path)
+
+
+__all__ = ["Slide", "Level", "WSIReaderError", "color_management_available",
+           "dicom_list_series", "__version__"]

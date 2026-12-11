@@ -1,0 +1,279 @@
+package wsireader
+
+import (
+	"fmt"
+
+	"github.com/wsilabs/wsireader/decoder"
+)
+
+// regionLayout is the optional capability a reader implements when its tile
+// grid is not a regular spatial partition of the level (BIF stitching, opentile-go#60).
+// Discovered via the UnwrapReader chain in imageReadRegionImpl; absent → the
+// regular-grid compositing path runs unchanged. Coordinates are image-grid
+// (col,row) and level-resolution stitched-output pixels.
+type regionLayout interface {
+	TileOrigin(level, col, row int) (x, y int, ok bool)
+	TilesIntersecting(level, x, y, w, h int) []struct{ Col, Row int }
+	StitchedSize(level int) (w, h int, ok bool)
+}
+
+// subtileLayout is the optional extension a regionLayout implements when its
+// compositing UNITS are subtiles of stored tiles — the openslide Ventana model
+// for BIF reduced pyramid levels. A stored reduced tile is a downsample of a
+// 2ⁱ×2ⁱ block of L0 camera frames, so it is decomposed into per-frame subtiles,
+// each placed at that frame's own compacted position (`L0 origin >> i`). This
+// removes the frame overlap that lives *inside* a reduced tile (which whole-tile
+// placement cannot), giving an exact 2× pyramid.
+//
+// When a regionLayout also satisfies subtileLayout, the units returned by
+// TilesIntersecting / addressed by TileOrigin are subtile units (indexed by L0
+// frame col,row): TileOrigin is the unit's dest, UnitSize is the subtile size,
+// and SubtileSource maps the unit to the stored tile to decode + the crop origin
+// within it. For levels that are not subtile-decomposed (L0, non-overlapping),
+// the implementation returns UnitSize == TileSize and SubtileSource == (col,row,
+// 0,0), i.e. whole-tile behavior.
+type subtileLayout interface {
+	regionLayout
+	UnitSize(level int) (w, h int)
+	SubtileSource(level, col, row int) (srcCol, srcRow, cropX, cropY int)
+}
+
+const regionLayoutMaxHops = 16
+
+// regionLayoutOf walks the UnwrapReader chain looking for a regionLayout.
+func regionLayoutOf(v any) (regionLayout, bool) {
+	for i := 0; v != nil && i <= regionLayoutMaxHops; i++ {
+		if rl, ok := v.(regionLayout); ok {
+			return rl, true
+		}
+		u, ok := v.(interface{ UnwrapReader() any })
+		if !ok {
+			return nil, false
+		}
+		v = u.UnwrapReader()
+	}
+	return nil, false
+}
+
+// imageReadRegion is the logic-bearing region read, backing
+// (*Level).ReadRegion. All coords are at the level's own resolution.
+//
+// The rectangle may extend beyond the level's bounds; out-of-bounds
+// pixels are white-filled (0xFF, 0xFF, 0xFF). Returns ErrRegionEmpty
+// if the entire rectangle is outside the level.
+//
+// Requires a registered decoder for the level's Compression — same
+// constraint as DecodedTile.
+//
+// Internally spans the relevant tiles and decodes each once. On a regular
+// tile grid adjacent ReadRegion calls do NOT share a decoded-tile cache; for
+// high-throughput patterns use the ScaledStrips iterator (v0.26). Stitched
+// (overlapping) levels decode through the per-Slide frame cache that
+// StitchedTile uses, so adjacent calls there do share decoded tiles.
+//
+// WithScale > 1 is unsupported on every format and returns
+// decoder.ErrUnsupportedScale (opentile-go#153): the composite places each tile at its
+// full-resolution origin and sizes its scratch at TileSize, so codec-scaled
+// tiles can't be assembled here. Use ReadRegionScaled for scaled reads.
+func (s *Slide) imageReadRegion(image, level int, r Region, opts ...DecodeOption) (*decoder.Image, error) {
+	if r.Size.W <= 0 || r.Size.H <= 0 {
+		return nil, ErrRegionEmpty
+	}
+	cfg := newDecodeConfig(opts)
+	dst := decoder.NewImageFormat(r.Size.W, r.Size.H, cfg.format)
+	if err := s.imageReadRegionImpl(image, level, r.Origin.X, r.Origin.Y, dst, opts); err != nil {
+		return nil, err
+	}
+	return dst, nil
+}
+
+// imageReadRegionInto is the logic-bearing region-into-dst read,
+// backing (*Level).ReadRegionInto. origin is at the level's resolution;
+// the region size is taken from dst.Width × dst.Height.
+func (s *Slide) imageReadRegionInto(image, level int, origin Point, dst *decoder.Image, opts ...DecodeOption) error {
+	if dst == nil {
+		return fmt.Errorf("wsireader: ReadRegionInto: dst is nil")
+	}
+	if dst.Width <= 0 || dst.Height <= 0 {
+		return ErrRegionEmpty
+	}
+	return s.imageReadRegionImpl(image, level, origin.X, origin.Y, dst, opts)
+}
+
+// imageReadRegionImpl is the shared core. dst is pre-allocated; this
+// function fills it (white-fills, then blits decoded tile bytes over
+// the in-bounds intersection).
+func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, opts []DecodeOption) error {
+	// Both the regular grid and the stitched composite place tiles at their
+	// full-resolution origins, so a tile decoded at a reduced codec scale
+	// would land in the wrong place (or fail the TileSize scratch). Match
+	// StitchedTile: scale > 1 is unsupported for every format (opentile-go#146, opentile-go#153).
+	if newDecodeConfig(opts).scale > 1 {
+		return decoder.ErrUnsupportedScale
+	}
+	lvl, err := s.r.Level(image, level)
+	if err != nil {
+		return err
+	}
+
+	w, h := dst.Width, dst.Height
+
+	// Clip the requested rectangle to the level's bounds.
+	x0 := x
+	y0 := y
+	x1 := x + w
+	y1 := y + h
+	if x0 < 0 {
+		x0 = 0
+	}
+	if y0 < 0 {
+		y0 = 0
+	}
+	if x1 > lvl.Size.W {
+		x1 = lvl.Size.W
+	}
+	if y1 > lvl.Size.H {
+		y1 = lvl.Size.H
+	}
+	if x0 >= x1 || y0 >= y1 {
+		return ErrRegionEmpty
+	}
+
+	// Layout-aware compositing branch (opentile-go#60): readers whose tile grid is not
+	// a regular spatial partition of the level (BIF stitching) implement the
+	// regionLayout capability, discovered via the UnwrapReader chain. When
+	// present, composite by per-tile origin/intersection rather than the
+	// regular txMin..txMax grid. Absent → the naive grid path below runs
+	// UNCHANGED (the 10 non-BIF formats are bit-identical).
+	if rl, ok := regionLayoutOf(s.r); ok {
+		if sw, sh, ok := rl.StitchedSize(level); ok {
+			if x1 > sw {
+				x1 = sw
+			}
+			if y1 > sh {
+				y1 = sh
+			}
+		}
+		if x0 >= x1 || y0 >= y1 {
+			return ErrRegionEmpty
+		}
+		fillWhite(dst) // stitched output always white-initialized (overlaps/gaps)
+		// Fetch through the per-Slide decoded-frame cache, as StitchedTile does
+		// (opentile-go#140). A subtile level (BIF reduced levels) composites one unit per L0
+		// frame, so a stored tile feeds up to 2ⁱ×2ⁱ units, often non-consecutively;
+		// a single-tile cache re-decoded it for nearly every unit (OS-1 L9: ~1700
+		// decodes, 51 s vs 10 ms).
+		return compositeStitchedLoop(rl, level, x, y, x0, y0, x1, y1,
+			lvl.TileSize.W, lvl.TileSize.H, dst, s.cachedFrameFetch(image, level, dst.Format, opts))
+	}
+
+	// v0.29 Layer 1: skip fillWhite when the requested region is fully
+	// in-bounds AND no edge tile contributes. Edge tiles return less
+	// than nominal TileSize, and the blit only writes the actual
+	// decoded extent — pre-existing dst contents would leak in
+	// without a fillWhite prelude.
+	fullyInBounds := x0 == x && y0 == y && x1 == x+w && y1 == y+h
+	edgeTileX := x1 == lvl.Size.W && lvl.Size.W%lvl.TileSize.W != 0
+	edgeTileY := y1 == lvl.Size.H && lvl.Size.H%lvl.TileSize.H != 0
+	if !fullyInBounds || edgeTileX || edgeTileY {
+		fillWhite(dst)
+	}
+
+	// Tile grid covering the clipped rectangle.
+	txMin := x0 / lvl.TileSize.W
+	tyMin := y0 / lvl.TileSize.H
+	txMax := (x1 - 1) / lvl.TileSize.W
+	tyMax := (y1 - 1) / lvl.TileSize.H
+
+	// v0.29 Layer 2: borrow a scratch *decoder.Image once per call,
+	// reuse across every tile in the loop. Returned on defer.
+	// Format follows dst's so the decoder writes into the right
+	// pixel layout.
+	scratch := borrowTileScratch(lvl.TileSize.W, lvl.TileSize.H, dst.Format)
+	defer returnTileScratch(scratch)
+
+	for ty := tyMin; ty <= tyMax; ty++ {
+		for tx := txMin; tx <= txMax; tx++ {
+			tileX := tx * lvl.TileSize.W
+			tileY := ty * lvl.TileSize.H
+			// Actual (edge-clipped) decoded extent from level geometry.
+			// Most formats store every tile at full TileSize (edge tiles
+			// zero-padded), so the reusable TileSize scratch matches the
+			// decoded size. Bare DZI/SZI store edge tiles UNPADDED at
+			// their actual size; the strict decoder rejects decoding such
+			// a sub-TileSize tile into the larger scratch (dst WxH !=
+			// decoded WxH). For edge tiles, decode into a freshly-allocated
+			// natural-size image instead. Padded-tile formats are
+			// byte-identical: their edge tiles still decode to TileSize;
+			// only the buffer source changes for the small number of edge
+			// tiles in those formats.
+			actualW := lvl.Size.W - tileX
+			if actualW > lvl.TileSize.W {
+				actualW = lvl.TileSize.W
+			}
+			actualH := lvl.Size.H - tileY
+			if actualH > lvl.TileSize.H {
+				actualH = lvl.TileSize.H
+			}
+			src := scratch
+			if actualW < lvl.TileSize.W || actualH < lvl.TileSize.H {
+				img, err := s.imageDecodedTile(image, level, tx, ty, opts...)
+				if err != nil {
+					return fmt.Errorf("wsireader: decode tile (%d,%d) at level %d: %w", tx, ty, level, err)
+				}
+				src = img
+			} else if err := s.imageDecodedTileInto(image, level, tx, ty, scratch, opts...); err != nil {
+				return fmt.Errorf("wsireader: decode tile (%d,%d) at level %d: %w", tx, ty, level, err)
+			}
+			// Intersect tile bounds with the clipped output region.
+			ix0 := maxInt(tileX, x0)
+			iy0 := maxInt(tileY, y0)
+			ix1 := minInt(tileX+actualW, x1)
+			iy1 := minInt(tileY+actualH, y1)
+			if ix0 >= ix1 || iy0 >= iy1 {
+				continue
+			}
+			srcX := ix0 - tileX
+			srcY := iy0 - tileY
+			srcW := ix1 - ix0
+			srcH := iy1 - iy0
+			dstX := ix0 - x
+			dstY := iy0 - y
+			blitInto(src, srcX, srcY, srcW, srcH, dst, dstX, dstY)
+		}
+	}
+	return nil
+}
+
+func fillWhite(img *decoder.Image) {
+	bpp := 3
+	if img.Format == decoder.PixelFormatRGBA {
+		bpp = 4
+	}
+	for y := 0; y < img.Height; y++ {
+		off := y * img.Stride
+		for x := 0; x < img.Width; x++ {
+			img.Pix[off+0] = 0xFF
+			img.Pix[off+1] = 0xFF
+			img.Pix[off+2] = 0xFF
+			if bpp == 4 {
+				img.Pix[off+3] = 0xFF
+			}
+			off += bpp
+		}
+	}
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "wsireader",
+  "version-string": "0.0.0",
+  "description": "Codec and lcms2 C libraries for wsireader cgo builds: Windows CI, the Python wheels, and the libwsireader release libraries.",
+  "dependencies": [
+    "libjpeg-turbo",
+    "openjpeg",
+    "libjxl",
+    { "name": "libavif", "default-features": false, "features": ["dav1d"] },
+    "libwebp",
+    "openjph",
+    { "name": "lcms", "default-features": false }
+  ],
+  "features": {
+    "capi": {
+      "description": "Kept so --x-feature=capi still works: lcms2 (ICC-to-sRGB) is now a default dependency. No lcms plugins: fastfloat and threaded are GPL-3.0."
+    }
+  },
+  "builtin-baseline": "469a0504e4a6ebf6173d1c0f51a7fa34c382fd43",
+  "overrides": [
+    { "name": "openjph", "version": "0.30.1" }
+  ]
+}

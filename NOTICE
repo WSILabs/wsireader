@@ -1,0 +1,35 @@
+wsireader (formerly opentile-go)
+Copyright 2026 Toby C. Cornish
+
+wsireader is licensed under the PolyForm Noncommercial License 1.0.0 (LICENSE).
+Commercial licenses: https://github.com/WSILabs/.github/blob/main/LICENSING.md
+
+This product began as a Go port of opentile
+(https://github.com/imi-bigpicture/opentile), Copyright 2021-2024 Sectra AB,
+and has since grown into an independent, broader library. It includes material
+derived from opentile, used under the Apache License, Version 2.0; a copy of
+that license is in third_party/opentile/LICENSE (in binary packages,
+licenses/opentile/LICENSE), as it requires.
+
+It is not affiliated with or endorsed by Sectra AB or the Innovative Medicines
+Initiative BigPicture project.
+
+----
+
+Parts of the NDPI, OME-TIFF, Philips TIFF and SVS readers and of the NDPI JPEG
+tile code are derived from tifffile (https://github.com/cgohlke/tifffile),
+Copyright (c) 2008-2026, Christoph Gohlke, used under the BSD 3-Clause License;
+its text is in third_party/tifffile/LICENSE (in binary packages,
+licenses/tifffile/LICENSE).
+
+----
+
+internal/tifflzw/ contains an LZW reader/writer adapted from:
+  - golang.org/x/image/tiff/lzw (reader; the upstream "off by one" comment is preserved)
+  - the Go standard library compress/lzw (writer; the same off-by-one
+    transition is applied symmetrically so the writer's output is decodable
+    by libtiff, imagecodecs, and golang.org/x/image/tiff/lzw)
+
+Both upstreams are Copyright 2011 The Go Authors and licensed under a
+BSD-style license; see https://github.com/golang/image/blob/master/LICENSE
+and https://go.dev/LICENSE.

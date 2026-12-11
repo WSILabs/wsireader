@@ -1,0 +1,32 @@
+; Generated from wsireader.h by `go test -run TestDefFile -update`. Do not edit.
+LIBRARY libwsireader.dll
+EXPORTS
+    wr_api_version
+    wr_associated_decode
+    wr_associated_icc_profile
+    wr_associated_info_get
+    wr_associated_raw
+    wr_associated_srgb_check
+    wr_associated_tiff_tags_json
+    wr_close
+    wr_codec_available
+    wr_color_management_available
+    wr_dicom_list_series
+    wr_icc_profile
+    wr_last_error
+    wr_last_error_code
+    wr_level_info_get
+    wr_library_version
+    wr_macro
+    wr_metadata_json
+    wr_open
+    wr_pyramid_info_get
+    wr_read_region
+    wr_read_region_scaled
+    wr_slide_info_get
+    wr_srgb_check
+    wr_thumbnail
+    wr_tiff_tags_json
+    wr_tile_decoded
+    wr_tile_raw
+    wr_tile_stitched
