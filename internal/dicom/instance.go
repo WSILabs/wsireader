@@ -128,17 +128,42 @@ func ParseInstance(path string) (inst Instance, err error) {
 		return Instance{}, err
 	}
 	var ds dicom.Dataset
-	pd, perr := LocatePixelData(f, fi.Size())
-	if perr == nil {
-		ds, err = dicom.Parse(io.NewSectionReader(f, 0, pd.Offset), pd.Offset, nil, dicom.AllowMismatchPixelDataLength())
-	} else {
-		pd = PixelData{}
+	h, herr := walkHeader(f, fi.Size())
+	if herr != nil {
 		ds, err = dicom.Parse(io.NewSectionReader(f, 0, fi.Size()), fi.Size(), nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
+		if err != nil {
+			return Instance{}, err
+		}
+		return instanceFromDataset(ds, path, PixelData{}), nil
 	}
+	// The dataset parser sees the header minus the Per-Frame Functional
+	// Groups Sequence: one generic element per nested attribute of every
+	// frame is most of the parse on a large TILED_SPARSE instance, and
+	// readFramePositions reads what is needed from it directly (#27).
+	hdr, n := headerWithout(f, h)
+	ds, err = dicom.Parse(hdr, n, nil, dicom.AllowMismatchPixelDataLength())
 	if err != nil {
 		return Instance{}, err
 	}
-	return instanceFromDataset(ds, path, pd), nil
+	in := instanceFromDataset(ds, path, h.pixelData)
+	if in.DimOrg == "TILED_SPARSE" {
+		if in.FramePositions, err = readFramePositions(f, fi.Size(), h); err != nil {
+			return Instance{}, err
+		}
+	}
+	return in, nil
+}
+
+// headerWithout returns the bytes before Pixel Data, minus the Per-Frame
+// Groups Sequence when there is one, as one stream and its length. Cutting
+// a whole top-level element leaves a valid data set.
+func headerWithout(f io.ReaderAt, h headerLayout) (io.Reader, int64) {
+	end := h.pixelData.Offset
+	pf := h.perFrame
+	if pf.start == 0 {
+		return io.NewSectionReader(f, 0, end), end
+	}
+	return io.MultiReader(io.NewSectionReader(f, 0, pf.start), io.NewSectionReader(f, pf.end, end-pf.end)), pf.start + end - pf.end
 }
 
 // instanceFromDataset builds an Instance from a parsed dataset.
@@ -179,6 +204,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 		in.PixelSpacingX, in.PixelSpacingY = sx, sy
 	}
 	if in.DimOrg == "TILED_SPARSE" {
+		// Empty when the caller cut the sequence out (ParseInstance reads it
+		// with readFramePositions); filled from a whole-file parse.
 		in.FramePositions = parseFramePositions(ds)
 	}
 	if e, err := ds.FindElementByTagNested(tag.Tag{Group: 0x0028, Element: 0x2000}); err == nil {
