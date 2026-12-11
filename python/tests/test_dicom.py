@@ -56,8 +56,20 @@ def two_series(jp2k_dir, tmp_path):
         assert orig.encode() in b
         (tmp_path / ("a_" + p.name)).write_bytes(b)
         if i < 3:
-            (tmp_path / ("b_" + p.name)).write_bytes(b.replace(orig.encode(), low.encode()))
+            # A different series needs its own SOP Instance UIDs: sharing
+            # the originals' makes its files conflicting instances (#15).
+            sop = _sop_instance_uid(b)
+            new_sop = sop[:-1] + str((int(sop[-1]) + 1) % 10)
+            b = b.replace(orig.encode(), low.encode()).replace(sop.encode(), new_sop.encode())
+            (tmp_path / ("b_" + p.name)).write_bytes(b)
     return tmp_path, orig, low
+
+
+def _sop_instance_uid(b):
+    """The SOP Instance UID (0008,0018, explicit VR UI) of a DICOM file."""
+    i = b.index(b"\x08\x00\x18\x00UI")
+    n = int.from_bytes(b[i + 6:i + 8], "little")
+    return b[i + 8:i + 8 + n].rstrip(b"\x00 ").decode()
 
 
 def test_list_fixture(jp2k_dir):
