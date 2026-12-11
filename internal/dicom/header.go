@@ -1,0 +1,302 @@
+package dicom
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// UndefinedLength is the DICOM value length 0xFFFFFFFF: an encapsulated
+// Pixel Data element, or a sequence/item closed by a delimiter.
+const UndefinedLength = 0xFFFFFFFF
+
+// PixelData locates an instance's top-level Pixel Data element (7FE0,0010)
+// and the offset tables that precede it. Offsets are file offsets.
+type PixelData struct {
+	// Offset is the offset of the element's tag; 0 means not located (the
+	// tag can never be at 0, which holds the 128-byte preamble).
+	Offset int64
+	// ValueOffset is the first byte of the value: the Basic Offset Table
+	// item tag when Encapsulated, the pixel bytes otherwise.
+	ValueOffset int64
+	// Length is the value length; UndefinedLength when Encapsulated.
+	Length       uint32
+	Encapsulated bool
+	// ExtendedOffsets / ExtendedLengths are the Extended Offset Table
+	// (7FE0,0001) and Extended Offset Table Lengths (7FE0,0002); nil when
+	// absent. Each offset is relative to the first item tag after the Basic
+	// Offset Table item.
+	ExtendedOffsets []uint64
+	ExtendedLengths []uint64
+}
+
+// Located reports whether the Pixel Data element was found.
+func (p PixelData) Located() bool { return p.Offset > 0 }
+
+var (
+	errNotDICM             = errors.New("dicom: no DICM magic at offset 128")
+	errNoPixelData         = errors.New("dicom: no top-level Pixel Data element (7FE0,0010)")
+	errUnsupportedEncoding = errors.New("dicom: header walk supports little-endian, non-deflated transfer syntaxes only")
+)
+
+// maxNesting bounds sequence nesting so a malformed file can't recurse
+// without limit.
+const maxNesting = 64
+
+// LocatePixelData walks the data elements of the DICOM file in r (size
+// bytes) without reading their values, and returns where Pixel Data is.
+// It reads the preamble, the file meta group and one small header per
+// element; values are skipped by offset, so the cost doesn't depend on the
+// size of the pixel data. Explicit and Implicit VR Little Endian are
+// supported (every WSM transfer syntax is one of them); Deflated and Big
+// Endian return an error.
+func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
+	c := &cursor{r: r, size: size}
+	pre, err := c.read(132)
+	if err != nil {
+		return PixelData{}, err
+	}
+	if string(pre[128:132]) != "DICM" {
+		return PixelData{}, errNotDICM
+	}
+	c.off = 132
+
+	// File meta group (0002,xxxx): always Explicit VR Little Endian.
+	var ts string
+	for {
+		if c.off >= size {
+			break
+		}
+		h, err := c.read(2)
+		if err != nil {
+			return PixelData{}, fmt.Errorf("dicom: file meta group: %w", err)
+		}
+		if binary.LittleEndian.Uint16(h) != 0x0002 {
+			break
+		}
+		el, err := c.header(false)
+		if err != nil {
+			return PixelData{}, err
+		}
+		if el.tag == 0x00020010 {
+			v, err := c.read(int(el.length))
+			if err != nil {
+				return PixelData{}, err
+			}
+			ts = strings.TrimRight(string(v), "\x00 ")
+		}
+		if err := c.skipValue(el, false, 0); err != nil {
+			return PixelData{}, err
+		}
+	}
+
+	implicit := false
+	switch ts {
+	case "1.2.840.10008.1.2":
+		implicit = true
+	case "1.2.840.10008.1.2.1.99", "1.2.840.10008.1.2.2":
+		return PixelData{}, fmt.Errorf("%w (transfer syntax %s)", errUnsupportedEncoding, ts)
+	}
+
+	var pd PixelData
+	for c.off < size {
+		start := c.off
+		el, err := c.header(implicit)
+		if err != nil {
+			return PixelData{}, err
+		}
+		switch el.tag {
+		case 0x7FE00010:
+			pd.Offset = start
+			pd.ValueOffset = c.off
+			pd.Length = el.length
+			pd.Encapsulated = el.length == UndefinedLength
+			return pd, nil
+		case 0x7FE00001, 0x7FE00002:
+			if el.length == UndefinedLength || el.length%8 != 0 || int64(el.length) > size-c.off {
+				return PixelData{}, fmt.Errorf("dicom: bad offset table (%08X) length %d", el.tag, el.length)
+			}
+			v, err := c.read(int(el.length))
+			if err != nil {
+				return PixelData{}, err
+			}
+			tbl := make([]uint64, len(v)/8)
+			for i := range tbl {
+				tbl[i] = binary.LittleEndian.Uint64(v[i*8:])
+			}
+			if el.tag == 0x7FE00001 {
+				pd.ExtendedOffsets = tbl
+			} else {
+				pd.ExtendedLengths = tbl
+			}
+		}
+		if err := c.skipValue(el, implicit, 0); err != nil {
+			return PixelData{}, err
+		}
+	}
+	return PixelData{}, errNoPixelData
+}
+
+// element is one data element header; the cursor sits on its value.
+type element struct {
+	tag    uint32 // group<<16 | element
+	vr     string // "" when implicit, or for item / delimiter tags
+	length uint32
+}
+
+// longVR lists the explicit VRs with a 2-byte reserved field and a 4-byte
+// length (PS3.5 §7.1.2).
+func longVR(vr string) bool {
+	switch vr {
+	case "OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV":
+		return true
+	}
+	return false
+}
+
+// cursor reads a file through a small window, so walking many short
+// headers costs few reads and skipping a value costs none.
+type cursor struct {
+	r      io.ReaderAt
+	size   int64
+	off    int64
+	buf    []byte
+	bufOff int64
+}
+
+const windowSize = 64 << 10
+
+// read returns the n bytes at the cursor without advancing it. The slice is
+// valid until the next call.
+func (c *cursor) read(n int) ([]byte, error) {
+	if n < 0 || c.off+int64(n) > c.size {
+		return nil, fmt.Errorf("dicom: read of %d bytes at %d overruns file (%d bytes): %w", n, c.off, c.size, io.ErrUnexpectedEOF)
+	}
+	if c.off >= c.bufOff && c.off+int64(n) <= c.bufOff+int64(len(c.buf)) {
+		s := c.off - c.bufOff
+		return c.buf[s : s+int64(n)], nil
+	}
+	want := max(n, windowSize)
+	if rem := c.size - c.off; int64(want) > rem {
+		want = int(rem)
+	}
+	if cap(c.buf) < want {
+		c.buf = make([]byte, want)
+	}
+	c.buf = c.buf[:want]
+	if got, err := c.r.ReadAt(c.buf, c.off); got < want {
+		c.buf = c.buf[:0]
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, fmt.Errorf("dicom: read at %d: %w", c.off, err)
+	}
+	c.bufOff = c.off
+	return c.buf[:n], nil
+}
+
+// header reads the element header at the cursor and advances past it.
+func (c *cursor) header(implicit bool) (element, error) {
+	b, err := c.read(8)
+	if err != nil {
+		return element{}, err
+	}
+	el := element{tag: uint32(binary.LittleEndian.Uint16(b))<<16 | uint32(binary.LittleEndian.Uint16(b[2:]))}
+	// Items and delimiters (FFFE,xxxx) have no VR in either encoding.
+	if implicit || el.tag>>16 == 0xFFFE {
+		el.length = binary.LittleEndian.Uint32(b[4:])
+		c.off += 8
+		return el, nil
+	}
+	vr := string(b[4:6])
+	if vr[0] < 'A' || vr[0] > 'Z' || vr[1] < 'A' || vr[1] > 'Z' {
+		return element{}, fmt.Errorf("dicom: element (%04X,%04X) at %d has invalid VR % x", el.tag>>16, el.tag&0xFFFF, c.off, b[4:6])
+	}
+	el.vr = vr
+	if longVR(vr) {
+		b, err = c.read(12)
+		if err != nil {
+			return element{}, err
+		}
+		el.length = binary.LittleEndian.Uint32(b[8:])
+		c.off += 12
+		return el, nil
+	}
+	el.length = uint32(binary.LittleEndian.Uint16(b[6:]))
+	c.off += 8
+	return el, nil
+}
+
+// skipValue advances past the value of el, whose header was just read.
+func (c *cursor) skipValue(el element, implicit bool, depth int) error {
+	if el.length != UndefinedLength {
+		if int64(el.length) > c.size-c.off {
+			return fmt.Errorf("dicom: element (%04X,%04X) length %d overruns file: %w", el.tag>>16, el.tag&0xFFFF, el.length, io.ErrUnexpectedEOF)
+		}
+		c.off += int64(el.length)
+		return nil
+	}
+	// Undefined length: a sequence of items. An explicit-VR UN of undefined
+	// length is encoded Implicit VR inside (PS3.5 §6.2.2).
+	if el.vr == "UN" {
+		implicit = true
+	} else if !implicit && el.vr != "SQ" {
+		return fmt.Errorf("dicom: element (%04X,%04X) VR %s has undefined length", el.tag>>16, el.tag&0xFFFF, el.vr)
+	}
+	return c.skipItems(implicit, depth+1)
+}
+
+// skipItems skips a sequence's items up to and including its Sequence
+// Delimitation Item.
+func (c *cursor) skipItems(implicit bool, depth int) error {
+	if depth > maxNesting {
+		return fmt.Errorf("dicom: sequences nested deeper than %d", maxNesting)
+	}
+	for {
+		it, err := c.header(true)
+		if err != nil {
+			return err
+		}
+		switch it.tag {
+		case 0xFFFEE0DD: // Sequence Delimitation Item
+			return nil
+		case 0xFFFEE000: // Item
+			if it.length != UndefinedLength {
+				if int64(it.length) > c.size-c.off {
+					return fmt.Errorf("dicom: item length %d at %d overruns file: %w", it.length, c.off, io.ErrUnexpectedEOF)
+				}
+				c.off += int64(it.length)
+				continue
+			}
+			if err := c.skipItemDataset(implicit, depth); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("dicom: expected an item tag at %d, got (%04X,%04X)", c.off-8, it.tag>>16, it.tag&0xFFFF)
+		}
+	}
+}
+
+// skipItemDataset skips an undefined-length item's elements up to and
+// including its Item Delimitation Item.
+func (c *cursor) skipItemDataset(implicit bool, depth int) error {
+	for {
+		b, err := c.read(4)
+		if err != nil {
+			return err
+		}
+		if binary.LittleEndian.Uint16(b) == 0xFFFE && binary.LittleEndian.Uint16(b[2:]) == 0xE00D {
+			c.off += 8 // Item Delimitation Item: tag + zero length
+			return nil
+		}
+		el, err := c.header(implicit)
+		if err != nil {
+			return err
+		}
+		if err := c.skipValue(el, implicit, depth); err != nil {
+			return err
+		}
+	}
+}

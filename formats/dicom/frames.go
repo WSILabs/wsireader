@@ -1,97 +1,336 @@
 package dicom
 
 import (
-	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"sync"
+
+	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
 
-// span is the byte range of one frame's compressed data in the instance.
-type span struct {
-	off    int
-	length int
+// Item tags of encapsulated Pixel Data (PS3.5 §A.4), as little-endian bytes.
+const (
+	itemTag     = 0xE000FFFE // (FFFE,E000) Item
+	seqDelimTag = 0xE0DDFFFE // (FFFE,E0DD) Sequence Delimitation Item
+)
+
+// frameIndex locates the frames of one instance's encapsulated Pixel Data
+// and reads them from the file on demand. Each frame is one fragment item
+// (true of every WSM writer observed); a frame's bytes are that item's value.
+//
+// Frame positions come from, in order: the Extended Offset Table (offsets
+// and lengths), the Basic Offset Table (offsets), or, when neither is
+// present, a walk of the item headers. The walk reads one 8-byte header per
+// frame and is done once, lazily, on the first read that needs it. The
+// fields set by newFrameIndex are immutable; the walk's results sit behind
+// walkOnce, so reads are safe from many goroutines.
+type frameIndex struct {
+	src   io.ReaderAt
+	size  int64
+	first int64 // offset of the first item tag after the Basic Offset Table item
+
+	offsets []int64 // item-tag offsets from an offset table; nil → walk
+	lengths []int64 // item value lengths from the Extended Offset Table; nil → unknown
+	table   string  // which table offsets came from: "Extended Offset Table", "Basic Offset Table" or ""
+
+	// rejected says why the instance's offset table was ignored ("" when it
+	// was used, or there was none). malformed reports whether that breaks
+	// PS3.5 §A.4, or only stops the reader from verifying the table.
+	// Validate reports both.
+	rejected  string
+	malformed bool
+
+	walkOnce    sync.Once
+	walkOffsets []int64
+	walkLengths []int64
+	walkErr     error
 }
 
-// extractFirstFrame returns the bytes of the first/only frame of an
-// instance's PixelData. For encapsulated PixelData (VR OB, undefined
-// length) it returns the first fragment. For native/uncompressed PixelData
-// (VR OW or OB, defined length) it returns the whole value blob.
-// encapsulated reports which form was found.
-func extractFirstFrame(b []byte) (data []byte, encapsulated bool, err error) {
-	tag := []byte{0xE0, 0x7F, 0x10, 0x00}
-	pos := bytes.Index(b, tag)
-	if pos < 0 {
-		return nil, false, fmt.Errorf("dicom: PixelData tag (7FE0,0010) not found")
+const (
+	extendedTable = "Extended Offset Table"
+	basicTable    = "Basic Offset Table"
+)
+
+// newFrameIndex reads the Basic Offset Table of the encapsulated Pixel Data
+// that pd locates in src (size bytes) and picks the frame-position source.
+func newFrameIndex(src io.ReaderAt, size int64, pd idicom.PixelData) (*frameIndex, error) {
+	if !pd.Located() {
+		return nil, errors.New("dicom: Pixel Data not located")
 	}
-	// After the 4-byte tag we need at least 8 bytes: 2-byte VR + 2 reserved + 4-byte length.
-	if pos+12 > len(b) {
-		return nil, false, fmt.Errorf("dicom: PixelData element too short at %d", pos)
+	if !pd.Encapsulated {
+		return nil, errors.New("dicom: Pixel Data is not encapsulated")
 	}
-	vr := b[pos+4 : pos+6]
-	isOW := bytes.Equal(vr, []byte{0x4F, 0x57}) // "OW"
-	isOB := bytes.Equal(vr, []byte{0x4F, 0x42}) // "OB"
-	if !isOW && !isOB {
-		return nil, false, fmt.Errorf("dicom: PixelData VR is %q, expected OW or OB", string(vr))
+	botLen, err := readItemHeader(src, size, pd.ValueOffset)
+	if err != nil {
+		return nil, fmt.Errorf("dicom: Basic Offset Table: %w", err)
 	}
-	length32 := binary.LittleEndian.Uint32(b[pos+8 : pos+12])
-	if length32 == 0xFFFFFFFF {
-		// Undefined length → encapsulated; delegate to existing walker.
-		spans, werr := walkEncapsulatedFrames(b)
-		if werr != nil {
-			return nil, false, werr
+	fi := &frameIndex{src: src, size: size, first: pd.ValueOffset + 8 + botLen}
+	if fi.first > size {
+		return nil, fmt.Errorf("dicom: Basic Offset Table length %d overruns file", botLen)
+	}
+	switch {
+	case len(pd.ExtendedOffsets) != len(pd.ExtendedLengths):
+		fi.rejected = fmt.Sprintf("%s has %d entries but its Lengths table has %d", extendedTable, len(pd.ExtendedOffsets), len(pd.ExtendedLengths))
+		fi.malformed = true
+	case len(pd.ExtendedOffsets) > 0:
+		fi.table = extendedTable
+		fi.offsets = make([]int64, len(pd.ExtendedOffsets))
+		fi.lengths = make([]int64, len(pd.ExtendedOffsets))
+		for i, o := range pd.ExtendedOffsets {
+			l := pd.ExtendedLengths[i]
+			if o > uint64(size) || l > uint64(size) {
+				fi.rejected = fmt.Sprintf("%s entry %d is past the end of the file", extendedTable, i)
+				fi.malformed = true
+				break
+			}
+			fi.offsets[i] = fi.first + int64(o)
+			fi.lengths[i] = int64(l)
 		}
-		if len(spans) == 0 {
-			return nil, false, fmt.Errorf("dicom: encapsulated PixelData has no frames")
+	case botLen%4 != 0:
+		fi.rejected = fmt.Sprintf("%s length %d is not a multiple of 4", basicTable, botLen)
+		fi.malformed = true
+	case botLen > 0:
+		fi.table = basicTable
+		b := make([]byte, botLen)
+		if _, err := src.ReadAt(b, pd.ValueOffset+8); err != nil {
+			return nil, fmt.Errorf("dicom: Basic Offset Table: %w", err)
 		}
-		sp := spans[0]
-		return b[sp.off : sp.off+sp.length], true, nil
+		fi.offsets = make([]int64, botLen/4)
+		for i := range fi.offsets {
+			fi.offsets[i] = fi.first + int64(binary.LittleEndian.Uint32(b[i*4:]))
+		}
 	}
-	// Defined length → native uncompressed; the pixel blob starts right after the header.
-	dataStart := pos + 12
-	dataLen := int(length32)
-	if dataLen < 0 || dataStart+dataLen > len(b) {
-		return nil, false, fmt.Errorf("dicom: native PixelData length %d overruns file", dataLen)
+	if fi.rejected == "" && fi.offsets != nil {
+		if p, malformed := fi.tableProblem(); p != "" {
+			fi.rejected, fi.malformed = fi.table+" "+p, malformed
+		}
 	}
-	return b[dataStart : dataStart+dataLen], false, nil
+	if fi.rejected != "" {
+		// Writers exist that leave the table zero-filled or otherwise wrong
+		// (it was never read before wsireader#21); walk the items instead.
+		fi.offsets, fi.lengths, fi.table = nil, nil, ""
+	}
+	return fi, nil
 }
 
-// walkEncapsulatedFrames locates the encapsulated PixelData (VR OB,
-// undefined length) and walks its fragment items, returning one span per
-// frame. Assumes one fragment per frame (true for all v1 fixtures; a
-// future multi-fragment case is unsupported). The Basic Offset Table item
-// (first item) is skipped; wsireader always derives offsets from this
-// walk rather than the BOT (empty across all observed scanners).
-func walkEncapsulatedFrames(b []byte) ([]span, error) {
-	sig := []byte{0xE0, 0x7F, 0x10, 0x00, 0x4F, 0x42, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}
-	pos := bytes.Index(b, sig)
-	if pos < 0 {
-		return nil, fmt.Errorf("dicom: encapsulated PixelData (OB) not found")
+// tableProblem sanity-checks the offset table and returns what is wrong with
+// it, or "". PS3.5 §A.4 makes each entry the offset of a frame's first
+// fragment item, measured from the first item after the table, so a table
+// that doesn't start at 0, doesn't strictly increase, or whose last entry
+// isn't at an item is malformed. The reader also needs the last frame's item
+// to end at the Sequence Delimitation Item (or the end of the file), since it
+// reads one fragment per frame; a table that fails only that check is not
+// malformed (the last frame may span several fragments), so malformed is
+// false for it. The last checks cost two small reads. A table that passes and
+// is still wrong fails the frame reads it misdirects (each read checks its
+// item tag) in most cases; Validate compares it with the items in full.
+func (fi *frameIndex) tableProblem() (problem string, malformed bool) {
+	offs := fi.offsets
+	if offs[0] != fi.first {
+		return fmt.Sprintf("does not start at 0 (first entry %d)", offs[0]-fi.first), true
 	}
-	p := pos + len(sig)
-	itemTag := []byte{0xFE, 0xFF, 0x00, 0xE0}
-	seqDelim := []byte{0xFE, 0xFF, 0xDD, 0xE0}
-	var frames []span
-	first := true
-	for p+8 <= len(b) {
-		t := b[p : p+4]
-		if bytes.Equal(t, seqDelim) {
-			break
+	for i := 1; i < len(offs); i++ {
+		if offs[i] <= offs[i-1] {
+			return fmt.Sprintf("is not increasing (entry %d is %d, entry %d is %d)", i-1, offs[i-1]-fi.first, i, offs[i]-fi.first), true
 		}
-		if !bytes.Equal(t, itemTag) {
-			return nil, fmt.Errorf("dicom: unexpected item tag at %d: % x", p, t)
-		}
-		length := int(binary.LittleEndian.Uint32(b[p+4 : p+8]))
-		p += 8
-		if length < 0 || p+length > len(b) {
-			return nil, fmt.Errorf("dicom: fragment at %d overruns file", p)
-		}
-		if first {
-			first = false // skip BOT
-			p += length
-			continue
-		}
-		frames = append(frames, span{off: p, length: length})
-		p += length
 	}
-	return frames, nil
+	last := offs[len(offs)-1]
+	l, err := readItemHeader(fi.src, fi.size, last)
+	if err != nil {
+		return fmt.Sprintf("last entry doesn't point at an item: %v", err), true
+	}
+	end := last + 8 + l
+	if end == fi.size {
+		return "", false
+	}
+	var t [4]byte
+	if end+4 <= fi.size {
+		if _, err := fi.src.ReadAt(t[:], end); err == nil && binary.LittleEndian.Uint32(t[:]) == seqDelimTag {
+			return "", false
+		}
+	}
+	return "leaves fragments after the last frame's first fragment (one frame per fragment can't be assumed)", false
+}
+
+// readItemHeader reads the item header at off and returns its value length.
+func readItemHeader(src io.ReaderAt, size, off int64) (int64, error) {
+	if off < 0 || off+8 > size {
+		return 0, fmt.Errorf("item header at %d overruns file", off)
+	}
+	var h [8]byte
+	if _, err := src.ReadAt(h[:], off); err != nil {
+		return 0, err
+	}
+	if t := binary.LittleEndian.Uint32(h[:]); t != itemTag {
+		return 0, fmt.Errorf("expected an item tag at %d, got % x", off, h[:4])
+	}
+	l := int64(binary.LittleEndian.Uint32(h[4:]))
+	if l == idicom.UndefinedLength || off+8+l > size {
+		return 0, fmt.Errorf("item at %d: length %d overruns file", off, l)
+	}
+	return l, nil
+}
+
+// walkWindow is the read size of the item-header walk.
+const walkWindow = 64 << 10
+
+// walk reads the item headers from the first frame to the Sequence
+// Delimitation Item (or end of file), once.
+func (fi *frameIndex) walk() ([]int64, []int64, error) {
+	fi.walkOnce.Do(func() {
+		// Headers are read through a window, so frames smaller than the
+		// window cost one read per several headers.
+		var win []byte
+		var winOff int64
+		for p := fi.first; p+8 <= fi.size; {
+			if p < winOff || p+8 > winOff+int64(len(win)) {
+				n := min(int64(walkWindow), fi.size-p)
+				if win == nil {
+					win = make([]byte, walkWindow)
+				}
+				if got, err := fi.src.ReadAt(win[:n], p); int64(got) < n {
+					fi.walkErr = fmt.Errorf("dicom: read item header at %d: %w", p, err)
+					return
+				}
+				win, winOff = win[:n], p
+			}
+			h := win[p-winOff : p-winOff+8]
+			t := binary.LittleEndian.Uint32(h[:])
+			if t == seqDelimTag {
+				break
+			}
+			if t != itemTag {
+				fi.walkErr = fmt.Errorf("dicom: unexpected item tag at %d: % x", p, h[:4])
+				return
+			}
+			l := int64(binary.LittleEndian.Uint32(h[4:]))
+			if p+8+l > fi.size {
+				fi.walkErr = fmt.Errorf("dicom: fragment at %d overruns file", p+8)
+				return
+			}
+			fi.walkOffsets = append(fi.walkOffsets, p)
+			fi.walkLengths = append(fi.walkLengths, l)
+			p += 8 + l
+			if p < fi.size && p+8 > fi.size {
+				fi.walkErr = fmt.Errorf("dicom: truncated item header at %d", p)
+				return
+			}
+		}
+	})
+	return fi.walkOffsets, fi.walkLengths, fi.walkErr
+}
+
+// frame returns a copy of frame i's bytes (its item's value).
+func (fi *frameIndex) frame(i int) ([]byte, error) {
+	offs, lens := fi.offsets, fi.lengths
+	if offs == nil {
+		var err error
+		if offs, lens, err = fi.walk(); err != nil {
+			return nil, err
+		}
+	}
+	if i < 0 || i >= len(offs) {
+		return nil, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, len(offs))
+	}
+	off := offs[i]
+	// guess is the expected item value length, so one read usually fetches
+	// header and value together: the table length rounded up to even (items
+	// are even-length, PS3.5 §A.4), else the gap to the next offset.
+	var guess int64
+	switch {
+	case lens != nil:
+		guess = lens[i] + lens[i]&1
+	case i+1 < len(offs):
+		guess = offs[i+1] - off - 8
+	}
+	if guess < 0 || off+8+guess > fi.size {
+		guess = 0
+	}
+	if off < 0 || off+8 > fi.size {
+		return nil, fmt.Errorf("dicom: frame %d at %d overruns file", i, off)
+	}
+	buf := make([]byte, 8+guess)
+	if _, err := fi.src.ReadAt(buf, off); err != nil {
+		return nil, fmt.Errorf("dicom: read frame %d: %w", i, err)
+	}
+	if t := binary.LittleEndian.Uint32(buf); t != itemTag {
+		return nil, fmt.Errorf("dicom: frame %d: expected an item tag at %d, got % x", i, off, buf[:4])
+	}
+	l := int64(binary.LittleEndian.Uint32(buf[4:]))
+	if l <= guess {
+		return buf[8 : 8+l : 8+l], nil
+	}
+	if off+8+l > fi.size {
+		return nil, fmt.Errorf("dicom: frame %d: length %d overruns file", i, l)
+	}
+	out := make([]byte, l)
+	if _, err := fi.src.ReadAt(out, off+8); err != nil {
+		return nil, fmt.Errorf("dicom: read frame %d: %w", i, err)
+	}
+	return out, nil
+}
+
+// maxLength returns the largest frame length, or 0 if it can't be found.
+// With the Extended Offset Table it needs no reads; with the Basic Offset
+// Table one (the last frame's header); otherwise it walks.
+func (fi *frameIndex) maxLength() int {
+	var m int64
+	switch {
+	case fi.lengths != nil:
+		for _, l := range fi.lengths {
+			m = max(m, l+l&1)
+		}
+	case fi.offsets != nil:
+		n := len(fi.offsets)
+		for i := 0; i+1 < n; i++ {
+			m = max(m, fi.offsets[i+1]-fi.offsets[i]-8)
+		}
+		if n > 0 {
+			if l, err := readItemHeader(fi.src, fi.size, fi.offsets[n-1]); err == nil {
+				m = max(m, l)
+			}
+		}
+	default:
+		_, lens, err := fi.walk()
+		if err != nil {
+			return 0
+		}
+		for _, l := range lens {
+			m = max(m, l)
+		}
+	}
+	return int(m)
+}
+
+// readFirstFrame returns the bytes of an instance's first (or only) frame:
+// the first fragment for encapsulated Pixel Data, the whole value for native
+// Pixel Data. It reads only that frame. encapsulated reports which form was
+// found.
+func readFirstFrame(src io.ReaderAt, size int64, pd idicom.PixelData) (data []byte, encapsulated bool, err error) {
+	if !pd.Located() {
+		return nil, false, errors.New("dicom: Pixel Data not located")
+	}
+	if pd.Encapsulated {
+		fi, err := newFrameIndex(src, size, pd)
+		if err != nil {
+			return nil, false, err
+		}
+		if fi.offsets == nil {
+			// No offset table: the first item after the BOT is frame 0.
+			fi.offsets = []int64{fi.first}
+		}
+		b, err := fi.frame(0)
+		return b, true, err
+	}
+	n := int64(pd.Length)
+	if pd.ValueOffset+n > size {
+		return nil, false, fmt.Errorf("dicom: native Pixel Data length %d overruns file", n)
+	}
+	b := make([]byte, n)
+	if _, err := src.ReadAt(b, pd.ValueOffset); err != nil {
+		return nil, false, fmt.Errorf("dicom: read native Pixel Data: %w", err)
+	}
+	return b, false, nil
 }

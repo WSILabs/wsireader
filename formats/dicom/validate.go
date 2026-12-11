@@ -6,35 +6,79 @@ import (
 	"github.com/wsilabs/wsireader"
 )
 
-// Validate checks each frame fragment's byte range against its containing
-// instance file's size. DICOM is multi-file, so each level owns its own
-// instance (with its own mmap-backed byte slice). The Slide-level
-// p.Size() is 0 for a DICOM series and MUST NOT be used here; we use
-// len(e.data) — the actual size of the per-instance byte slice — instead.
+// Validate checks each level's frames against its instance file. DICOM is
+// multi-file, so each level reads its own instance; the Slide-level
+// p.Size() is 0 for a DICOM series and MUST NOT be used here. It walks every
+// fragment item header of every level (reading 8 bytes per frame) and flags:
 //
-// Sparse DICOM (TILED_SPARSE DimensionOrganizationType): absent tile
-// positions simply have no entry in the level's tileMap — they do not
-// produce spans. All spans returned by walkEncapsulatedFrames correspond
-// to real pixel-data fragments, so iterating e.spans covers exactly the
-// frames that exist on disk.
+//   - a walk that fails or overruns the file (CheckOffsetsOutOfBounds);
+//   - an offset table the reader ignored because it breaks PS3.5 §A.4, such
+//     as the zero-filled Basic Offset Table some writers leave
+//     (CheckNonConformantFormat, an Error). The slide still reads correctly,
+//     through the walk, but readers that trust the table return the wrong
+//     frames;
+//   - an offset table the reader ignored only because it couldn't verify it
+//     (CheckUnverifiedIndex, a Warning; see tableProblem);
+//   - an offset table the reader uses that doesn't match the items
+//     (CheckNonConformantFormat; see tableMismatches).
+//
+// Sparse DICOM (TILED_SPARSE): absent tile positions have no tileMap entry
+// and no frame, so the frames walked are exactly the ones on disk.
 //
 // Implements [wsireader.Validator]; discovered by the validation engine
 // directly via type-assertion on s.r (*Tiler is stored unwrapped in the
 // Slide for DICOM, with no fileCloser/mmapCloser wrapper).
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 	for level, e := range t.levels {
-		fsize := uint64(len(e.data))
-		for _, sp := range e.spans {
-			off := uint64(sp.off)
-			ln := uint64(sp.length)
-			end := off + ln
-			// Flag when arithmetic overflows OR the fragment extends past the
-			// instance file's boundary.
-			if end < off || end > fsize {
-				p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
-					fmt.Sprintf("level %d frame offset=%d length=%d exceeds instance size %d",
-						level, off, ln, fsize))
+		fi := e.frames
+		path := e.info.inst.Path
+		if fi.rejected != "" {
+			code := wsireader.CheckUnverifiedIndex
+			if fi.malformed {
+				code = wsireader.CheckNonConformantFormat
 			}
+			p.Flag(code, 0, level,
+				fmt.Sprintf("level %d (%s): %s; frames located by walking the items instead", level, path, fi.rejected))
+		}
+		bad, err := fi.tableMismatches()
+		if err != nil {
+			p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
+				fmt.Sprintf("level %d (%s): %v", level, path, err))
+			continue
+		}
+		for _, m := range bad {
+			p.Flag(wsireader.CheckNonConformantFormat, 0, level,
+				fmt.Sprintf("level %d (%s): %s", level, path, m))
 		}
 	}
+}
+
+// tableMismatches walks the items and compares them with the offset table
+// in use, if any: every entry must be at a fragment item, and an Extended
+// Offset Table length must be its item's length (or one less, when the item
+// carries the even-length pad byte). It returns one message per bad entry,
+// or the walk's error.
+func (fi *frameIndex) tableMismatches() ([]string, error) {
+	offs, lens, err := fi.walk()
+	if err != nil {
+		return nil, err
+	}
+	if fi.offsets == nil {
+		return nil, nil
+	}
+	itemLen := make(map[int64]int64, len(offs))
+	for i, o := range offs {
+		itemLen[o] = lens[i]
+	}
+	var out []string
+	for i, off := range fi.offsets {
+		l, ok := itemLen[off]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("%s entry %d (offset %d) is not at a fragment item", fi.table, i, off-fi.first))
+		case fi.lengths != nil && fi.lengths[i] != l && fi.lengths[i]+1 != l:
+			out = append(out, fmt.Sprintf("%s Lengths gives %d bytes for frame %d, but its item holds %d", fi.table, fi.lengths[i], i, l))
+		}
+	}
+	return out, nil
 }

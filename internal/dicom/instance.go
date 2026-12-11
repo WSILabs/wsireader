@@ -7,6 +7,8 @@ package dicom
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
@@ -46,6 +48,10 @@ type Instance struct {
 	Writer          string
 	ICCProfile      []byte
 	FramePositions  []FramePos // len == NumFrames for SPARSE; nil for FULL
+
+	// PixelData is where the Pixel Data element and its offset tables are.
+	// Not Located when the header walk couldn't run (see ParseInstance).
+	PixelData PixelData
 
 	// Series-level identification (ListWSMSeries, dicom.* properties).
 	StudyUID            string   // 0020,000D Study Instance UID
@@ -92,23 +98,52 @@ var (
 	tSeriesNumber      = tag.Tag{Group: 0x0020, Element: 0x0011}
 )
 
-// ParseInstance parses one instance's metadata (pixel data skipped). It never
-// panics: a malformed instance (e.g. an input that trips a parser bug) returns
-// an error via the recover guard. HTJ2K transfer syntaxes parse directly —
-// github.com/WSILabs/dicom recognizes them (the upstream suyashkumar/dicom
-// proxy-substitution workaround was retired when we moved to the fork).
+// ParseInstance parses one instance's metadata. It reads only the header:
+// LocatePixelData finds the Pixel Data element without reading values, and
+// the dataset parser then sees just the bytes before it, so the cost doesn't
+// depend on the size of the pixel data (wsireader#21). Everything an Instance
+// holds precedes Pixel Data in a WSM instance. When the header walk can't run
+// (a Deflated or Big Endian transfer syntax, or a file it can't follow) the
+// whole file is parsed with pixel data skipped, as before, and PixelData is
+// left not Located.
+//
+// It never panics: a malformed instance (e.g. an input that trips a parser
+// bug) returns an error via the recover guard. HTJ2K transfer syntaxes parse
+// directly — github.com/WSILabs/dicom recognizes them.
 func ParseInstance(path string) (inst Instance, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			inst, err = Instance{}, fmt.Errorf("dicom: recovered from panic parsing %q: %v", path, r)
 		}
 	}()
-	ds, err := dicom.ParseFile(path, nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
+	f, err := os.Open(path)
 	if err != nil {
 		return Instance{}, err
 	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Instance{}, err
+	}
+	var ds dicom.Dataset
+	pd, perr := LocatePixelData(f, fi.Size())
+	if perr == nil {
+		ds, err = dicom.Parse(io.NewSectionReader(f, 0, pd.Offset), pd.Offset, nil, dicom.AllowMismatchPixelDataLength())
+	} else {
+		pd = PixelData{}
+		ds, err = dicom.Parse(io.NewSectionReader(f, 0, fi.Size()), fi.Size(), nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
+	}
+	if err != nil {
+		return Instance{}, err
+	}
+	return instanceFromDataset(ds, path, pd), nil
+}
+
+// instanceFromDataset builds an Instance from a parsed dataset.
+func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in := Instance{
 		Path:            path,
+		PixelData:       pd,
 		SOPClassUID:     firstStr(ds, tSOPClass),
 		SeriesUID:       firstStr(ds, tSeries),
 		ImageType:       allStr(ds, tImageType),
@@ -148,7 +183,7 @@ func ParseInstance(path string) (inst Instance, err error) {
 			in.ICCProfile = v
 		}
 	}
-	return in, nil
+	return in
 }
 
 // roleOf returns the WSM role token from ImageType, or "" if none present.

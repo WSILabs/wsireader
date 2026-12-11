@@ -32,9 +32,11 @@ func TestAssociatedImageICCProfile(t *testing.T) {
 			Photometric: "RGB", TransferSyntax: "1.2.840.10008.1.2.1", ICCProfile: p,
 		}})
 	}
-	open := func(string) ([]byte, func() error, error) {
-		return nativePixelData(pix), func() error { return nil }, nil
+	blob := append([]byte("X"), nativePixelData(pix)...)
+	for i := range s.associated {
+		s.associated[i].inst.PixelData = locate(t, blob)
 	}
+	open := blobOpener(map[string][]byte{"label.dcm": blob}, nil)
 	got := buildAssociated(s, open)
 	if len(got) != 2 {
 		t.Fatalf("buildAssociated returned %d images, want 2", len(got))

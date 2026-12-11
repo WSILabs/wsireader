@@ -122,8 +122,8 @@ func seriesInfosFromInstances(insts []idicom.Instance, dominant string) []Series
 
 // scanWSMInstances parses all valid WSM instances in dir, sorted by path.
 // It fast-rejects non-DICOM files with the DICM magic pre-filter and parses
-// the survivors with a bounded worker pool. The parse is metadata-only
-// (ParseInstance skips PixelData), so per-file cost is a small header read.
+// the survivors with a bounded worker pool. The parse reads only each file's
+// header, up to Pixel Data (ParseInstance), so per-file cost is small.
 // Instances that fail to parse, aren't WSM, or have no total pixel matrix
 // are skipped. OpenSeries and ListWSMSeries both scan through here.
 func scanWSMInstances(dir string) []idicom.Instance {

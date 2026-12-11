@@ -43,11 +43,19 @@ const (
 	CheckUnopenable         CheckCode = "unopenable"
 	CheckOffsetsOutOfBounds CheckCode = "offsets-out-of-bounds"
 	CheckTileGridMismatch   CheckCode = "tile-grid-mismatch"
-	// CheckNonConformantFormat is reserved: no reader emits it in v1 (COG-WSI
-	// conformance is enforced fatally at Open). Kept for future per-format soft checks.
+	// CheckNonConformantFormat flags a file that breaks its format's
+	// specification in a way the reader works around, but other readers may
+	// not: e.g. a DICOM offset table that doesn't match the fragments. (COG-WSI
+	// conformance is still enforced fatally at Open.)
 	CheckNonConformantFormat CheckCode = "non-conformant-format"
 	CheckInconsistentPyramid CheckCode = "inconsistent-pyramid"
 	CheckMissingMetadata     CheckCode = "missing-metadata"
+	// CheckUnverifiedIndex flags a frame index in the file that the reader
+	// couldn't verify and so didn't use, though the file's specification
+	// allows it: e.g. a DICOM Basic Offset Table whose last frame spans
+	// several fragments. The slide reads correctly; locating its frames costs
+	// a scan. A Warning.
+	CheckUnverifiedIndex CheckCode = "unverified-index"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -103,6 +111,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckNonConformantFormat: Error,
 	CheckInconsistentPyramid: Warning,
 	CheckMissingMetadata:     Warning,
+	CheckUnverifiedIndex:     Warning,
 	CheckOrphanIFD:           Info,
 }
 

@@ -24,8 +24,9 @@ func TestAssociatedImage(t *testing.T) {
 	}
 	openers := map[string][]byte{"label": blob, "vol": append([]byte("Y"), buildEncapsulated([][]byte{{0xFF, 0xD8}})...)}
 	label.Path, vol.Path = "label", "vol"
+	label.PixelData, vol.PixelData = locate(t, openers["label"]), locate(t, openers["vol"])
 	tiler, err := openSeriesFromInstances([]idicom.Instance{vol, label},
-		func(p string) ([]byte, func() error, error) { return openers[p], func() error { return nil }, nil })
+		blobOpener(openers, nil))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

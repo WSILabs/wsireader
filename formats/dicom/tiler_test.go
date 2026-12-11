@@ -20,8 +20,9 @@ func TestTilerRawTile(t *testing.T) {
 		TotalCols: 512, TotalRows: 256, TileCols: 256, TileRows: 256,
 		NumFrames: 2, DimOrg: "TILED_FULL",
 	}
+	vol.PixelData = locate(t, blob)
 	tiler, err := openSeriesFromInstances([]idicom.Instance{vol},
-		func(path string) ([]byte, func() error, error) { return blob, func() error { return nil }, nil })
+		blobOpener(map[string][]byte{"": blob}, nil))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

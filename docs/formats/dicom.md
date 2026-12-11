@@ -35,7 +35,9 @@ associated image.
 | Verified scanners | Leica GT450, 3DHISTECH, Grundium | Cross-scanner byte-identical frame extraction confirmed |
 | `wsireader.FormatDICOM` enum | ✅ | Format string `"dicom"` |
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |
-| Own mmap fragment-offset-walk (hot path) | ✅ | ~16 bytes/frame overhead; byte-identical to library on all 3 scanners |
+| Header-only open and listing (wsireader#21) | ✅ | An own header walk finds Pixel Data without reading values; the attribute parse sees only the bytes before it. Opening and listing cost a few ms whatever the file size (352 MB instance: ~1.1 s → ~10 ms) |
+| Frames read from the file on demand | ✅ | One open file per level, `ReadAt` per frame; no in-memory copy, no mmap. Frame positions from the Extended Offset Table, else the Basic Offset Table, else a one-time walk of the item headers on first use. A table that fails a consistency check (starts at 0, strictly increasing, last frame ends at the sequence delimiter) is ignored: some writers leave the BOT zero-filled (wsitools before WSILabs/wsitools#49) |
+| `Validate` offset-table checks | ✅ | Walks every level's items; an offset table that breaks PS3.5 §A.4 (zero-filled, not increasing, entries not at fragment items, wrong Extended lengths) is a `non-conformant-format` Error; a valid table the reader can't verify and so doesn't use (a last frame spanning several fragments) is an `unverified-index` Warning; a broken item walk is `offsets-out-of-bounds`. The slide reads correctly in every case |
 
 ## What's not supported (deferred)
 
@@ -177,8 +179,10 @@ folder, so a caller can tell that opening a folder chose one of several
 - Reader package: `formats/dicom/`
 - Metadata parser: `internal/dicom/` — wraps `github.com/WSILabs/dicom` for
   cold-path attribute parsing (preamble + group-0002 meta, nested undefined-length
-  SQ traversal for functional-group sequences, encapsulated PixelData header); own
-  mmap fragment-offset-walk for the hot path.
+  SQ traversal for functional-group sequences, encapsulated PixelData header),
+  run over the header bytes only; `internal/dicom/header.go` locates Pixel Data
+  and the Extended Offset Table. `formats/dicom/frames.go` indexes and reads the
+  frames from the file on demand (wsireader#21).
 - Design spec: `docs/superpowers/specs/2026-06-02-dicom-reader-design.md`
 - Plan: `docs/superpowers/plans/2026-06-02-dicom-reader.md`
 - Work branch: `feat/dicom-reader`
@@ -394,8 +398,9 @@ The full reader design:
   no new cgo). The attribute set actually read at Open is small and
   knowable; the library is not used on the hot path.
 - **`RawTile` fit is clean**: find frame index for `(tx,ty)` via the
-  SPARSE position map or FULL raster formula → slice the fragment at the
-  Open-built mmap offset → return bytes. `DecodedTile` routes to the
+  SPARSE position map or FULL raster formula → read the fragment from the
+  level's file at its offset-table (or walked) position → return bytes.
+  (Before wsireader#21 the whole instance was copied into memory at Open.) `DecodedTile` routes to the
   existing pooled decoder by transfer syntax; uncompressed instances go
   through `decoder/none`.
 - **TIFF-tag API is N/A** — like IFE/SZI, `s.TIFFDirectories()` returns

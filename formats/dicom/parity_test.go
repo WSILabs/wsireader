@@ -8,7 +8,7 @@ import (
 	_ "github.com/wsilabs/wsireader/formats/all"
 )
 
-// TestDICOMBackingParity verifies that DICOM uses a uniform mmap-copy opener
+// TestDICOMBackingParity verifies that DICOM uses one file-read opener
 // regardless of the requested Backing, so mmap and pread return identical bytes.
 func TestDICOMBackingParity(t *testing.T) {
 	dir := leica4(t) // from open_test.go (same package _test)
