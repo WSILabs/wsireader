@@ -63,6 +63,7 @@ func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
 		RowsPerStrip: a.rowsPerStrip,
 		Samples:      a.samples,
 		Photometric:  a.photometric,
+		Predictor:    a.predictor,
 	}, true
 }
 
