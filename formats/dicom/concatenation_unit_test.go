@@ -125,3 +125,30 @@ func TestExtensionlessFiles(t *testing.T) {
 		t.Errorf("%d levels, want 5", n)
 	}
 }
+
+// A sparse level (any Dimension Organization Type but TILED_FULL) needs a
+// position for every frame; without them its frames' places are unknown,
+// and the series doesn't open rather than guessing raster order (#28).
+func TestSparseLevelNeedsPositions(t *testing.T) {
+	full := dupInst("full", "1", "S", 1000) // TILED_FULL, no positions: fine
+	none := dupInst("none", "2", "S", 500)
+	none.DimOrg = ""
+	short := dupInst("short", "3", "S", 250)
+	short.DimOrg = "TILED_SPARSE"
+	short.FramePositions = []idicom.FramePos{{Col: 1, Row: 1}} // 1 of 4
+	if _, err := volumeLevels([]idicom.Instance{full}); err != nil {
+		t.Errorf("TILED_FULL without positions: %v", err)
+	}
+	for _, in := range []idicom.Instance{none, short} {
+		_, err := volumeLevels([]idicom.Instance{full, in})
+		if err == nil || !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "Plane Position (Slide) per frame") {
+			t.Errorf("%s: err = %v, want a missing-positions error wrapping ErrUnsupportedFormat", in.Path, err)
+		}
+	}
+	// A concatenation part is held to the same rule.
+	p := part("b", 2, 3, 2)
+	p.FramePositions = nil
+	if _, err := mergeConcatenation([]idicom.Instance{part("a", 1, 0, 3), p}); err == nil || !strings.Contains(err.Error(), "Plane Position (Slide) per frame") {
+		t.Errorf("concatenation part without positions: err = %v", err)
+	}
+}

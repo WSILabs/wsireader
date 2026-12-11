@@ -8,6 +8,7 @@ import (
 	"github.com/wsilabs/wsireader"
 	_ "github.com/wsilabs/wsireader/decoder/all"
 	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 func leica4(t *testing.T) string {
@@ -41,6 +42,7 @@ func TestOpenLeica4Directory(t *testing.T) {
 	// A center tile decodes (slow-path JPEG) to the tile size.
 	img, err := mustLevel(t, s, 2).DecodedTile(3, 3)
 	if err != nil {
+		testutil.SkipIfNoDecode(t, err)
 		t.Fatalf("DecodedTile: %v", err)
 	}
 	if img.Width != 256 || img.Height != 256 {

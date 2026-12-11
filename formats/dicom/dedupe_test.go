@@ -20,6 +20,7 @@ func dupInst(path, sop, series string, cols int) idicom.Instance {
 		SOPClassUID: idicom.WSMStorageUID, ImageType: []string{"ORIGINAL", "PRIMARY", "VOLUME", "NONE"},
 		TotalCols: cols, TotalRows: 100, TileCols: 256, TileRows: 256, NumFrames: 4,
 		Photometric: "YBR_FULL_422", SamplesPerPixel: 3, TransferSyntax: "1.2.840.10008.1.2.4.50",
+		DimOrg: "TILED_FULL",
 	}
 }
 

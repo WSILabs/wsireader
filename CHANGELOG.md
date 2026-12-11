@@ -42,6 +42,10 @@ is archived.
   `TILED_FULL` now takes frame positions from the per-frame Plane Position
   (Slide), as wsidicom and libdicom do. Every DICOM fixture declares its
   type, so their output is unchanged (byte-identical).
+  - A sparse level without a position for every frame, which the standard
+    requires (PS3.3 A.32.8.4), no longer falls back to raster order: the
+    series doesn't open (an error wrapping `ErrUnsupportedFormat`, naming the
+    file) instead of guessing where the frames go.
 
 - **DICOM: large TILED_SPARSE instances list and open ~9× faster** (#27).
   The Leica GT450 series Leica-4 took ~285 ms for each of

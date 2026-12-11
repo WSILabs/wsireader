@@ -172,6 +172,9 @@ func volumeLevels(vols []idicom.Instance) ([]levelInfo, error) {
 	for _, k := range order {
 		parts := groups[k]
 		if len(parts) == 1 && parts[0].ConcatenationUID == "" {
+			if err := checkPositions(parts[0]); err != nil {
+				return nil, err
+			}
 			out = append(out, levelInfo{inst: parts[0], parts: parts})
 			continue
 		}
@@ -182,6 +185,20 @@ func volumeLevels(vols []idicom.Instance) ([]levelInfo, error) {
 		out = append(out, li)
 	}
 	return out, nil
+}
+
+// checkPositions refuses a sparse instance (any Dimension Organization Type
+// but TILED_FULL) without one Plane Position (Slide) per frame. The standard
+// requires them (PS3.3 A.32.8.4: the macro is "Required if Dimension
+// Organization Type (0020,9311) is not TILED_FULL"), and without them the
+// frames' places are unknown: laying them out in raster order would be a
+// guess, and a wrong one scrambles the level (#28).
+func checkPositions(in idicom.Instance) error {
+	if !in.Sparse() || len(in.FramePositions) == in.NumFrames {
+		return nil
+	}
+	return fmt.Errorf("dicom: %s: Dimension Organization Type %q needs a Plane Position (Slide) per frame, but it has %d for %d frames: %w",
+		in.Path, in.DimOrg, len(in.FramePositions), in.NumFrames, wsireader.ErrUnsupportedFormat)
 }
 
 // mergeConcatenation joins the parts of one concatenation (PS3.3
@@ -218,8 +235,8 @@ func mergeConcatenation(parts []idicom.Instance) (levelInfo, error) {
 		if p.ConcatenationFrameOffset != merged.NumFrames {
 			return fail("part %s starts at frame %d, but the parts before it hold %d frames (a part is missing?)", p.Path, p.ConcatenationFrameOffset, merged.NumFrames)
 		}
-		if p.Sparse() && len(p.FramePositions) != p.NumFrames {
-			return fail("part %s has %d frame positions for %d frames", p.Path, len(p.FramePositions), p.NumFrames)
+		if err := checkPositions(p); err != nil {
+			return levelInfo{}, err
 		}
 		merged.NumFrames += p.NumFrames
 		merged.FramePositions = append(merged.FramePositions, p.FramePositions...)

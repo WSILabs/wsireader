@@ -68,7 +68,7 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 		eng := &levelEngine{
 			info:    li,
 			frames:  frames,
-			tileMap: buildTileMap(li.inst.Sparse() && len(li.inst.FramePositions) > 0, across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
+			tileMap: buildTileMap(li.inst.Sparse(), across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
 			grid:    wsireader.Size{W: across, H: down},
 		}
 		t.levels = append(t.levels, eng)
