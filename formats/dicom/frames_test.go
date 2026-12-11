@@ -252,3 +252,51 @@ func TestFrameIndexInconsistentTable(t *testing.T) {
 		checkFrames(t, fi, testFrames)
 	}
 }
+
+// A rejected table records why, for Validate.
+func TestFrameIndexRejectedReason(t *testing.T) {
+	blob := append([]byte("HDR"), buildEncapsulatedBOT(testFrames, true)...)
+	pd := locate(t, blob)
+	clear(blob[pd.ValueOffset+8 : pd.ValueOffset+8+12])
+	fi := newIndex(t, blob, pd)
+	if want := "Basic Offset Table is not increasing"; !strings.HasPrefix(fi.rejected, want) {
+		t.Errorf("rejected = %q, want prefix %q", fi.rejected, want)
+	}
+	if m, err := fi.tableMismatches(); err != nil || m != nil {
+		t.Errorf("tableMismatches with no table in use = %v, %v", m, err)
+	}
+
+	pd.ExtendedOffsets = []uint64{0}
+	if fi := newIndex(t, blob, pd); !strings.Contains(fi.rejected, "Lengths table has 0") {
+		t.Errorf("EOT without lengths: rejected = %q", fi.rejected)
+	}
+}
+
+// A table that passes the open-time check but points between items, or
+// gives wrong lengths, is reported by tableMismatches.
+func TestFrameIndexTableMismatches(t *testing.T) {
+	frames := [][]byte{{1, 2, 3, 0}, {4, 5}, {6, 7}}
+	blob := append([]byte("HDR"), buildEncapsulated(frames)...)
+	pd := locate(t, blob)
+
+	pd.ExtendedOffsets = []uint64{0, 12, 22}
+	pd.ExtendedLengths = []uint64{3, 2, 2} // 3: item holds 4 with the pad byte
+	if m, err := newIndex(t, blob, pd).tableMismatches(); err != nil || m != nil {
+		t.Errorf("consistent table: %v, %v", m, err)
+	}
+
+	pd.ExtendedOffsets = []uint64{0, 14, 22} // entry 1 is inside an item
+	pd.ExtendedLengths = []uint64{3, 2, 5}   // frame 2's item holds 2
+	fi := newIndex(t, blob, pd)
+	if fi.rejected != "" {
+		t.Fatalf("table rejected at open: %s", fi.rejected)
+	}
+	m, err := fi.tableMismatches()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 2 || !strings.Contains(m[0], "entry 1 (offset 14) is not at a fragment item") ||
+		!strings.Contains(m[1], "gives 5 bytes for frame 2, but its item holds 2") {
+		t.Errorf("mismatches = %q", m)
+	}
+}

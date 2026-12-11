@@ -36,7 +36,8 @@ associated image.
 | `wsireader.FormatDICOM` enum | ✅ | Format string `"dicom"` |
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |
 | Header-only open and listing (wsireader#21) | ✅ | An own header walk finds Pixel Data without reading values; the attribute parse sees only the bytes before it. Opening and listing cost a few ms whatever the file size (352 MB instance: ~1.1 s → ~10 ms) |
-| Frames read from the file on demand | ✅ | One open file per level, `ReadAt` per frame; no in-memory copy, no mmap. Frame positions from the Extended Offset Table, else the Basic Offset Table, else a one-time walk of the item headers on first use. A table that fails a consistency check (starts at 0, strictly increasing, last frame ends at the sequence delimiter) is ignored: some writers leave the BOT zero-filled |
+| Frames read from the file on demand | ✅ | One open file per level, `ReadAt` per frame; no in-memory copy, no mmap. Frame positions from the Extended Offset Table, else the Basic Offset Table, else a one-time walk of the item headers on first use. A table that fails a consistency check (starts at 0, strictly increasing, last frame ends at the sequence delimiter) is ignored: some writers leave the BOT zero-filled (wsitools before WSILabs/wsitools#49) |
+| `Validate` offset-table checks | ✅ | Walks every level's items; an ignored or mismatched offset table is a `non-conformant-format` Error (the slide still reads correctly), a broken item walk `offsets-out-of-bounds` |
 
 ## What's not supported (deferred)
 

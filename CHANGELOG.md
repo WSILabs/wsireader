@@ -35,8 +35,14 @@ is archived.
     (~0.1 s for 36,000 frames). A table that fails a consistency check is
     ignored; some writers leave the Basic Offset Table zero-filled.
   - Associated images read only their first frame.
-  - `Validate` now walks the item headers of every level and reports a walk
-    error or an out-of-file table entry.
+  - `Validate` now walks the item headers of every level. It reports a walk
+    error as `offsets-out-of-bounds`, and as `non-conformant-format` (an
+    Error, so `Report.OK()` is false) an offset table that was ignored —
+    zero-filled, not increasing, or not covering every fragment — or one in
+    use whose entries aren't at fragment items or whose Extended lengths are
+    wrong. The slide still reads correctly; the finding is for writers
+    checking their output (WSILabs/wsitools#49) and for readers that trust
+    the table. `CheckNonConformantFormat` is no longer reserved.
 
 ## [0.68.0] — 2026-12-10
 

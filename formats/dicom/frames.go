@@ -33,12 +33,22 @@ type frameIndex struct {
 
 	offsets []int64 // item-tag offsets from an offset table; nil → walk
 	lengths []int64 // item value lengths from the Extended Offset Table; nil → unknown
+	table   string  // which table offsets came from: "Extended Offset Table", "Basic Offset Table" or ""
+
+	// rejected says why the instance's offset table was ignored ("" when it
+	// was used, or there was none). Validate reports it.
+	rejected string
 
 	walkOnce    sync.Once
 	walkOffsets []int64
 	walkLengths []int64
 	walkErr     error
 }
+
+const (
+	extendedTable = "Extended Offset Table"
+	basicTable    = "Basic Offset Table"
+)
 
 // newFrameIndex reads the Basic Offset Table of the encapsulated Pixel Data
 // that pd locates in src (size bytes) and picks the frame-position source.
@@ -58,19 +68,25 @@ func newFrameIndex(src io.ReaderAt, size int64, pd idicom.PixelData) (*frameInde
 		return nil, fmt.Errorf("dicom: Basic Offset Table length %d overruns file", botLen)
 	}
 	switch {
-	case len(pd.ExtendedOffsets) > 0 && len(pd.ExtendedOffsets) == len(pd.ExtendedLengths):
+	case len(pd.ExtendedOffsets) != len(pd.ExtendedLengths):
+		fi.rejected = fmt.Sprintf("%s has %d entries but its Lengths table has %d", extendedTable, len(pd.ExtendedOffsets), len(pd.ExtendedLengths))
+	case len(pd.ExtendedOffsets) > 0:
+		fi.table = extendedTable
 		fi.offsets = make([]int64, len(pd.ExtendedOffsets))
 		fi.lengths = make([]int64, len(pd.ExtendedOffsets))
 		for i, o := range pd.ExtendedOffsets {
 			l := pd.ExtendedLengths[i]
 			if o > uint64(size) || l > uint64(size) {
-				fi.offsets = nil // can't be right; checked below
+				fi.rejected = fmt.Sprintf("%s entry %d is past the end of the file", extendedTable, i)
 				break
 			}
 			fi.offsets[i] = fi.first + int64(o)
 			fi.lengths[i] = int64(l)
 		}
-	case botLen > 0 && botLen%4 == 0:
+	case botLen%4 != 0:
+		fi.rejected = fmt.Sprintf("%s length %d is not a multiple of 4", basicTable, botLen)
+	case botLen > 0:
+		fi.table = basicTable
 		b := make([]byte, botLen)
 		if _, err := src.ReadAt(b, pd.ValueOffset+8); err != nil {
 			return nil, fmt.Errorf("dicom: Basic Offset Table: %w", err)
@@ -80,47 +96,51 @@ func newFrameIndex(src io.ReaderAt, size int64, pd idicom.PixelData) (*frameInde
 			fi.offsets[i] = fi.first + int64(binary.LittleEndian.Uint32(b[i*4:]))
 		}
 	}
-	if fi.offsets != nil && !fi.tableConsistent() {
+	if fi.rejected == "" && fi.offsets != nil {
+		if p := fi.tableProblem(); p != "" {
+			fi.rejected = fi.table + " " + p
+		}
+	}
+	if fi.rejected != "" {
 		// Writers exist that leave the table zero-filled or otherwise wrong
 		// (it was never read before wsireader#21); walk the items instead.
-		fi.offsets, fi.lengths = nil, nil
+		fi.offsets, fi.lengths, fi.table = nil, nil, ""
 	}
 	return fi, nil
 }
 
-// tableConsistent sanity-checks the offset table: it starts at the first
-// item, strictly increases, and its last frame's item ends at the Sequence
-// Delimitation Item (or the end of the file). The last check costs two small
-// reads. A table that passes and is still wrong fails the frame reads it
-// misdirects (each read checks its item tag) rather than returning wrong
-// bytes silently in most cases.
-func (fi *frameIndex) tableConsistent() bool {
+// tableProblem sanity-checks the offset table and returns what is wrong with
+// it, or "": it must start at the first item, strictly increase, and its last
+// frame's item must end at the Sequence Delimitation Item (or the end of the
+// file). The last check costs two small reads. A table that passes and is
+// still wrong fails the frame reads it misdirects (each read checks its item
+// tag) in most cases; Validate compares it with the items in full.
+func (fi *frameIndex) tableProblem() string {
 	offs := fi.offsets
-	if len(offs) == 0 || offs[0] != fi.first {
-		return false
+	if offs[0] != fi.first {
+		return fmt.Sprintf("does not start at 0 (first entry %d)", offs[0]-fi.first)
 	}
 	for i := 1; i < len(offs); i++ {
 		if offs[i] <= offs[i-1] {
-			return false
+			return fmt.Sprintf("is not increasing (entry %d is %d, entry %d is %d)", i-1, offs[i-1]-fi.first, i, offs[i]-fi.first)
 		}
 	}
 	last := offs[len(offs)-1]
 	l, err := readItemHeader(fi.src, fi.size, last)
 	if err != nil {
-		return false
+		return fmt.Sprintf("last entry doesn't point at an item: %v", err)
 	}
 	end := last + 8 + l
 	if end == fi.size {
-		return true
+		return ""
 	}
 	var t [4]byte
-	if end+4 > fi.size {
-		return false
+	if end+4 <= fi.size {
+		if _, err := fi.src.ReadAt(t[:], end); err == nil && binary.LittleEndian.Uint32(t[:]) == seqDelimTag {
+			return ""
+		}
 	}
-	if _, err := fi.src.ReadAt(t[:], end); err != nil {
-		return false
-	}
-	return binary.LittleEndian.Uint32(t[:]) == seqDelimTag
+	return "doesn't account for every fragment: the last entry's item isn't followed by the sequence delimiter"
 }
 
 // readItemHeader reads the item header at off and returns its value length.
