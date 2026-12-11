@@ -2,11 +2,11 @@ package dicom
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/wsilabs/wsireader"
-	"golang.org/x/exp/mmap"
 )
 
 // IsDICOM reports whether path is openable as a DICOM WSM series: either a
@@ -118,7 +118,7 @@ func openSeries(path, uid string) (*Tiler, error) {
 		}
 		return nil, fmt.Errorf("dicom: no WSM instances under %s", dir)
 	}
-	t, err := openSeriesFromInstances(sel, mmapOpener)
+	t, err := openSeriesFromInstances(sel, fileOpener)
 	if err != nil {
 		return nil, err
 	}
@@ -126,21 +126,19 @@ func openSeries(path, uid string) (*Tiler, error) {
 	return t, nil
 }
 
-// mmapOpener maps an instance file and returns its bytes + a closer.
-// v1 copies the file into a []byte via golang.org/x/exp/mmap.ReaderAt
-// rather than a true syscall.Mmap []byte view. This keeps the dependency
-// surface to x/exp/mmap (already used elsewhere). Converting to a true
-// zero-copy mmap is a drop-in future optimization.
-func mmapOpener(path string) ([]byte, func() error, error) {
-	r, err := mmap.Open(path)
+// fileOpener opens an instance file for random-access reads (pread). The
+// file is read on demand, never copied into memory or mapped: memory use
+// doesn't grow with the file, and a truncated file or a dropped network
+// drive returns an I/O error instead of faulting the process (wsireader#21).
+func fileOpener(path string) (*io.SectionReader, func() error, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dicom: mmap %s: %w", path, err)
+		return nil, nil, fmt.Errorf("dicom: open %s: %w", path, err)
 	}
-	b := make([]byte, r.Len())
-	if _, err := r.ReadAt(b, 0); err != nil {
-		r.Close()
-		return nil, nil, fmt.Errorf("dicom: read %s: %w", path, err)
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, fmt.Errorf("dicom: stat %s: %w", path, err)
 	}
-	r.Close() // bytes copied to heap; mmap released immediately (mirrors associated.go)
-	return b, func() error { return nil }, nil
+	return io.NewSectionReader(f, 0, fi.Size()), f.Close, nil
 }

@@ -15,6 +15,29 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **DICOM: opening and listing read only headers; tiles are read from the
+  files on demand** (#21). Before, opening a series copied every pyramid
+  level's file into memory and kept it there, and listing read every file to
+  the end. On the CMU-2 DICOM conversion (352 MB level-0 instance), from the
+  disk cache: `OpenSeries` / `wr_open` ~1.4–1.9 s → ~10 ms,
+  `ListWSMSeries` / `wr_dicom_list_series` ~1.4–2.3 s → ~5 ms, and memory
+  allocated by the open ~400 MB → 4 MB. Output is byte-identical (every raw
+  tile, tile max size and associated image of the 5 local DICOM series).
+  - A header walk (`internal/dicom/header.go`) finds the Pixel Data element
+    without reading values; the attribute parse sees only the bytes before
+    it. Files it can't walk (Deflated or Big Endian) are parsed whole as
+    before.
+  - Each level keeps an open file and reads a frame with `ReadAt`. Frame
+    positions come from the Extended Offset Table, else the Basic Offset
+    Table, else a one-time walk of the item headers on the first tile read
+    (~0.1 s for 36,000 frames). A table that fails a consistency check is
+    ignored; some writers leave the Basic Offset Table zero-filled.
+  - Associated images read only their first frame.
+  - `Validate` now walks the item headers of every level and reports a walk
+    error or an out-of-file table entry.
+
 ## [0.68.0] — 2026-12-10
 
 ### Changed

@@ -249,7 +249,15 @@ WR_API int wr_close(wr_slide s);
  * resolves to that series; dominant marks the series wr_open(folder)
  * opens. A folder without WSM instances lists no series. Unreadable path
  * -> WR_ERR_IO; a file that isn't a DICOM WSM instance -> WR_ERR_FORMAT.
- * Since API 1.2. */
+ * Since API 1.2.
+ *
+ * Cost: listing reads only each instance's header, up to its Pixel Data
+ * element. wr_open of a DICOM series reads the same headers plus each
+ * level's offset table, and reads tiles from the files on demand: it keeps
+ * one open file per level, not a copy. A level whose instance has no usable
+ * Basic or Extended Offset Table is indexed once, on its first tile read or
+ * tile_max_bytes query (wr_level_info_get), by reading one 8-byte item
+ * header per frame: about 0.1 s for 36,000 frames from the disk cache. */
 WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacity, size_t* out_len);
 
 /* ---- metadata ---- */

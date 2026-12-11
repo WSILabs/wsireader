@@ -15,20 +15,19 @@ import (
 // Compile-time assertion: *Tiler satisfies format.Reader.
 var _ format.Reader = (*Tiler)(nil)
 
-// instanceBytes returns the (mmapped) bytes of an instance file plus a
-// closer. Production passes an mmap-backed opener; tests inject blobs.
-type instanceBytes func(path string) (data []byte, closeFn func() error, err error)
+// instanceOpener opens an instance file for random access and returns a
+// closer. Production opens the file (fileOpener); tests inject blobs.
+type instanceOpener func(path string) (src *io.SectionReader, closeFn func() error, err error)
 
 type levelEngine struct {
 	info    levelInfo
-	data    []byte
-	spans   []span
+	frames  *frameIndex
 	tileMap map[tileKey]int
 	grid    wsireader.Size
 }
 
-// Tiler is the formats/dicom reader. It owns one mmap per instance and
-// closes them all in Close().
+// Tiler is the formats/dicom reader. It keeps one open file per pyramid
+// level, reads each frame from it on demand, and closes them in Close().
 type Tiler struct {
 	img        wsireader.Pyramid
 	levels     []*levelEngine
@@ -39,7 +38,7 @@ type Tiler struct {
 	closers    []func() error
 }
 
-func openSeriesFromInstances(insts []idicom.Instance, open instanceBytes) (*Tiler, error) {
+func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Tiler, error) {
 	s, err := assembleSeries(insts)
 	if err != nil {
 		return nil, err
@@ -47,23 +46,22 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceBytes) (*Tile
 	t := &Tiler{}
 	l0 := s.levels[0].inst
 	for i, li := range s.levels {
-		data, closeFn, err := open(li.inst.Path)
+		src, closeFn, err := open(li.inst.Path)
 		if err != nil {
 			t.Close()
 			return nil, err
 		}
 		t.closers = append(t.closers, closeFn)
-		spans, err := walkEncapsulatedFrames(data)
+		frames, err := newFrameIndex(src, src.Size(), li.inst.PixelData)
 		if err != nil {
 			t.Close()
-			return nil, fmt.Errorf("dicom: level %d: %w", i, err)
+			return nil, fmt.Errorf("dicom: level %d (%s): %w", i, li.inst.Path, err)
 		}
 		across := ceilDiv(li.inst.TotalCols, li.inst.TileCols)
 		down := ceilDiv(li.inst.TotalRows, li.inst.TileRows)
 		eng := &levelEngine{
 			info:    li,
-			data:    data,
-			spans:   spans,
+			frames:  frames,
 			tileMap: buildTileMap(li.inst.DimOrg, across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
 			grid:    wsireader.Size{W: across, H: down},
 		}
@@ -139,12 +137,10 @@ func (t *Tiler) ImageRawTile(imageIdx, level, tx, ty int) ([]byte, error) {
 	if !ok {
 		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: fmt.Errorf("dicom: tile (%d,%d) absent", tx, ty)}
 	}
-	if idx < 0 || idx >= len(e.spans) {
-		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: fmt.Errorf("dicom: frame %d out of range", idx)}
+	out, err := e.frames.frame(idx)
+	if err != nil {
+		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 	}
-	sp := e.spans[idx]
-	out := make([]byte, sp.length)
-	copy(out, e.data[sp.off:sp.off+sp.length])
 	return out, nil
 }
 
@@ -166,19 +162,15 @@ func (t *Tiler) engine(imageIdx, level int) (*levelEngine, error) {
 	return t.levels[level], nil
 }
 
-// ImageTileMaxSize returns the largest frame length for the level (bound for buffers).
+// ImageTileMaxSize returns the largest frame length for the level (bound for
+// buffers). With no offset table in the instance this walks every frame's
+// item header once (see frameIndex).
 func (t *Tiler) ImageTileMaxSize(imageIdx, level int) int {
 	e, err := t.engine(imageIdx, level)
 	if err != nil {
 		return 0
 	}
-	max := 0
-	for _, sp := range e.spans {
-		if sp.length > max {
-			max = sp.length
-		}
-	}
-	return max
+	return e.frames.maxLength()
 }
 
 // DICOM frames are self-contained JPEGs: no shared prefix.
@@ -199,8 +191,14 @@ func (t *Tiler) ImageTileReader(imageIdx, level, tx, ty int) (io.ReadCloser, err
 }
 
 func (t *Tiler) WarmLevel(imageIdx, level int) error {
-	_, err := t.engine(imageIdx, level)
-	return err // bytes already mapped; warming is a no-op
+	e, err := t.engine(imageIdx, level)
+	if err != nil {
+		return err
+	}
+	if e.frames.offsets == nil {
+		_, _, err = e.frames.walk() // no offset table: index the frames now
+	}
+	return err
 }
 
 func (t *Tiler) ImageRangeTiles(ctx context.Context, imageIdx, level int) iter.Seq2[wsireader.Point, wsireader.TileResult] {

@@ -112,25 +112,21 @@ func dicomTypeToWSIReader(role string) wsireader.AssociatedType {
 }
 
 // buildAssociated extracts single-frame associated images (label/overview/
-// thumbnail) from the series. Each instance's bytes are read, the first
-// frame is extracted (encapsulated or native) into a heap []byte, then
-// the mmap is closed. Instances that cannot be read or have no frames are
-// silently skipped.
-func buildAssociated(s series, open instanceBytes) []wsireader.AssociatedImage {
+// thumbnail) from the series. Only each instance's first frame (encapsulated
+// or native) is read, then the file is closed. Instances that cannot be read
+// or have no frames are silently skipped.
+func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage {
 	var out []wsireader.AssociatedImage
 	for _, a := range s.associated {
-		data, closeFn, err := open(a.inst.Path)
+		src, closeFn, err := open(a.inst.Path)
 		if err != nil {
 			continue
 		}
-		frameData, _, err := extractFirstFrame(data)
+		frame, _, err := readFirstFrame(src, src.Size(), a.inst.PixelData)
+		closeFn()
 		if err != nil {
-			closeFn()
 			continue
 		}
-		frame := make([]byte, len(frameData))
-		copy(frame, frameData)
-		closeFn() // associated bytes are copied out; the mmap is no longer needed
 		out = append(out, &associatedImage{
 			typ:         dicomTypeToWSIReader(a.role),
 			size:        wsireader.Size{W: a.inst.TotalCols, H: a.inst.TotalRows},
