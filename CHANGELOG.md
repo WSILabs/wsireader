@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.71.0] — 2026-12-11
+
 ### Added
 
 - `resample.ImageIntoContext`: `ImageInto` that stops when its context is

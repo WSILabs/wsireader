@@ -107,6 +107,17 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   left by choice); #23: wsi-fixtures v9 adds Leica-4, CI fails on a missing
   public fixture. #32/#33 (another session) change associated `Bytes()` on
   purpose — not byte-identical to v0.69.0.
+- **v0.71.0 (2026-12-11):** **`ScaledStrips` cancellation + exact identity**
+  (#14). The issue blamed "the first big NDPI decode"; reproducing wsitools'
+  exact call showed a cancel was *never* seen (ctx checked only while waiting
+  on a tile, and workers had them ready) and that 85% of the time was a
+  pointless Lanczos resample at scale 1 — the +1 interpolation margin row
+  defeated the same-size copy, so identity output also wasn't the source
+  pixels (Lanczos ~10% of bytes, Bilinear/Box a row). Now: ctx checked on
+  entry and before resampling, `resample.ImageIntoContext` (checks every 16
+  rows), identity strips copied (exact, ~20× faster), `fillWhite` by doubling
+  copy. Lesson again: profile the real call before trusting the issue's
+  diagnosis.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
