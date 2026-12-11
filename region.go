@@ -72,7 +72,7 @@ func regionLayoutOf(v any) (regionLayout, bool) {
 // StitchedTile uses, so adjacent calls there do share decoded tiles.
 //
 // WithScale > 1 is unsupported on every format and returns
-// decoder.ErrUnsupportedScale (opentile-go#153): the composite places each tile at its
+// decoder.ErrUnsupportedScale (#16): the composite places each tile at its
 // full-resolution origin and sizes its scratch at TileSize, so codec-scaled
 // tiles can't be assembled here. Use ReadRegionScaled for scaled reads.
 func (s *Slide) imageReadRegion(image, level int, r Region, opts ...DecodeOption) (*decoder.Image, error) {
@@ -107,7 +107,7 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 	// Both the regular grid and the stitched composite place tiles at their
 	// full-resolution origins, so a tile decoded at a reduced codec scale
 	// would land in the wrong place (or fail the TileSize scratch). Match
-	// StitchedTile: scale > 1 is unsupported for every format (opentile-go#146, opentile-go#153).
+	// StitchedTile: scale > 1 is unsupported for every format (opentile-go#146, #16).
 	if newDecodeConfig(opts).scale > 1 {
 		return decoder.ErrUnsupportedScale
 	}
