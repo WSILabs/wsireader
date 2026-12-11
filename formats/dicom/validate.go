@@ -12,11 +12,13 @@ import (
 // fragment item header of every level (reading 8 bytes per frame) and flags:
 //
 //   - a walk that fails or overruns the file (CheckOffsetsOutOfBounds);
-//   - an offset table the reader ignored because it is inconsistent, such as
-//     the zero-filled Basic Offset Table some writers leave
-//     (CheckNonConformantFormat). The slide still reads correctly, through
-//     the walk, but the file breaks PS3.5 §A.4 and readers that trust the
-//     table return the wrong frames;
+//   - an offset table the reader ignored because it breaks PS3.5 §A.4, such
+//     as the zero-filled Basic Offset Table some writers leave
+//     (CheckNonConformantFormat, an Error). The slide still reads correctly,
+//     through the walk, but readers that trust the table return the wrong
+//     frames;
+//   - an offset table the reader ignored only because it couldn't verify it
+//     (CheckUnverifiedIndex, a Warning; see tableProblem);
 //   - an offset table the reader uses that doesn't match the items
 //     (CheckNonConformantFormat; see tableMismatches).
 //
@@ -31,7 +33,11 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 		fi := e.frames
 		path := e.info.inst.Path
 		if fi.rejected != "" {
-			p.Flag(wsireader.CheckNonConformantFormat, 0, level,
+			code := wsireader.CheckUnverifiedIndex
+			if fi.malformed {
+				code = wsireader.CheckNonConformantFormat
+			}
+			p.Flag(code, 0, level,
 				fmt.Sprintf("level %d (%s): %s; frames located by walking the items instead", level, path, fi.rejected))
 		}
 		bad, err := fi.tableMismatches()

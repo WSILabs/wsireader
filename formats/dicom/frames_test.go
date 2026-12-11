@@ -238,7 +238,7 @@ func TestFrameIndexInconsistentTable(t *testing.T) {
 	}{
 		{"zero-filled", func(bot []byte) { clear(bot) }},
 		{"not increasing", func(bot []byte) { copy(bot[8:], bot[4:8]) }},
-		{"last frame misplaced", func(bot []byte) { binary.LittleEndian.PutUint32(bot[8:], 10) }},
+		{"last entry not at an item", func(bot []byte) { binary.LittleEndian.PutUint32(bot[8:], 12) }},
 		{"not starting at 0", func(bot []byte) { binary.LittleEndian.PutUint32(bot[0:], 2) }},
 	} {
 		blob := append([]byte("HDR"), buildEncapsulatedBOT(testFrames, true)...)
@@ -249,7 +249,30 @@ func TestFrameIndexInconsistentTable(t *testing.T) {
 			t.Errorf("%s: table kept: %v", c.name, fi.offsets)
 			continue
 		}
+		if !fi.malformed {
+			t.Errorf("%s: malformed = false (%s); this breaks PS3.5 §A.4", c.name, fi.rejected)
+		}
 		checkFrames(t, fi, testFrames)
+	}
+}
+
+// A Basic Offset Table whose last frame spans two fragments is valid DICOM,
+// but the reader reads one fragment per frame, so it ignores the table
+// without calling it malformed (Validate reports a Warning, not an Error).
+func TestFrameIndexMultiFragmentLastFrame(t *testing.T) {
+	var b bytes.Buffer
+	b.WriteString("HDR")
+	b.Write(pixelDataHeader)
+	// Two frames: frame 0 is fragment 0, frame 1 is fragments 1 and 2.
+	putItem(&b, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 0), 10))
+	for _, f := range testFrames {
+		putItem(&b, f)
+	}
+	b.Write([]byte{0xFE, 0xFF, 0xDD, 0xE0, 0, 0, 0, 0})
+	blob := b.Bytes()
+	fi := newIndex(t, blob, locate(t, blob))
+	if fi.offsets != nil || fi.malformed || !strings.Contains(fi.rejected, "leaves fragments after") {
+		t.Errorf("offsets=%v malformed=%v rejected=%q; want ignored, not malformed", fi.offsets, fi.malformed, fi.rejected)
 	}
 }
 
@@ -262,12 +285,15 @@ func TestFrameIndexRejectedReason(t *testing.T) {
 	if want := "Basic Offset Table is not increasing"; !strings.HasPrefix(fi.rejected, want) {
 		t.Errorf("rejected = %q, want prefix %q", fi.rejected, want)
 	}
+	if !fi.malformed {
+		t.Error("zero-filled table: malformed = false")
+	}
 	if m, err := fi.tableMismatches(); err != nil || m != nil {
 		t.Errorf("tableMismatches with no table in use = %v, %v", m, err)
 	}
 
 	pd.ExtendedOffsets = []uint64{0}
-	if fi := newIndex(t, blob, pd); !strings.Contains(fi.rejected, "Lengths table has 0") {
+	if fi := newIndex(t, blob, pd); !strings.Contains(fi.rejected, "Lengths table has 0") || !fi.malformed {
 		t.Errorf("EOT without lengths: rejected = %q", fi.rejected)
 	}
 }

@@ -50,6 +50,12 @@ const (
 	CheckNonConformantFormat CheckCode = "non-conformant-format"
 	CheckInconsistentPyramid CheckCode = "inconsistent-pyramid"
 	CheckMissingMetadata     CheckCode = "missing-metadata"
+	// CheckUnverifiedIndex flags a frame index in the file that the reader
+	// couldn't verify and so didn't use, though the file's specification
+	// allows it: e.g. a DICOM Basic Offset Table whose last frame spans
+	// several fragments. The slide reads correctly; locating its frames costs
+	// a scan. A Warning.
+	CheckUnverifiedIndex CheckCode = "unverified-index"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -105,6 +111,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckNonConformantFormat: Error,
 	CheckInconsistentPyramid: Warning,
 	CheckMissingMetadata:     Warning,
+	CheckUnverifiedIndex:     Warning,
 	CheckOrphanIFD:           Info,
 }
 

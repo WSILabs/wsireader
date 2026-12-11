@@ -37,7 +37,7 @@ associated image.
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |
 | Header-only open and listing (wsireader#21) | ✅ | An own header walk finds Pixel Data without reading values; the attribute parse sees only the bytes before it. Opening and listing cost a few ms whatever the file size (352 MB instance: ~1.1 s → ~10 ms) |
 | Frames read from the file on demand | ✅ | One open file per level, `ReadAt` per frame; no in-memory copy, no mmap. Frame positions from the Extended Offset Table, else the Basic Offset Table, else a one-time walk of the item headers on first use. A table that fails a consistency check (starts at 0, strictly increasing, last frame ends at the sequence delimiter) is ignored: some writers leave the BOT zero-filled (wsitools before WSILabs/wsitools#49) |
-| `Validate` offset-table checks | ✅ | Walks every level's items; an ignored or mismatched offset table is a `non-conformant-format` Error (the slide still reads correctly), a broken item walk `offsets-out-of-bounds` |
+| `Validate` offset-table checks | ✅ | Walks every level's items; an offset table that breaks PS3.5 §A.4 (zero-filled, not increasing, entries not at fragment items, wrong Extended lengths) is a `non-conformant-format` Error; a valid table the reader can't verify and so doesn't use (a last frame spanning several fragments) is an `unverified-index` Warning; a broken item walk is `offsets-out-of-bounds`. The slide reads correctly in every case |
 
 ## What's not supported (deferred)
 
