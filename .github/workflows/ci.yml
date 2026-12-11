@@ -223,6 +223,9 @@ jobs:
             tar xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
           done
           echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          # A fixture this corpus should hold but doesn't fails TestPublicFixturesPresent
+          # instead of letting its tests skip silently (#23).
+          echo "WSIREADER_REQUIRE_PUBLIC_FIXTURES=1" >> "$GITHUB_ENV"
           echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
 
       - name: go test (fixture-backed packages, nohtj2k)
@@ -273,11 +276,11 @@ jobs:
           set -euo pipefail
           python -m pip install numpy pytest setuptools
           python/build_dev.sh
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/svs.tar" -o "$RUNNER_TEMP/svs.tar"
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v9/svs.tar" -o "$RUNNER_TEMP/svs.tar"
           mkdir -p "$RUNNER_TEMP/fixtures" && tar xf "$RUNNER_TEMP/svs.tar" -C "$RUNNER_TEMP/fixtures"
           # test_dicom.py needs only 3DHISTECH-JP2K (2.7 MB); stream the DICOM
           # tarball and extract just that folder, so nothing else hits disk.
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v8/dicom.tar" \
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v9/dicom.tar" \
             | tar x -C "$RUNNER_TEMP/fixtures" dicom/3DHISTECH-JP2K
           ls "$RUNNER_TEMP/fixtures/dicom/3DHISTECH-JP2K"
           cd python
@@ -336,6 +339,9 @@ jobs:
             tar xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
           done
           echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          # A fixture this corpus should hold but doesn't fails TestPublicFixturesPresent
+          # instead of letting its tests skip silently (#23).
+          echo "WSIREADER_REQUIRE_PUBLIC_FIXTURES=1" >> "$GITHUB_ENV"
           echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
 
       - name: go test (fixture-backed packages, full codecs incl HTJ2K)
@@ -480,6 +486,9 @@ jobs:
             /c/Windows/System32/tar.exe -xf "$t" -C "$RUNNER_TEMP/wsi-fixtures"
           done
           echo "WSIREADER_TESTDIR=$RUNNER_TEMP/wsi-fixtures" >> "$GITHUB_ENV"
+          # A fixture this corpus should hold but doesn't fails TestPublicFixturesPresent
+          # instead of letting its tests skip silently (#23).
+          echo "WSIREADER_REQUIRE_PUBLIC_FIXTURES=1" >> "$GITHUB_ENV"
           echo "corpus formats:"; ls "$RUNNER_TEMP/wsi-fixtures"
 
       # Use winlibs runtime: every Go step re-prepends WINLIBS_BIN because Git

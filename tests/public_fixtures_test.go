@@ -1,0 +1,49 @@
+package tests
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// publicFixtures is every fixture in the public WSILabs/wsi-fixtures corpus
+// (v9; its manifest.json is authoritative), as paths under WSIREADER_TESTDIR.
+// DICOM series are folders.
+var publicFixtures = []string{
+	"svs/CMU-1-Small-Region.svs",
+	"svs/239551.svs",
+	"svs/590_crop_jp2k_imagescope.svs",
+	"svs/590_crop_jpeg70_imagescope.svs",
+	"svs/590_crop_lzw_imagescope.tif",
+	"svs/590_crop_none_imagescope.tif",
+	"ndpi/CMU-1.ndpi",
+	"philips-tiff/Philips-4.tiff",
+	"generic-tiff/CMU-1-Small-Region.stripped.tiff",
+	"ome-tiff/CMU-1-Small-Region.ome.tiff",
+	"bif/Ventana-1.bif",
+	"cog-wsi/CMU-1-Small-Region_cog-wsi.tiff",
+	"dicom/3DHISTECH-JP2K",
+	"dicom/3DHISTECH-HTJ2K",
+	"dicom/scan_621_grundium_dicom",
+	"dicom/Leica-4",
+}
+
+// TestPublicFixturesPresent fails when CI's fixture corpus is missing a
+// fixture, which would otherwise make every test using it skip silently: a
+// skip looks like a pass (#23). It runs only when
+// WSIREADER_REQUIRE_PUBLIC_FIXTURES is set, as CI's fixture download steps
+// do; local runs with a partial sample_files skip it.
+func TestPublicFixturesPresent(t *testing.T) {
+	if os.Getenv("WSIREADER_REQUIRE_PUBLIC_FIXTURES") == "" {
+		t.Skip("WSIREADER_REQUIRE_PUBLIC_FIXTURES not set")
+	}
+	dir := os.Getenv("WSIREADER_TESTDIR")
+	if dir == "" {
+		t.Fatal("WSIREADER_REQUIRE_PUBLIC_FIXTURES is set but WSIREADER_TESTDIR is not")
+	}
+	for _, f := range publicFixtures {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("public fixture %s missing from %s: %v", f, dir, err)
+		}
+	}
+}
