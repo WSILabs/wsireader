@@ -54,14 +54,18 @@ var cogwsiFixtures = []cogwsiFixture{
 		// every associated image decodes cleanly, and the re-encoded LZW
 		// labels round-trip (Bytes()==Decode()). The previously-corrupt
 		// CMU-1_cog-wsi label is no longer corrupt (wsitools#1 resolved).
+		//
+		// JPEG ByteCounts re-pinned again for WSILabs/wsitools#59: Bytes() of
+		// a multi-strip JPEG is now the strips joined into one decodable
+		// frame with JPEGTables spliced in (was the raw strips, no tables).
 		filename: "CMU-1-Small-Region_cog-wsi.tiff",
 		levels: []cogwsiLevelExpect{
 			{W: 2220, H: 2967, TileW: 240, TileH: 240, GridW: 10, GridH: 13, Compression: wsireader.CompressionJPEG},
 		},
 		associated: []cogwsiAssocExpect{
-			{Type: "thumbnail", W: 574, H: 768, Compression: wsireader.CompressionJPEG, ByteCount: 196257},
+			{Type: "thumbnail", W: 574, H: 768, Compression: wsireader.CompressionJPEG, ByteCount: 194919},
 			{Type: "label", W: 387, H: 463, Compression: wsireader.CompressionLZW, ByteCount: 368751},
-			{Type: "overview", W: 1280, H: 431, Compression: wsireader.CompressionJPEG, ByteCount: 87258},
+			{Type: "overview", W: 1280, H: 431, Compression: wsireader.CompressionJPEG, ByteCount: 86655},
 		},
 		tileMagic: []byte{0xFF, 0xD8, 0xFF},
 	},

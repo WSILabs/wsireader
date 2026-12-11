@@ -166,7 +166,7 @@
         768
       ],
       "compression": "jpeg",
-      "sha256": "002bba1eff12b2768d2fa83097da838af855bb6620c43cdb19e2ab4e649b0a78"
+      "sha256": "70de6108bc5b1ab646708e1430c95ea134308a6b503727ffbd702e5da892b273"
     },
     {
       "type": "label",
@@ -184,7 +184,7 @@
         431
       ],
       "compression": "jpeg",
-      "sha256": "a341f88efdbcd8b9308f2a2e76a8d2180a42178b16549bfd8f2d98030d3cf69b"
+      "sha256": "b54c74d80bd75ccd3032279d8fa7de684a735bde9b839d9cebfd437e5f8518a3"
     }
   ]
 }

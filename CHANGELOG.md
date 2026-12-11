@@ -17,6 +17,31 @@ is archived.
 
 ### Fixed
 
+- **`AssociatedImage.Bytes()` is a decodable JPEG for striped associated
+  images** (WSILabs/wsitools#59, #61). `Decode()` was always right; `Bytes()`,
+  which consumers copy verbatim (wsitools' DICOM writer, `wr_associated_raw`),
+  wasn't:
+  - **SVS:** the restart interval for joining a thumbnail's strips was
+    `floor(W×H / MCU area)`, one MCU short whenever the width isn't an MCU
+    multiple (CMU-1's 574-px thumbnail: 143 instead of 144). Decoders then
+    met each restart marker early. It is now the strip's MCU count,
+    `ceil(W/mcuW) × ceil(H/mcuH)`. **This departs from Python opentile's
+    bytes**, which have the same bug.
+  - **Generic TIFF / COG-WSI:** a multi-strip JPEG was returned as the raw
+    strips concatenated, without its JPEGTables, so one-JPEG-per-strip images
+    (Aperio-style, and what wsitools writes) had no quantization or Huffman
+    tables. The strips are now joined into one frame with the tables spliced
+    in, the same stream `Decode()` uses.
+  - **OME-TIFF:** a chunky multi-strip JPEG returned strip 0 alone (a
+    574×16 JPEG for a 574×768 thumbnail). It is now joined at full size.
+    Planar (PlanarConfiguration 2) pages keep their documented strip-0
+    behavior.
+
+  New `internal/jpeg` helpers `StripRestartInterval` and `JoinStrips` hold
+  the shared logic. The affected associated-image SHA-256s in
+  `tests/fixtures` were re-pinned, and `TestAssociatedBytesStandalone` decodes
+  each JPEG associated image's `Bytes()` with stdlib `image/jpeg` and compares
+  it with `Decode()`.
 - **OME-TIFF: `AssociatedImage.Encoding()` now reports the Predictor.** It
   returned an LZW label's strips without its Predictor (317), unlike the SVS,
   generic-TIFF, Philips and BIF readers, so a consumer that re-emits the
