@@ -27,6 +27,7 @@ type FramePos struct{ Col, Row int }
 // Instance is the parsed metadata of one WSM SOP instance.
 type Instance struct {
 	Path            string
+	SOPInstanceUID  string // 0008,0018; identifies the image (duplicates share it)
 	SOPClassUID     string
 	SeriesUID       string
 	ImageType       []string
@@ -68,6 +69,7 @@ var (
 	tWriter         = tag.Tag{Group: 0x0002, Element: 0x0013} // ImplementationVersionName
 	tSourceAE       = tag.Tag{Group: 0x0002, Element: 0x0016}
 	tSOPClass       = tag.Tag{Group: 0x0008, Element: 0x0016}
+	tSOPInstance    = tag.Tag{Group: 0x0008, Element: 0x0018}
 	tImageType      = tag.Tag{Group: 0x0008, Element: 0x0008}
 	tManufacturer   = tag.Tag{Group: 0x0008, Element: 0x0070}
 	tModel          = tag.Tag{Group: 0x0008, Element: 0x1090}
@@ -161,6 +163,7 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 		Software:        firstStr(ds, tSoftware),
 	}
 	in.NumFrames = atoiSafe(firstStr(ds, tNumFrames))
+	in.SOPInstanceUID = cleanStr(firstStr(ds, tSOPInstance))
 	in.StudyUID = cleanStr(firstStr(ds, tStudy))
 	in.FrameOfReferenceUID = cleanStr(firstStr(ds, tFrameOfReference))
 	in.ContainerIdentifier = cleanStr(firstStr(ds, tContainerID))

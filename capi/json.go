@@ -192,22 +192,31 @@ func tiffTagsJSON(tags wsireader.TIFFTags) ([]byte, error) {
 
 // jsonSeries is one entry of wr_dicom_list_series' "series" array.
 type jsonSeries struct {
-	SeriesUID           string   `json:"series_uid"`
-	StudyUID            string   `json:"study_uid"`
-	FrameOfReferenceUID string   `json:"frame_of_reference_uid"`
-	ContainerIdentifier string   `json:"container_identifier"`
-	SpecimenIdentifiers []string `json:"specimen_identifiers"`
-	AccessionNumber     string   `json:"accession_number"`
-	SeriesDescription   string   `json:"series_description"`
-	SeriesNumber        *int     `json:"series_number"`
-	InstanceCount       int      `json:"instance_count"`
-	VolumeLevelCount    int      `json:"volume_level_count"`
-	Roles               []string `json:"roles"`
-	OpenPath            string   `json:"open_path"`
-	Dominant            bool     `json:"dominant"`
-	Manufacturer        string   `json:"manufacturer"`
-	Model               string   `json:"model"`
-	Magnification       *float64 `json:"magnification"`
+	SeriesUID           string         `json:"series_uid"`
+	StudyUID            string         `json:"study_uid"`
+	FrameOfReferenceUID string         `json:"frame_of_reference_uid"`
+	ContainerIdentifier string         `json:"container_identifier"`
+	SpecimenIdentifiers []string       `json:"specimen_identifiers"`
+	AccessionNumber     string         `json:"accession_number"`
+	SeriesDescription   string         `json:"series_description"`
+	SeriesNumber        *int           `json:"series_number"`
+	InstanceCount       int            `json:"instance_count"`
+	VolumeLevelCount    int            `json:"volume_level_count"`
+	Roles               []string       `json:"roles"`
+	OpenPath            string         `json:"open_path"`
+	Dominant            bool           `json:"dominant"`
+	Manufacturer        string         `json:"manufacturer"`
+	Model               string         `json:"model"`
+	Magnification       *float64       `json:"magnification"`
+	DuplicateCount      int            `json:"duplicate_count"`
+	Conflicts           []jsonConflict `json:"conflicts"`
+}
+
+// jsonConflict is one SOP Instance UID carried by files that describe
+// different images (#15).
+type jsonConflict struct {
+	SOPInstanceUID string   `json:"sop_instance_uid"`
+	Paths          []string `json:"paths"`
 }
 
 type jsonSeriesList struct {
@@ -238,6 +247,11 @@ func seriesListJSON(list []dicom.SeriesInfo) ([]byte, error) {
 			Dominant:            s.Dominant,
 			Manufacturer:        s.Manufacturer,
 			Model:               s.Model,
+			DuplicateCount:      s.DuplicateCount,
+			Conflicts:           []jsonConflict{},
+		}
+		for _, c := range s.Conflicts {
+			js.Conflicts = append(js.Conflicts, jsonConflict{SOPInstanceUID: c.SOPInstanceUID, Paths: append([]string{}, c.Paths...)})
 		}
 		if s.HasSeriesNumber {
 			n := s.SeriesNumber

@@ -17,7 +17,7 @@ KEYS = {
     "series_uid", "study_uid", "frame_of_reference_uid", "container_identifier",
     "specimen_identifiers", "accession_number", "series_description", "series_number",
     "instance_count", "volume_level_count", "roles", "open_path", "dominant",
-    "manufacturer", "model", "magnification",
+    "manufacturer", "model", "magnification", "duplicate_count", "conflicts",
 }
 
 

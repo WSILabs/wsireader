@@ -117,6 +117,13 @@ var (
 	// UID, or when the path is a .dcm file of a different series (the file
 	// decides the series).
 	ErrDICOMSeriesNotFound = errors.New("wsireader: DICOM series not found")
+
+	// ErrDICOMConflict is returned when opening a DICOM series in which
+	// files share a SOP Instance UID but describe different images: nothing
+	// says which is right, so the series isn't opened. Copies of the same
+	// image are not a conflict; one is kept. The listing reports conflicts
+	// (SeriesInfo.Conflicts in formats/dicom).
+	ErrDICOMConflict = errors.New("wsireader: DICOM series has conflicting instances")
 )
 
 // TileError wraps a per-tile failure with the (level, x, y) that produced it.

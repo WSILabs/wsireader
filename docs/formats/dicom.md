@@ -24,6 +24,7 @@ associated image.
 |---|---|---|
 | `OpenFile(dir)` — open a whole directory | ✅ | Scans all WSM instances; non-WSM skipped |
 | `OpenFile(any .dcm)` — open a single instance | ✅ | Bounded sibling-scan for the same SeriesUID in the same directory |
+| Duplicate / conflicting instances (#15) | ✅ | Files sharing a SOP Instance UID and describing the same image (series, total and tile size, frames, samples per pixel; transfer syntax and Photometric Interpretation are storage) are reduced to one: decodable in this build, then usable offset table, then first by path. Same UID, different image → the series fails to open with `ErrDICOMConflict`; listing reports it |
 | TILED_FULL organization | ✅ | Raster frame-index (`ty*tilesAcross + tx`); 3DHISTECH + Grundium |
 | TILED_SPARSE organization | ✅ | Per-frame `(ColumnPosition, RowPosition)` map built at Open; Leica GT450 |
 | JPEG Baseline levels | ✅ | libjpeg-turbo decode via the existing decoder pool |

@@ -73,6 +73,13 @@ def dicom_list_series(path):
     ``Slide(folder)`` opens), ``manufacturer``, ``model`` and
     ``magnification`` (float or ``None``). Missing strings are ``""``.
 
+    Copies of one image (same SOP Instance UID, same image, e.g. a JPEG 2000
+    and an HTJ2K re-encoding) are listed once; ``duplicate_count`` counts the
+    copies dropped. ``conflicts`` lists SOP Instance UIDs carried by files
+    that describe different images, as dicts with ``sop_instance_uid`` and
+    ``paths``; such a series doesn't open until the wrong copies are removed.
+    Both keys are present from library v0.69.0.
+
     Raises
     ------
     WSIReaderError

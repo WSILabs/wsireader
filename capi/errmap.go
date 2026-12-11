@@ -35,6 +35,7 @@ var errorCodes = []struct {
 	{wsireader.ErrRegionEmpty, errRange},
 	{wsireader.ErrDICOMSeriesNotFound, errRange},
 	{wsireader.ErrUnsupportedFormat, errFormat},
+	{wsireader.ErrDICOMConflict, errFormat},
 	{wsireader.ErrInvalidTIFF, errFormat},
 	{decoder.ErrCodecUnavailable, errCodec}, // also wsireader.ErrCGORequired (same value)
 	{wsireader.ErrCodecNotRegistered, errCodec},

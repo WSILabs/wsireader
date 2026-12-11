@@ -251,6 +251,14 @@ WR_API int wr_close(wr_slide s);
  * -> WR_ERR_IO; a file that isn't a DICOM WSM instance -> WR_ERR_FORMAT.
  * Since API 1.2.
  *
+ * Duplicates (library v0.69.0 and later, still API 1.2): files that share a
+ * SOP Instance UID and describe the same image are copies; one is kept and
+ * duplicate_count counts the rest (instance_count excludes them). Files that
+ * share a SOP Instance UID but describe different images are listed in
+ * conflicts as {"sop_instance_uid": ..., "paths": [...]}; wr_open of that
+ * series fails with WR_ERR_FORMAT until the wrong copies are removed. Older
+ * libraries omit both keys.
+ *
  * Cost: listing reads only each instance's header, up to its Pixel Data
  * element. wr_open of a DICOM series reads the same headers plus each
  * level's offset table, and reads tiles from the files on demand: it keeps
