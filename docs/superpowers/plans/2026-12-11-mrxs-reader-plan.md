@@ -182,6 +182,19 @@ region API for display.
    clear error.
 2. **Raw-tile API follows BIF:** `Tile()` returns the stored images; display
    goes through the region API.
-3. **CMU-1-Saved-1_16 (3.6 MB, CC0) is the CI fixture.**
+3. ~~CMU-1-Saved-1_16 (3.6 MB, CC0) is the CI fixture.~~ Superseded by 6.
 4. **OpenSlide as oracle runs on this machine**: Windows pip build first,
    WSL if needed.
+
+### After Phase 0 (2026-12-11)
+
+5. **Level size matches OpenSlide's canvas**, not the content hull (unlike
+   BIF), so annotations from OpenSlide-based tools line up; the content
+   region is reported separately, like OpenSlide's bounds. For full scans
+   the canvas is `cols × (frame − overlap) + overlap` (exact on both
+   samples); quick saves still need their rule worked out.
+6. **CI fixture: CMU-1-Saved-1_2** (144 MB, CC0, the near-normal case)
+   instead of the 1/16 save alone. A search for smaller openly licensed MRXS
+   found none better (Zenodo: one 24 GB CC-BY archive, one 617 MB multiplex
+   IHC example, one CC BY-NC set). Proposed: ship the 1/16 save (3.6 MB)
+   too, for the multi-position-per-image variant.
