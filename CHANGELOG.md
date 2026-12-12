@@ -40,6 +40,13 @@ is archived.
   IDC tcga_hnsc has a 144×54 VOLUME instance imaging half of level 0's
   height at 14.17× its pixel spacing, which wsireader listed as level 1.
 
+### Tests
+
+- wsi-fixtures v11 adds four IDC DICOM series (CC BY): two PixelMed
+  conversions (JPEG, JPEG 2000) in the tile-hash snapshot suite, the
+  tcga_hnsc stray instance, and the 12-channel htan_ohsu fluorescence
+  series (checked to be refused). All four are required in CI.
+
 ## [0.72.0] — 2026-12-11
 
 ### Added

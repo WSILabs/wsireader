@@ -276,11 +276,11 @@ jobs:
           set -euo pipefail
           python -m pip install numpy pytest setuptools
           python/build_dev.sh
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v10/svs.tar" -o "$RUNNER_TEMP/svs.tar"
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v11/svs.tar" -o "$RUNNER_TEMP/svs.tar"
           mkdir -p "$RUNNER_TEMP/fixtures" && tar xf "$RUNNER_TEMP/svs.tar" -C "$RUNNER_TEMP/fixtures"
           # test_dicom.py needs only 3DHISTECH-JP2K (2.7 MB); stream the DICOM
           # tarball and extract just that folder, so nothing else hits disk.
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v10/dicom.tar" \
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v11/dicom.tar" \
             | tar x -C "$RUNNER_TEMP/fixtures" dicom/3DHISTECH-JP2K
           ls "$RUNNER_TEMP/fixtures/dicom/3DHISTECH-JP2K"
           cd python
