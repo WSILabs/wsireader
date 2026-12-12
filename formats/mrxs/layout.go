@@ -35,10 +35,15 @@ const layoutBinSize = 1024
 // scanner's full resolution: 1 for a full scan, 2^n for a quick save at
 // 1/2^n. Level-0 images sit at grid coordinates that are multiples of it
 // (measured: 2 for the 1/2 save, 16 for the 1/16 save).
-func (c *container) baseDownsample() (int, error) {
+// Computed once by openContainer (computeBase); this returns it.
+func (c *container) baseDownsample() (int, error) { return c.base, nil }
+
+func (c *container) computeBase() int {
 	g := 0
 	for _, im := range c.levels[0].images {
-		g = gcdInt(g, gcdInt(im.x, im.y))
+		if g = gcdInt(g, gcdInt(im.x, im.y)); g == 1 {
+			break
+		}
 	}
 	if g == 0 { // a single image at (0, 0)
 		g = 1
@@ -48,7 +53,7 @@ func (c *container) baseDownsample() (int, error) {
 		// largest power of two dividing them.
 		g &= -g
 	}
-	return g, nil
+	return g
 }
 
 // layoutLevel places the stored images of zoom level n.
@@ -119,7 +124,6 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 	edge := func(s, size int) int { return (2*s*size + k) / (2 * k) }
 
 	l := &levelLayout{binSize: layoutBinSize, bins: map[[2]int][]int{}}
-	maxX, maxY := 0, 0
 	for i, im := range lv.images { // images are sorted by index: draw order
 		for sy := 0; sy < k; sy++ {
 			for sx := 0; sx < k; sx++ {
@@ -138,7 +142,6 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 					u.y += (im.y % div) / d * lv.imageH
 				}
 				l.add(u)
-				maxX, maxY = max(maxX, u.x+u.w), max(maxY, u.y+u.h)
 			}
 		}
 	}
@@ -146,18 +149,22 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 		return nil, fmt.Errorf("mrxs: level %d has no images at scanned camera positions", n)
 	}
 
-	// Canvas: OpenSlide's level size. Level 0 is (IMAGENUMBER_X/base)·W −
-	// (cols−1)·(OVERLAP_X/base), and the same in y; level n is that floored
-	// after halving n times (measured on every level of every sample). Exact
-	// for full scans and the 1/2 quick save; a few pixels over on the 1/16
-	// save. Coordinates match OpenSlide either way (positions are absolute), so
-	// this only sets the blank margin; it is never smaller than the content.
-	rows := c.imagesY / div
-	l0 := c.levels[0]
-	l.width = canvasSide(c.imagesX/base*l0.imageW, cols, l0.overlapX, base) >> n
-	l.height = canvasSide(c.imagesY/base*l0.imageH, rows, l0.overlapY, base) >> n
-	l.width, l.height = max(l.width, maxX), max(l.height, maxY)
+	l.width, l.height = c.canvas(n)
 	return l, nil
+}
+
+// canvas returns level n's size, OpenSlide's: level 0 is
+// (IMAGENUMBER_X/base)·W − (cols−1)·(OVERLAP_X/base), and the same in y;
+// level n is that floored after halving n times (measured on every level of
+// every sample). Exact for full scans and the 1/2 quick save; a few pixels
+// over on the 1/16 save. Positions are absolute, so this only sets the blank
+// margin. Units past it are clipped, as OpenSlide clips them.
+func (c *container) canvas(n int) (w, h int) {
+	base, _ := c.baseDownsample()
+	l0 := c.levels[0]
+	w = canvasSide(c.imagesX/base*l0.imageW, c.imagesX/c.divisions, l0.overlapX, base) >> n
+	h = canvasSide(c.imagesY/base*l0.imageH, c.imagesY/c.divisions, l0.overlapY, base) >> n
+	return w, h
 }
 
 // canvasSide is images·size − (cameras−1)·overlap/base, floored.

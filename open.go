@@ -74,6 +74,19 @@ func SetDZIPathOpenHook(fn func(path string) (any, error)) {
 	dziPathOpenHook = fn
 }
 
+// mrxsPathOpenHook is set by formats/mrxs's init() via SetMRXSPathOpenHook.
+// It is consulted by OpenFile after the DZI hook and before single-file
+// dispatch: a MIRAX slide is a .mrxs file (only a JPEG preview) plus a sibling
+// folder of index and data files, which an io.ReaderAt alone cannot locate.
+// nil when formats/mrxs is not imported.
+var mrxsPathOpenHook func(path string) (any, error)
+
+// SetMRXSPathOpenHook registers the MIRAX path-open function. Called once from
+// formats/mrxs's init().
+func SetMRXSPathOpenHook(fn func(path string) (any, error)) {
+	mrxsPathOpenHook = fn
+}
+
 // SetOpenAnyHook registers the format dispatch function. Called once from
 // internal/format's init() via a bridge file. Must be called before any
 // Open/OpenFile call. Not safe for concurrent use during setup.
@@ -220,6 +233,24 @@ func OpenFile(path string, opts ...Option) (*Slide, error) {
 			return nil, err
 		}
 		// ErrUnsupportedFormat: not a bare DZI — fall through to normal dispatch.
+	}
+
+	// MIRAX path-aware branch: a .mrxs file and its sibling data folder. Like
+	// the DICOM and DZI hooks, ErrUnsupportedFormat means "not MRXS — fall
+	// through", but only the bare sentinel: a MIRAX slide refused by design
+	// (fluorescence) wraps it, and that refusal is final, not "unknown format".
+	if mrxsPathOpenHook != nil {
+		result, err := mrxsPathOpenHook(path)
+		if err == nil {
+			sr, ok := result.(slideReader)
+			if !ok {
+				return nil, fmt.Errorf("wsireader: mrxs hook returned unexpected type %T", result)
+			}
+			return &Slide{r: sr, size: 0, readBudget: cfg.resolveMemoryBudget()}, nil
+		}
+		if err != ErrUnsupportedFormat { //nolint:errorlint // identity: see above
+			return nil, err
+		}
 	}
 
 	switch cfg.backing {

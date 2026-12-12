@@ -25,6 +25,8 @@ import (
 	_ "github.com/wsilabs/wsireader/formats/szi"
 	// DZI installs a path-aware OpenFile hook (like dicom); no content matcher.
 	_ "github.com/wsilabs/wsireader/formats/dzi"
+	// mrxs likewise: a .mrxs file plus its sibling data folder.
+	_ "github.com/wsilabs/wsireader/formats/mrxs"
 	// generictiff must be last: it's the catch-all.
 	_ "github.com/wsilabs/wsireader/formats/generictiff"
 )

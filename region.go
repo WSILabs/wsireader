@@ -38,6 +38,15 @@ type subtileLayout interface {
 	SubtileSource(level, col, row int) (srcCol, srcRow, cropX, cropY int)
 }
 
+// unitSizer is an optional extension of subtileLayout for layouts whose units
+// differ in size within a level: MIRAX camera pieces, cut at rounded
+// boundaries when a stored image doesn't divide evenly (340/8 = 42.5 px gives
+// 42- and 43-px pieces). The compositors use UnitSizeAt instead of UnitSize
+// when it is present, so a unit never reaches into its neighbor's pixels.
+type unitSizer interface {
+	UnitSizeAt(level, col, row int) (w, h int)
+}
+
 const regionLayoutMaxHops = 16
 
 // regionLayoutOf walks the UnwrapReader chain looking for a regionLayout.

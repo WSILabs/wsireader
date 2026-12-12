@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/wsilabs/wsireader"
 )
@@ -63,7 +64,9 @@ type container struct {
 	associated   []assocRecord
 	positions    []cameraPos    // camera grid, row-major
 	otherLayers  map[string]int // hierarchical layers besides zoom: name -> items (should be 0)
-	files        map[int]*dataFile
+	filesMu      sync.RWMutex
+	files        map[int]*dataFile // opened on first use; guarded by filesMu
+	base         int               // level 0's downsample from full resolution (computeBase)
 }
 
 // associatedRecords maps the Scan data layer's image records to wsireader
@@ -254,6 +257,7 @@ func openContainer(path string) (_ *container, err error) {
 	if c.positions, err = decodePositions(b, posCompressed, cols*rows); err != nil {
 		return nil, err
 	}
+	c.base = c.computeBase()
 	return c, nil
 }
 
@@ -308,23 +312,44 @@ func (c *container) readLevel(sec string, items []indexItem) (zoomLevel, error) 
 // read returns the bytes an index item locates, opening its data file on
 // first use.
 func (c *container) read(it indexItem) ([]byte, error) {
-	f, ok := c.files[it.file]
-	if !ok {
-		name := c.ini.str("DATAFILE", fmt.Sprintf("FILE_%d", it.file))
-		if name == "" || filepath.Base(name) != name {
-			return nil, fmt.Errorf("mrxs: no [DATAFILE] FILE_%d", it.file)
-		}
-		var err error
-		if f, err = openDataFile(filepath.Join(c.dir, name), c.slideID, it.file); err != nil {
-			return nil, err
-		}
-		c.files[it.file] = f
+	f, err := c.file(it.file)
+	if err != nil {
+		return nil, err
 	}
 	return f.read(it.offset, it.length)
 }
 
+// file returns data file n, opening it on first use. Safe for concurrent
+// use: reads come from many goroutines (ScaledStrips workers, parallel
+// ReadRegion calls).
+func (c *container) file(n int) (*dataFile, error) {
+	c.filesMu.RLock()
+	f, ok := c.files[n]
+	c.filesMu.RUnlock()
+	if ok {
+		return f, nil
+	}
+	c.filesMu.Lock()
+	defer c.filesMu.Unlock()
+	if f, ok := c.files[n]; ok { // opened meanwhile
+		return f, nil
+	}
+	name := c.ini.str("DATAFILE", fmt.Sprintf("FILE_%d", n))
+	if name == "" || filepath.Base(name) != name {
+		return nil, fmt.Errorf("mrxs: no [DATAFILE] FILE_%d", n)
+	}
+	f, err := openDataFile(filepath.Join(c.dir, name), c.slideID, n)
+	if err != nil {
+		return nil, err
+	}
+	c.files[n] = f
+	return f, nil
+}
+
 // close closes every opened data file.
 func (c *container) close() error {
+	c.filesMu.Lock()
+	defer c.filesMu.Unlock()
 	var first error
 	for _, f := range c.files {
 		if err := f.close(); err != nil && first == nil {

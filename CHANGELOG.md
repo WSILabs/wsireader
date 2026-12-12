@@ -15,6 +15,32 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **3DHISTECH MIRAX (`.mrxs`) reader** (#6), `wsireader.FormatMRXS`, the
+  13th format. Open the `.mrxs` file with `OpenFile`; its sibling folder
+  (Slidedat.ini, index, data files) is found from it. Brightfield only:
+  fluorescence slides are refused with an error wrapping
+  `ErrUnsupportedFormat`, and BMP-tiled slides aren't supported yet.
+  Clean-room, from OpenSlide's format description and measurements of the
+  openslide-testdata samples, with OpenSlide 4.0.1 as a black-box oracle.
+  - Levels are stitched from the measured camera positions (like BIF):
+    `OverlapMode` is `OverlapStitched`, and `ReadRegion`, `ScaledStrips` and
+    `StitchedTile` composite the slide. `Level.Tile` returns the stored
+    images on the level's image grid; cells without one return
+    `ErrSparseTile`.
+  - Level 0 matches OpenSlide's `read_region` bit for bit (48 regions on four
+    samples, including both quick saves and a v2.2 slide). Above level 0
+    OpenSlide draws at fractional positions with antialiasing; ours round to
+    the nearest pixel and register with it to within 0.51 px (mean 0.1).
+    Level sizes equal OpenSlide's (a few pixels more on the 1/16 quick save).
+  - Label, overview and thumbnail associated images; magnification, MPP,
+    scanner model and software, scan date and time, and every `[GENERAL]`
+    and scan-data key as `mrxs.<SECTION>.<KEY>` properties.
+  - `Validate` reports index entries past the end of their data file and
+    data files that are missing or belong to another slide.
+- **C API 1.3:** `WR_FORMAT_MRXS` (13). No layout changes.
+
 ## [0.71.0] — 2026-12-11
 
 ### Added

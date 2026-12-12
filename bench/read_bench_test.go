@@ -1,6 +1,7 @@
 package bench_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -32,6 +33,32 @@ func coordGrid(base *wsireader.Level) [][2]int {
 	for y := yLo; y < yHi; y++ {
 		for x := xLo; x < xHi; x++ {
 			out = append(out, [2]int{x, y})
+		}
+	}
+	if len(out) == 0 {
+		out = [][2]int{{0, 0}}
+	}
+	if _, err := base.Tile(out[0][0], out[0][1]); errors.Is(err, wsireader.ErrSparseTile) {
+		return occupiedCoords(base, len(out))
+	}
+	return out
+}
+
+// occupiedCoords returns up to n cells that hold a stored image, scanning
+// rows outward from the grid's center. For sparse grids (MIRAX: scanned
+// tissue only), where coordGrid's corner block is empty.
+func occupiedCoords(base *wsireader.Level, n int) [][2]int {
+	var out [][2]int
+	for d := 0; d <= base.Grid.H && len(out) < n; d++ {
+		for _, y := range []int{base.Grid.H/2 + d, base.Grid.H/2 - d - 1} {
+			if y < 1 || y >= base.Grid.H-1 {
+				continue
+			}
+			for x := 1; x < base.Grid.W-1 && len(out) < n; x++ {
+				if _, err := base.Tile(x, y); err == nil {
+					out = append(out, [2]int{x, y})
+				}
+			}
 		}
 	}
 	if len(out) == 0 {

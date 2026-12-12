@@ -51,6 +51,12 @@ const (
 	// wrapper), bare DZI is opened from a path via OpenFile (the .dzi file or a
 	// directory containing exactly one), like DICOM. Overlap=0 only. Added in v0.52.
 	FormatDZI Format = "dzi"
+	// FormatMRXS identifies a 3DHISTECH MIRAX slide: a .mrxs file (a JPEG
+	// preview) plus a sibling folder holding Slidedat.ini, an index and data
+	// files. Opened from the .mrxs path via OpenFile, like DICOM and bare DZI.
+	// Brightfield only; levels are stitched from overlapping camera frames
+	// (OverlapStitched). Added in v0.72.
+	FormatMRXS Format = "mrxs"
 	// FormatUnknown is the zero value of Format, used when a file did not
 	// open as any known format (e.g. Report.Format on an Unopenable file).
 	FormatUnknown Format = ""

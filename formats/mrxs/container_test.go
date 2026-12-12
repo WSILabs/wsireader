@@ -21,6 +21,7 @@ type synthSlide struct {
 	positions  []cameraPos
 	dataID     string // SLIDE_ID written into the data file header
 	skipPosRec bool   // write no position record
+	badImage   bool   // point the last image past the data file's end
 }
 
 func newSynthSlide() *synthSlide {
@@ -75,6 +76,9 @@ func (s *synthSlide) write(t *testing.T, dir string) string {
 	for _, im := range s.images {
 		r := blob([]byte(fmt.Sprintf("image %d", im)))
 		hier = append(hier, []uint32{uint32(im), r[0], r[1], 0})
+	}
+	if s.badImage {
+		hier[len(hier)-1][1] = 1 << 30
 	}
 	label := blob([]byte("label"))
 	var posBytes []byte
@@ -169,5 +173,32 @@ func TestOpenContainerRefusals(t *testing.T) {
 				t.Errorf("errors.Is(ErrUnsupportedFormat) = %v, want %v", !c.format, c.format)
 			}
 		})
+	}
+}
+
+func TestValidateSynthetic(t *testing.T) {
+	path := newSynthSlide().write(t, t.TempDir())
+	r, err := wsireader.ValidateFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Findings {
+		if f.Code == wsireader.CheckOffsetsOutOfBounds || f.Code == wsireader.CheckNonConformantFormat {
+			t.Errorf("intact slide: %+v", f)
+		}
+	}
+	s := newSynthSlide()
+	s.badImage = true
+	path = s.write(t, t.TempDir())
+	r, err = wsireader.ValidateFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range r.Findings {
+		found = found || (f.Code == wsireader.CheckOffsetsOutOfBounds && f.Level == 0 && f.Count == 1)
+	}
+	if !found {
+		t.Errorf("image past the end: findings %+v", r.Findings)
 	}
 }

@@ -1,9 +1,44 @@
 # MRXS (3DHISTECH MIRAX)
 
-**Status: not yet supported.** Phases 0–3 (survey, container, placement on every level) of the reader plan,
-[`docs/superpowers/plans/2026-12-11-mrxs-reader-plan.md`](../superpowers/plans/2026-12-11-mrxs-reader-plan.md)
-(#6). This page records what was *measured* on real files; it is the
-reference for building the reader.
+**Status: supported (brightfield), `formats/mrxs`, since v0.72** (#6; plan:
+[`docs/superpowers/plans/2026-12-11-mrxs-reader-plan.md`](../superpowers/plans/2026-12-11-mrxs-reader-plan.md)).
+The first section says how the reader presents a slide; the rest records
+what was *measured* on real files, which the reader is built on.
+
+## Reading MIRAX slides
+
+- **Open the `.mrxs` file** with `wsireader.OpenFile` (`formats/all`
+  registers the reader). The `.mrxs` file is only a preview picture; the
+  slide lives in the sibling folder of the same name. A fluorescence slide
+  is refused with an error wrapping `ErrUnsupportedFormat` (out of scope); a
+  slide whose images are BMP isn't supported yet.
+- **One pyramid**, one level per zoom level. `Size` is OpenSlide's level
+  size; `MPP` comes from that level's section.
+- **Stitched, like BIF.** Stored images overlap and are placed by camera
+  position, so every level has `OverlapMode == OverlapStitched`:
+  `ReadRegion`, `ReadRegionScaled`, `ScaledStrips` and `StitchedTile`
+  composite the slide. Where nothing was scanned the output is white
+  (OpenSlide returns transparent there).
+- **`Level.Tile(x, y)` returns a stored image** (a standalone JPEG or PNG,
+  `TileSize` = the stored image size) on the level's image grid: cell
+  `(x, y)` is image `(x·s, y·s)` of the `IMAGENUMBER_X × IMAGENUMBER_Y` grid,
+  where s is the level's downsample from full resolution. Cells without an
+  image return `ErrSparseTile`. Tiles are raw scanner output: they overlap
+  and don't tile `Size`.
+- **Associated images:** label (`ScanDataLayer_SlideBarcode`), overview
+  (`…SlideThumbnail`, OpenSlide's "macro") and thumbnail (`…SlidePreview`).
+- **Metadata:** `Magnification` (`OBJECTIVE_MAGNIFICATION`), level-0 `MPP`,
+  `ScannerManufacturer` "3DHISTECH", `ScannerModel`
+  (`SCANNER_HARDWARE_VERSION`), `ScannerSoftware`
+  (`SCANNER_SOFTWARE_VERSION`, commas as dots), `AcquisitionDateTime`
+  (`SLIDE_CREATIONDATETIME`, day/month/year), the `scan-duration-seconds`
+  property, and every key of `[GENERAL]` and the scan data section as
+  `mrxs.<SECTION>.<KEY>`. No ICC profile.
+- **`Validate`** reports index entries starting inside a data file's header
+  or running past its end (`offsets-out-of-bounds`), and data files that are
+  missing or belong to another slide (`non-conformant-format`).
+- **Open cost:** the index and camera positions are parsed at open (CMU-1
+  43 ms, Mirax2.2-1 125 ms); a level's layout is built on its first read.
 
 Sources: OpenSlide's format description (<https://openslide.org/formats/mirax/>,
 CC BY-SA 4.0; facts re-derived, not copied), the files themselves, and

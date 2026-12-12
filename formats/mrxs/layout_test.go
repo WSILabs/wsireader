@@ -204,6 +204,6 @@ func TestLayoutSynthetic(t *testing.T) {
 		t.Errorf("canvas %d×%d, want 770×310", l.width, l.height)
 	}
 	if _, err := c.layoutLevel(1); err == nil {
-		t.Error("layoutLevel(1) succeeded before Phase 3 measures it")
+		t.Error("layoutLevel(1) succeeded on a one-level slide")
 	}
 }

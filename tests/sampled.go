@@ -1,6 +1,9 @@
 package tests
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/wsilabs/wsireader"
@@ -67,4 +70,23 @@ func SamplePositions(grid wsireader.Size, imageSize wsireader.Size, tileSize wsi
 // key — it's metadata.
 func SampleKey(level int, p SamplePosition) string {
 	return fmt.Sprintf("%d:%d:%d", level, p.X, p.Y)
+}
+
+// SparseTileHash is what TileHash records for a grid cell with no stored
+// image (wsireader.ErrSparseTile; MIRAX grids are mostly empty), so a
+// fixture pins which cells are empty as well as the bytes of the rest.
+const SparseTileHash = "sparse"
+
+// TileHash returns the hex SHA-256 of tile (x, y)'s raw bytes, or
+// SparseTileHash when the cell has no stored image.
+func TileHash(lvl *wsireader.Level, x, y int) (string, error) {
+	b, err := lvl.Tile(x, y)
+	if errors.Is(err, wsireader.ErrSparseTile) {
+		return SparseTileHash, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
