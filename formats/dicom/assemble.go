@@ -2,6 +2,7 @@ package dicom
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
 	"github.com/wsilabs/wsireader"
@@ -109,6 +110,9 @@ type assocInfo struct {
 type series struct {
 	levels     []levelInfo
 	associated []assocInfo
+	// notLevels describes VOLUME instances left out of the pyramid because
+	// they cover a different extent than level 0 (reported by Validate).
+	notLevels []string
 }
 
 // assembleSeries filters to WSM instances with a positive total matrix,
@@ -136,12 +140,78 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 		return series{}, err
 	}
 	sort.SliceStable(levels, func(i, j int) bool { return levels[i].inst.TotalCols > levels[j].inst.TotalCols })
+	levels, s.notLevels = sameExtent(levels)
+	if err := checkOnePlane(levels); err != nil {
+		return series{}, err
+	}
 	l0 := float64(levels[0].inst.TotalCols)
 	for i := range levels {
 		levels[i].downsample = l0 / float64(levels[i].inst.TotalCols)
 	}
 	s.levels = levels
 	return s, nil
+}
+
+// sameExtent keeps the levels that cover level 0's imaged extent
+// (ImagedVolumeWidth/Height, within 1%) and describes the rest. Every level
+// of a pyramid images the same area at a different resolution; IDC tcga_hnsc
+// has a 144×54 VOLUME instance covering 1.02×0.38 mm beside a 2040×1536
+// level 0 covering 1.02×0.77 mm (spacing ratio 14.17), which isn't a
+// downsample of it. wsidicom leaves it out too. Instances without an extent
+// are kept (nothing to compare).
+func sameExtent(levels []levelInfo) (kept []levelInfo, dropped []string) {
+	l0 := levels[0].inst
+	near := func(a, b float64) bool { return math.Abs(a-b) <= 0.01*math.Max(a, b) }
+	kept = levels[:1]
+	for _, l := range levels[1:] {
+		in := l.inst
+		if l0.ImagedVolumeWidth > 0 && l0.ImagedVolumeHeight > 0 && in.ImagedVolumeWidth > 0 && in.ImagedVolumeHeight > 0 &&
+			(!near(in.ImagedVolumeWidth, l0.ImagedVolumeWidth) || !near(in.ImagedVolumeHeight, l0.ImagedVolumeHeight)) {
+			dropped = append(dropped, fmt.Sprintf("%s (%d×%d) images %.3g×%.3g mm, level 0 %.3g×%.3g mm: not a level of this pyramid, left out",
+				in.Path, in.TotalCols, in.TotalRows, in.ImagedVolumeWidth, in.ImagedVolumeHeight, l0.ImagedVolumeWidth, l0.ImagedVolumeHeight))
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return kept, dropped
+}
+
+// checkOnePlane refuses a series this reader would mis-assemble: an
+// instance holding several optical paths (channels) or focal planes, or two
+// levels of the same size. Fluorescence series store one channel per
+// instance (IDC HTAN: 12 channels × 5 levels = 60 instances), and each
+// instance would otherwise become a level of its own, one channel each in
+// arbitrary order. Multichannel and Z-stack reading isn't designed yet
+// (docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md).
+func checkOnePlane(levels []levelInfo) error {
+	type size struct{ w, h int }
+	seen := map[size]int{}
+	paths := map[string]bool{}
+	for _, l := range levels {
+		in := l.inst
+		if in.NumOpticalPaths > 1 || len(in.OpticalPathIDs) > 1 {
+			return fmt.Errorf("dicom: %s holds %d optical paths (channels); multichannel DICOM isn't supported yet", in.Path, max(in.NumOpticalPaths, len(in.OpticalPathIDs)))
+		}
+		if in.FocalPlanes > 1 {
+			return fmt.Errorf("dicom: %s holds %d focal planes; DICOM Z-stacks aren't supported yet", in.Path, in.FocalPlanes)
+		}
+		for _, id := range in.OpticalPathIDs {
+			paths[id] = true
+		}
+		seen[size{in.TotalCols, in.TotalRows}]++
+	}
+	for _, l := range levels { // largest first: deterministic message
+		sz := size{l.inst.TotalCols, l.inst.TotalRows}
+		n := seen[sz]
+		if n < 2 {
+			continue
+		}
+		if len(paths) > 1 {
+			return fmt.Errorf("dicom: series has %d optical paths (channels), one per instance (%d instances of %d×%d); multichannel DICOM isn't supported yet", len(paths), n, sz.w, sz.h)
+		}
+		return fmt.Errorf("dicom: series has %d different instances for the %d×%d level; which one is the level is ambiguous", n, sz.w, sz.h)
+	}
+	return nil
 }
 
 // concatenationKey is the key the parts of one concatenation share, or ""

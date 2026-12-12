@@ -121,6 +121,13 @@ var slideCandidates = []string{
 	"Leica-4",
 	"3DHISTECH-1",
 	"scan_621_grundium_dicom",
+	// IDC (NCI Imaging Data Commons) series in wsi-fixtures v11: PixelMed
+	// conversions (JPEG, JPEG 2000) and a level-0-only series whose stray
+	// uncompressed instance is left out. IDC-HTAN-OHSU (multichannel) is
+	// refused; formats/dicom tests that.
+	"IDC-TCGA-LUAD",
+	"IDC-TCGA-STAD",
+	"IDC-TCGA-HNSC",
 	// MIRAX (v0.72): the .mrxs file; its data folder sits beside it.
 	"CMU-1.mrxs",
 	"CMU-1-Saved-1_2.mrxs",
