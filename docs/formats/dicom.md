@@ -50,7 +50,8 @@ associated image.
 |---|---|
 | Multi-fragment-per-frame pixel data | ❌ deferred; not present in fixture corpus |
 | JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`) and HTJ2K (`.201`–`.203`) now supported, JPEG-LS / RLE remain deferred |
-| Multi-optical-path / Z-stack / multi-pyramid series | ❌ deferred; wsireader reads single-path brightfield WSM series |
+| Multi-optical-path / Z-stack / multi-pyramid series | ❌ **refused** (v0.73): an instance with several optical paths or focal planes, or a series with one channel per instance (IDC HTAN fluorescence: 12 channels × 5 levels), fails to open with a message naming the channels, instead of becoming one level per instance. Design pending: `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` |
+| VOLUME instance covering a different extent than level 0 | left out of the pyramid (v0.73), `Validate` warns `inconsistent-pyramid`. IDC tcga_hnsc: a 144×54 VOLUME instance imaging 1.02×0.38 mm beside a 2040×1536 level 0 imaging 1.02×0.77 mm; wsidicom leaves it out too |
 | DICOMweb / PACS network fetch | ❌ permanent YAGNI for this library |
 | Raw DICOM attribute access API | ❌ deferred; `s.TIFFDirectories()` returns `ok=false` for DICOM |
 
@@ -227,7 +228,7 @@ folder, so a caller can tell that opening a folder chose one of several
   | Transfer syntax | UID | wsireader codec |
   |---|---|---|
   | JPEG Baseline | `1.2.840.10008.1.2.4.50` | ✅ `decoder/jpeg` (libjpeg-turbo) |
-  | Uncompressed (native) | `1.2.840.10008.1.2.1` | ✅ `decoder/none` (raw passthrough) |
+  | Uncompressed (native) | `1.2.840.10008.1.2.1` | ✅ pyramid levels since v0.73: frames located by computed offset; 8-bit RGB (either planar configuration) and 8-bit MONOCHROME2 (as gray RGB) decode; >8-bit, MONOCHROME1 and YBR return `decoder.ErrUnsupportedFormat` (raw tiles still readable). Associated images: as before |
   | JPEG 2000 | `…4.90` / `…4.91` | ✅ `decoder/jpeg2000` (OpenJPEG) |
   | HTJ2K | `…4.201`–`.203` | ✅ `decoder/htj2k` (openjph); needs the parser proxy-substitution |
   | JPEG-LS | `…4.80` / `…4.81` | ❌ deferred |
