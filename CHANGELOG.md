@@ -28,6 +28,11 @@ is archived.
   `ErrTileNotStored`; empty cells return `ErrSparseTile`. `Sources()` paths
   are relative to the opened path. Design and measurements:
   `docs/superpowers/specs/2026-12-12-tile-locations-design.md`.
+- **C API 1.4**: `wr_tile_location_get`, `wr_tile_prefix`, `wr_source_count`,
+  `wr_source_path`, the `wr_tile_location` struct and status
+  `WR_ERR_NOT_STORED` (-12). Python: `Level.tile_location(x, y)` (a
+  `(source, offset, length)` tuple, or `None`), `Level.tile_prefix()` and
+  `Slide.sources`.
 
 ## [0.73.0] — 2026-12-12
 

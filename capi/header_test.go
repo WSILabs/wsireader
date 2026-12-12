@@ -133,7 +133,7 @@ func TestHeaderConstants(t *testing.T) {
 		"WR_OK": statusOK, "WR_ERR": errGeneric, "WR_ERR_HANDLE": errHandle, "WR_ERR_ARG": errArg,
 		"WR_ERR_BUFFER": errBuffer, "WR_ERR_RANGE": errRange, "WR_ERR_FORMAT": errFormat,
 		"WR_ERR_IO": errIO, "WR_ERR_CODEC": errCodec, "WR_ERR_CORRUPT": errCorrupt,
-		"WR_ERR_UNSUPPORTED": errUnsupported, "WR_ERR_SPARSE": errSparse,
+		"WR_ERR_UNSUPPORTED": errUnsupported, "WR_ERR_SPARSE": errSparse, "WR_ERR_NOT_STORED": errNotStored,
 		"WR_PIXEL_RGB8": pixelRGB8, "WR_PIXEL_RGBA8": pixelRGBA8,
 		"WR_BACKING_DEFAULT": backingDefault, "WR_BACKING_MMAP": backingMmap, "WR_BACKING_PREAD": backingPread,
 		"WR_CORRUPT_TILE_ERROR": corruptTileError, "WR_CORRUPT_TILE_BLANK": corruptTileBlank,
@@ -219,6 +219,7 @@ func TestCodeOf(t *testing.T) {
 	}{
 		{wsireader.ErrLevelOutOfRange, errRange},
 		{wsireader.ErrSparseTile, errSparse},
+		{fmt.Errorf("x: %w", wsireader.ErrTileNotStored), errNotStored},
 		{fmt.Errorf("x: %w", wsireader.ErrDICOMSeriesNotFound), errRange},
 		{wsireader.ErrUnsupportedFormat, errFormat},
 		{&os.PathError{Op: "open", Path: "x", Err: os.ErrNotExist}, errIO},

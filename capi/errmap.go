@@ -22,6 +22,7 @@ const (
 	errCorrupt     = -9
 	errUnsupported = -10
 	errSparse      = -11
+	errNotStored   = -12
 )
 
 // errorCodes maps Go errors to status codes; first errors.Is match wins.
@@ -50,6 +51,7 @@ var errorCodes = []struct {
 	{wsireader.ErrColorManagementUnavailable, errUnsupported},
 	{wsireader.ErrICCProfileUnusable, errUnsupported},
 	{wsireader.ErrSparseTile, errSparse},
+	{wsireader.ErrTileNotStored, errNotStored},
 }
 
 // codeOf classifies err into a status code.
