@@ -15,6 +15,31 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM: uncompressed (native) pyramid levels.** Levels stored with
+  Explicit VR Little Endian pixel data used to fail to open ("Pixel Data is
+  not encapsulated"). Frames are now located by computed offset. 8-bit RGB
+  (either planar configuration) and 8-bit MONOCHROME2 (expanded to gray RGB)
+  decode; more than 8 bits, MONOCHROME1 and YBR return
+  `decoder.ErrUnsupportedFormat`, with raw tiles still readable. Measured on
+  NCI Imaging Data Commons (IDC) series: htan_vanderbilt now opens
+  (pixel-identical to wsidicom).
+
+### Changed
+
+- **DICOM: multichannel, Z-stack and duplicate-level series are refused**
+  instead of mis-assembled. A fluorescence series that stores one channel per
+  instance (IDC HTAN: 12 channels × 5 levels) became 60 one-channel levels in
+  arbitrary order; it now fails to open, naming the channels. So do instances
+  holding several optical paths or focal planes, and series with two
+  different instances of one level size. Multichannel reading isn't designed
+  yet.
+- **DICOM: a VOLUME instance covering a different extent than level 0 is
+  left out of the pyramid**, and `Validate` warns `inconsistent-pyramid`.
+  IDC tcga_hnsc has a 144×54 VOLUME instance imaging half of level 0's
+  height at 14.17× its pixel spacing, which wsireader listed as level 1.
+
 ### Fixed
 
 - **MRXS: white stripes through the tissue at low power.** At the deepest
@@ -25,6 +50,13 @@ is archived.
   2 px now reaches it. Only uncovered pixels change; level 0 stays
   bit-identical to OpenSlide. The registration gates couldn't see a 1-px
   seam; a new gate checks that every adjacent scanned camera pair touches.
+
+### Tests
+
+- wsi-fixtures v11 adds four IDC DICOM series (CC BY): two PixelMed
+  conversions (JPEG, JPEG 2000) in the tile-hash snapshot suite, the
+  tcga_hnsc stray instance, and the 12-channel htan_ohsu fluorescence
+  series (checked to be refused). All four are required in CI.
 
 ## [0.72.0] — 2026-12-11
 

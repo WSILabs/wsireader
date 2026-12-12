@@ -29,9 +29,15 @@ import (
 // directly via type-assertion on s.r (*Tiler is stored unwrapped in the
 // Slide for DICOM, with no fileCloser/mmapCloser wrapper).
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
+	for _, m := range t.notLevels {
+		p.Flag(wsireader.CheckInconsistentPyramid, 0, -1, m)
+	}
 	for level, e := range t.levels {
 		for pi, fi := range e.frames.parts {
 			path := e.info.parts[pi].Path
+			if fi.nativeSize > 0 {
+				continue // native frames: positions computed, no offset table to check
+			}
 			if fi.rejected != "" {
 				code := wsireader.CheckUnverifiedIndex
 				if fi.malformed {

@@ -41,15 +41,33 @@ type Instance struct {
 	DimOrg          string // 0020,9311: TILED_FULL, TILED_SPARSE, or "" (absent)
 	Photometric     string
 	SamplesPerPixel int // 0028,0002 (1 monochrome, 3 RGB); authoritative for native decode
-	PixelSpacingX   float64
-	PixelSpacingY   float64
-	ObjectivePower  float64
-	Manufacturer    string
-	Model           string
-	Software        string
-	Writer          string
-	ICCProfile      []byte
-	FramePositions  []FramePos // one per frame when Sparse; nil for TILED_FULL
+	BitsAllocated   int // 0028,0100; 0 when absent
+	BitsStored      int // 0028,0101; 0 when absent
+	PlanarConfig    int // 0028,0006: 0 = color-by-pixel, 1 = color-by-plane (native color only)
+
+	// Channels and focal planes (PS3.3 C.8.12.4). OpticalPathIDs lists the
+	// Optical Path Identifiers (0048,0105 > 0048,0106) in sequence order;
+	// NumOpticalPaths (0048,0302) and FocalPlanes (0048,0303) are 0 when
+	// absent. A fluorescence series typically stores one channel per
+	// instance; multichannel and multi-plane series aren't read yet.
+	OpticalPathIDs []string
+
+	// ImagedVolumeWidth/Height (0048,0001/0002, mm): the extent the image
+	// covers. Every level of one pyramid covers the same extent; 0 when
+	// absent.
+	ImagedVolumeWidth  float64
+	ImagedVolumeHeight float64
+	NumOpticalPaths    int
+	FocalPlanes        int
+	PixelSpacingX      float64
+	PixelSpacingY      float64
+	ObjectivePower     float64
+	Manufacturer       string
+	Model              string
+	Software           string
+	Writer             string
+	ICCProfile         []byte
+	FramePositions     []FramePos // one per frame when Sparse; nil for TILED_FULL
 
 	// Concatenation (PS3.3 C.7.6.16.2.2): one image split across several
 	// instances sharing ConcatenationUID (0020,9161), ordered by
@@ -228,6 +246,14 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 		// with readFramePositions); filled from a whole-file parse.
 		in.FramePositions = parseFramePositions(ds)
 	}
+	in.BitsAllocated = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0100})
+	in.BitsStored = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0101})
+	in.PlanarConfig = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0006})
+	in.NumOpticalPaths = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0302})
+	in.FocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0303})
+	in.OpticalPathIDs = parseOpticalPathIDs(ds)
+	in.ImagedVolumeWidth = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0001})
+	in.ImagedVolumeHeight = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0002})
 	if e, err := ds.FindElementByTagNested(tag.Tag{Group: 0x0028, Element: 0x2000}); err == nil {
 		if v, ok := e.Value.GetValue().([]byte); ok {
 			in.ICCProfile = v
@@ -291,6 +317,31 @@ func parseSpecimenIdentifiers(ds dicom.Dataset) []string {
 	return out
 }
 
+// parseOpticalPathIDs returns the Optical Path Identifier of each item of
+// the Optical Path Sequence (0048,0105), in order.
+func parseOpticalPathIDs(ds dicom.Dataset) []string {
+	sq, err := ds.FindElementByTag(tag.Tag{Group: 0x0048, Element: 0x0105})
+	if err != nil {
+		return nil
+	}
+	items, ok := sq.Value.GetValue().([]*dicom.SequenceItemValue)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, it := range items {
+		els, _ := it.GetValue().([]*dicom.Element)
+		id := ""
+		if e := findIn(els, tag.Tag{Group: 0x0048, Element: 0x0106}); e != nil {
+			if v, ok := e.Value.GetValue().([]string); ok && len(v) > 0 {
+				id = cleanStr(v[0])
+			}
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 func atoiSafe(s string) int {
 	n, _ := strconv.Atoi(strings.TrimSpace(s))
 	return n
@@ -327,6 +378,25 @@ func firstInt(ds dicom.Dataset, t tag.Tag) int {
 
 // nestedFloat finds the first DS-valued element with tag t anywhere
 // (including inside sequences) and parses it as a float.
+// firstFL returns the first value of a top-level FL/FD element, or 0.
+func firstFL(ds dicom.Dataset, t tag.Tag) float64 {
+	e, err := ds.FindElementByTag(t)
+	if err != nil {
+		return 0
+	}
+	switch v := e.Value.GetValue().(type) {
+	case []float64:
+		if len(v) > 0 {
+			return v[0]
+		}
+	case []float32:
+		if len(v) > 0 {
+			return float64(v[0])
+		}
+	}
+	return 0
+}
+
 func nestedFloat(ds dicom.Dataset, t tag.Tag) float64 {
 	e, err := ds.FindElementByTagNested(t)
 	if err != nil {

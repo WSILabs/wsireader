@@ -42,6 +42,12 @@ type frameIndex struct {
 	rejected  string
 	malformed bool
 
+	// Native (uncompressed) Pixel Data: frame i is the nativeSize bytes at
+	// first + i·nativeSize, nativeCount frames. nativeSize is 0 for
+	// encapsulated Pixel Data.
+	nativeSize  int64
+	nativeCount int
+
 	walkOnce    sync.Once
 	walkOffsets []int64
 	walkLengths []int64
@@ -52,6 +58,30 @@ const (
 	extendedTable = "Extended Offset Table"
 	basicTable    = "Basic Offset Table"
 )
+
+// newNativeFrameIndex indexes native (uncompressed) Pixel Data of frames
+// frames of frameSize bytes each. Native frames are contiguous with no item
+// headers (PS3.5 §8.1.1), so positions are computed, not read; the value
+// must hold them all.
+func newNativeFrameIndex(size int64, src io.ReaderAt, pd idicom.PixelData, frameSize int64, frames int) (*frameIndex, error) {
+	if !pd.Located() {
+		return nil, errors.New("dicom: Pixel Data not located")
+	}
+	if pd.Encapsulated {
+		return nil, errors.New("dicom: Pixel Data is encapsulated")
+	}
+	if frameSize <= 0 || frames <= 0 {
+		return nil, fmt.Errorf("dicom: native Pixel Data: bad frame size %d × %d frames", frameSize, frames)
+	}
+	need := frameSize * int64(frames)
+	if int64(pd.Length) < need {
+		return nil, fmt.Errorf("dicom: native Pixel Data is %d bytes; %d frames of %d bytes need %d", pd.Length, frames, frameSize, need)
+	}
+	if pd.ValueOffset+need > size {
+		return nil, fmt.Errorf("dicom: native Pixel Data (%d bytes at %d) overruns the file", need, pd.ValueOffset)
+	}
+	return &frameIndex{src: src, size: size, first: pd.ValueOffset, nativeSize: frameSize, nativeCount: frames}, nil
+}
 
 // newFrameIndex reads the Basic Offset Table of the encapsulated Pixel Data
 // that pd locates in src (size bytes) and picks the frame-position source.
@@ -224,6 +254,16 @@ func (fi *frameIndex) walk() ([]int64, []int64, error) {
 
 // frame returns a copy of frame i's bytes (its item's value).
 func (fi *frameIndex) frame(i int) ([]byte, error) {
+	if fi.nativeSize > 0 {
+		if i < 0 || i >= fi.nativeCount {
+			return nil, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, fi.nativeCount)
+		}
+		out := make([]byte, fi.nativeSize)
+		if _, err := fi.src.ReadAt(out, fi.first+int64(i)*fi.nativeSize); err != nil {
+			return nil, fmt.Errorf("dicom: read frame %d: %w", i, err)
+		}
+		return out, nil
+	}
 	offs, lens := fi.offsets, fi.lengths
 	if offs == nil {
 		var err error
@@ -276,6 +316,9 @@ func (fi *frameIndex) frame(i int) ([]byte, error) {
 // With the Extended Offset Table it needs no reads; with the Basic Offset
 // Table one (the last frame's header); otherwise it walks.
 func (fi *frameIndex) maxLength() int {
+	if fi.nativeSize > 0 {
+		return int(fi.nativeSize)
+	}
 	var m int64
 	switch {
 	case fi.lengths != nil:

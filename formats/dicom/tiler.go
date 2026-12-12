@@ -36,6 +36,7 @@ type Tiler struct {
 	meta       wsireader.Metadata
 	dmeta      Metadata // format-specific (Task 8)
 	icc        []byte
+	notLevels  []string // VOLUME instances left out of the pyramid (Validate)
 	closers    []func() error
 }
 
@@ -55,7 +56,12 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 				return nil, err
 			}
 			t.closers = append(t.closers, closeFn)
-			fi, err := newFrameIndex(src, src.Size(), part.PixelData)
+			var fi *frameIndex
+			if part.PixelData.Encapsulated {
+				fi, err = newFrameIndex(src, src.Size(), part.PixelData)
+			} else {
+				fi, err = newNativeFrameIndex(src.Size(), src, part.PixelData, nativeFrameSize(part), part.NumFrames)
+			}
 			if err != nil {
 				t.Close()
 				return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
@@ -77,6 +83,7 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 	t.meta, t.dmeta = buildMetadata(l0, s)  // Task 8
 	t.associated = buildAssociated(s, open) // Task 7
 	t.icc = s.levels[0].inst.ICCProfile
+	t.notLevels = s.notLevels
 	return t, nil
 }
 
@@ -95,6 +102,18 @@ func (t *Tiler) buildLevels() []wsireader.Level {
 		}
 	}
 	return out
+}
+
+// nativeFrameSize is the byte size of one native (uncompressed) frame:
+// Rows × Columns × Samples per Pixel × Bits Allocated / 8. Bits Allocated is
+// a multiple of 8 for WSM (PS3.3 C.8.12.4.1.x: 8 or 16).
+func nativeFrameSize(in idicom.Instance) int64 {
+	bits := in.BitsAllocated
+	if bits == 0 {
+		bits = 8
+	}
+	spp := max(in.SamplesPerPixel, 1)
+	return int64(in.TileCols) * int64(in.TileRows) * int64(spp) * int64(bits/8)
 }
 
 func ceilDiv(a, b int) int {
