@@ -198,3 +198,54 @@ func TestLevelsRegister(t *testing.T) {
 		t.Skip("no MRXS samples")
 	}
 }
+
+// Seam gate: every pair of adjacent scanned cameras touches, on every level.
+// Registration can't see a 1-px seam (it shifts nothing); at deep levels
+// rounding piece sizes and positions separately left columns uncovered,
+// white stripes through the tissue (CMU-1 level 9; openscope-qt CMU-2).
+// Uncovered pixels next to an unscanned camera are real missing data
+// (OpenSlide shows them too), so the gate is on camera pairs, not pixels.
+func TestNoSeams(t *testing.T) {
+	base := os.Getenv("WSIREADER_TESTDIR")
+	if base == "" {
+		t.Skip("WSIREADER_TESTDIR not set")
+	}
+	files, _ := filepath.Glob(filepath.Join(base, "mrxs", "*.mrxs"))
+	ran := 0
+	for _, path := range files {
+		c, err := openContainer(path)
+		if err != nil {
+			continue
+		}
+		ran++
+		for n := range c.levels {
+			l, err := c.layoutLevel(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pairs, gaps := 0, 0
+			for cam, i := range l.pieceOf {
+				u := l.units[i]
+				if j, ok := l.pieceOf[cam+1]; ok && (cam+1)%l.cols != 0 {
+					pairs++
+					if l.units[j].x > u.x+u.w {
+						gaps++
+					}
+				}
+				if j, ok := l.pieceOf[cam+l.cols]; ok {
+					pairs++
+					if l.units[j].y > u.y+u.h {
+						gaps++
+					}
+				}
+			}
+			if gaps > 0 {
+				t.Errorf("%s level %d: %d of %d adjacent camera pairs leave a gap", filepath.Base(path), n, gaps, pairs)
+			}
+		}
+		c.close()
+	}
+	if ran == 0 {
+		t.Skip("no MRXS samples")
+	}
+}

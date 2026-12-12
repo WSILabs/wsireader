@@ -188,6 +188,16 @@ differences from level 0:
   rounded boundaries, `round(s·W/k)`, so they tile the stored image without
   gaps or drift (BIF's precise subtile crop).
 - **Level n's canvas is ⌊level 0 / 2ⁿ⌋**, matching OpenSlide on every level.
+- **Seams at deep levels (fixed v0.72.1).** Pieces there are a few pixels
+  wide (level 9: 340/128 = 2.66 px per camera, cameras 2.42 px apart, overlap
+  0.23 px). Rounding piece sizes and positions separately left 1-px columns
+  between adjacent cameras uncovered, which showed as white stripes through
+  the tissue at low power. A piece that stops short of an adjacent scanned
+  camera by ≤ 2 px is now widened to reach it, taking the adjacent stored
+  pixels. Only uncovered pixels change, so level 0 stays bit-exact. Gaps next
+  to an *unscanned* camera remain: that's missing data, and OpenSlide shows
+  it too. Gate: `TestNoSeams` (every adjacent scanned pair touches, every
+  level).
 
 Gates: `TestLevelsRegister` (each level vs the level below, downsampled 2×,
 within 1 px; 92 pairs, worst 0.91) and `TestLevelsRegisterWithOpenSlide`

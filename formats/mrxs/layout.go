@@ -25,6 +25,11 @@ type levelLayout struct {
 	width, height int // canvas, OpenSlide's level size where we match it
 	binSize       int
 	bins          map[[2]int][]int // bin (x/binSize, y/binSize) -> unit indexes, ascending
+	// pieceOf maps a camera index (row-major, cols cameras per row) to its
+	// unit at levels whose stored images hold several cameras (k > 1); nil
+	// otherwise. closeSeams and the seam gate use it.
+	pieceOf map[int]int
+	cols    int
 }
 
 // layoutBinSize is the spatial index's bin size in level pixels: about one
@@ -124,6 +129,8 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 	edge := func(s, size int) int { return (2*s*size + k) / (2 * k) }
 
 	l := &levelLayout{binSize: layoutBinSize, bins: map[[2]int][]int{}}
+	var units []unit
+	camOf := map[int]int{}         // camera index -> its unit (k > 1: one piece per camera)
 	for i, im := range lv.images { // images are sorted by index: draw order
 		for sy := 0; sy < k; sy++ {
 			for sx := 0; sx < k; sx++ {
@@ -140,10 +147,17 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 				if k == 1 {
 					u.x += (im.x % div) / d * lv.imageW
 					u.y += (im.y % div) / d * lv.imageH
+				} else {
+					camOf[cy*cols+cx] = len(units)
 				}
-				l.add(u)
+				units = append(units, u)
 			}
 		}
+	}
+	closeSeams(units, camOf, cols, lv.imageW, lv.imageH)
+	l.pieceOf, l.cols = camOf, cols
+	for _, u := range units {
+		l.add(u)
 	}
 	if len(l.units) == 0 {
 		return nil, fmt.Errorf("mrxs: level %d has no images at scanned camera positions", n)
@@ -151,6 +165,44 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 
 	l.width, l.height = c.canvas(n)
 	return l, nil
+}
+
+// maxSeam is the widest rounding gap closeSeams fills, in pixels. Adjacent
+// cameras overlap (by OVERLAP_X/Y, positive), so exact placement leaves no
+// gap; rounding positions and piece sizes independently can leave one pixel.
+const maxSeam = 2
+
+// closeSeams widens a piece that stops short of its right or lower scanned
+// neighbor by at most maxSeam pixels, so it reaches the neighbor. At deep
+// levels pieces are a few pixels wide (CMU-1 level 9: 340/128 = 2.66 px per
+// camera, cameras 2.42 px apart, overlap 0.23 px); a piece rounded down next
+// to a position rounded up left a 1-px column uncovered, which composited as
+// white seams through the tissue (openscope-qt, CMU-2 low-power view). The
+// extra pixels come from the adjacent pixels of the stored image (the next
+// camera's piece, which images the same edge to within the overlap); a piece
+// at the stored image's edge shifts its crop inward instead. Only pixels no
+// unit covered change, so level 0 stays bit-exact. camOf maps a camera index
+// to its unit (pieces only: k > 1; whole images never leave gaps).
+func closeSeams(units []unit, camOf map[int]int, cols, imageW, imageH int) {
+	for cam, i := range camOf {
+		u := &units[i]
+		if j, ok := camOf[cam+1]; ok && (cam+1)%cols != 0 {
+			if gap := units[j].x - (u.x + u.w); gap > 0 && gap <= maxSeam {
+				u.w += gap
+			}
+		}
+		if j, ok := camOf[cam+cols]; ok {
+			if gap := units[j].y - (u.y + u.h); gap > 0 && gap <= maxSeam {
+				u.h += gap
+			}
+		}
+		if over := u.srcX + u.w - imageW; over > 0 {
+			u.srcX = max(u.srcX-over, 0)
+		}
+		if over := u.srcY + u.h - imageH; over > 0 {
+			u.srcY = max(u.srcY-over, 0)
+		}
+	}
 }
 
 // canvas returns level n's size, OpenSlide's: level 0 is
