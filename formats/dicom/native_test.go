@@ -186,3 +186,33 @@ func TestSameExtent(t *testing.T) {
 		t.Errorf("kept %d (%v), dropped %v", len(kept), kept, dropped)
 	}
 }
+
+// A TILED_SPARSE level with no frame at a position reports the empty cell
+// as wsireader.ErrSparseTile, like the other formats (#24); a stored frame
+// still reads.
+func TestSparseCellIsErrSparseTile(t *testing.T) {
+	blob := buildNativePixelData(bytes.Repeat([]byte{5}, 4))
+	vol := idicom.Instance{
+		SOPClassUID: idicom.WSMStorageUID, SeriesUID: "S1",
+		ImageType:      []string{"DERIVED", "PRIMARY", "VOLUME", "NONE"},
+		TransferSyntax: "1.2.840.10008.1.2.1",
+		TotalCols:      4, TotalRows: 2, TileCols: 2, TileRows: 2,
+		NumFrames: 1, DimOrg: "TILED_SPARSE",
+		FramePositions:  []idicom.FramePos{{Col: 3, Row: 1}}, // tile (1,0) only
+		SamplesPerPixel: 1, Photometric: "MONOCHROME2", BitsAllocated: 8,
+	}
+	vol.PixelData = locate(t, blob)
+	tl, err := openSeriesFromInstances([]idicom.Instance{vol}, blobOpener(map[string][]byte{"": blob}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tl.Close()
+	if raw, err := tl.ImageRawTile(0, 0, 1, 0); err != nil || !bytes.Equal(raw, []byte{5, 5, 5, 5}) {
+		t.Errorf("stored tile (1,0) = %v, %v", raw, err)
+	}
+	_, err = tl.ImageRawTile(0, 0, 0, 0)
+	var te *wsireader.TileError
+	if !errors.Is(err, wsireader.ErrSparseTile) || !errors.As(err, &te) || te.X != 0 || te.Y != 0 {
+		t.Errorf("empty cell (0,0): %v, want a TileError wrapping ErrSparseTile", err)
+	}
+}

@@ -160,7 +160,9 @@ func (t *Tiler) ImageRawTile(imageIdx, level, tx, ty int) ([]byte, error) {
 	}
 	idx, ok := e.tileMap[tileKey{tx, ty}]
 	if !ok {
-		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: fmt.Errorf("dicom: tile (%d,%d) absent", tx, ty)}
+		// A TILED_SPARSE level with no frame at this position: an empty
+		// cell, reported like every other format's (#24).
+		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
 	}
 	out, err := e.frames.frame(idx)
 	if err != nil {
