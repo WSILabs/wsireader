@@ -439,3 +439,24 @@ func (l *levelImpl) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, wsirea
 		}
 	}
 }
+
+// ImageTileLocation reports where a tile's bytes live in the file: its
+// tile-table entry (#24). See wsireader.Level.TileLocation.
+func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	if image != 0 {
+		return 0, 0, 0, wsireader.ErrImageIndexOutOfRange
+	}
+	if level < 0 || level >= len(t.levelImpls) {
+		return 0, 0, 0, wsireader.ErrLevelOutOfRange
+	}
+	l := t.levelImpls[level]
+	idx, err := l.linearIndex(tx, ty)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	e := t.tileOffsets[idx]
+	if e.Offset == NullTile || e.Size == 0 {
+		return 0, 0, 0, &wsireader.TileError{Level: l.apiIndex, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
+	}
+	return 0, int64(e.Offset), int64(e.Size), nil
+}

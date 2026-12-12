@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"path/filepath"
 	"sync"
 
 	"github.com/wsilabs/wsireader"
@@ -370,4 +371,35 @@ func (t *Tiler) SubtileSource(level, col, row int) (srcCol, srcRow, cropX, cropY
 	tl := t.levels[level]
 	im := tl.zl.images[u.img]
 	return im.x / tl.step, im.y / tl.step, u.srcX, u.srcY
+}
+
+// TileSources lists the data files ([DATAFILE] FILE_0, FILE_1, …) as paths
+// beside the slide; ImageTileLocation's source is the file number (#24).
+func (t *Tiler) TileSources() []string {
+	var out []string
+	for n := 0; ; n++ {
+		name := t.c.ini.str("DATAFILE", fmt.Sprintf("FILE_%d", n))
+		if name == "" {
+			return out
+		}
+		out = append(out, filepath.Join(t.c.dir, name))
+	}
+}
+
+// ImageTileLocation reports where a stored image lives: its data file and
+// byte range, checked as a read would check them (#24). See
+// wsireader.Level.TileLocation.
+func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	it, err := t.item(image, level, tx, ty)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	f, err := t.c.file(it.file)
+	if err == nil {
+		err = f.check(it.offset, it.length)
+	}
+	if err != nil {
+		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
+	}
+	return it.file, int64(it.offset), int64(it.length), nil
 }

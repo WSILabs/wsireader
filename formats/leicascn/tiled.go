@@ -350,3 +350,25 @@ func (l *compositeLevel) warm() error {
 	}
 	return nil
 }
+
+// tileLocation reports where tile (x, y)'s stored body (channel 0) lives:
+// the byte range TileBodyInto reads (#24). An inter-region gap is a blank
+// wsireader builds: no location.
+func (l *compositeLevel) tileLocation(x, y int) (int64, int64, error) {
+	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
+	}
+	px, py := x*l.tileSize.W, y*l.tileSize.H
+	regionIdx := l.findRegion(px, py)
+	if regionIdx < 0 {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileNotStored}
+	}
+	rb := l.regionBounds[regionIdx]
+	r := l.regions[regionIdx]
+	idx, err := r.indexOf((px-rb.OffsetX)/l.tileSize.W, (py-rb.OffsetY)/l.tileSize.H)
+	if err != nil {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	cd := &r.perChannel[0]
+	return int64(cd.offsets[idx]), int64(cd.counts[idx]), nil
+}

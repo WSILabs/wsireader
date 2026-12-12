@@ -372,3 +372,16 @@ func MetadataOf(v any) (*Metadata, bool) {
 	}
 	return nil, false
 }
+
+// ImageTileLocation reports where a tile's stored bytes live in the slide
+// file (#24); see wsireader.Level.TileLocation.
+func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	if image != 0 {
+		return 0, 0, 0, wsireader.ErrImageIndexOutOfRange
+	}
+	if level < 0 || level >= len(t.tiledLevels) {
+		return 0, 0, 0, wsireader.ErrLevelOutOfRange
+	}
+	off, n, err := t.tiledLevels[level].tileLocation(tx, ty)
+	return 0, off, n, err
+}

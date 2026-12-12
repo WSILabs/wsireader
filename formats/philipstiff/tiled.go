@@ -474,3 +474,17 @@ func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 	}
 	return wsireader.CompressionUnknown
 }
+
+// tileLocation reports where tile (x, y)'s stored body lives: the byte
+// range TileBodyInto reads (#24). A sparse tile (no stored bytes) is a
+// blank wsireader builds, so it has no location.
+func (l *tiledImage) tileLocation(x, y int) (int64, int64, error) {
+	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
+	}
+	idx := y*l.grid.W + x
+	if l.counts[idx] == 0 {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileNotStored}
+	}
+	return int64(l.offsets[idx]), int64(l.counts[idx]), nil
+}

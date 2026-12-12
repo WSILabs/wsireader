@@ -38,6 +38,7 @@ type Tiler struct {
 	icc        []byte
 	notLevels  []string // VOLUME instances left out of the pyramid (Validate)
 	closers    []func() error
+	sources    []string // level instance files, as opened; frameIndex.source indexes it
 }
 
 func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Tiler, error) {
@@ -66,6 +67,8 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 				t.Close()
 				return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
 			}
+			fi.source = len(t.sources)
+			t.sources = append(t.sources, part.Path)
 			frames.parts = append(frames.parts, fi)
 			frames.starts = append(frames.starts, part.ConcatenationFrameOffset)
 		}
@@ -262,4 +265,33 @@ func (t *Tiler) Close() error {
 		}
 	}
 	return firstErr
+}
+
+// TileSources lists the instance files that hold pyramid levels, as opened;
+// ImageTileLocation's source indexes it (#24).
+func (t *Tiler) TileSources() []string { return t.sources }
+
+// ImageTileLocation reports where a tile's frame lives: the instance file,
+// and the item value of an encapsulated frame or the computed range of a
+// native one (#24). See wsireader.Level.TileLocation.
+func (t *Tiler) ImageTileLocation(imageIdx, level, tx, ty int) (int, int64, int64, error) {
+	e, err := t.engine(imageIdx, level)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if tx < 0 || ty < 0 || tx >= e.grid.W || ty >= e.grid.H {
+		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
+	}
+	idx, ok := e.tileMap[tileKey{tx, ty}]
+	if !ok {
+		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
+	}
+	fi, j, err := e.frames.locate(idx)
+	if err == nil {
+		var off, n int64
+		if off, n, err = fi.location(j); err == nil {
+			return fi.source, off, n, nil
+		}
+	}
+	return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 }

@@ -378,3 +378,13 @@ func (l *tiledImage) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, wsire
 		}
 	}
 }
+
+// tileLocation reports where tile (x, y)'s stored body lives: the byte
+// range TileBodyInto reads (#24).
+func (l *tiledImage) tileLocation(x, y int) (int64, int64, error) {
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return 0, 0, err
+	}
+	return int64(l.offsets[idx]), int64(l.counts[idx]), nil
+}

@@ -767,3 +767,17 @@ func tiffCompressionToWSIReader(c uint32) wsireader.Compression {
 // the metadata accessor methods used by the tiler to build value-type
 // wsireader.Level slices at Open time.
 var _ = (*levelImpl)(nil)
+
+// tileLocation reports where tile (col, row)'s stored body lives: the
+// byte range TileBodyInto reads, through the same serpentine index (#24).
+// An empty (AOI-absent) tile is a blank wsireader builds: no location.
+func (l *levelImpl) tileLocation(col, row int) (int64, int64, error) {
+	idx, err := l.indexOf(0, col, row)
+	if err != nil {
+		return 0, 0, err
+	}
+	if l.isEmpty(idx) {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: wsireader.ErrTileNotStored}
+	}
+	return int64(l.offsets[idx]), int64(l.counts[idx]), nil
+}

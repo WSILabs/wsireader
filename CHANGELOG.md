@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Tile byte locations** (#24): `Level.TileLocation(tx, ty)`,
+  `Level.TileLocations(ctx)` and `Slide.Sources()` report where a stored
+  tile's bytes live, so a tile server can fetch it with one range read. The
+  bytes, spliced with `TilePrefix()` (or as they are when it is nil), equal
+  `Tile`. Reported for SVS, generic TIFF, COG-WSI, tiled OME-TIFF, Leica
+  SCN, Philips (stored tiles), BIF, IFE, SZI, DICOM (encapsulated and
+  native frames) and MRXS. Tiles wsireader builds (every NDPI level,
+  one-frame OME-TIFF levels, blank fills) and bare DZI return the new
+  `ErrTileNotStored`; empty cells return `ErrSparseTile`. `Sources()` paths
+  are relative to the opened path. Design and measurements:
+  `docs/superpowers/specs/2026-12-12-tile-locations-design.md`.
+
 ## [0.73.0] — 2026-12-12
 
 ### Added

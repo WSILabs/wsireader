@@ -48,6 +48,9 @@ type frameIndex struct {
 	nativeSize  int64
 	nativeCount int
 
+	// source indexes Tiler.sources: the file this index reads (#24).
+	source int
+
 	walkOnce    sync.Once
 	walkOffsets []int64
 	walkLengths []int64
@@ -310,6 +313,49 @@ func (fi *frameIndex) frame(i int) ([]byte, error) {
 		return nil, fmt.Errorf("dicom: read frame %d: %w", i, err)
 	}
 	return out, nil
+}
+
+// location returns where frame i's bytes lie in the file: the bytes frame
+// returns. Native frames are computed; an encapsulated frame is its item's
+// value, whose length comes from the walk or from reading the 8-byte item
+// header (an offset table's lengths aren't trusted for this).
+func (fi *frameIndex) location(i int) (int64, int64, error) {
+	if fi.nativeSize > 0 {
+		if i < 0 || i >= fi.nativeCount {
+			return 0, 0, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, fi.nativeCount)
+		}
+		return fi.first + int64(i)*fi.nativeSize, fi.nativeSize, nil
+	}
+	offs := fi.offsets
+	if offs == nil {
+		walkOffs, walkLens, err := fi.walk()
+		if err != nil {
+			return 0, 0, err
+		}
+		if i < 0 || i >= len(walkOffs) {
+			return 0, 0, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, len(walkOffs))
+		}
+		return walkOffs[i] + 8, walkLens[i], nil
+	}
+	if i < 0 || i >= len(offs) {
+		return 0, 0, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, len(offs))
+	}
+	off := offs[i]
+	if off < 0 || off+8 > fi.size {
+		return 0, 0, fmt.Errorf("dicom: frame %d at %d overruns file", i, off)
+	}
+	var h [8]byte
+	if _, err := fi.src.ReadAt(h[:], off); err != nil {
+		return 0, 0, fmt.Errorf("dicom: read frame %d header: %w", i, err)
+	}
+	if t := binary.LittleEndian.Uint32(h[:]); t != itemTag {
+		return 0, 0, fmt.Errorf("dicom: frame %d: expected an item tag at %d, got % x", i, off, h[:4])
+	}
+	l := int64(binary.LittleEndian.Uint32(h[4:]))
+	if off+8+l > fi.size {
+		return 0, 0, fmt.Errorf("dicom: frame %d: length %d overruns file", i, l)
+	}
+	return off + 8, l, nil
 }
 
 // maxLength returns the largest frame length, or 0 if it can't be found.

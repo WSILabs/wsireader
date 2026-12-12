@@ -178,6 +178,15 @@ func Open(r io.ReaderAt, size int64, opts ...Option) (*Slide, error) {
 //     calling thread. WSI files don't get truncated under normal
 //     use; if your storage allows it, use BackingPread.
 func OpenFile(path string, opts ...Option) (*Slide, error) {
+	s, err := openFile(path, opts...)
+	if err == nil {
+		s.path = path
+	}
+	return s, err
+}
+
+// openFile is OpenFile without recording the path.
+func openFile(path string, opts ...Option) (*Slide, error) {
 	cfg := newConfig(opts)
 
 	// A DICOM series chosen by UID: only the DICOM reader can satisfy it,

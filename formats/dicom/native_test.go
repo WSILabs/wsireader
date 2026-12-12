@@ -122,6 +122,10 @@ func TestTilerNativeSeries(t *testing.T) {
 	if err != nil || !bytes.Equal(img.Pix, bytes.Repeat([]byte{9}, 12)) {
 		t.Errorf("decoded tile (1,0) = %v, %v", img, err)
 	}
+	// The location of a native frame is its computed range (#24).
+	if src, off, n, err := tl.ImageTileLocation(0, 0, 1, 0); err != nil || src != 0 || !bytes.Equal(blob[off:off+n], []byte{9, 9, 9, 9}) {
+		t.Errorf("location of (1,0) = %d, %d, %d, %v", src, off, n, err)
+	}
 	if _, err := tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{Scale: 2}); !errors.Is(err, decoder.ErrUnsupportedScale) {
 		t.Errorf("scale 2: %v", err)
 	}

@@ -342,3 +342,23 @@ func (t *tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 	}
 	return eng.Tiles(ctx)
 }
+
+// ImageTileLocation reports where a tile's stored bytes live in the slide
+// file (#24); see wsireader.Level.TileLocation. One-frame levels are cropped
+// by wsireader, so only tiled levels have locations.
+func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	eng, err := t.engine(image, level)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	tl, ok := eng.(*tiledImage)
+	if !ok {
+		lv := t.images[image].Levels[level]
+		if tx < 0 || ty < 0 || tx >= lv.Grid.W || ty >= lv.Grid.H {
+			return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
+		}
+		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileNotStored}
+	}
+	off, n, err := tl.tileLocation(tx, ty)
+	return 0, off, n, err
+}

@@ -436,3 +436,16 @@ func scannerModel(deviceModel string) string {
 
 // suppress unused-import warnings during iterative development.
 var _ = fmt.Sprintf
+
+// ImageTileLocation reports where a tile's stored bytes live in the slide
+// file (#24); see wsireader.Level.TileLocation.
+func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	if image != 0 {
+		return 0, 0, 0, wsireader.ErrImageIndexOutOfRange
+	}
+	if level < 0 || level >= len(t.levelImpls) {
+		return 0, 0, 0, wsireader.ErrLevelOutOfRange
+	}
+	off, n, err := t.levelImpls[level].tileLocation(tx, ty)
+	return 0, off, n, err
+}
