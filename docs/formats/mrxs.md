@@ -1,6 +1,6 @@
 # MRXS (3DHISTECH MIRAX)
 
-**Status: not yet supported.** Phase 0 (survey) of the reader plan,
+**Status: not yet supported.** Phases 0–2 (survey, container, level-0 placement) of the reader plan,
 [`docs/superpowers/plans/2026-12-11-mrxs-reader-plan.md`](../superpowers/plans/2026-12-11-mrxs-reader-plan.md)
 (#6). This page records what was *measured* on real files; it is the
 reference for building the reader.
@@ -110,6 +110,31 @@ Header `01.01` + `SLIDE_ID` as UTF-16LE **truncated to half its length**
   overlap; 1/16: 7,436 = 22 × 338). Not yet explained.
 - Level n+1 = 2×2 level-n images downsampled, overlaps baked in (as
   documented; same structure as BIF's reduced levels).
+
+## Placement (level 0) — measured exact against OpenSlide
+
+Composed regions match OpenSlide 4.0.1's `read_region` **bit for bit**
+(identical SHA-256 of RGBA) on 48 golden regions across CMU-1, both quick
+saves and Mirax2.2-1 (`formats/mrxs/testdata/oracle_regions.json`, regenerated
+by `oracle_regions.py`). The model (`formats/mrxs/layout.go`):
+
+- Let D be a level's downsample relative to full resolution: 1 for a full
+  scan's level 0; 2ⁿ for a quick save at 1/2ⁿ (level-0 grid coordinates are
+  multiples of it); and ×2 per level above.
+- **D ≤ divisions:** a stored image lies inside one camera photo. It goes at
+  the camera's position plus `((x mod div)/D·W, (y mod div)/D·H)`.
+- **D > divisions** (the 1/16 save's level 0, `IMAGE_CONCAT_FACTOR` 4): a
+  stored image is k×k camera frames side by side, **not stitched**
+  (k = D/div). Each W/k × H/k piece goes at its own camera's position. This is
+  the "multiple positions per image" case, and the same structure as BIF's
+  subtiles.
+- **Units of unscanned cameras are skipped** (their stored positions are 0).
+- **Draw order: ascending image index (row-major), then pieces row-major;**
+  later units cover earlier ones. No blending: alpha is only 0 or 255, and
+  uncovered pixels are transparent black.
+- **Canvas:** `(IMAGENUMBER_X / D)·W − (cols − 1)·(OVERLAP_X / D)` (and y),
+  floored. Exact for full scans and the 1/2 save; 3–8 px over on the 1/16 save,
+  which is blank margin only, since coordinates match OpenSlide either way.
 
 ## Associated images
 
