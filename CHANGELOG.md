@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.72.0] — 2026-12-11
+
 ### Added
 
 - **3DHISTECH MIRAX (`.mrxs`) reader** (#6), `wsireader.FormatMRXS`, the

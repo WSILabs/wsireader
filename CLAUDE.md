@@ -118,6 +118,23 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   rows), identity strips copied (exact, ~20× faster), `fillWhite` by doubling
   copy. Lesson again: profile the real call before trusting the issue's
   diagnosis.
+- **v0.72.0 (2026-12-11):** **MIRAX/MRXS reader** (#6), the 13th format,
+  clean-room from OpenSlide's format page + measurements, OpenSlide 4.0.1 as
+  black-box oracle (openslide-python + openslide-bin in a venv; no WSL).
+  Stored images are placed at their camera's measured position (+ offset in
+  the camera photo); when a stored image spans k×k cameras (D > divisions:
+  1/16 quick save, full-scan levels from D = 8) it splits into per-camera
+  pieces, cut at rounded boundaries. Unscanned cameras skipped; draw order =
+  image index. Level 0 bit-exact vs OpenSlide (48 regions); above it
+  OpenSlide antialiases fractional positions, so the gates are registration
+  (round-to-nearest: ≤0.51 px vs OpenSlide, ≤1 px adjacent levels; floor
+  was biased +0.84). `Level.Tile` = stored images on the image grid
+  (`ErrSparseTile` for empty cells); `OverlapStitched`; per-unit sizes via
+  internal `unitSizer`. OpenFile hook falls through only on the bare
+  sentinel (fluorescence refusal stays final). Found by measuring: 2.2
+  positions are zlib, not raw DEFLATE; lazily opened data files raced
+  (CMU-1-Saved-1_2 shows it without the lock). C API 1.3
+  (`WR_FORMAT_MRXS`). wsi-fixtures v10 adds the two quick saves.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
