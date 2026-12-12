@@ -55,7 +55,8 @@ Not yet measured: CMU-2/3 (1.9, expected like CMU-1), CMU-1-Exported (2.3,
 | `…IMAGE_FILL_COLOR_BGR` | background (16777215 = white) |
 
 Only hierarchical layer 0 ("Slide zoom level") holds image data in brightfield
-samples; the "filter level" and "scan info" layers are empty.
+samples; the "filter level" and "scan info" layers are empty, and so is the
+"Microscope focus level" layer Mirax2.2-1 adds (no z-stack in the samples).
 
 ## Index file — confirmed
 
@@ -81,8 +82,11 @@ Header `01.01` + `SLIDE_ID` as UTF-16LE **truncated to half its length**
   81×239 = 19,359). Flag 1 = scanned; the flagged count equals
   `NONHIERLAYER_0_SECTION.SCANNED_FOV_COUNT`.
 - v1.9: `VIMSLIDE_POSITION_BUFFER/default`, raw. v2.2:
-  `StitchingIntensityLayer/StitchingIntensityLevel`, **raw DEFLATE** (no zlib
-  header).
+  `StitchingIntensityLayer/StitchingIntensityLevel`, a **zlib stream**
+  (RFC 1950: header `78 9c`, Adler-32 trailer). OpenSlide's page says
+  "DEFLATE-compressed"; the zlib wrapper is measured. (An earlier draft of
+  these notes said raw DEFLATE: the survey probe had silently fallen back to
+  skipping the 2-byte header.)
 - **Units: the file's base-level pixels.** The 1/2 save's positions are
   exactly 8× the 1/16 save's.
 - **They are measured stitching positions, not a grid.** Steps cluster at
