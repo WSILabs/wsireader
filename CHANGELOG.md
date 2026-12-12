@@ -15,6 +15,17 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **MRXS: white stripes through the tissue at low power.** At the deepest
+  levels a camera's piece is under 3 px wide, and rounding piece sizes and
+  positions separately left 1-px columns between adjacent cameras uncovered
+  (CMU-1 level 9: 254 such pixels in the tissue; seen in openscope-qt on
+  CMU-2). A piece that stops short of an adjacent scanned camera by at most
+  2 px now reaches it. Only uncovered pixels change; level 0 stays
+  bit-identical to OpenSlide. The registration gates couldn't see a 1-px
+  seam; a new gate checks that every adjacent scanned camera pair touches.
+
 ## [0.72.0] — 2026-12-11
 
 ### Added
