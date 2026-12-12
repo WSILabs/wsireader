@@ -81,7 +81,7 @@ func TestSeriesListJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"api_version":[1,2],"series":[]}`; string(b) != want {
+	if want := `{"api_version":[1,3],"series":[]}`; string(b) != want {
 		t.Errorf("empty list = %s, want %s", b, want)
 	}
 }

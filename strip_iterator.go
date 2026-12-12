@@ -340,6 +340,9 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 				// (all in the effective/idct-scaled domain).
 				sc, sr, cropX, cropY := sub.SubtileSource(it.sourceLevel.Index, tp.Col, tp.Row)
 				uw, uh := sub.UnitSize(it.sourceLevel.Index)
+				if sizer, ok := rl.(unitSizer); ok { // per-unit sizes (MIRAX pieces)
+					uw, uh = sizer.UnitSizeAt(it.sourceLevel.Index, tp.Col, tp.Row)
+				}
 				// Round the unit up so scaled units still meet (opentile-go#137); blitOneTile
 				// clips the overhang to the decoded tile.
 				if err := blitOneTile(tileKey{tx: sc, ty: sr}, effX, effY, cropX/es, cropY/es, ceilDiv(uw, es), ceilDiv(uh, es)); err != nil {

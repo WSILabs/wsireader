@@ -42,6 +42,11 @@ func compositeStitchedLoop(rl regionLayout, level, regionX, regionY, x0, y0, x1,
 		if isSub {
 			srcCol, srcRow, cropX, cropY = sub.SubtileSource(level, tp.Col, tp.Row)
 		}
+		if sizer, ok := rl.(unitSizer); ok {
+			w, h := sizer.UnitSizeAt(level, tp.Col, tp.Row)
+			ix1 = minInt(ix1, tileX+w)
+			iy1 = minInt(iy1, tileY+h)
+		}
 		src, err := fetch(srcCol, srcRow)
 		if err != nil {
 			return err

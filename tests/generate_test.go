@@ -66,6 +66,10 @@ func sampledByDefault(slide string) bool {
 	// sampled by default.
 	case "Leica-4", "3DHISTECH-1", "scan_621_grundium_dicom":
 		return true
+	// MIRAX (v0.72): over 100 MB with their data folders; the 1/16 quick
+	// save (5.5 MB) is walked in full.
+	case "CMU-1.mrxs", "CMU-1-Saved-1_2.mrxs", "Mirax2.2-1.mrxs":
+		return true
 	}
 	return false
 }
@@ -203,25 +207,23 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 				out.SampledTileSHA256 = make(map[string]tests.SampledTile)
 			}
 			for _, p := range positions {
-				b, err := lvl.Tile(p.X, p.Y)
+				h, err := tests.TileHash(&lvl, p.X, p.Y)
 				if err != nil {
 					return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", p.X, p.Y, imageIdx, i, err)
 				}
-				sum := sha256.Sum256(b)
 				out.SampledTileSHA256[tests.SampleKey(i, p)] = tests.SampledTile{
-					SHA256: hex.EncodeToString(sum[:]),
+					SHA256: h,
 					Reason: p.Reason,
 				}
 			}
 		} else {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					b, err := lvl.Tile(x, y)
+					h, err := tests.TileHash(&lvl, x, y)
 					if err != nil {
 						return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", x, y, imageIdx, i, err)
 					}
-					sum := sha256.Sum256(b)
-					out.TileSHA256[tests.TileKey(i, x, y)] = hex.EncodeToString(sum[:])
+					out.TileSHA256[tests.TileKey(i, x, y)] = h
 				}
 			}
 		}

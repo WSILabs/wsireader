@@ -16,8 +16,8 @@ func TestMpixPerSec(t *testing.T) {
 }
 
 func TestMatrixWellFormed(t *testing.T) {
-	if len(Matrix) != 10 {
-		t.Fatalf("Matrix has %d entries, want 10 (one per supported format)", len(Matrix))
+	if len(Matrix) != 11 {
+		t.Fatalf("Matrix has %d entries, want 11 (one per supported format)", len(Matrix))
 	}
 	seen := map[string]bool{}
 	for _, e := range Matrix {

@@ -52,7 +52,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 1
-#define WR_API_VERSION_MINOR 2
+#define WR_API_VERSION_MINOR 3
 
 typedef uint64_t wr_slide;
 
@@ -84,6 +84,7 @@ typedef uint64_t wr_slide;
 #define WR_FORMAT_COG_WSI      10
 #define WR_FORMAT_DICOM        11
 #define WR_FORMAT_DZI          12
+#define WR_FORMAT_MRXS         13  /* since API 1.3 */
 
 #define WR_COMPRESSION_UNKNOWN  0
 #define WR_COMPRESSION_NONE     1
@@ -239,7 +240,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [1, 2], "series": [ ... ]}
+ *   {"api_version": [1, 3], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,

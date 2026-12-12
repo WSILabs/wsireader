@@ -24,6 +24,7 @@ var formatCodes = map[wsireader.Format]int32{
 	wsireader.FormatCOGWSI:      10,
 	wsireader.FormatDICOM:       11,
 	wsireader.FormatDZI:         12,
+	wsireader.FormatMRXS:        13,
 }
 
 var compressionCodes = map[wsireader.Compression]int32{

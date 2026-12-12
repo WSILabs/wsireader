@@ -121,6 +121,11 @@ var slideCandidates = []string{
 	"Leica-4",
 	"3DHISTECH-1",
 	"scan_621_grundium_dicom",
+	// MIRAX (v0.72): the .mrxs file; its data folder sits beside it.
+	"CMU-1.mrxs",
+	"CMU-1-Saved-1_2.mrxs",
+	"CMU-1-Saved-1_16.mrxs",
+	"Mirax2.2-1.mrxs",
 }
 
 // resolveSlide looks up name in dir, dir/svs, dir/ndpi, dir/philips-tiff,
@@ -130,7 +135,7 @@ var slideCandidates = []string{
 // WSIREADER_TESTDIR can be set to the repo sample_files root and cover
 // every supported format in one run.
 func resolveSlide(dir, name string) (string, bool) {
-	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom"} {
+	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom", "mrxs"} {
 		p := filepath.Join(dir, sub, name)
 		if _, err := os.Stat(p); err == nil {
 			return p, true
@@ -342,14 +347,12 @@ func checkLevels(
 		if len(fixTileSHA) > 0 {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					b, err := lvl.Tile(x, y)
+					got, err := tests.TileHash(&lvl, x, y)
 					testutil.SkipIfNoDecode(t, err)
 					if err != nil {
 						t.Errorf("%sImageRawTile(%d,%d) level %d: %v", labelPrefix, x, y, i, err)
 						continue
 					}
-					sum := sha256.Sum256(b)
-					got := hex.EncodeToString(sum[:])
 					key := tests.TileKey(i, x, y)
 					want, ok := fixTileSHA[key]
 					if !ok {
@@ -368,7 +371,7 @@ func checkLevels(
 		for i, lvl := range levels {
 			positions := tests.SamplePositions(lvl.Grid, lvl.Size, lvl.TileSize)
 			for _, p := range positions {
-				b, err := lvl.Tile(p.X, p.Y)
+				got, err := tests.TileHash(&lvl, p.X, p.Y)
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Errorf("%ssampled ImageRawTile(%d,%d) level %d: %v", labelPrefix, p.X, p.Y, i, err)
@@ -380,8 +383,6 @@ func checkLevels(
 					t.Errorf("%ssampled fixture missing key %s", labelPrefix, key)
 					continue
 				}
-				sum := sha256.Sum256(b)
-				got := hex.EncodeToString(sum[:])
 				if got != expEntry.SHA256 {
 					t.Errorf("%ssampled tile %s (%s): got %s, want %s",
 						labelPrefix, key, expEntry.Reason, got, expEntry.SHA256)
@@ -413,6 +414,8 @@ func fixtureJSONFor(slideFilename string) string {
 		return stem + ".scn.json"
 	case ".szi":
 		return stem + ".szi.json"
+	case ".mrxs":
+		return stem + ".mrxs.json"
 	case "":
 		// Extensionless entries are DICOM series directories.
 		return stem + ".dicom.json"
