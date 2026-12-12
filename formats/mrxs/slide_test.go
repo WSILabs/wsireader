@@ -151,23 +151,23 @@ func toRGB(img *decoder.Image) *decoder.Image {
 }
 
 func TestSlideTilesAndMetadata(t *testing.T) {
-	s, tr := openSample(t, "CMU-1")
+	s, tr := openSample(t, "CMU-1-Saved-1_2") // in the public corpus (wsi-fixtures v10)
 	lv := s.Levels()[0]
 	if !lv.Overlapping || lv.OverlapMode != wsireader.OverlapStitched {
 		t.Errorf("level 0 overlap %v/%v", lv.Overlapping, lv.OverlapMode)
 	}
-	if lv.Size != (wsireader.Size{W: 109240, H: 220696}) || lv.TileSize != (wsireader.Size{W: 340, H: 256}) || lv.Grid != (wsireader.Size{W: 352, H: 976}) {
+	if lv.Size != (wsireader.Size{W: 57230, H: 117638}) || lv.TileSize != (wsireader.Size{W: 340, H: 256}) || lv.Grid != (wsireader.Size{W: 176, H: 488}) {
 		t.Errorf("level 0 = size %v tile %v grid %v", lv.Size, lv.TileSize, lv.Grid)
 	}
 	im := tr.levels[0].zl.images[0]
-	b, err := lv.Tile(im.x, im.y)
+	b, err := lv.Tile(im.x/2, im.y/2) // grid cells are 2 full-resolution images
 	if err != nil || len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 {
-		t.Errorf("Tile(%d,%d) = %d bytes, %v", im.x, im.y, len(b), err)
+		t.Errorf("Tile(%d,%d) = %d bytes, %v", im.x/2, im.y/2, len(b), err)
 	}
 	if _, err := lv.Tile(0, 0); !errors.Is(err, wsireader.ErrSparseTile) && im.x+im.y != 0 {
 		t.Errorf("Tile(0,0) on an unscanned cell: %v, want ErrSparseTile", err)
 	}
-	if _, err := lv.Tile(352, 0); !errors.Is(err, wsireader.ErrTileOutOfBounds) {
+	if _, err := lv.Tile(176, 0); !errors.Is(err, wsireader.ErrTileOutOfBounds) {
 		t.Errorf("Tile past the grid: %v", err)
 	}
 	md := s.Metadata()
@@ -207,9 +207,9 @@ func TestOpenFileRefusesFluorescence(t *testing.T) {
 
 // Fresh slides read from many goroutines: data files open and layouts build
 // under contention (run with -race). The data-file race needs a slide whose
-// images span files not opened at open time: CMU-1 (23 data files) reports
-// it without container.filesMu; the one-file synthetic slide, which runs
-// everywhere, only covers concurrent raw reads.
+// images span files not opened at open time: CMU-1-Saved-1_2 (in the public
+// corpus) reports it without container.filesMu; the one-file synthetic
+// slide, which runs everywhere, only covers concurrent raw reads.
 func TestConcurrentReads(t *testing.T) {
 	t.Run("synthetic", func(t *testing.T) {
 		s, err := wsireader.OpenFile(newSynthSlide().write(t, t.TempDir()))
@@ -230,8 +230,8 @@ func TestConcurrentReads(t *testing.T) {
 		}
 		wg.Wait()
 	})
-	t.Run("CMU-1", func(t *testing.T) {
-		s, tr := openSample(t, "CMU-1")
+	t.Run("CMU-1-Saved-1_2", func(t *testing.T) {
+		s, tr := openSample(t, "CMU-1-Saved-1_2")
 		regions := tissueRegions(t, tr.c, tr.levels[0].layout(), 0, 256, 16, rand.New(rand.NewSource(3)))
 		// Decode once here: goroutines can't skip.
 		_, err := s.Levels()[0].ReadRegion(wsireader.Region{Origin: wsireader.Point{X: regions[0][0], Y: regions[0][1]}, Size: wsireader.Size{W: 8, H: 8}})
