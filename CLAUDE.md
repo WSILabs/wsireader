@@ -135,6 +135,22 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   positions are zlib, not raw DEFLATE; lazily opened data files raced
   (CMU-1-Saved-1_2 shows it without the lock). C API 1.3
   (`WR_FORMAT_MRXS`). wsi-fixtures v10 adds the two quick saves.
+- **v0.73.0 (2026-12-12):** **IDC sweep + MRXS seams.** Ran wsireader over
+  one series from each of 71 NCI Imaging Data Commons (IDC) projects: 68
+  opened, pixel-identical or ±1 vs wsidicom; the 3 failures were uncompressed
+  DICOM levels, now read (8-bit RGB / MONOCHROME2; >8-bit refused for
+  decoding, raw tiles readable). Making them readable exposed two
+  mis-assemblies, now refused or fixed: one channel per instance (HTAN
+  fluorescence, 12 ch × 5 levels → 60 "levels") is refused, and a VOLUME
+  instance imaging a different extent (ImagedVolumeWidth/Height) is left out
+  with a Validate warning. wsi-fixtures v11 adds four IDC series (CC BY).
+  MRXS: white seams at deep levels (openscope-qt CMU-2) — pieces of 2.66 px
+  vs a 2.42 px camera step; independent rounding left 1-px gaps.
+  closeSeams widens a piece ≤2 px to its scanned neighbor; TestNoSeams gates
+  camera pairs (registration gates can't see a 1-px seam — gate the
+  property, not a proxy). Confirmed fixed in openscope-qt. Fluorescence/Z is
+  in discovery (docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md,
+  uncommitted): no examples, no implementation.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

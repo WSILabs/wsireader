@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.73.0] — 2026-12-12
+
 ### Added
 
 - **DICOM: uncompressed (native) pyramid levels.** Levels stored with
