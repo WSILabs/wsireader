@@ -1,6 +1,6 @@
 # MRXS (3DHISTECH MIRAX)
 
-**Status: not yet supported.** Phases 0–2 (survey, container, level-0 placement) of the reader plan,
+**Status: not yet supported.** Phases 0–3 (survey, container, placement on every level) of the reader plan,
 [`docs/superpowers/plans/2026-12-11-mrxs-reader-plan.md`](../superpowers/plans/2026-12-11-mrxs-reader-plan.md)
 (#6). This page records what was *measured* on real files; it is the
 reference for building the reader.
@@ -135,6 +135,28 @@ by `oracle_regions.py`). The model (`formats/mrxs/layout.go`):
 - **Canvas:** `(IMAGENUMBER_X / D)·W − (cols − 1)·(OVERLAP_X / D)` (and y),
   floored. Exact for full scans and the 1/2 save; 3–8 px over on the 1/16 save,
   which is blank margin only, since coordinates match OpenSlide either way.
+
+## Placement above level 0 — measured against OpenSlide
+
+The same model holds with D doubling per level, so a full scan's levels from
+D = 8 up are piece-decomposed like the 1/16 save's base level. Two
+differences from level 0:
+
+- **OpenSlide draws at fractional positions (`pos / 2ⁿ`) with antialiasing**:
+  its alpha has partial values at image edges from level 1 up (64/128/192 at
+  level 1). So pixels can't match bit for bit, and the gate is geometric.
+  We place at `pos / 2ⁿ` **rounded to nearest** (`roundShift`): registration
+  against OpenSlide over 62 regions on every level of all samples has mean
+  0.1 px, worst 0.51 (an odd position is x.5 at level 1). Flooring is biased
+  by up to +0.84 px.
+- **Pieces can be fractional** (340 / 8 = 42.5 px at level 5): they are cut at
+  rounded boundaries, `round(s·W/k)`, so they tile the stored image without
+  gaps or drift (BIF's precise subtile crop).
+- **Level n's canvas is ⌊level 0 / 2ⁿ⌋**, matching OpenSlide on every level.
+
+Gates: `TestLevelsRegister` (each level vs the level below, downsampled 2×,
+within 1 px; 92 pairs, worst 0.91) and `TestLevelsRegisterWithOpenSlide`
+(`-tags parity`, `WSIREADER_OPENSLIDE_PYTHON`; within 0.6 px).
 
 ## Associated images
 

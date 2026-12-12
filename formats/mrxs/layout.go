@@ -51,10 +51,11 @@ func (c *container) baseDownsample() (int, error) {
 	return g, nil
 }
 
-// layoutLevel places the stored images of zoom level n (only level 0 until
-// Phase 3 measures how camera positions scale at higher levels).
+// layoutLevel places the stored images of zoom level n.
 //
-// The model, measured exact against OpenSlide on every sample:
+// The model, measured against OpenSlide on every sample (bit-exact at
+// level 0; within ±0.25 px above, where OpenSlide draws at fractional
+// positions and we round):
 //   - Camera photos are divided into div×div images (div =
 //     CameraImageDivisionsPerSide). At a level whose downsample relative to
 //     full resolution is D, a stored image covers D×D grid cells.
@@ -62,16 +63,37 @@ func (c *container) baseDownsample() (int, error) {
 //     unit, at the camera's position plus its offset within the photo,
 //     ((x mod div)/D·W, (y mod div)/D·H).
 //   - When D > div, a stored image holds k×k camera frames side by side,
-//     unstitched (k = D/div; the 1/16 quick save's IMAGE_CONCAT_FACTOR 4):
-//     each W/k×H/k piece is a unit at its own camera's position.
+//     unstitched (k = D/div; the 1/16 quick save's IMAGE_CONCAT_FACTOR 4,
+//     and every level of a full scan from D = 8 up): each W/k×H/k piece is a
+//     unit at its own camera's position. A non-integral piece (340/8 = 42.5)
+//     is cut at rounded boundaries.
+//   - Camera positions are in base-level pixels; at level n they are
+//     divided by 2ⁿ and rounded to the nearest pixel (roundShift).
 //   - Units of cameras not flagged as scanned are skipped (their positions
 //     are zero).
 //   - Draw order is ascending image index (row-major in the grid), then
 //     pieces row-major; later units cover earlier ones.
 func (c *container) layoutLevel(n int) (*levelLayout, error) {
-	if n != 0 {
-		return nil, fmt.Errorf("mrxs: level %d layout isn't measured yet", n)
+	if n < 0 || n >= len(c.levels) {
+		return nil, fmt.Errorf("mrxs: no zoom level %d", n)
 	}
+	return c.layoutLevelScaled(n, roundShift)
+}
+
+// roundShift maps a base-level coordinate to level n: v/2ⁿ rounded to the
+// nearest pixel (halves up). OpenSlide draws at the exact fractional v/2ⁿ
+// (antialiased); rounding stays within ±0.25 px of it on every level
+// measured, where flooring is biased by up to +0.84 px.
+func roundShift(v, n int) int {
+	if n == 0 {
+		return v
+	}
+	return floorDiv(v+1<<(n-1), 1<<n)
+}
+
+// layoutLevelScaled is layoutLevel with camera positions (base-level pixels)
+// mapped to level n by scale.
+func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLayout, error) {
 	lv := c.levels[n]
 	base, err := c.baseDownsample()
 	if err != nil {
@@ -87,10 +109,14 @@ func (c *container) layoutLevel(n int) (*levelLayout, error) {
 		}
 		k = d / div
 	}
-	if lv.imageW%k != 0 || lv.imageH%k != 0 {
-		return nil, fmt.Errorf("mrxs: level %d: %d×%d images don't split into %d×%d camera pieces", n, lv.imageW, lv.imageH, k, k)
+	if k > lv.imageW || k > lv.imageH {
+		return nil, fmt.Errorf("mrxs: level %d: %d×%d images can't hold %d×%d camera pieces", n, lv.imageW, lv.imageH, k, k)
 	}
-	pw, ph := lv.imageW/k, lv.imageH/k
+	// Piece s of k spans [edge(s), edge(s+1)) of the stored image: s·W/k
+	// rounded to the nearest pixel, so pieces of a non-integral size (340/8 =
+	// 42.5 at level 5) tile the image without gaps or drift (BIF's precise
+	// subtile crop, opentile-go#68).
+	edge := func(s, size int) int { return (2*s*size + k) / (2 * k) }
 
 	l := &levelLayout{binSize: layoutBinSize, bins: map[[2]int][]int{}}
 	maxX, maxY := 0, 0
@@ -105,7 +131,8 @@ func (c *container) layoutLevel(n int) (*levelLayout, error) {
 				if !p.scanned {
 					continue
 				}
-				u := unit{img: i, srcX: sx * pw, srcY: sy * ph, w: pw, h: ph, x: p.x, y: p.y}
+				x0, y0 := edge(sx, lv.imageW), edge(sy, lv.imageH)
+				u := unit{img: i, srcX: x0, srcY: y0, w: edge(sx+1, lv.imageW) - x0, h: edge(sy+1, lv.imageH) - y0, x: scale(p.x, n), y: scale(p.y, n)}
 				if k == 1 {
 					u.x += (im.x % div) / d * lv.imageW
 					u.y += (im.y % div) / d * lv.imageH
@@ -119,14 +146,16 @@ func (c *container) layoutLevel(n int) (*levelLayout, error) {
 		return nil, fmt.Errorf("mrxs: level %d has no images at scanned camera positions", n)
 	}
 
-	// Canvas: OpenSlide's level size, (IMAGENUMBER_X/D)·W − (cols−1)·(OVERLAP_X/D)
-	// and the same in y. Exact for full scans and the 1/2 quick save; a few
-	// pixels over on the 1/16 save. Coordinates match OpenSlide either way
-	// (positions are absolute), so this only sets the blank margin; it is
-	// never smaller than the content.
+	// Canvas: OpenSlide's level size. Level 0 is (IMAGENUMBER_X/base)·W −
+	// (cols−1)·(OVERLAP_X/base), and the same in y; level n is that floored
+	// after halving n times (measured on every level of every sample). Exact
+	// for full scans and the 1/2 quick save; a few pixels over on the 1/16
+	// save. Coordinates match OpenSlide either way (positions are absolute), so
+	// this only sets the blank margin; it is never smaller than the content.
 	rows := c.imagesY / div
-	l.width = canvasSide(c.imagesX/d*lv.imageW, cols, lv.overlapX, base)
-	l.height = canvasSide(c.imagesY/d*lv.imageH, rows, lv.overlapY, base)
+	l0 := c.levels[0]
+	l.width = canvasSide(c.imagesX/base*l0.imageW, cols, l0.overlapX, base) >> n
+	l.height = canvasSide(c.imagesY/base*l0.imageH, rows, l0.overlapY, base) >> n
 	l.width, l.height = max(l.width, maxX), max(l.height, maxY)
 	return l, nil
 }
