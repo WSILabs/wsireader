@@ -25,10 +25,23 @@ is archived.
   Leica-2 are bit-identical to OpenSlide's `macro` image. `overview` is
   unchanged.
 
+- `Level.Predictor`: the level's TIFF Predictor (tag 317) for svs, generic
+  TIFF, OME-TIFF and Philips TIFF. Decoded reads already apply it; it matters
+  to callers that copy raw tiles (`RawTile` / `TileInto`) into another TIFF,
+  which must then carry the same tag.
+
 ### Fixed
 
 - **Leica SCN: `overview` decoded to its padded 512×512 tile** instead of
   the 101×291 it reports. `Decode` now crops to `Size`.
+
+- **Tiled LZW / Deflate / uncompressed levels with Predictor = 2 decode to
+  pixels** (#50). The tile path returned the horizontally differenced samples
+  as-is, so every predictor-compressed pyramid (Aperio ImageScope LZW exports;
+  libtiff / GDAL / libvips output written with `predictor=2`) read back as a dark,
+  edge-like image through `DecodedTile`, `DecodedTileInto` and `ReadRegion`.
+  Associated images already reversed it. Predictor = 3 (floating point) now
+  returns `ErrUnsupportedCompression` instead of wrong pixels.
 
 ## [0.74.0] — 2026-12-12
 

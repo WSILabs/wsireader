@@ -28,6 +28,7 @@ type tiledImage struct {
 	tileSize    wsireader.Size
 	grid        wsireader.Size
 	compression wsireader.Compression
+	predictor   int // TIFF tag 317 (0/1 none, 2 horizontal differencing); reversed on decode
 	mpp         wsireader.MPP
 	pyrIndex    int
 
@@ -99,6 +100,7 @@ func newTiledImage(
 	}
 	comp, _ := p.Compression()
 	ocomp := tiffCompressionToWSIReader(comp)
+	pred, _ := p.Predictor()
 
 	// Cache JPEGTables (tag 347) once; only populated for JPEG-compressed
 	// pages. JP2K pages have no shared tables — every codestream is
@@ -156,6 +158,7 @@ func newTiledImage(
 		tileSize:     wsireader.Size{W: int(tw), H: int(tl)},
 		grid:         wsireader.Size{W: gx, H: gy},
 		compression:  ocomp,
+		predictor:    int(pred),
 		mpp:          mpp,
 		pyrIndex:     pyr,
 		offsets:      offsets,

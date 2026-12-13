@@ -100,6 +100,14 @@ type Level struct {
 	// Used by l.DecodedTile to dispatch to the right decoder.
 	Compression Compression
 
+	// Predictor is the level's TIFF Predictor (tag 317) for TIFF-family
+	// sources: 0 or 1 = none, 2 = horizontal differencing. It describes the
+	// RAW tile bytes (RawTile / TileInto): DecodedTile and ReadRegion already
+	// reverse it, so callers need it only to copy raw tiles verbatim (the
+	// output must then carry the same Predictor tag). Zero for non-TIFF
+	// sources and for codecs that never use one (JPEG, JPEG 2000, …).
+	Predictor int
+
 	// MPP is microns-per-pixel at this level (X and Y; usually equal).
 	// Zero value (MPP.IsZero() == true) when the slide doesn't carry
 	// per-level MPP metadata. Values are in microns, not millimeters.
