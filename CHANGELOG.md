@@ -26,6 +26,13 @@ is archived.
   The scan-properties parser moved to `internal/dzi`, shared with the SZI
   reader (output unchanged).
 
+### Fixed
+
+- **DICOM: an empty cell of a sparse level returns `ErrSparseTile`** (wrapped
+  in `TileError`), as IFE and MRXS do, instead of a plain "tile absent"
+  error. C callers get `WR_ERR_SPARSE`. Found while measuring tile locations
+  for #24.
+
 ## [0.73.0] — 2026-12-12
 
 ### Added
