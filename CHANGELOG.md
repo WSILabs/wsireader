@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.74.0] — 2026-12-12
+
 ### Added
 
 - **Tile byte locations** (#24): `Level.TileLocation(tx, ty)`,

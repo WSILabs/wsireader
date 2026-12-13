@@ -149,8 +149,21 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   closeSeams widens a piece ≤2 px to its scanned neighbor; TestNoSeams gates
   camera pairs (registration gates can't see a 1-px seam — gate the
   property, not a proxy). Confirmed fixed in openscope-qt. Fluorescence/Z is
-  in discovery (docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md,
-  uncommitted): no examples, no implementation.
+  in discovery (docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md):
+  no examples, no implementation.
+- **v0.74.0 (2026-12-12):** **tile byte locations** (#24) for range-read
+  tile serving: `Level.TileLocation`/`TileLocations`, `Slide.Sources()`
+  (relative to the opened path), `ErrTileNotStored` for tiles wsireader
+  builds (NDPI, fills, bare DZI). Contract: bytes at [Offset, Offset+Length)
+  of the source, spliced with `TilePrefix()`, equal `Tile` — gated by a
+  round-trip test on every fixture (design rests on a byte-search over every
+  local sample: SVS/generic-TIFF/legacy-BIF/Philips need the prefix). C API
+  1.4 (`wr_tile_location_get`, `wr_tile_prefix`, `wr_source_count`/`_path`,
+  `WR_ERR_NOT_STORED` -12), Python `tile_location`/`tile_prefix`/`sources`.
+  Also: DICOM empty sparse cells return `ErrSparseTile`; empty cells read
+  white in `ReadRegion`/`ScaledStrips` (only that sentinel — broken tiles
+  still fail; the fast path skips the up-front fill, so the cell is filled
+  itself); bare DZI reads a `scan-properties.xml` sidecar for metadata (#7).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
