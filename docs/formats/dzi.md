@@ -63,9 +63,29 @@ tiles).
 `Overlap = 0` reads are byte-identical to prior behavior; `Level.OverlapMode ==
 OverlapNone` and `Level.Overlapping == false`.
 
+## Metadata: the scan-properties.xml sidecar
+
+The `.dzi` manifest has no place for scan metadata, and adding attributes to
+it would make it non-conformant Deep Zoom. Instead, the reader reads an
+optional **`scan-properties.xml` beside the `.dzi`**: the same file, format
+and location as in an SZI (an unzipped SZI keeps its metadata). wsitools
+writes it with `convert --to dzi` (wsitools#29). `Metadata()` then carries
+MPP, magnification, scanner identity, acquisition time and the writer; without
+the file it is empty, as before.
+
+The sidecar never stops a slide from opening. It is used only when it names
+this image:
+
+- its `ImageWidth`/`ImageHeight` match the manifest's `<Size>`, or
+- it gives no size and the `.dzi` is the only one in its directory.
+
+Otherwise it is ignored and `Validate` says why: a size for a different image
+(`inconsistent-pyramid`), no size in a directory of several `.dzi` files
+(`missing-metadata`), or unreadable XML (`non-conformant-format`).
+
 ## Limitations
 
-- **No metadata / associated images.** A bare `.dzi` carries only the manifest;
-  `Metadata()` is empty and `AssociatedImages()` is nil.
+- **No associated images.** A bare `.dzi` has no `associated_images/`;
+  `AssociatedImages()` is nil.
 - **Dense pyramids assumed.** A missing in-range tile is an error, not a blank
   fill.
