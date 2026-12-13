@@ -22,8 +22,10 @@ type scnLevelExpect struct {
 // scnAssocExpect captures one AssociatedImage's expected shape.
 // All SCN auxiliaries are Type="overview" per v0.15 (auxiliaries
 // are full-slide low-mag — overview semantics — not chip-level
-// macro per the IFE distinction).
+// macro per the IFE distinction); the "label" is synthesized from the
+// brightfield one (#8).
 type scnAssocExpect struct {
+	Type        wsireader.AssociatedType
 	W, H        int
 	Compression wsireader.Compression
 }
@@ -51,7 +53,8 @@ var scnFixtures = []scnFixture{
 			{W: 144, H: 150, TileW: 512, TileH: 512, GridW: 1, GridH: 1},
 		},
 		associated: []scnAssocExpect{
-			{W: 101, H: 291, Compression: wsireader.CompressionJPEG},
+			{Type: "overview", W: 101, H: 291, Compression: wsireader.CompressionJPEG},
+			{Type: "label", W: 1616, H: 1556, Compression: wsireader.CompressionNone},
 		},
 		sizeC:          1,
 		regionCount:    1,
@@ -74,7 +77,8 @@ var scnFixtures = []scnFixture{
 			{W: 44, H: 134, TileW: 512, TileH: 512, GridW: 1, GridH: 1},
 		},
 		associated: []scnAssocExpect{
-			{W: 101, H: 291, Compression: wsireader.CompressionJPEG},
+			{Type: "overview", W: 101, H: 291, Compression: wsireader.CompressionJPEG},
+			{Type: "label", W: 1616, H: 1556, Compression: wsireader.CompressionNone},
 		},
 		sizeC:          1,
 		regionCount:    4,
@@ -91,8 +95,9 @@ var scnFixtures = []scnFixture{
 			{W: 74, H: 99, TileW: 512, TileH: 512, GridW: 1, GridH: 1},
 		},
 		associated: []scnAssocExpect{
-			{W: 101, H: 291, Compression: wsireader.CompressionJPEG}, // brightfield macro
-			{W: 101, H: 291, Compression: wsireader.CompressionJPEG}, // fluorescence macro
+			{Type: "overview", W: 101, H: 291, Compression: wsireader.CompressionJPEG}, // brightfield macro
+			{Type: "overview", W: 101, H: 291, Compression: wsireader.CompressionJPEG}, // fluorescence macro
+			{Type: "label", W: 1616, H: 1556, Compression: wsireader.CompressionNone},
 		},
 		sizeC:          3,
 		channelNames:   []string{"405|Empty", "L5|Empty", "TX2|Empty"},
@@ -172,8 +177,8 @@ func TestSCNGeometry(t *testing.T) {
 			} else {
 				for i, exp := range fx.associated {
 					a := assocs[i]
-					if a.Type() != "overview" {
-						t.Errorf("associated[%d] Type = %q, want %q", i, a.Type(), "overview")
+					if a.Type() != exp.Type {
+						t.Errorf("associated[%d] Type = %q, want %q", i, a.Type(), exp.Type)
 					}
 					if got := a.Size(); got.W != exp.W || got.H != exp.H {
 						t.Errorf("associated[%d] Size = %v, want {W:%d H:%d}", i, got, exp.W, exp.H)
