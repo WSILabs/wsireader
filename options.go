@@ -124,7 +124,8 @@ func WithNDPISynthesizedLabel(enable bool) Option {
 // mapping.
 //
 // Has no effect on [Open] (which already takes a caller-provided
-// [io.ReaderAt]); only the path-resolving [OpenFile] honors this.
+// [io.ReaderAt]); only the path-resolving [OpenFile] honors this. For a
+// MIRAX slide it applies to each data file.
 //
 // With BackingMmap, when the mmap call fails (a FUSE mount that
 // doesn't support mapping, etc.), OpenFile returns

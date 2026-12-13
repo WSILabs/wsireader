@@ -17,18 +17,18 @@ import (
 )
 
 func init() {
-	wsireader.SetMRXSPathOpenHook(openForHook)
+	wsireader.SetMRXSPathOpenHookBacking(openForHook)
 }
 
 // openForHook is OpenFile's MIRAX branch. A path that isn't a .mrxs file with
 // its data folder returns exactly wsireader.ErrUnsupportedFormat (OpenFile
 // falls through to other formats); any error for a real MIRAX slide, a refusal
 // included, is final.
-func openForHook(path string) (any, error) {
+func openForHook(path string, b wsireader.Backing) (any, error) {
 	if !IsMRXS(path) {
 		return nil, wsireader.ErrUnsupportedFormat
 	}
-	t, err := Open(path)
+	t, err := OpenBacking(path, b)
 	if err != nil {
 		return nil, err // never the bare sentinel: Open's errors wrap it
 	}
@@ -86,9 +86,16 @@ func (tl *tilerLevel) layout() *levelLayout {
 	return tl.lay
 }
 
-// Open opens the MIRAX slide at path (the .mrxs file).
-func Open(path string) (_ *Tiler, err error) {
-	c, err := openContainer(path)
+// Open opens the MIRAX slide at path (the .mrxs file), memory-mapping each
+// data file where it can (wsireader.BackingAuto).
+func Open(path string) (*Tiler, error) { return OpenBacking(path, wsireader.BackingAuto) }
+
+// OpenBacking opens the MIRAX slide at path, reading each data file with
+// backing b, as wsireader.OpenFile does a single-file slide: BackingAuto maps
+// it and falls back to ReadAt, BackingMmap fails when it can't be mapped,
+// BackingPread always uses ReadAt.
+func OpenBacking(path string, b wsireader.Backing) (_ *Tiler, err error) {
+	c, err := openContainerBacking(path, b)
 	if err != nil {
 		return nil, err
 	}

@@ -66,6 +66,7 @@ type container struct {
 	otherLayers  map[string]int // hierarchical layers besides zoom: name -> items (should be 0)
 	filesMu      sync.RWMutex
 	files        map[int]*dataFile // opened on first use; guarded by filesMu
+	backing      wsireader.Backing // how data files are read (#39)
 	base         int               // level 0's downsample from full resolution (computeBase)
 }
 
@@ -105,7 +106,12 @@ func IsMRXS(path string) bool {
 // openContainer opens and parses the MIRAX slide at path (the .mrxs file).
 // It refuses fluorescence slides (out of scope, #6) with an error wrapping
 // wsireader.ErrUnsupportedFormat.
-func openContainer(path string) (_ *container, err error) {
+func openContainer(path string) (*container, error) {
+	return openContainerBacking(path, wsireader.BackingAuto)
+}
+
+// openContainerBacking is openContainer reading data files with backing.
+func openContainerBacking(path string, backing wsireader.Backing) (_ *container, err error) {
 	dir, err := slideFolder(path)
 	if err != nil {
 		return nil, err
@@ -114,7 +120,7 @@ func openContainer(path string) (_ *container, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("mrxs: %w", err)
 	}
-	c := &container{dir: dir, ini: parseINI(iniBytes), files: map[int]*dataFile{}, otherLayers: map[string]int{}}
+	c := &container{dir: dir, ini: parseINI(iniBytes), files: map[int]*dataFile{}, otherLayers: map[string]int{}, backing: backing}
 	defer func() {
 		if err != nil {
 			c.close()
@@ -338,7 +344,7 @@ func (c *container) file(n int) (*dataFile, error) {
 	if name == "" || filepath.Base(name) != name {
 		return nil, fmt.Errorf("mrxs: no [DATAFILE] FILE_%d", n)
 	}
-	f, err := openDataFile(filepath.Join(c.dir, name), c.slideID, n)
+	f, err := openDataFile(filepath.Join(c.dir, name), c.slideID, n, c.backing)
 	if err != nil {
 		return nil, err
 	}

@@ -78,12 +78,21 @@ func SetDZIPathOpenHook(fn func(path string) (any, error)) {
 // It is consulted by OpenFile after the DZI hook and before single-file
 // dispatch: a MIRAX slide is a .mrxs file (only a JPEG preview) plus a sibling
 // folder of index and data files, which an io.ReaderAt alone cannot locate.
-// nil when formats/mrxs is not imported.
-var mrxsPathOpenHook func(path string) (any, error)
+// nil when formats/mrxs is not imported. It receives the [Backing] OpenFile
+// was asked for, which applies to each data file (#39).
+var mrxsPathOpenHook func(path string, b Backing) (any, error)
 
-// SetMRXSPathOpenHook registers the MIRAX path-open function. Called once from
-// formats/mrxs's init().
+// SetMRXSPathOpenHook registers a MIRAX path-open function that takes no
+// backing (each data file is then read however the function reads it).
+// Kept for compatibility: formats/mrxs uses [SetMRXSPathOpenHookBacking].
 func SetMRXSPathOpenHook(fn func(path string) (any, error)) {
+	mrxsPathOpenHook = func(path string, _ Backing) (any, error) { return fn(path) }
+}
+
+// SetMRXSPathOpenHookBacking registers the MIRAX path-open function, which
+// receives the [Backing] chosen for OpenFile. Called once from formats/mrxs's
+// init().
+func SetMRXSPathOpenHookBacking(fn func(path string, b Backing) (any, error)) {
 	mrxsPathOpenHook = fn
 }
 
@@ -249,7 +258,7 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 	// through", but only the bare sentinel: a MIRAX slide refused by design
 	// (fluorescence) wraps it, and that refusal is final, not "unknown format".
 	if mrxsPathOpenHook != nil {
-		result, err := mrxsPathOpenHook(path)
+		result, err := mrxsPathOpenHook(path, cfg.backing)
 		if err == nil {
 			sr, ok := result.(slideReader)
 			if !ok {
