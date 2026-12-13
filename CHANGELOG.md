@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.75.0] — 2026-12-13
+
 ### Added
 
 - **Leica SCN: a synthesized `label` associated image** (#8), the bottom
