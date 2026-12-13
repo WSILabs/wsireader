@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -281,6 +282,9 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 			}
 		}
 		tileImg, err, _ := it.cache.waitGet(k, it.cancelCtx)
+		if errors.Is(err, ErrSparseTile) {
+			return nil // empty cell: background; intermediate is already white
+		}
 		if err != nil {
 			return fmt.Errorf("wsireader: ScaledStrips: decode tile (%d,%d) at level %d: %w", k.tx, k.ty, it.sourceLevel.Index, err)
 		}

@@ -32,6 +32,14 @@ is archived.
   in `TileError`), as IFE and MRXS do, instead of a plain "tile absent"
   error. C callers get `WR_ERR_SPARSE`. Found while measuring tile locations
   for #24.
+- **Empty cells read as white in `ReadRegion`, `ReadRegionScaled` and
+  `ScaledStrips`** instead of failing the whole read. Any region or strip
+  that touched an empty cell of a DICOM sparse level or an IFE null tile
+  returned `ErrSparseTile`, so such slides couldn't be viewed past an empty
+  cell or converted to DZI. An empty cell is now background, like the area
+  outside the level (MRXS already rendered its gaps this way). Only
+  `ErrSparseTile` is treated so: a broken tile still fails the read.
+  `Level.Tile` and `DecodedTile` still return `ErrSparseTile`.
 
 ## [0.73.0] — 2026-12-12
 
