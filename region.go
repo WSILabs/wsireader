@@ -1,6 +1,7 @@
 package wsireader
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/wsilabs/wsireader/decoder"
@@ -224,16 +225,6 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 			if actualH > lvl.TileSize.H {
 				actualH = lvl.TileSize.H
 			}
-			src := scratch
-			if actualW < lvl.TileSize.W || actualH < lvl.TileSize.H {
-				img, err := s.imageDecodedTile(image, level, tx, ty, opts...)
-				if err != nil {
-					return fmt.Errorf("wsireader: decode tile (%d,%d) at level %d: %w", tx, ty, level, err)
-				}
-				src = img
-			} else if err := s.imageDecodedTileInto(image, level, tx, ty, scratch, opts...); err != nil {
-				return fmt.Errorf("wsireader: decode tile (%d,%d) at level %d: %w", tx, ty, level, err)
-			}
 			// Intersect tile bounds with the clipped output region.
 			ix0 := maxInt(tileX, x0)
 			iy0 := maxInt(tileY, y0)
@@ -241,6 +232,23 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 			iy1 := minInt(tileY+actualH, y1)
 			if ix0 >= ix1 || iy0 >= iy1 {
 				continue
+			}
+			src := scratch
+			var err error
+			if actualW < lvl.TileSize.W || actualH < lvl.TileSize.H {
+				src, err = s.imageDecodedTile(image, level, tx, ty, opts...)
+			} else {
+				err = s.imageDecodedTileInto(image, level, tx, ty, scratch, opts...)
+			}
+			if errors.Is(err, ErrSparseTile) {
+				// An empty cell (DICOM TILED_SPARSE, IFE null tile) has no
+				// pixels: it is background, like the area outside the level.
+				// dst may not have been white-filled above, so fill the cell.
+				fillWhiteRect(dst, ix0-x, iy0-y, ix1-ix0, iy1-iy0)
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("wsireader: decode tile (%d,%d) at level %d: %w", tx, ty, level, err)
 			}
 			srcX := ix0 - tileX
 			srcY := iy0 - tileY
@@ -274,6 +282,24 @@ func fillWhite(img *decoder.Image) {
 	fill0xFF(img.Pix[:rowBytes])
 	for y := 1; y < img.Height; y++ {
 		copy(img.Pix[y*img.Stride:y*img.Stride+rowBytes], img.Pix[:rowBytes])
+	}
+}
+
+// fillWhiteRect fills the w×h rectangle of img at (x, y) with opaque white.
+func fillWhiteRect(img *decoder.Image, x, y, w, h int) {
+	bpp := 3
+	if img.Format == decoder.PixelFormatRGBA {
+		bpp = 4
+	}
+	rowBytes := w * bpp
+	if rowBytes <= 0 || h <= 0 {
+		return
+	}
+	first := y*img.Stride + x*bpp
+	fill0xFF(img.Pix[first : first+rowBytes])
+	for r := 1; r < h; r++ {
+		o := (y+r)*img.Stride + x*bpp
+		copy(img.Pix[o:o+rowBytes], img.Pix[first:first+rowBytes])
 	}
 }
 

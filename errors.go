@@ -69,6 +69,9 @@ var (
 	// offset field); other formats may add later. Consumers typically
 	// translate this into an HTTP 404 or a fixed blank image. Distinct
 	// from ErrTileOutOfBounds (the position itself is past the grid).
+	// The composited pixel reads (ReadRegion, ReadRegionScaled,
+	// ScaledStrips) don't return it: they render an empty cell as white
+	// background, as they do the area outside the level.
 	//
 	// Added in v0.8 alongside the Iris IFE format package.
 	ErrSparseTile = errors.New("wsireader: sparse tile (no compressed bytes at this position)")
