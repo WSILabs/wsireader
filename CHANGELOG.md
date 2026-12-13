@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Color management builds one lcms2 transform per profile** (#53). RGB and
+  RGBA each built their own (~120–180 ms apiece), so `wr_srgb_check` (RGB)
+  followed by RGBA decodes paid twice. RGBA now converts through the RGB
+  transform (packed per chunk, alpha untouched), which is byte-identical to
+  lcms2's RGBA transform: checked on all 16.7 M colors for four profiles.
+  CMU-2.svs, RGBA, release DLL: first `wr_tile_decoded` 182 → 7 ms.
+- **RGBA scaled reads take the codec-scaled fast path** (#53). It was RGB
+  only, so RGBA thumbnails and `ReadRegionScaled` fell back to a full decode
+  plus Lanczos: a 64-px RGBA `wr_thumbnail` of CMU-2 took ~300 ms on every
+  call, with or without color management (11 ms in RGB). RGBA now equals the
+  RGB result plus opaque alpha (it was a slightly different resample before).
+
 ## [0.75.0] — 2026-12-13
 
 ### Added

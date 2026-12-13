@@ -18,7 +18,7 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   export runs on the caller's thread); size-query buffers (no `wr_free`);
   `struct_size`-versioned structs; frozen `int32` codes/enums.
 - **Color:** per-call `WR_DECODE_SRGB` → lcms2 ICC→sRGB, lazily built per
-  slide per pixel format (`cmsFLAGS_NOCACHE`); `nolcms2` drops it. Since
+  slide per profile (`cmsFLAGS_NOCACHE`; RGBA converts through the RGB transform since #53); `nolcms2` drops it. Since
   opentile-go#130 this lives in the core (`wsireader.WithSRGB`, `Slide.ToSRGB`,
   `internal/color`); capi only passes the flag through. No profile → pixels
   pass through (taken as sRGB); a profile that can't be applied (no lcms2,

@@ -258,8 +258,8 @@ func TestDecodeAssociatedOwnProfile(t *testing.T) {
 	if img.ColorManaged || img.Pix[0] != 0x80 {
 		t.Error("DecodeAssociated without WithSRGB converted")
 	}
-	if b := h.builds(); len(b) != 2 || b[0] != "label-profile" || b[1] != "label-profile" {
-		t.Errorf("built transforms for %q, want the label's profile (RGB, RGBA)", b)
+	if b := h.builds(); len(b) != 1 || b[0] != "label-profile" {
+		t.Errorf("built transforms for %q, want the label's profile once, for RGB and RGBA (#53)", b)
 	}
 }
 

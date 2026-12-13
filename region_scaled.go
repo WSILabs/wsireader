@@ -60,13 +60,16 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	}
 
 	// Fast path: route through the codec-scaling strip machinery when it
-	// applies — RGB output and the source level's codec can downscale in the
-	// codec domain with a residual > 1. This decodes part of the residual in
-	// the codec (faster + anti-aliased) instead of full-decode + spatial
-	// resample. Other cases fall through.
+	// applies — RGB or RGBA output and the source level's codec can
+	// downscale in the codec domain with a residual > 1. This decodes part of
+	// the residual in the codec (faster + anti-aliased) instead of
+	// full-decode + spatial resample. The strips are RGB; RGBA output is
+	// that plus opaque alpha, as every decoder's RGBA is. (RGBA used to fall
+	// through: a 64-px RGBA thumbnail of CMU-2 took ~300 ms vs 11 ms, #53.)
+	// Other cases fall through.
 	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
 	outSize := imagelib.Pt(outW, outH)
-	if cfg.format == decoder.PixelFormatRGB &&
+	if (cfg.format == decoder.PixelFormatRGB || cfg.format == decoder.PixelFormatRGBA) &&
 		scaleCapable(lvl.Compression) && autoIDCTScale(lvl, l0Rect, outSize) > 1 {
 		sc := newStripConfig([]StripOption{WithStripKernel(cfg.kernel)})
 		it := newStripIterator(s, image, l0Rect, outSize, outH, sc)
@@ -77,6 +80,9 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 				return nil, ErrRegionEmpty
 			}
 			return nil, err
+		}
+		if cfg.format == decoder.PixelFormatRGBA {
+			return rgbToRGBA(strip), nil
 		}
 		return strip, nil
 	}
@@ -136,4 +142,17 @@ func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Im
 	}
 	copy(dst.Pix, out.Pix)
 	return nil
+}
+
+// rgbToRGBA returns an RGB image as RGBA with opaque alpha.
+func rgbToRGBA(src *decoder.Image) *decoder.Image {
+	dst := decoder.NewImageFormat(src.Width, src.Height, decoder.PixelFormatRGBA)
+	for y := 0; y < src.Height; y++ {
+		s := src.Pix[y*src.Stride : y*src.Stride+3*src.Width]
+		d := dst.Pix[y*dst.Stride : y*dst.Stride+4*src.Width]
+		for i, j := 0, 0; i < len(s); i, j = i+3, j+4 {
+			d[j], d[j+1], d[j+2], d[j+3] = s[i], s[i+1], s[i+2], 0xff
+		}
+	}
+	return dst
 }

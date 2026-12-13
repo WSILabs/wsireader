@@ -138,7 +138,7 @@ func (s *Slide) DecodeAssociated(a AssociatedImage, opts ...DecodeOption) (*deco
 	if err != nil {
 		return nil, err
 	}
-	t.apply(img.Pix, img.Width, img.Height, img.Stride)
+	t.convert(img)
 	img.ColorManaged = true
 	return img, nil
 }
