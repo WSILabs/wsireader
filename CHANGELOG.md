@@ -33,6 +33,21 @@ is archived.
   `WR_ERR_NOT_STORED` (-12). Python: `Level.tile_location(x, y)` (a
   `(source, offset, length)` tuple, or `None`), `Level.tile_prefix()` and
   `Slide.sources`.
+- **DZI metadata from a `scan-properties.xml` sidecar** (#7). A bare DZI now
+  reads the SZI scan-properties file beside its `.dzi`, so `Metadata()`
+  reports MPP, magnification, scanner identity and the writer (it was always
+  empty). The `.dzi` stays standard Deep Zoom. The sidecar is used only when
+  its image size matches the manifest, or it gives none and the `.dzi` is
+  alone in its directory; otherwise `Validate` reports why it was ignored.
+  The scan-properties parser moved to `internal/dzi`, shared with the SZI
+  reader (output unchanged).
+
+### Fixed
+
+- **DICOM: an empty cell of a sparse level returns `ErrSparseTile`** (wrapped
+  in `TileError`), as IFE and MRXS do, instead of a plain "tile absent"
+  error. C callers get `WR_ERR_SPARSE`. Found while measuring tile locations
+  for #24.
 
 ## [0.73.0] — 2026-12-12
 
