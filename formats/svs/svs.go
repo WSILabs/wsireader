@@ -116,6 +116,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			TileSize:     lvl.tileSize,
 			Grid:         lvl.grid,
 			Compression:  lvl.compression,
+			Predictor:    lvl.predictor,
 			MPP:          lvl.mpp,
 			FocalPlane:   0,
 			Downsample:   float64(baseSize.W) / float64(lvl.size.W),

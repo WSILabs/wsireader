@@ -30,6 +30,7 @@ type tiledImage struct {
 	tileSize    wsireader.Size
 	grid        wsireader.Size
 	compression wsireader.Compression
+	predictor   int // TIFF tag 317 (0/1 none, 2 horizontal differencing); reversed on decode
 
 	offsets    []uint64
 	counts     []uint64
@@ -92,6 +93,7 @@ func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImag
 
 	comp, _ := p.Compression()
 	ocomp := tiffCompressionToWSIReader(comp)
+	pred, _ := p.Predictor()
 
 	// JPEGTables: cached once per level. Only JPEG-compressed pages
 	// can have shared tables; everything else carries self-contained
@@ -129,6 +131,7 @@ func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImag
 		tileSize:     wsireader.Size{W: int(tw), H: int(tl)},
 		grid:         wsireader.Size{W: gx, H: gy},
 		compression:  ocomp,
+		predictor:    int(pred),
 		offsets:      offsets,
 		counts:       counts,
 		jpegTables:   jpegTables,

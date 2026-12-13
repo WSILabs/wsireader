@@ -303,6 +303,15 @@
       ],
       "compression": "jpeg",
       "sha256": "47cdd702550f107ce6600382305042b85165e9b2bc870a4b7832b404cbfdd71c"
+    },
+    {
+      "type": "label",
+      "size": [
+        1616,
+        1556
+      ],
+      "compression": "none",
+      "sha256": "4e821c471e714de3b647e09d4b9bbbf21c6088068f7557d24db6a60c2c0f828c"
     }
   ]
 }

@@ -15,7 +15,33 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Leica SCN: a synthesized `label` associated image** (#8), the bottom
+  third of the brightfield collection photo at its largest stored size
+  (1616×1556 on every sample), so SCN can answer "where is the label" like
+  BIF and NDPI. Measured on all four OpenSlide Leica samples: the label sits
+  at the bottom of the photo, not the top as the issue assumed. Leica-1 and
+  Leica-2 are bit-identical to OpenSlide's `macro` image. `overview` is
+  unchanged.
+
+- `Level.Predictor`: the level's TIFF Predictor (tag 317) for svs, generic
+  TIFF, OME-TIFF and Philips TIFF. Decoded reads already apply it; it matters
+  to callers that copy raw tiles (`RawTile` / `TileInto`) into another TIFF,
+  which must then carry the same tag.
+
 ### Fixed
+
+- **Leica SCN: `overview` decoded to its padded 512×512 tile** instead of
+  the 101×291 it reports. `Decode` now crops to `Size`.
+
+- **Tiled LZW / Deflate / uncompressed levels with Predictor = 2 decode to
+  pixels** (#50). The tile path returned the horizontally differenced samples
+  as-is, so every predictor-compressed pyramid (Aperio ImageScope LZW exports;
+  libtiff / GDAL / libvips output written with `predictor=2`) read back as a dark,
+  edge-like image through `DecodedTile`, `DecodedTileInto` and `ReadRegion`.
+  Associated images already reversed it. Predictor = 3 (floating point) now
+  returns `ErrUnsupportedCompression` instead of wrong pixels.
 
 - **MRXS parallel raw-tile reads scale** (#39): data files are now
   memory-mapped, following `WithBacking` like single-file slides
