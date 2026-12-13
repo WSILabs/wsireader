@@ -154,6 +154,7 @@ func buildLevels(
 				TileSize:     ti.tileSize,
 				Grid:         ti.grid,
 				Compression:  ti.compression,
+				Predictor:    ti.predictor,
 				MPP:          ti.mpp,
 				Downsample:   float64(baseSize.W) / float64(ti.size.W),
 			})

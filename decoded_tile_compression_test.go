@@ -1,6 +1,7 @@
 package wsireader_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -59,5 +60,63 @@ func TestDecodedTileTiledNonSelfDescribing(t *testing.T) {
 				t.Fatalf("decoded to a constant image (%d) — garbage?", mn)
 			}
 		})
+	}
+}
+
+// TestDecodedTilePredictor: the ImageScope LZW export stores its levels with
+// Predictor = 2 (horizontal differencing). The uncompressed export is the same
+// crop from the same origin (80 rows shorter), so over their shared L0 area the
+// decoded pixels must match exactly — through DecodedTile and through
+// ReadRegion (the DecodedTileInto path). Before wsireader#50 the differenced
+// bytes were returned as pixels.
+func TestDecodedTilePredictor(t *testing.T) {
+	level0 := func(rel string) *wsireader.Level {
+		t.Helper()
+		s, err := wsireader.OpenFile(crossFixture(t, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		l, err := s.Level(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	lzw, raw := level0("svs/590_crop_lzw_imagescope.tif"), level0("svs/590_crop_none_imagescope.tif")
+	if lzw.Predictor != 2 || raw.Predictor > 1 {
+		t.Fatalf("Predictor: lzw %d, none %d; want 2 and none", lzw.Predictor, raw.Predictor)
+	}
+	if lzw.Size.W != raw.Size.W || lzw.TileSize != raw.TileSize {
+		t.Fatalf("geometry differs: lzw %v/%v, none %v/%v", lzw.Size, lzw.TileSize, raw.Size, raw.TileSize)
+	}
+	shared := wsireader.Size{W: raw.Size.W, H: min(lzw.Size.H, raw.Size.H)}
+
+	// Every tile wholly inside the shared area.
+	for ty := 0; (ty+1)*raw.TileSize.H <= shared.H; ty++ {
+		for tx := 0; tx < raw.Grid.W; tx++ {
+			a, err := lzw.DecodedTile(tx, ty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := raw.DecodedTile(tx, ty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(a.Pix, b.Pix) {
+				t.Fatalf("tile (%d,%d): LZW+Predictor pixels != uncompressed pixels", tx, ty)
+			}
+		}
+	}
+	a, err := lzw.ReadRegion(wsireader.Region{Size: shared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := raw.ReadRegion(wsireader.Region{Size: shared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a.Pix, b.Pix) {
+		t.Fatalf("ReadRegion %v: LZW+Predictor pixels != uncompressed pixels", shared)
 	}
 }

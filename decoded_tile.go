@@ -83,7 +83,39 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if needsExplicitTileDims(lvl.Compression) {
 		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, cfg.format)
 	}
-	return dec.Decode(compressed, dopts)
+	img, err := dec.Decode(compressed, dopts)
+	if err != nil {
+		return nil, err
+	}
+	if err := undoPredictor(img, lvl); err != nil {
+		return nil, err
+	}
+	return img, nil
+}
+
+// undoPredictor reverses a TIFF Predictor on a freshly decoded raw-codec tile
+// (wsireader#50). LZW / Deflate / uncompressed tiles decode to the stored
+// samples verbatim, so with Predictor = 2 each row holds horizontal
+// differences: sample i is stored as s[i] - s[i-spp] (mod 256). Self-describing
+// codecs (JPEG, JPEG 2000, …) never carry a predictor and are left alone.
+func undoPredictor(img *decoder.Image, lvl Level) error {
+	if lvl.Predictor <= 1 || !needsExplicitTileDims(lvl.Compression) {
+		return nil
+	}
+	if lvl.Predictor != 2 {
+		return fmt.Errorf("wsireader: TIFF Predictor %d not supported (only 1 none, 2 horizontal): %w", lvl.Predictor, ErrUnsupportedCompression)
+	}
+	// Raw codecs write the stored interleaved RGB samples straight into Pix,
+	// so the sample stride is 3 bytes regardless of the requested format.
+	const spp = 3
+	rowBytes := img.Width * spp
+	for y := 0; y < img.Height; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+rowBytes]
+		for i := spp; i < len(row); i++ {
+			row[i] += row[i-spp]
+		}
+	}
+	return nil
 }
 
 // needsExplicitTileDims reports whether a codec's decompressed bytes carry no
@@ -145,12 +177,15 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 		return err
 	}
 	defer pool.Return(dec)
-	_, err = dec.Decode(compressed, decoder.DecodeOptions{
+	out, err := dec.Decode(compressed, decoder.DecodeOptions{
 		Scale:  cfg.scale,
 		Format: cfg.format,
 		Dst:    dst,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return undoPredictor(out, lvl)
 }
 
 // copyImageInto copies src's pixels into dst. Dimensions must match;
