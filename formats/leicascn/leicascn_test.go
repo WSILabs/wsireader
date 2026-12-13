@@ -110,11 +110,14 @@ func TestFactory_Open_Leica1(t *testing.T) {
 	if got := len(tlr.Pyramids()[0].Levels); got != 5 {
 		t.Errorf("len(Levels) = %d, want 5", got)
 	}
-	if got := len(tlr.AssociatedImages()); got != 1 {
-		t.Errorf("len(Associated()) = %d, want 1", got)
+	// The overview, then the label synthesized from it (#8).
+	if got := len(tlr.AssociatedImages()); got != 2 {
+		t.Fatalf("len(Associated()) = %d, want 2", got)
 	}
-	if got := tlr.AssociatedImages()[0].Type(); got != "overview" {
-		t.Errorf("Associated[0].Type() = %q, want %q", got, "overview")
+	for i, want := range []wsireader.AssociatedType{wsireader.AssociatedOverview, wsireader.AssociatedLabel} {
+		if got := tlr.AssociatedImages()[i].Type(); got != want {
+			t.Errorf("Associated[%d].Type() = %q, want %q", i, got, want)
+		}
 	}
 	// SizeC == 1 for brightfield Leica-1.
 	if got := tlr.SizeC(); got != 1 {
@@ -155,9 +158,10 @@ func TestFactory_Open_Fluorescence_SizeC(t *testing.T) {
 			t.Errorf("ChannelName(%d) = %q, want %q", i, got, want)
 		}
 	}
-	// 2 auxiliaries (brightfield + fluorescence overview).
-	if got := len(tlr.AssociatedImages()); got != 2 {
-		t.Errorf("len(Associated()) = %d, want 2", got)
+	// 2 auxiliaries (brightfield + fluorescence overview), plus one label
+	// from the brightfield one (#8).
+	if got := len(tlr.AssociatedImages()); got != 3 {
+		t.Errorf("len(Associated()) = %d, want 3", got)
 	}
 }
 

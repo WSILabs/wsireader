@@ -15,6 +15,21 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Leica SCN: a synthesized `label` associated image** (#8), the bottom
+  third of the brightfield collection photo at its largest stored size
+  (1616×1556 on every sample), so SCN can answer "where is the label" like
+  BIF and NDPI. Measured on all four OpenSlide Leica samples: the label sits
+  at the bottom of the photo, not the top as the issue assumed. Leica-1 and
+  Leica-2 are bit-identical to OpenSlide's `macro` image. `overview` is
+  unchanged.
+
+### Fixed
+
+- **Leica SCN: `overview` decoded to its padded 512×512 tile** instead of
+  the 101×291 it reports. `Decode` now crops to `Size`.
+
 ## [0.74.0] — 2026-12-12
 
 ### Added
