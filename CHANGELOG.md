@@ -43,6 +43,15 @@ is archived.
   Associated images already reversed it. Predictor = 3 (floating point) now
   returns `ErrUnsupportedCompression` instead of wrong pixels.
 
+- **MRXS parallel raw-tile reads scale** (#39): data files are now
+  memory-mapped, following `WithBacking` like single-file slides
+  (`BackingAuto` maps and falls back to `ReadAt`). They were read with
+  `(*os.File).ReadAt`, which on Windows holds a per-file lock, so
+  parallel `Tile` calls got slower with more goroutines. CMU-1 on Windows:
+  67k → 213k tiles/s on one goroutine, 47k → 250–350k on eight. New
+  `mrxs.OpenBacking` and `wsireader.SetMRXSPathOpenHookBacking` (the old
+  hook setter still works).
+
 ## [0.74.0] — 2026-12-12
 
 ### Added

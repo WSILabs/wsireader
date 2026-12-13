@@ -110,6 +110,14 @@ Header `01.01` + `SLIDE_ID` as UTF-16LE **truncated to half its length**
 (even in a 2009 v1.9 file), then the file number and padding; data starts at
 296 in every record seen.
 
+Each data file is read with the slide's `WithBacking` choice, like a
+single-file slide: memory-mapped by default, falling back to `ReadAt` (#39).
+Before v0.75 they were always read with `(*os.File).ReadAt`, which on Windows
+holds a per-file lock: parallel raw-tile reads of CMU-1 fell from 67k
+tiles/s at one goroutine to 47k at eight. Mapped: 213k at one, 250–350k at
+four to eight (Windows 11, 16 cores; the rest is Go allocation per tile, the
+same as a mapped SVS).
+
 ## Camera positions
 
 - One 9-byte entry per **camera position**: flag, x, y (int32 LE). Count =

@@ -1,9 +1,14 @@
 package mrxs
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+
+	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
 // dataHeaderSize is the size of every data file's header: a 5-char version,
@@ -11,38 +16,80 @@ import (
 // Image data starts after it (296 in every record of every sample).
 const dataHeaderSize = 5 + 32 + 3 + 256
 
-// dataFile is one open DataNNNN.dat, read with ReadAt.
+// dataFile is one open DataNNNN.dat: memory-mapped, or an *os.File read with
+// ReadAt. Mapping matters on Windows, where (*os.File).ReadAt holds a
+// per-file lock (it seeks), so parallel raw-tile reads serialized and got
+// slower with more goroutines (#39).
 type dataFile struct {
 	path string
-	f    *os.File
+	r    readerAtCloser
 	size int64
 }
 
-// openDataFile opens a data file and checks its header against the slide:
-// the SLIDE_ID field holds either the 32-char ID in ASCII, or (newer
-// writers) its first 16 characters in UTF-16LE. The 3-byte file number is
-// checked where it survives: all three ASCII digits, or the leading digit of
-// the UTF-16LE form, whose other bytes are cut off.
-func openDataFile(path, slideID string, number int) (*dataFile, error) {
+type readerAtCloser interface {
+	io.ReaderAt
+	io.Closer
+}
+
+// openMmap maps a file read-only; a variable so tests can make mapping fail.
+var openMmap = func(path string) (readerAtCloser, int64, error) {
+	m, err := tiff.OpenMmap(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return m, m.Size(), nil
+}
+
+// openBacked opens path for reading with backing b (see OpenBacking).
+func openBacked(path string, b wsireader.Backing) (readerAtCloser, int64, error) {
+	if b == wsireader.BackingAuto || b == wsireader.BackingMmap {
+		r, size, err := openMmap(path)
+		if err == nil {
+			return r, size, nil
+		}
+		var pe *fs.PathError
+		if errors.As(err, &pe) && pe.Op == "open" {
+			return nil, 0, err // missing or unreadable: not a mapping problem
+		}
+		if b == wsireader.BackingMmap {
+			return nil, 0, fmt.Errorf("%w: %v", wsireader.ErrMmapUnavailable, err)
+		}
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("mrxs: data file %d: %w", number, err)
+		return nil, 0, err
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
+		return nil, 0, err
+	}
+	return f, fi.Size(), nil
+}
+
+// openDataFile opens a data file with backing b and checks its header against
+// the slide: the SLIDE_ID field holds either the 32-char ID in ASCII, or
+// (newer writers) its first 16 characters in UTF-16LE. The 3-byte file number
+// is checked where it survives: all three ASCII digits, or the leading digit
+// of the UTF-16LE form, whose other bytes are cut off.
+func openDataFile(path, slideID string, number int, b wsireader.Backing) (*dataFile, error) {
+	r, size, err := openBacked(path, b)
+	if err != nil {
 		return nil, fmt.Errorf("mrxs: data file %d: %w", number, err)
 	}
 	var h [5 + 32 + 3]byte
-	if _, err := f.ReadAt(h[:], 0); err != nil {
-		f.Close()
+	if n, err := r.ReadAt(h[:], 0); n < len(h) {
+		r.Close()
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, fmt.Errorf("mrxs: data file %s: header: %w", path, err)
 	}
 	if err := checkDataHeader(h[:], slideID, number); err != nil {
-		f.Close()
+		r.Close()
 		return nil, fmt.Errorf("mrxs: data file %s: %w", path, err)
 	}
-	return &dataFile{path: path, f: f, size: fi.Size()}, nil
+	return &dataFile{path: path, r: r, size: size}, nil
 }
 
 // checkDataHeader validates the SLIDE_ID and file number fields of a data
@@ -91,7 +138,7 @@ func (d *dataFile) read(offset, length uint32) ([]byte, error) {
 		return nil, err
 	}
 	b := make([]byte, length)
-	if n, err := d.f.ReadAt(b, int64(offset)); n < len(b) {
+	if n, err := d.r.ReadAt(b, int64(offset)); n < len(b) {
 		if err == nil {
 			err = io.ErrUnexpectedEOF
 		}
@@ -100,4 +147,4 @@ func (d *dataFile) read(offset, length uint32) ([]byte, error) {
 	return b, nil
 }
 
-func (d *dataFile) close() error { return d.f.Close() }
+func (d *dataFile) close() error { return d.r.Close() }
