@@ -145,6 +145,9 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if err != nil {
 			return nil, fmt.Errorf("svs: associated %s (page %d): %w", spec.imageType, spec.pageIdx, err)
 		}
+		if spec.imageType == wsireader.AssociatedThumbnail && thumbnailFromPyramid(md.SoftwareLine) {
+			markSlideColor(a)
+		}
 		associated = append(associated, a)
 		dirSpecs = append(dirSpecs, svsDirSpec{pageIdx: spec.pageIdx, typ: wsireader.DirAssociated, assoc: spec.imageType})
 		seenPages[spec.pageIdx] = true

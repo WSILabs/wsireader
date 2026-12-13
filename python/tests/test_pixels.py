@@ -57,8 +57,10 @@ def test_srgb_flag(slide_path):
 
 
 def test_associated_srgb(slide_path):
-    """srgb=True on an associated image converts only an image with its own
-    ICC profile; one without (every TIFF fixture's labels) is unchanged."""
+    """srgb=True on an associated image converts it only when a profile
+    describes it: its own, or the slide's for an image built from the
+    pyramid ("slide", e.g. an Aperio SVS thumbnail). One without (every TIFF
+    fixture's labels) is unchanged."""
     import pytest
     from wsireader import WSIReaderError, Slide, _ffi
 
@@ -67,11 +69,15 @@ def test_associated_srgb(slide_path):
     with Slide(slide_path) as s:
         for name in s.associated_images:
             info = s.associated_info[name]
-            assert info["color_source"] in ("none", "own")
-            assert (info["icc_size"] > 0) == (info["color_source"] == "own")
+            assert info["color_source"] in ("none", "own", "slide")
+            if info["color_source"] == "none":
+                assert info["icc_size"] == 0
+            elif info["color_source"] == "own":
+                assert info["icc_size"] > 0
+            # "slide": icc_size is the slide's profile, 0 when it has none
             plain = s.associated_image(name)
             assert np.array_equal(plain, s.associated_images[name])
-            if info["color_source"] == "none":
+            if info["icc_size"] == 0:
                 s.check_associated_srgb(name)
                 assert np.array_equal(plain, s.associated_image(name, srgb=True))
         with pytest.raises(WSIReaderError):

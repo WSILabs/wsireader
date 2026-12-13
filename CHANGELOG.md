@@ -15,6 +15,23 @@ is archived.
 
 ## [Unreleased]
 
+### Changed
+
+- **An Aperio SVS thumbnail now takes the slide's ICC profile** (#53).
+  `AssociatedColor` reports it as `ColorSourceSlide` (C
+  `WR_COLOR_SOURCE_SLIDE`, Python `"slide"`, `icc_size` the slide's), and
+  `WithSRGB` / `WR_DECODE_SRGB` convert it with the slide's transform, as
+  for `wr_thumbnail`. No document says the thumbnail is built from the
+  pyramid, so this rests on measurement: on 25 files written by Aperio
+  software (Aperio Image Library v8.0.19–v12.4.7, FS90, ImageScope exports),
+  the thumbnail registers with a pyramid render at zero offset and differs
+  only by resampling, with no color shift. Grundium SVS thumbnails are recolored
+  (green +30–39 on tissue), so they stay `ColorSourceNone`, as do labels,
+  overviews, IFE thumbnails and every other writer. Readers opt in through
+  the new optional `SlideColorer` interface. `ColorSourceSlide` was
+  reserved and unreported before, so C and Python callers that only expected
+  `NONE`/`OWN` should accept it.
+
 ### Fixed
 
 - **Color management builds one lcms2 transform per profile** (#53). RGB and

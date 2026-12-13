@@ -14,8 +14,10 @@ A slide whose profile can't be applied fails `WR_DECODE_SRGB` calls with
 The slide's profile describes the pyramid (tiles, regions, `wr_thumbnail`, the
 tissue of `wr_macro`). Since API 1.2 associated images follow their own profile
 instead: `wr_associated_info.color_source` says whether an image has one
-(`WR_COLOR_SOURCE_OWN`, e.g. a DICOM label) or not (`WR_COLOR_SOURCE_NONE`,
-returned unconverted under `WR_DECODE_SRGB`); `wr_associated_icc_profile` and
+(`WR_COLOR_SOURCE_OWN`, e.g. a DICOM label), was built from the pyramid and so
+takes the slide's (`WR_COLOR_SOURCE_SLIDE`, an Aperio SVS thumbnail, since
+wsireader v0.76.0), or has none (`WR_COLOR_SOURCE_NONE`, returned unconverted
+under `WR_DECODE_SRGB`); `wr_associated_icc_profile` and
 `wr_associated_srgb_check` mirror `wr_icc_profile` and `wr_srgb_check` per image.
 
 ## Layout

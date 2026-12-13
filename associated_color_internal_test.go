@@ -95,6 +95,15 @@ type profiledAssoc struct {
 
 func (a *profiledAssoc) ICCProfile() []byte { return a.icc }
 
+// slideAssoc is a fakeAssoc that reports whether the slide's profile
+// describes it (like an Aperio SVS thumbnail).
+type slideAssoc struct {
+	fakeAssoc
+	slide bool
+}
+
+func (a *slideAssoc) SlideColor() bool { return a.slide }
+
 // profiledReader is a knownPixelReader slide with an ICC profile,
 // associated images and an MPP.
 type profiledReader struct {
@@ -149,11 +158,21 @@ func TestAssociatedColorSource(t *testing.T) {
 		{"ICCProfiler with empty profile", &profiledAssoc{}, ColorSourceNone, ""},
 		{"TIFF tag 34675", &fakeAssoc{tags: TIFFTags{{Number: 34675, Raw: []byte("tiff-profile")}}}, ColorSourceOwn, "tiff-profile"},
 		{"TIFF tags without 34675", &fakeAssoc{tags: TIFFTags{{Number: 256, Raw: []byte{1, 0}}}}, ColorSourceNone, ""},
+		{"SlideColorer true", &slideAssoc{slide: true}, ColorSourceSlide, "slide-profile"},
+		{"SlideColorer false", &slideAssoc{}, ColorSourceNone, ""},
+		{"own TIFF profile wins over SlideColorer", &slideAssoc{fakeAssoc: fakeAssoc{tags: TIFFTags{{Number: 34675, Raw: []byte("tiff-profile")}}}, slide: true}, ColorSourceOwn, "tiff-profile"},
 	} {
 		src, icc := s.AssociatedColor(c.a)
 		if src != c.want || string(icc) != c.icc {
 			t.Errorf("%s: AssociatedColor = %v, %q; want %v, %q", c.name, src, icc, c.want, c.icc)
 		}
+	}
+	// On a slide without a profile, SLIDE still names the source; no
+	// profile comes back, so nothing is converted.
+	bare := newProfiledSlide(nil)
+	defer bare.Close()
+	if src, icc := bare.AssociatedColor(&slideAssoc{slide: true}); src != ColorSourceSlide || icc != nil {
+		t.Errorf("profileless slide: AssociatedColor = %v, %q; want slide, nil", src, icc)
 	}
 	if ColorSourceOwn.String() != "own" || ColorSourceNone.String() != "none" ||
 		ColorSourceSlide.String() != "slide" || ColorSourceUnknown.String() != "unknown" {
@@ -260,6 +279,61 @@ func TestDecodeAssociatedOwnProfile(t *testing.T) {
 	}
 	if b := h.builds(); len(b) != 1 || b[0] != "label-profile" {
 		t.Errorf("built transforms for %q, want the label's profile once, for RGB and RGBA (#53)", b)
+	}
+}
+
+// An image built from the pyramid (SlideColorer) is converted with the
+// slide's profile, sharing the pyramid's transform; on a slide without a
+// profile it is returned as decoded; a slide profile that can't be applied
+// fails it like a pyramid read.
+func TestDecodeAssociatedSlideColor(t *testing.T) {
+	h := &halveHook{}
+	withHook(t, h.hook)
+	a := &slideAssoc{fakeAssoc: fakeAssoc{fill: 0x80}, slide: true}
+	s := newProfiledSlide([]byte("slide-profile"), a)
+	defer s.Close()
+	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+		img, err := s.DecodeAssociated(a, WithFormat(f), WithSRGB())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !img.ColorManaged {
+			t.Fatalf("format %d: ColorManaged not set", f)
+		}
+		for i, b := range img.Pix {
+			want := byte(0x40)
+			if f == decoder.PixelFormatRGBA && i%4 == 3 {
+				want = 0x80
+			}
+			if b != want {
+				t.Fatalf("format %d: byte %d = %#x, want %#x", f, i, b, want)
+			}
+		}
+	}
+	if !s.ToSRGB(decoder.NewImageFormat(2, 2, decoder.PixelFormatRGB)) {
+		t.Fatal("ToSRGB not applied")
+	}
+	if b := h.builds(); len(b) != 1 || b[0] != "slide-profile" {
+		t.Errorf("built transforms for %q, want the slide's once, shared with the pyramid", b)
+	}
+
+	bare := newProfiledSlide(nil, a)
+	defer bare.Close()
+	img, err := bare.DecodeAssociated(a, WithSRGB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img.ColorManaged || img.Pix[0] != 0x80 {
+		t.Error("profileless slide: SLIDE image converted")
+	}
+
+	bad := newProfiledSlide([]byte("bad-slide-profile"), a)
+	defer bad.Close()
+	if err := bad.CheckAssociatedSRGB(a); !errors.Is(err, ErrICCProfileUnusable) {
+		t.Errorf("CheckAssociatedSRGB with an unusable slide profile = %v", err)
+	}
+	if _, err := bad.DecodeAssociated(a, WithSRGB()); !errors.Is(err, ErrICCProfileUnusable) {
+		t.Errorf("DecodeAssociated with an unusable slide profile = %v", err)
 	}
 }
 

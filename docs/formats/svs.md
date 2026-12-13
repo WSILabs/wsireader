@@ -18,7 +18,7 @@ Aperio's scanned-slide format, produced by Leica Aperio scanners (most common di
 | Tiled levels (JPEG 2000) | ✅ passthrough | We emit raw JP2K codestream bytes; downstream caller decodes. Decode/encode is parked at [#1](https://github.com/WSILabs/wsireader/issues/1) |
 | Associated label | ✅ | LZW-compressed strip page (often Predictor=2). `Bytes()` restitches multi-strip → single re-encoded LZW stream (L10, v0.3); `Decode()` returns faithful RGB(A) pixels with the predictor reversed (opentile-go#20) — prefer it for pixels |
 | Associated overview | ✅ | JPEG strip page; assembled via `internal/jpeg.ConcatenateScans` with restart-interval byte-equality vs Python |
-| Associated thumbnail | ✅ | Same shape as overview |
+| Associated thumbnail | ✅ | Same shape as overview. Written by Aperio software, it is built from the pyramid (measured, #53), so the slide's ICC profile describes it (`ColorSourceSlide`); Grundium's is recolored and stays `ColorSourceNone` |
 | BigTIFF | ✅ since v0.2 (`scan_620_.svs`, `svs_40x_bigtiff.svs` exercise this) |
 | Format-specific metadata | ✅ via `svs.MetadataOf(t)` — exposes MPP, SoftwareLine, Filename |
 

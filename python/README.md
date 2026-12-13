@@ -37,13 +37,13 @@ opens its dominant series and a `.dcm` file its own.
 | `properties` | `dict[str, str]` | Format/vendor metadata key/value pairs. |
 | `levels` | `list[Level]` | Pyramid levels, finest first (`levels[0]` = full res). |
 | `associated_images` | `Mapping[str, np.ndarray]` | Lazy `{name: decoded array}` (e.g. `"label"`, `"macro"`, `"thumbnail"`), as decoded. |
-| `associated_info` | `dict[str, dict]` | Per name: `index`, `type`, `size`, `compression`, and (libwsireader API 1.2+) `color_source` (`"own"`/`"none"`) and `icc_size`. |
+| `associated_info` | `dict[str, dict]` | Per name: `index`, `type`, `size`, `compression`, and (libwsireader API 1.2+) `color_source` (`"own"`/`"slide"`/`"none"`) and `icc_size`. |
 
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `thumbnail(width=None, height=None)` | `np.ndarray (H,W,3)` | Whole-slide thumbnail fit to the box (default width 1024). |
 | `macro(width=None, height=None)` | `np.ndarray (H,W,3)` | Synthesized pseudo-macro at true physical size. |
-| `associated_image(name, rgba=False, srgb=False)` | `np.ndarray (H,W,3\|4)` | Decode an associated image. `srgb=True` converts only an image with its own ICC profile (e.g. a DICOM label), never with the slide's; needs libwsireader API 1.2. |
+| `associated_image(name, rgba=False, srgb=False)` | `np.ndarray (H,W,3\|4)` | Decode an associated image. `srgb=True` converts an image with its own ICC profile (e.g. a DICOM label), or with the slide's one built from the pyramid (an Aperio SVS thumbnail); others are returned as decoded; needs libwsireader API 1.2. |
 | `check_associated_srgb(name)` | `None` | Raises `WSIReaderError` if `associated_image(name, srgb=True)` would. |
 | `close()` | `None` | Release the handle (also on context exit / GC). |
 

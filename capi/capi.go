@@ -957,9 +957,9 @@ func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts,
 	if st != statusOK {
 		return st
 	}
-	// WR_DECODE_SRGB follows the image's own profile, never the slide's
-	// (wsireader.Slide.DecodeAssociated): fail up front, before a size query,
-	// only when it has one that can't be applied.
+	// WR_DECODE_SRGB follows the profile that describes the image, its own
+	// or the slide's (wsireader.Slide.DecodeAssociated): fail up front,
+	// before a size query, only when that one can't be applied.
 	if d.srgb {
 		if err := e.slide.CheckAssociatedSRGB(a); err != nil {
 			return failErr(err)
