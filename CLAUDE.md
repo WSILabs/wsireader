@@ -164,6 +164,19 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   white in `ReadRegion`/`ScaledStrips` (only that sentinel — broken tiles
   still fail; the fast path skips the up-front fill, so the cell is filled
   itself); bare DZI reads a `scan-properties.xml` sidecar for metadata (#7).
+- **v0.75.0 (2026-12-13):** **predictor fix, SCN label, MRXS mmap.** #50:
+  tiled LZW/Deflate levels with Predictor = 2 returned differenced bytes
+  (ImageScope LZW exports read as dark edge images); now reversed, Predictor
+  = 3 refused, new `Level.Predictor` for raw-tile copiers. #8: Leica SCN
+  gets a synthesized `label`, the **bottom** third of the brightfield
+  collection photo (measured on all four samples; the issue assumed top),
+  bit-identical to OpenSlide on Leica-1/2; the SCN `overview` now decodes at
+  its reported size, not the padded 512×512 tile. #39: MRXS data files follow
+  `WithBacking` (mmap by default). `(*os.File).ReadAt` on Windows takes a
+  per-file lock, so parallel raw reads anti-scaled (CMU-1 67k → ~220k
+  tiles/s at 1 goroutine, 47k → ~250–350k at 8); flat scaling past that is
+  Go allocation, same as SVS. #10 parked: 65324/65325 came from reading
+  NDP.view2's code; no file carries them.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
