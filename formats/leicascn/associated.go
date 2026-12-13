@@ -60,7 +60,32 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(a.Compression(), data, opts)
+	img, err := assocdecode.ViaCodec(a.Compression(), data, opts)
+	if err != nil {
+		return nil, err
+	}
+	// The stored tile is padded to the tile size (512×512 for a 101×291
+	// image on every sample); return only the image, as Size reports.
+	s := max(opts.Scale, 1)
+	return cropTopLeft(img, ceilDiv(a.size.W, s), ceilDiv(a.size.H, s)), nil
+}
+
+// cropTopLeft returns img cut to w×h at its origin (img itself when it is
+// no larger).
+func cropTopLeft(img *decoder.Image, w, h int) *decoder.Image {
+	if img.Width <= w && img.Height <= h {
+		return img
+	}
+	w, h = min(w, img.Width), min(h, img.Height)
+	bpp := 3
+	if img.Format == decoder.PixelFormatRGBA {
+		bpp = 4
+	}
+	out := decoder.NewImageFormat(w, h, img.Format)
+	for y := 0; y < h; y++ {
+		copy(out.Pix[y*out.Stride:y*out.Stride+w*bpp], img.Pix[y*img.Stride:])
+	}
+	return out
 }
 func (a *associatedImage) Bytes() ([]byte, error) {
 	out := make([]byte, len(a.bytes))

@@ -121,6 +121,22 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 	}
 
+	// The printed label: the bottom of the first brightfield collection
+	// photo (#8). A fluorescence collection photo doesn't show the label.
+	for _, aux := range auxs {
+		if aux.IlluminationSource != "brightfield" {
+			continue
+		}
+		l, err := newLabelImage(aux, file, r)
+		if err != nil {
+			return nil, err
+		}
+		if l != nil {
+			associated = append(associated, l)
+		}
+		break
+	}
+
 	// Compose the multi-region pyramid.
 	composite, err := ComposePyramid(mains, c)
 	if err != nil {
