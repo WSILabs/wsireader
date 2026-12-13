@@ -282,6 +282,61 @@ int main(int argc, char** argv) {
     free(raw);
     CHECK(wr_tile_raw(s, 0, 0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");
 
+    /* tile location (API 1.4): the stored bytes, spliced with the prefix,
+     * are the raw tile. */
+    {
+        wr_tile_location loc = {sizeof loc};
+        int lrc = wr_tile_location_get(s, 0, 0, 0, 0, &loc);
+        CHECK(lrc == WR_OK || lrc == WR_ERR_NOT_STORED || lrc == WR_ERR_SPARSE, "tile location rc %d", lrc);
+        CHECK(wr_tile_location_get(s, 0, 0, l0.grid_w, 0, &loc) == WR_ERR_RANGE, "tile location OOR");
+        int32_t nsrc = 0;
+        OK(wr_source_count(s, &nsrc));
+        CHECK(nsrc >= 1, "no sources");
+        CHECK(wr_source_path(s, nsrc, NULL, 0, &rlen) == WR_ERR_RANGE, "source OOR");
+        lrc = wr_tile_location_get(s, 0, 0, 0, 0, &loc);
+        if (lrc == WR_OK) {
+            CHECK(loc.source >= 0 && loc.source < nsrc, "source %d of %d", loc.source, nsrc);
+            size_t plen, slen;
+            OK(wr_tile_prefix(s, 0, 0, NULL, 0, &plen));
+            OK(wr_source_path(s, loc.source, NULL, 0, &slen));
+            char* rel = malloc(slen + 1);
+            OK(wr_source_path(s, loc.source, rel, slen + 1, &slen));
+            /* Sources are relative to the opened path: its folder for a
+             * file, the path itself for a folder (DICOM). */
+            size_t plen0 = strlen(argv[1]);
+            char* full = malloc(plen0 + slen + 2);
+            snprintf(full, plen0 + slen + 2, "%s/%s", argv[1], rel);
+            FILE* f = fopen(full, "rb");
+            if (!f) {
+                const char* cut = strrchr(argv[1], '/');
+                const char* cut2 = strrchr(argv[1], '\\');
+                if (cut2 > cut) cut = cut2;
+                size_t dirlen = cut ? (size_t)(cut - argv[1] + 1) : 0;
+                memcpy(full, argv[1], dirlen);
+                memcpy(full + dirlen, rel, slen + 1);
+                f = fopen(full, "rb");
+            }
+            CHECK(f != NULL, "open source %s", full);
+            uint8_t* body = malloc((size_t)loc.length);
+#ifdef _WIN32
+            int seek_rc = _fseeki64(f, loc.offset, SEEK_SET);
+#else
+            int seek_rc = fseeko(f, (off_t)loc.offset, SEEK_SET);
+#endif
+            CHECK(seek_rc == 0 && fread(body, 1, (size_t)loc.length, f) == (size_t)loc.length, "read source");
+            fclose(f);
+            OK(wr_tile_raw(s, 0, 0, 0, 0, NULL, 0, &rlen));
+            uint8_t* want = malloc(rlen);
+            OK(wr_tile_raw(s, 0, 0, 0, 0, want, rlen, &rlen));
+            CHECK((size_t)loc.length + plen == rlen, "located %lld + prefix %zu != raw %zu", (long long)loc.length, plen, rlen);
+            if (plen == 0) CHECK(memcmp(body, want, rlen) == 0, "located bytes differ from raw tile");
+            printf("tile location: %s @ %lld, %lld bytes, prefix %zu\n", rel, (long long)loc.offset, (long long)loc.length, plen);
+            free(want); free(body); free(full); free(rel);
+        } else {
+            printf("tile location rc %d\n", lrc);
+        }
+    }
+
     /* sRGB: no profile passes through; a profile needs lcms2 and must be
      * one lcms2 can use (the Iris cervix sample's can't be linked). */
     int srgb_rc = wr_srgb_check(s);

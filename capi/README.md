@@ -46,6 +46,22 @@ so check `wr_api_version` first. An opened DICOM slide's `wr_metadata_json`
 `properties` include `dicom.series_count`. Schema and rules:
 [`docs/formats/dicom.md`](../docs/formats/dicom.md#listing-and-choosing-a-series).
 
+## Tile locations (API 1.4)
+
+For serving stored tiles straight from object storage with one range read.
+`wr_tile_location_get(s, pyramid, level, x, y, &loc)` fills a
+`wr_tile_location` with `source`, `offset` and `length`: the tile's stored
+bytes are `length` bytes at `offset` of file `wr_source_path(s, source, ...)`
+(`wr_source_count` gives the number of files). Paths are relative to the path
+given to `wr_open` (its folder, when that is a file), with forward slashes.
+
+When `wr_tile_prefix` returns bytes (shared JPEG tables: SVS JPEG, generic
+TIFF, legacy BIF, Philips), splice them in before the body's first SOS marker
+(`FF DA`) to get exactly `wr_tile_raw`; otherwise the bytes are the tile.
+Tiles wsireader builds (every NDPI level, blank fills, one-frame OME-TIFF
+levels) and bare DZI give `WR_ERR_NOT_STORED` (new code, -12); empty cells
+`WR_ERR_SPARSE`. Libraries before API 1.4 don't export these functions.
+
 ## Dev build
 
 Needs cgo, the codec libraries the Go library uses, and lcms2 (`pkg-config lcms2`).

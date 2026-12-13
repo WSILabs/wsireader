@@ -52,7 +52,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 1
-#define WR_API_VERSION_MINOR 3
+#define WR_API_VERSION_MINOR 4
 
 typedef uint64_t wr_slide;
 
@@ -69,6 +69,7 @@ typedef uint64_t wr_slide;
 #define WR_ERR_CORRUPT      -9  /* corrupt tile or codestream */
 #define WR_ERR_UNSUPPORTED -10  /* operation not meaningful for this slide/format */
 #define WR_ERR_SPARSE      -11  /* no stored tile at this position */
+#define WR_ERR_NOT_STORED  -12  /* tile not stored as one byte range (since API 1.4) */
 
 /* ---- enums ---- */
 #define WR_FORMAT_UNKNOWN       0
@@ -221,6 +222,17 @@ typedef struct {
     int32_t  color_managed;               /* out: 1 if ICC -> sRGB was applied */
 } wr_image;
 
+/* Where a stored tile's bytes live (since API 1.4): length bytes at offset
+ * of source file wr_source_path(source). Those bytes, with the JPEG tables
+ * prefix spliced in as wsireader's SpliceJPEGTile does, equal wr_tile_raw;
+ * see wr_tile_location_get. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  source;                      /* index for wr_source_path */
+    int64_t  offset;                      /* byte offset in that file */
+    int64_t  length;                      /* byte count */
+} wr_tile_location;
+
 #ifndef WR_NO_PROTOTYPES
 
 /* ---- library ---- */
@@ -240,7 +252,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [1, 3], "series": [ ... ]}
+ *   {"api_version": [1, 4], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
@@ -291,6 +303,25 @@ WR_API int wr_tiff_tags_json(wr_slide s, int32_t pyramid, int32_t level,
 /* Stored (compressed) tile bytes. */
 WR_API int wr_tile_raw(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
                        uint8_t* dst, size_t capacity, size_t* out_len);
+/* Where stored tile (x, y)'s bytes live, for serving it with one range read
+ * (since API 1.4). The bytes equal wr_tile_raw when the level has no shared
+ * JPEG tables; otherwise the tables must be spliced in before the SOS
+ * marker (wsireader's Level.TilePrefix / SpliceJPEGTile). Tiles wsireader
+ * builds (crops, blank fills: every NDPI level) and bare DZI return
+ * WR_ERR_NOT_STORED; empty cells WR_ERR_SPARSE. */
+WR_API int wr_tile_location_get(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
+                                wr_tile_location* out);
+/* The level's shared JPEG tables prefix (since API 1.4); *out_len = 0 when
+ * stored tiles are self-contained. A tile is body[0:sos] + prefix +
+ * body[sos:], where sos is the offset of the body's first FF DA. */
+WR_API int wr_tile_prefix(wr_slide s, int32_t pyramid, int32_t level,
+                          uint8_t* dst, size_t capacity, size_t* out_len);
+/* The files wr_tile_location.source indexes (since API 1.4): the slide file,
+ * or the data/instance files of MRXS and DICOM. Paths are UTF-8, relative
+ * to the path given to wr_open (its folder, when that is a file), with
+ * forward slashes. */
+WR_API int wr_source_count(wr_slide s, int32_t* out_count);
+WR_API int wr_source_path(wr_slide s, int32_t index, char* dst, size_t capacity, size_t* out_len);
 /* Decoded stored tile at full tile size (edge tiles are not cropped). */
 WR_API int wr_tile_decoded(wr_slide s, int32_t pyramid, int32_t level, int32_t x, int32_t y,
                            const wr_decode_opts* opts, wr_image* img);

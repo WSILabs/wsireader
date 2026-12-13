@@ -16,6 +16,7 @@ package main
 import "C"
 
 import (
+	"fmt"
 	"sync"
 	"unsafe"
 
@@ -88,6 +89,7 @@ const (
 	minAssociatedInfo = uintptr(C.sizeof_wr__associated_info_v1_0)
 	minDecodeOpts     = uintptr(C.sizeof_wr__decode_opts_v1_0)
 	minImage          = uintptr(C.sizeof_wr__image_v1_0)
+	minTileLocation   = uintptr(C.sizeof_wr__tile_location_v1_4) // added in 1.4
 )
 
 // checkStruct validates a caller struct's leading struct_size: at least the
@@ -658,6 +660,75 @@ func wr_tile_raw(h C.wr_slide, pyramid, lvl, x, y C.int32_t, dst *C.uint8_t, cap
 		return failErr(err)
 	}
 	return writeBytes(unsafe.Pointer(dst), capacity, outLen, b, false)
+}
+
+//export wr_tile_location_get
+func wr_tile_location_get(h C.wr_slide, pyramid, lvl, x, y C.int32_t, out *C.wr_tile_location) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minTileLocation, "wr_tile_location"); st != statusOK {
+		return st
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	l, st := level(e.slide, pyramid, lvl)
+	if st != statusOK {
+		return st
+	}
+	loc, err := l.TileLocation(int(x), int(y))
+	if err != nil {
+		return failErr(err)
+	}
+	v := C.wr_tile_location{
+		source: C.int32_t(loc.Source),
+		offset: C.int64_t(loc.Offset),
+		length: C.int64_t(loc.Length),
+	}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_tile_prefix
+func wr_tile_prefix(h C.wr_slide, pyramid, lvl C.int32_t, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	l, st := level(e.slide, pyramid, lvl)
+	if st != statusOK {
+		return st
+	}
+	return writeBytes(unsafe.Pointer(dst), capacity, outLen, l.TilePrefix(), false)
+}
+
+//export wr_source_count
+func wr_source_count(h C.wr_slide, outCount *C.int32_t) C.int {
+	if outCount == nil {
+		return fail(errArg, "wsireader: out_count is NULL")
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	*outCount = C.int32_t(len(e.slide.Sources()))
+	return statusOK
+}
+
+//export wr_source_path
+func wr_source_path(h C.wr_slide, index C.int32_t, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	src := e.slide.Sources()
+	if index < 0 || int(index) >= len(src) {
+		return fail(errRange, fmt.Sprintf("wsireader: source %d of %d", index, len(src)))
+	}
+	return writeBytes(unsafe.Pointer(dst), capacity, outLen, []byte(src[index]), true)
 }
 
 //export wr_tile_decoded

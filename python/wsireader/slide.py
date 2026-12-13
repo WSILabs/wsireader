@@ -99,6 +99,33 @@ class Level:
         """
         return _ffi.tile(self._handle(), self.index, x, y)
 
+    def tile_location(self, x, y):
+        """Where tile ``(x, y)``'s stored bytes live in a source file.
+
+        For serving a tile with one HTTP range read. The ``length`` bytes at
+        ``offset`` of ``slide.sources[source]``, with :meth:`tile_prefix`
+        spliced in before the first SOS marker (``FF DA``) when it isn't
+        empty, equal :meth:`tile`.
+
+        Returns
+        -------
+        tuple[int, int, int] or None
+            ``(source, offset, length)``, or ``None`` when wsireader builds the
+            tile (every NDPI level, blank fills; bare DZI) or the cell is empty.
+
+        Raises
+        ------
+        WSIReaderError
+            If the slide is closed, ``(x, y)`` is out of range, or the library
+            is older than API 1.4.
+        """
+        return _ffi.tile_location(self._handle(), self.index, x, y)
+
+    def tile_prefix(self):
+        """The level's shared JPEG tables prefix (``b""`` when tiles are
+        self-contained); see :meth:`tile_location`."""
+        return _ffi.tile_prefix(self._handle(), self.index)
+
     def decoded_tile(self, x, y, rgba=False, srgb=False):
         """Decode tile ``(x, y)`` to a numpy array.
 
@@ -305,6 +332,13 @@ class Slide:
             named ``name``, or if the library is older than API 1.2.
         """
         _ffi.check_associated_srgb(self._handle(), name)
+
+    @property
+    def sources(self):
+        """The files :meth:`Level.tile_location` indexes, relative to the
+        opened path (its folder, for a file), with forward slashes: the slide
+        file, or the data/instance files of MRXS and DICOM."""
+        return _ffi.sources(self._handle())
 
     def check_srgb(self):
         """Check that ``srgb=True`` pyramid reads (tiles, regions, thumbnail,

@@ -91,6 +91,14 @@ typedef struct {
     int32_t  color_managed;
 } wr__image_v1_0;
 
+/* Structs added after 1.0 are frozen at the version that added them. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  source;
+    int64_t  offset;
+    int64_t  length;
+} wr__tile_location_v1_4;
+
 /* Fields appended in API 1.2. */
 _Static_assert(offsetof(wr_associated_info, color_source) >= sizeof(wr__associated_info_v1_0),
                "wr_associated_info.color_source must follow the API 1.0 layout");
@@ -107,6 +115,7 @@ WR__SAME_PREFIX(wr_level_info, wr__level_info_v1_0, tile_max_bytes);
 WR__SAME_PREFIX(wr_associated_info, wr__associated_info_v1_0, compression);
 WR__SAME_PREFIX(wr_decode_opts, wr__decode_opts_v1_0, kernel);
 WR__SAME_PREFIX(wr_image, wr__image_v1_0, color_managed);
+WR__SAME_PREFIX(wr_tile_location, wr__tile_location_v1_4, length);
 
 /* API 1.2 fields start past the 1.0 size (never in its tail padding). */
 _Static_assert(offsetof(wr_open_opts, dicom_series_uid) >= sizeof(wr__open_opts_v1_0),

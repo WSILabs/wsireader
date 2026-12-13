@@ -74,13 +74,21 @@ func utf16LE(s string) string {
 	return string(b)
 }
 
-// read returns the length bytes at offset, checked against the file size.
-func (d *dataFile) read(offset, length uint32) ([]byte, error) {
+// check reports whether length bytes at offset lie in the file's data.
+func (d *dataFile) check(offset, length uint32) error {
 	if int64(offset)+int64(length) > d.size {
-		return nil, fmt.Errorf("mrxs: %s: %d bytes at %d run past the end (%d bytes)", d.path, length, offset, d.size)
+		return fmt.Errorf("mrxs: %s: %d bytes at %d run past the end (%d bytes)", d.path, length, offset, d.size)
 	}
 	if int64(offset) < dataHeaderSize {
-		return nil, fmt.Errorf("mrxs: %s: data offset %d is inside the header", d.path, offset)
+		return fmt.Errorf("mrxs: %s: data offset %d is inside the header", d.path, offset)
+	}
+	return nil
+}
+
+// read returns the length bytes at offset, checked against the file size.
+func (d *dataFile) read(offset, length uint32) ([]byte, error) {
+	if err := d.check(offset, length); err != nil {
+		return nil, err
 	}
 	b := make([]byte, length)
 	if n, err := d.f.ReadAt(b, int64(offset)); n < len(b) {

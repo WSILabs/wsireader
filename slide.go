@@ -52,6 +52,10 @@ type slideReader interface {
 type Slide struct {
 	r slideReader
 
+	// path is the path OpenFile was given; "" for a slide opened from an
+	// io.ReaderAt. Sources reports tile-location files relative to it.
+	path string
+
 	// size is the backing file size in bytes, captured at Open. Read by
 	// (*Slide).Validate for byte-range bounds checks.
 	size int64

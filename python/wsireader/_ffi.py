@@ -26,6 +26,8 @@ WR_OK = 0
 WR_ERR_BUFFER = -4
 WR_ERR_RANGE = -5
 WR_ERR_UNSUPPORTED = -10
+WR_ERR_SPARSE = -11
+WR_ERR_NOT_STORED = -12
 WR_DECODE_SRGB = 1 << 0
 WR_PIXEL_RGB8 = 0
 WR_PIXEL_RGBA8 = 1
@@ -90,6 +92,15 @@ class _LevelInfo(ctypes.Structure):
         ("mpp_y", ctypes.c_double),
         ("focal_plane", ctypes.c_double),
         ("tile_max_bytes", ctypes.c_uint64),
+    ]
+
+
+class _TileLocation(ctypes.Structure):  # API 1.4
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("source", ctypes.c_int32),
+        ("offset", ctypes.c_int64),
+        ("length", ctypes.c_int64),
     ]
 
 
@@ -162,6 +173,15 @@ _wr_dicom_list_series = (
     _decl("wr_dicom_list_series", ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, _sizep)
     if hasattr(_lib, "wr_dicom_list_series") else None
 )
+# API 1.4 (tile locations); missing from an older library.
+if hasattr(_lib, "wr_tile_location_get"):
+    _wr_tile_location_get = _decl("wr_tile_location_get", _u64, _i32, _i32, _i32, _i32,
+                                  ctypes.POINTER(_TileLocation))
+    _wr_tile_prefix = _decl("wr_tile_prefix", _u64, _i32, _i32, ctypes.c_char_p, ctypes.c_size_t, _sizep)
+    _wr_source_count = _decl("wr_source_count", _u64, _i32p)
+    _wr_source_path = _decl("wr_source_path", _u64, _i32, ctypes.c_char_p, ctypes.c_size_t, _sizep)
+else:
+    _wr_tile_location_get = _wr_tile_prefix = _wr_source_count = _wr_source_path = None
 
 
 def _check_api():
@@ -332,6 +352,39 @@ def check_srgb(handle):
 def tile(handle, level, x, y):
     guess = int(_level_info(handle, level).tile_max_bytes)
     return _bytes_call(_wr_tile_raw, (handle, 0, level, x, y), guess=guess)
+
+
+def _need_locations():
+    if _wr_tile_location_get is None:
+        raise WSIReaderError("wsireader: tile locations need libwsireader API 1.4 or later")
+
+
+def tile_location(handle, level, x, y):
+    """(source, offset, length) of a stored tile, or None when wsireader builds
+    the tile or the cell is empty."""
+    _need_locations()
+    loc = _TileLocation(struct_size=ctypes.sizeof(_TileLocation))
+    rc = _wr_tile_location_get(handle, 0, level, x, y, ctypes.byref(loc))
+    if rc in (WR_ERR_NOT_STORED, WR_ERR_SPARSE):
+        return None
+    if rc != WR_OK:
+        _raise(rc, "wr_tile_location_get")
+    return (loc.source, loc.offset, loc.length)
+
+
+def tile_prefix(handle, level):
+    _need_locations()
+    return _bytes_call(_wr_tile_prefix, (handle, 0, level))
+
+
+def sources(handle):
+    _need_locations()
+    n = _i32()
+    rc = _wr_source_count(handle, ctypes.byref(n))
+    if rc != WR_OK:
+        _raise(rc, "wr_source_count")
+    return [_bytes_call(_wr_source_path, (handle, i), as_string=True).decode("utf-8")
+            for i in range(n.value)]
 
 
 def decoded_tile(handle, level, x, y, rgba=False, srgb=False):

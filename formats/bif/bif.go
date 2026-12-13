@@ -600,3 +600,16 @@ func (t *Tiler) SubtileSource(level, col, row int) (srcCol, srcRow, cropX, cropY
 // Close releases any resources held by the Tiler. Currently a no-op:
 // the underlying *tiff.File is owned by the caller.
 func (t *Tiler) Close() error { return nil }
+
+// ImageTileLocation reports where a tile's stored bytes live in the slide
+// file (#24); see wsireader.Level.TileLocation.
+func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	if image != 0 {
+		return 0, 0, 0, wsireader.ErrImageIndexOutOfRange
+	}
+	if level < 0 || level >= len(t.levelImpls) {
+		return 0, 0, 0, wsireader.ErrLevelOutOfRange
+	}
+	off, n, err := t.levelImpls[level].tileLocation(tx, ty)
+	return 0, off, n, err
+}

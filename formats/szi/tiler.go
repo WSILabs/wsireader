@@ -528,3 +528,25 @@ func (t *Tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 	}
 	return eng.Tiles(ctx)
 }
+
+// ImageTileLocation reports where a tile's bytes live in the archive: its
+// ZIP entry's data. Tile entries are stored uncompressed (checked at open),
+// so the entry's data is the tile (#24). See wsireader.Level.TileLocation.
+func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
+	eng, err := t.engine(image, level)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	entry, err := eng.tileEntry(tx, ty)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	off, err := entry.DataOffset()
+	if err == nil && entry.Method != zip.Store {
+		err = fmt.Errorf("szi: tile entry %s is compressed", entry.Name)
+	}
+	if err != nil {
+		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
+	}
+	return 0, off, int64(entry.CompressedSize64), nil
+}

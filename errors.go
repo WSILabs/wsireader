@@ -76,6 +76,14 @@ var (
 	// Added in v0.8 alongside the Iris IFE format package.
 	ErrSparseTile = errors.New("wsireader: sparse tile (no compressed bytes at this position)")
 
+	// ErrTileNotStored is returned (wrapped in TileError) by
+	// Level.TileLocation when a tile's bytes are not one verbatim range of
+	// a source file: wsireader builds the tile (a crop, a blank fill, a
+	// decode), or the format doesn't report locations. Read it with Tile.
+	//
+	// Added for #24.
+	ErrTileNotStored = errors.New("wsireader: tile is not stored as a byte range of a source file")
+
 	// ErrMmapUnavailable is returned by [OpenFile] when called with
 	// [WithBacking](BackingMmap) but the underlying memory-map
 	// operation fails — typically because the file is on a filesystem

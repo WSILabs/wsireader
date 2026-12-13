@@ -17,6 +17,22 @@ is archived.
 
 ### Added
 
+- **Tile byte locations** (#24): `Level.TileLocation(tx, ty)`,
+  `Level.TileLocations(ctx)` and `Slide.Sources()` report where a stored
+  tile's bytes live, so a tile server can fetch it with one range read. The
+  bytes, spliced with `TilePrefix()` (or as they are when it is nil), equal
+  `Tile`. Reported for SVS, generic TIFF, COG-WSI, tiled OME-TIFF, Leica
+  SCN, Philips (stored tiles), BIF, IFE, SZI, DICOM (encapsulated and
+  native frames) and MRXS. Tiles wsireader builds (every NDPI level,
+  one-frame OME-TIFF levels, blank fills) and bare DZI return the new
+  `ErrTileNotStored`; empty cells return `ErrSparseTile`. `Sources()` paths
+  are relative to the opened path. Design and measurements:
+  `docs/superpowers/specs/2026-12-12-tile-locations-design.md`.
+- **C API 1.4**: `wr_tile_location_get`, `wr_tile_prefix`, `wr_source_count`,
+  `wr_source_path`, the `wr_tile_location` struct and status
+  `WR_ERR_NOT_STORED` (-12). Python: `Level.tile_location(x, y)` (a
+  `(source, offset, length)` tuple, or `None`), `Level.tile_prefix()` and
+  `Slide.sources`.
 - **DZI metadata from a `scan-properties.xml` sidecar** (#7). A bare DZI now
   reads the SZI scan-properties file beside its `.dzi`, so `Metadata()`
   reports MPP, magnification, scanner identity and the writer (it was always
