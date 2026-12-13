@@ -21,11 +21,14 @@ var _ format.Reader = (*Tiler)(nil)
 
 // Tiler is the bare-DZI reader. It holds the parsed manifest and the absolute
 // path to the <base>_files tile tree; tiles are read from the filesystem on
-// demand. There is no scan-properties.xml and no associated_images/ in a bare
-// DZI, so Metadata is empty and AssociatedImages is nil.
+// demand. Metadata comes from an optional scan-properties.xml sidecar beside
+// the .dzi (see loadSidecar); a bare DZI has no associated images.
 type Tiler struct {
 	filesDir string // absolute path to <base>_files
 	manifest idzi.Manifest
+
+	metadata     wsireader.Metadata // from the sidecar; zero without one
+	sidecarIssue sidecarIssue       // why a present sidecar was not used
 
 	dziImage     wsireader.Pyramid // the single pyramid (DZI has exactly one image)
 	levelEngines []*level
@@ -42,6 +45,7 @@ func openBareDZI(dziPath string, manifestBytes []byte, filesDir string) (*Tiler,
 	}
 	t := &Tiler{filesDir: filesDir, manifest: m}
 	t.buildLevels()
+	t.loadSidecar(dziPath)
 	return t, nil
 }
 
@@ -130,9 +134,9 @@ func (t *Tiler) Level(image, level int) (wsireader.Level, error) {
 // AssociatedImages returns nil — a bare DZI has no associated images.
 func (t *Tiler) AssociatedImages() []wsireader.AssociatedImage { return nil }
 
-// Metadata returns an empty cross-format metadata view — a bare DZI manifest
-// carries no scan/resolution metadata.
-func (t *Tiler) Metadata() wsireader.Metadata { return wsireader.Metadata{} }
+// Metadata returns the metadata of the scan-properties.xml sidecar, or the
+// zero value without one: the .dzi manifest carries none.
+func (t *Tiler) Metadata() wsireader.Metadata { return t.metadata }
 
 // ICCProfile returns nil — bare DZI surfaces no ICC profile.
 func (t *Tiler) ICCProfile() []byte { return nil }
