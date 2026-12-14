@@ -56,6 +56,8 @@ SHA-256, extracted to `sample_files/mrxs/` (local, gitignored):
 | Sample | Version | Notes |
 |---|---|---|
 | CMU-1 | 1.9 | full-resolution scan; the canonical case |
+| CMU-2 | 1.9 | full scan, same canvas as CMU-1 (109,240 × 220,696); openscope-qt's MRXS sample |
+| CMU-3 | 1.9 | full scan, same canvas as CMU-1 |
 | CMU-1-Saved-1_2 | 1.9 | quick save at 1/2 |
 | CMU-1-Saved-1_16 | 1.9 | quick save at 1/16 |
 | Mirax2.2-1 | 2.2 | compressed positions, different camera |
@@ -64,7 +66,8 @@ SHA-256, extracted to `sample_files/mrxs/` (local, gitignored):
 | CMU-1-Exported | 2.3 | export with overlaps removed: no camera layout (#40) |
 | Mirax2-Fluorescence-1 | 2 | fluorescence (out of scope) |
 
-Not yet measured: CMU-2/3 (1.9, expected like CMU-1).
+CMU-2 and CMU-3 behave like CMU-1: level 0 bit-exact against OpenSlide (12
+regions each), every level within 0.31 px of OpenSlide.
 
 ## Files
 
@@ -196,8 +199,8 @@ same as a mapped SVS).
 ## Placement (level 0) — measured exact against OpenSlide
 
 Composed regions match OpenSlide 4.0.1's `read_region` **bit for bit**
-(identical SHA-256 of RGBA) on 84 golden regions across CMU-1, both quick
-saves, Mirax2.2-1, Mirax2.2-4-PNG/-BMP and CMU-1-Exported (`formats/mrxs/testdata/oracle_regions.json`, regenerated
+(identical SHA-256 of RGBA) on 108 golden regions across CMU-1/-2/-3, both
+quick saves, Mirax2.2-1, Mirax2.2-4-PNG/-BMP and CMU-1-Exported (`formats/mrxs/testdata/oracle_regions.json`, regenerated
 by `oracle_regions.py`). The model (`formats/mrxs/layout.go`):
 
 - Let D be a level's downsample relative to full resolution: 1 for a full
@@ -235,7 +238,7 @@ differences from level 0:
   its alpha has partial values at image edges from level 1 up (64/128/192 at
   level 1). So pixels can't match bit for bit, and the gate is geometric.
   We place at `pos / 2ⁿ` **rounded to nearest** (`roundShift`): registration
-  against OpenSlide over 104 regions on every level of all seven samples has
+  against OpenSlide over 140 regions on every level of all nine samples has
   mean 0.1 px, worst 0.51 (an odd position is x.5 at level 1). Flooring is biased
   by up to +0.84 px.
 - **Pieces can be fractional** (340 / 8 = 42.5 px at level 5): they are cut at

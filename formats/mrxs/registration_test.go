@@ -185,18 +185,30 @@ func TestLevelsRegister(t *testing.T) {
 				if size < 48 {
 					continue // too small for a meaningful shift estimate
 				}
-				regions := tissueRegions(t, c, layouts[n], n, size, 3, rng)
+				// Up to 3 regions with texture: on blank glass the shift
+				// estimator has nothing to lock onto and drifts to its ±3 px
+				// window edge (CMU-3 levels 3-4: texture ≤ 0.3, MAD ≤ 0.73).
+				regions := tissueRegions(t, c, layouts[n], n, size, 12, rng)
+				measured := 0
 				for _, r := range regions {
+					if measured == 3 {
+						break
+					}
 					hi, _ := composeRGBA(t, c, &c.levels[n], layouts[n], r[0], r[1], size, size)
+					if tx := texture(hi); tx < minTexture {
+						t.Logf("level %d at (%d,%d): texture %.1f, skipped (blank)", n, r[0], r[1], tx)
+						continue
+					}
+					measured++
 					lo, _ := composeRGBA(t, c, &c.levels[n-1], layouts[n-1], 2*r[0], 2*r[1], 2*size, 2*size)
 					dx, dy, mad := shiftBetween(downsample2RGBA(lo, 2*size, 2*size), hi, size, size)
-					t.Logf("level %d vs %d at (%d,%d): shift (%+.2f, %+.2f), MAD %.2f", n, n-1, r[0], r[1], dx, dy, mad)
+					t.Logf("level %d vs %d at (%d,%d): shift (%+.2f, %+.2f), MAD %.2f, texture %.1f", n, n-1, r[0], r[1], dx, dy, mad, texture(hi))
 					if math.Abs(dx) > 1 || math.Abs(dy) > 1 {
 						t.Errorf("level %d at (%d,%d) is shifted (%+.2f, %+.2f) px from level %d", n, r[0], r[1], dx, dy, n-1)
 					}
 				}
-				if len(regions) == 0 {
-					t.Errorf("level %d: no tissue region found to register", n)
+				if measured == 0 {
+					t.Errorf("level %d: no textured tissue region found to register", n)
 				}
 			}
 		})
@@ -255,4 +267,29 @@ func TestNoSeams(t *testing.T) {
 	if ran == 0 {
 		t.Skip("no MRXS samples")
 	}
+}
+
+// minTexture is the least luminance standard deviation a region needs for
+// its shift to be measured. Blank glass measures 0-0.6; tissue far more.
+const minTexture = 2
+
+// texture is the standard deviation of luminance over a composite's opaque
+// pixels: near 0 on blank glass, where a shift can't be measured.
+func texture(rgba []byte) float64 {
+	var sum, sq float64
+	n := 0
+	for i := 0; i+3 < len(rgba); i += 4 {
+		if rgba[i+3] != 255 {
+			continue
+		}
+		v := 0.299*float64(rgba[i]) + 0.587*float64(rgba[i+1]) + 0.114*float64(rgba[i+2])
+		sum += v
+		sq += v * v
+		n++
+	}
+	if n == 0 {
+		return 0
+	}
+	m := sum / float64(n)
+	return math.Sqrt(max(sq/float64(n)-m*m, 0))
 }
