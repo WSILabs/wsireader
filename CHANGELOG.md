@@ -15,6 +15,22 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **OME-TIFF: multichannel and Z-stack files are refused clearly** (#42).
+  - **Before:** they failed with unrelated errors. LuCa-7color (5
+    fluorescence channels) gave "associated thumbnail StripOffsets: tag 273
+    missing", and retina_large (2 channels × 64 Z) gave "no TileWidth".
+  - **Now:** a main image stored as more than one plane fails at open with
+    an error wrapping `ErrUnsupportedFormat` that names what it has.
+    Channel planes are counted from the TIFF directory's samples per pixel,
+    because CMU-1-Small-Region.ome.tiff lists three 1-sample channels for
+    plain RGB.
+  - **Image mapping:** OME Images are now mapped to TIFF directories by
+    `<TiffData IFD>` rather than by position, which picked the wrong page
+    once an image took several. Every brightfield file we hold maps the same
+    either way.
+
 ## [0.77.0] — 2026-12-13
 
 ### Added

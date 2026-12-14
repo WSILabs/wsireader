@@ -81,6 +81,19 @@ type OMEImage struct {
 	// names like "DAPI", "FITC", "TRITC".
 	ChannelNames []string
 
+	// ChannelSamples mirrors each <Channel SamplesPerPixel> (0 when
+	// absent): 3 for a brightfield RGB channel, 1 for a fluorescence
+	// channel stored as its own grayscale plane.
+	ChannelSamples []int
+
+	// IFD is the first TIFF directory holding this Image, the lowest
+	// <TiffData IFD> among its TiffData elements; -1 when none gives one.
+	// OME-TIFF maps Images to directories through TiffData, not by
+	// position: a multichannel Image takes one directory per plane, so
+	// later Images start further on (LuCa-7color: 5 channel directories,
+	// then the thumbnail at IFD 5).
+	IFD int
+
 	Type string
 }
 
@@ -179,8 +192,16 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 	}
 	for _, im := range doc.Images {
 		channelNames := make([]string, len(im.Pixels.Channels))
+		channelSamples := make([]int, len(im.Pixels.Channels))
 		for i, ch := range im.Pixels.Channels {
 			channelNames[i] = ch.Name
+			channelSamples[i] = ch.SamplesPerPixel
+		}
+		ifd := -1
+		for _, td := range im.Pixels.TiffData {
+			if td.IFD != nil && *td.IFD >= 0 && (ifd < 0 || *td.IFD < ifd) {
+				ifd = *td.IFD
+			}
 		}
 		out.Images = append(out.Images, OMEImage{
 			Name:                im.Name,
@@ -199,6 +220,8 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 			SizeT:               im.Pixels.SizeT,
 			Channels:            len(im.Pixels.Channels),
 			ChannelNames:        channelNames,
+			ChannelSamples:      channelSamples,
+			IFD:                 ifd,
 			Type:                im.Pixels.Type,
 		})
 	}
@@ -257,17 +280,24 @@ type omeObjectiveSettings struct {
 }
 
 type omePixels struct {
-	PhysicalSizeX     float64      `xml:"PhysicalSizeX,attr"`
-	PhysicalSizeY     float64      `xml:"PhysicalSizeY,attr"`
-	PhysicalSizeXUnit string       `xml:"PhysicalSizeXUnit,attr"`
-	PhysicalSizeYUnit string       `xml:"PhysicalSizeYUnit,attr"`
-	SizeX             int          `xml:"SizeX,attr"`
-	SizeY             int          `xml:"SizeY,attr"`
-	SizeZ             int          `xml:"SizeZ,attr"`
-	SizeC             int          `xml:"SizeC,attr"`
-	SizeT             int          `xml:"SizeT,attr"`
-	Channels          []omeChannel `xml:"Channel"`
-	Type              string       `xml:"Type,attr"`
+	PhysicalSizeX     float64       `xml:"PhysicalSizeX,attr"`
+	PhysicalSizeY     float64       `xml:"PhysicalSizeY,attr"`
+	PhysicalSizeXUnit string        `xml:"PhysicalSizeXUnit,attr"`
+	PhysicalSizeYUnit string        `xml:"PhysicalSizeYUnit,attr"`
+	SizeX             int           `xml:"SizeX,attr"`
+	SizeY             int           `xml:"SizeY,attr"`
+	SizeZ             int           `xml:"SizeZ,attr"`
+	SizeC             int           `xml:"SizeC,attr"`
+	SizeT             int           `xml:"SizeT,attr"`
+	Channels          []omeChannel  `xml:"Channel"`
+	TiffData          []omeTiffData `xml:"TiffData"`
+	Type              string        `xml:"Type,attr"`
+}
+
+// omeTiffData is a <TiffData> element: which directory holds (the first
+// of) an Image's planes.
+type omeTiffData struct {
+	IFD *int `xml:"IFD,attr"`
 }
 
 // omeChannel captures the bits of <Channel> wsireader uses today —
@@ -275,7 +305,8 @@ type omePixels struct {
 // can extend with Color / ExcitationWavelength / EmissionWavelength
 // / Fluor without breaking the parser.
 type omeChannel struct {
-	Name string `xml:"Name,attr"`
+	Name            string `xml:"Name,attr"`
+	SamplesPerPixel int    `xml:"SamplesPerPixel,attr"`
 }
 
 // crossMetadata builds a cross-format wsireader.Metadata view of the
