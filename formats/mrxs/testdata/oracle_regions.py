@@ -12,7 +12,8 @@ from pathlib import Path
 
 import openslide
 
-SAMPLES = ["CMU-1", "CMU-1-Saved-1_2", "CMU-1-Saved-1_16", "Mirax2.2-1"]
+SAMPLES = ["CMU-1", "CMU-1-Saved-1_2", "CMU-1-Saved-1_16", "Mirax2.2-1",
+           "Mirax2.2-4-PNG", "Mirax2.2-4-BMP", "CMU-1-Exported"]
 LEVELS = [0]  # Phase 2 gates level 0; Phase 3 adds the rest
 
 

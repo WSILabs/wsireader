@@ -19,6 +19,7 @@ func TestCompressionString(t *testing.T) {
 		{CompressionJPEGXL, "jpeg-xl"},
 		{CompressionHTJ2K, "htj2k"},
 		{CompressionPNG, "png"},
+		{CompressionBMP, "bmp"},
 		{Compression(99), "unknown(99)"},
 	}
 	for _, tt := range tests {

@@ -110,6 +110,9 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 		return nil, err
 	}
 	d := base << n
+	if c.grid {
+		return c.layoutGrid(n, d)
+	}
 	div := c.divisions
 	cols := c.imagesX / div
 	k := 1
@@ -163,6 +166,27 @@ func (c *container) layoutLevelScaled(n int, scale func(v, n int) int) (*levelLa
 		return nil, fmt.Errorf("mrxs: level %d has no images at scanned camera positions", n)
 	}
 
+	l.width, l.height = c.canvas(n)
+	return l, nil
+}
+
+// layoutGrid places the images of a grid slide (no camera layout; see
+// container.grid): a level-n image covering grid cells from (x, y) goes
+// whole at (x/d·W, y/d·H), d being the level's downsample in grid cells.
+// Images tile the canvas edge to edge, so nothing overlaps and draw order
+// doesn't matter. Measured bit-exact against OpenSlide on CMU-1-Exported.
+func (c *container) layoutGrid(n, d int) (*levelLayout, error) {
+	lv := c.levels[n]
+	l := &levelLayout{binSize: layoutBinSize, bins: map[[2]int][]int{}, cols: c.imagesX}
+	for i, im := range lv.images {
+		if im.x%d != 0 || im.y%d != 0 {
+			return nil, fmt.Errorf("mrxs: level %d: image at grid cell (%d,%d) isn't on the level's %d-cell grid", n, im.x, im.y, d)
+		}
+		l.add(unit{img: i, w: lv.imageW, h: lv.imageH, x: im.x / d * lv.imageW, y: im.y / d * lv.imageH})
+	}
+	if len(l.units) == 0 {
+		return nil, fmt.Errorf("mrxs: level %d has no images", n)
+	}
 	l.width, l.height = c.canvas(n)
 	return l, nil
 }

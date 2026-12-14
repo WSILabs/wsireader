@@ -10,16 +10,19 @@ what was *measured* on real files, which the reader is built on.
 - **Open the `.mrxs` file** with `wsireader.OpenFile` (`formats/all`
   registers the reader). The `.mrxs` file is only a preview picture; the
   slide lives in the sibling folder of the same name. A fluorescence slide
-  is refused with an error wrapping `ErrUnsupportedFormat` (out of scope); a
-  slide whose images are BMP isn't supported yet.
+  is refused with an error wrapping `ErrUnsupportedFormat` (out of scope).
+  Stored images may be JPEG, PNG or uncompressed BMP (`IMAGE_FORMAT =
+  BMP24`, `Compression` `CompressionBMP`, decoded in pure Go; #40).
 - **One pyramid**, one level per zoom level. `Size` is OpenSlide's level
   size; `MPP` comes from that level's section.
 - **Stitched, like BIF.** Stored images overlap and are placed by camera
-  position, so every level has `OverlapMode == OverlapStitched`:
+  position, so every level has `OverlapMode == OverlapStitched`. A slide
+  exported with overlaps removed (version 2.3, below) has no camera layout:
+  its images tile the level edge to edge, and are composited the same way:
   `ReadRegion`, `ReadRegionScaled`, `ScaledStrips` and `StitchedTile`
   composite the slide. Where nothing was scanned the output is white
   (OpenSlide returns transparent there).
-- **`Level.Tile(x, y)` returns a stored image** (a standalone JPEG or PNG,
+- **`Level.Tile(x, y)` returns a stored image** (a standalone JPEG, PNG or BMP,
   `TileSize` = the stored image size) on the level's image grid: cell
   `(x, y)` is image `(x·s, y·s)` of the `IMAGENUMBER_X × IMAGENUMBER_Y` grid,
   where s is the level's downsample from full resolution. Cells without an
@@ -56,10 +59,12 @@ SHA-256, extracted to `sample_files/mrxs/` (local, gitignored):
 | CMU-1-Saved-1_2 | 1.9 | quick save at 1/2 |
 | CMU-1-Saved-1_16 | 1.9 | quick save at 1/16 |
 | Mirax2.2-1 | 2.2 | compressed positions, different camera |
+| Mirax2.2-4-PNG | 2.2 | PNG images; otherwise like Mirax2.2-1 (#40) |
+| Mirax2.2-4-BMP | 2.2 | BMP24 images; a separate scan of the same slide as -PNG (positions differ by a few pixels) (#40) |
+| CMU-1-Exported | 2.3 | export with overlaps removed: no camera layout (#40) |
 | Mirax2-Fluorescence-1 | 2 | fluorescence (out of scope) |
 
-Not yet measured: CMU-2/3 (1.9, expected like CMU-1), CMU-1-Exported (2.3,
-"overlaps resolved"), Mirax2.2-4-BMP/-PNG (non-JPEG tiles).
+Not yet measured: CMU-2/3 (1.9, expected like CMU-1).
 
 ## Files
 
@@ -86,12 +91,46 @@ Not yet measured: CMU-2/3 (1.9, expected like CMU-1), CMU-1-Exported (2.3,
 | `…MICROMETER_PER_PIXEL_X/Y` | per-level MPP |
 | `…OVERLAP_X/Y` | camera overlap **in that level's pixels**, halving per level, fractional at high levels (120 → 0.234) |
 | `…IMAGE_CONCAT_FACTOR` | camera positions per stored image per side at a quick save's base level (4 at 1/16); absent (0) on full scans, 1 elsewhere |
-| `…IMAGE_FORMAT` | JPEG (PNG/BMP in the -4 samples) |
+| `…IMAGE_FORMAT` | JPEG; `PNG` and `BMP24` in the -4 samples |
 | `…IMAGE_FILL_COLOR_BGR` | background (16777215 = white) |
 
 Only hierarchical layer 0 ("Slide zoom level") holds image data in brightfield
 samples; the "filter level" and "scan info" layers are empty, and so is the
 "Microscope focus level" layer Mirax2.2-1 adds (no z-stack in the samples).
+CMU-1-Exported's focus layer isn't empty but lists level 0 again: all 40,244
+entries point at the same bytes as level 0's.
+
+## Images: JPEG, PNG, BMP24 (#40)
+
+- **PNG** (`Mirax2.2-4-PNG`): standalone PNG files, decoded with the standard
+  library. Level 0 bit-exact against OpenSlide (12 regions); higher levels
+  register within 0.38 px.
+- **BMP24** (`Mirax2.2-4-BMP`): standalone Windows bitmaps, every one with a
+  14-byte file header and 40-byte info header, 24 bits per pixel, `BI_RGB`
+  (uncompressed), pixels at byte 54, BGR, rows padded to 4 bytes (338 px:
+  1,014 → 1,016 bytes) and stored **bottom-up** (positive height). Decoded by
+  wsireader in pure Go (`internal/assocdecode`); 32-bit and top-down rows are
+  also read, other variants (palettes, bitfields, RLE) refused. Level 0
+  bit-exact against OpenSlide (12 regions), which confirms the row order;
+  higher levels register within 0.51 px.
+
+## Exported slides: version 2.3, no overlaps (#40)
+
+`CMU-1-Exported` is what 3DHISTECH SlideMaster's MRXS → MRXS export writes
+when told to eliminate overlaps: the stitched slide re-tiled.
+
+- No `CameraImageDivisionsPerSide`, no position record (`NONHIER_COUNT =
+  0`), `OVERLAP_X/Y = 0` on every level, 256×256 JPEG images on a 427×862
+  grid, no associated images (OpenSlide lists none either).
+- **Placement:** a level-n image at grid cell (x, y) goes whole at
+  (x/2ⁿ·256, y/2ⁿ·256): the images tile the canvas edge to edge. Canvas is
+  427·256 × 862·256 = 109,312 × 220,672, halving per level, OpenSlide's on
+  every level.
+- **Measured:** level 0 bit-exact against OpenSlide (12 regions); every
+  higher level identical too (MAD 0 over 14 regions), since all positions
+  are integers.
+- The reader takes this layout only when all three hold (no divisions, no
+  positions, zero overlap); a slide missing just one is refused.
 
 ## Index file — confirmed
 
@@ -150,15 +189,15 @@ same as a mapped SVS).
   coordinates stay in the full-resolution grid. OpenSlide's canvas for saves
   doesn't follow the full-scan formula with the save's own level-0 overlap
   (1/2: 57,230 matches `88 × (680 − 30) + 30`, i.e. the next level's
-  overlap; 1/16: 7,436 = 22 × 338). Not yet explained.
+  overlap; 1/16: 7,436 = 22 × 338). See the canvas note below.
 - Level n+1 = 2×2 level-n images downsampled, overlaps baked in (as
   documented; same structure as BIF's reduced levels).
 
 ## Placement (level 0) — measured exact against OpenSlide
 
 Composed regions match OpenSlide 4.0.1's `read_region` **bit for bit**
-(identical SHA-256 of RGBA) on 48 golden regions across CMU-1, both quick
-saves and Mirax2.2-1 (`formats/mrxs/testdata/oracle_regions.json`, regenerated
+(identical SHA-256 of RGBA) on 84 golden regions across CMU-1, both quick
+saves, Mirax2.2-1, Mirax2.2-4-PNG/-BMP and CMU-1-Exported (`formats/mrxs/testdata/oracle_regions.json`, regenerated
 by `oracle_regions.py`). The model (`formats/mrxs/layout.go`):
 
 - Let D be a level's downsample relative to full resolution: 1 for a full
@@ -176,8 +215,15 @@ by `oracle_regions.py`). The model (`formats/mrxs/layout.go`):
   later units cover earlier ones. No blending: alpha is only 0 or 255, and
   uncovered pixels are transparent black.
 - **Canvas:** `(IMAGENUMBER_X / D)·W − (cols − 1)·(OVERLAP_X / D)` (and y),
-  floored. Exact for full scans and the 1/2 save; 3–8 px over on the 1/16 save,
-  which is blank margin only, since coordinates match OpenSlide either way.
+  floored. Exact for full scans and the 1/2 save; 3–8 px over on the 1/16 save
+  (7,439 × 15,502 against OpenSlide's 7,436 × 15,494). That is blank margin
+  only: coordinates match OpenSlide either way, and level 0 is bit-exact
+  inside it. Left as is (#40): OpenSlide's 1/16 size is exactly images ×
+  (W − 2, H − 2) = 22 × 338 by 61 × 254, or equivalently our formula with
+  0.5 px of overlap per camera instead of 7.5/16 = 0.47, but no single rule
+  found fits it and the other two samples, and OpenSlide's format page
+  doesn't say how it sizes levels. With one 1/16 sample, a rule fitted to
+  it would be a guess.
 
 ## Placement above level 0 — measured against OpenSlide
 
@@ -189,8 +235,8 @@ differences from level 0:
   its alpha has partial values at image edges from level 1 up (64/128/192 at
   level 1). So pixels can't match bit for bit, and the gate is geometric.
   We place at `pos / 2ⁿ` **rounded to nearest** (`roundShift`): registration
-  against OpenSlide over 62 regions on every level of all samples has mean
-  0.1 px, worst 0.51 (an odd position is x.5 at level 1). Flooring is biased
+  against OpenSlide over 104 regions on every level of all seven samples has
+  mean 0.1 px, worst 0.51 (an odd position is x.5 at level 1). Flooring is biased
   by up to +0.84 px.
 - **Pieces can be fractional** (340 / 8 = 42.5 px at level 5): they are cut at
   rounded boundaries, `round(s·W/k)`, so they tile the stored image without

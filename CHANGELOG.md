@@ -17,6 +17,26 @@ is archived.
 
 ### Added
 
+- **MRXS: BMP and PNG images, and exported slides** (#40). Three
+  openslide-testdata samples that had never been measured now read, each
+  checked against OpenSlide 4.0.1 as a black box:
+  - **BMP24 images** (`Mirax2.2-4-BMP`) were refused. They are plain
+    uncompressed 24-bit Windows bitmaps with rows stored bottom-up, now
+    decoded in pure Go. This adds `wsireader.CompressionBMP` (C
+    `WR_COMPRESSION_BMP` = 12, **C API 1.5**), available in every build.
+  - **PNG images** (`Mirax2.2-4-PNG`) already read; the pixels are now
+    confirmed.
+  - **Version 2.3 exports** (`CMU-1-Exported`, 3DHISTECH SlideMaster's MRXS
+    export that eliminates overlaps) were refused for lacking a camera layout.
+    They are the stitched slide re-tiled into 256×256 images edge to edge,
+    now placed on that grid.
+
+  Level 0 is bit-exact against OpenSlide on all three (36 more golden
+  regions). Higher levels register within 0.51 px, and the export is
+  identical on every level. The 1/16 quick save's canvas, 3–8 px larger
+  than OpenSlide's, is documented as blank margin: no single rule fits all
+  three CMU-1 variants.
+
 - **NDPI AuthCode and format version** (#9, #11). `ndpi.Metadata` gains
   `AuthCode`/`AuthCodeTag` (tag 65428, or 65429; level 0) and `FileFormat`
   (tag 65420), also as `Properties["hamamatsu.AuthCode"]` and

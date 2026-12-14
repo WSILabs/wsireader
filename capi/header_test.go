@@ -173,7 +173,7 @@ func TestHeaderConstants(t *testing.T) {
 		}
 	}
 	// Every compression up to the last known one must have a code.
-	for c := wsireader.CompressionUnknown; c <= wsireader.CompressionPNG; c++ {
+	for c := wsireader.CompressionUnknown; c <= wsireader.CompressionBMP; c++ {
 		if _, ok := compressionCodes[c]; !ok {
 			t.Errorf("compression %v has no WR_COMPRESSION_ code", c)
 		}

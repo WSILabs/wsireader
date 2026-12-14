@@ -37,7 +37,7 @@ type zoomLevel struct {
 	overlapX       float64 // OVERLAP_X/Y: camera overlap in this level's pixels
 	overlapY       float64
 	concat         int    // IMAGE_CONCAT_FACTOR; 0 when absent
-	format         string // IMAGE_FORMAT: JPEG, PNG or BMP
+	format         string // IMAGE_FORMAT: JPEG, PNG, or BMP24 (BMP also accepted)
 	fillBGR        uint32 // IMAGE_FILL_COLOR_BGR
 	images         []storedImage
 }
@@ -59,15 +59,24 @@ type container struct {
 	slideVersion string // GENERAL.CURRENT_SLIDE_VERSION
 	imagesX      int    // GENERAL.IMAGENUMBER_X/Y
 	imagesY      int
-	divisions    int // GENERAL.CameraImageDivisionsPerSide
-	levels       []zoomLevel
-	associated   []assocRecord
-	positions    []cameraPos    // camera grid, row-major
-	otherLayers  map[string]int // hierarchical layers besides zoom: name -> items (should be 0)
-	filesMu      sync.RWMutex
-	files        map[int]*dataFile // opened on first use; guarded by filesMu
-	backing      wsireader.Backing // how data files are read (#39)
-	base         int               // level 0's downsample from full resolution (computeBase)
+	divisions    int // GENERAL.CameraImageDivisionsPerSide; 1 for a grid slide
+	// grid is a slide with no camera layout: no CameraImageDivisionsPerSide,
+	// no position record and zero overlap, its images tiling the canvas
+	// edge to edge (CMU-1-Exported, slide version 2.3: SlideMaster's MRXS
+	// export that eliminates overlaps). Each image sits at its grid cell.
+	grid       bool
+	levels     []zoomLevel
+	associated []assocRecord
+	positions  []cameraPos // camera grid, row-major
+	// otherLayers counts, per hierarchical layer besides zoom, the items
+	// that aren't a level-0 image listed again (same image index and
+	// bytes): 0 on every sample. CMU-1-Exported's "Microscope focus level"
+	// repeats all 40,244 level-0 entries and so counts 0.
+	otherLayers map[string]int
+	filesMu     sync.RWMutex
+	files       map[int]*dataFile // opened on first use; guarded by filesMu
+	backing     wsireader.Backing // how data files are read (#39)
+	base        int               // level 0's downsample from full resolution (computeBase)
 }
 
 // associatedRecords maps the Scan data layer's image records to wsireader
@@ -140,8 +149,12 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 	if c.imagesY, err = c.ini.integer(g, "IMAGENUMBER_Y"); err != nil {
 		return nil, err
 	}
-	if c.divisions, err = c.ini.integer(g, "CameraImageDivisionsPerSide"); err != nil {
-		return nil, err
+	if _, ok := c.ini.get(g, "CameraImageDivisionsPerSide"); ok {
+		if c.divisions, err = c.ini.integer(g, "CameraImageDivisionsPerSide"); err != nil {
+			return nil, err
+		}
+	} else {
+		c.grid, c.divisions = true, 1
 	}
 	if c.imagesX <= 0 || c.imagesY <= 0 || c.divisions <= 0 || c.imagesX%c.divisions != 0 || c.imagesY%c.divisions != 0 {
 		return nil, fmt.Errorf("mrxs: Slidedat.ini: image grid %d×%d doesn't divide into %d×%d camera frames", c.imagesX, c.imagesY, c.divisions, c.divisions)
@@ -204,13 +217,7 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 	for i, l := range hier {
 		if l.name == zoomLayerName {
 			zoom = i
-			continue
 		}
-		items := 0
-		for v := range l.values {
-			items += len(ix.hier[l.first+v])
-		}
-		c.otherLayers[l.name] = items
 	}
 	if zoom < 0 {
 		return nil, fmt.Errorf("mrxs: Slidedat.ini: no %q layer", zoomLayerName)
@@ -224,6 +231,24 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 	}
 	if len(c.levels) == 0 || len(c.levels[0].images) == 0 {
 		return nil, errors.New("mrxs: no images at zoom level 0")
+	}
+	level0 := make(map[indexItem]bool, len(c.levels[0].images))
+	for _, im := range c.levels[0].images {
+		level0[im.item] = true
+	}
+	for i, l := range hier {
+		if i == zoom {
+			continue
+		}
+		items := 0
+		for v := range l.values {
+			for _, it := range ix.hier[l.first+v] {
+				if !level0[it] {
+					items++
+				}
+			}
+		}
+		c.otherLayers[l.name] = items
 	}
 
 	// Associated images and camera positions (non-hierarchical records).
@@ -251,6 +276,19 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 				posItems, posCompressed = items, true
 			}
 		}
+	}
+	if c.grid {
+		// Only the layout measured on CMU-1-Exported: images edge to edge.
+		if posItems != nil {
+			return nil, errors.New("mrxs: camera positions without [GENERAL] CameraImageDivisionsPerSide")
+		}
+		for n, lv := range c.levels {
+			if lv.overlapX != 0 || lv.overlapY != 0 {
+				return nil, fmt.Errorf("mrxs: zoom level %d: overlap %g×%g without camera divisions or positions", n, lv.overlapX, lv.overlapY)
+			}
+		}
+		c.base = c.computeBase()
+		return c, nil
 	}
 	if posItems == nil {
 		return nil, errors.New("mrxs: no camera positions (no " + positionLayerName + " or " + stitchIntensityLayer + " record)")
@@ -288,10 +326,8 @@ func (c *container) readLevel(sec string, items []indexItem) (zoomLevel, error) 
 			return lv, err
 		}
 	}
-	switch lv.format {
-	case "JPEG", "PNG", "BMP":
-	default:
-		return lv, fmt.Errorf("[%s] IMAGE_FORMAT %q (want JPEG, PNG or BMP)", sec, lv.format)
+	if compressionOf(lv.format) == wsireader.CompressionUnknown {
+		return lv, fmt.Errorf("[%s] IMAGE_FORMAT %q (want JPEG, PNG or BMP24)", sec, lv.format)
 	}
 	if v, ok := c.ini.get(sec, "IMAGE_FILL_COLOR_BGR"); ok {
 		if n, err := strconv.ParseUint(v, 10, 32); err == nil {
@@ -364,4 +400,20 @@ func (c *container) close() error {
 	}
 	c.files = map[int]*dataFile{}
 	return first
+}
+
+// compressionOf maps an IMAGE_FORMAT (or an associated record's
+// _IMAGE_TYPE) to its compression, CompressionUnknown for anything else.
+// BMP24 is what Mirax2.2-4-BMP declares; its images are uncompressed 24-bit
+// bitmaps. Plain BMP is accepted too: the decoder checks the header.
+func compressionOf(format string) wsireader.Compression {
+	switch strings.ToUpper(format) {
+	case "JPEG":
+		return wsireader.CompressionJPEG
+	case "PNG":
+		return wsireader.CompressionPNG
+	case "BMP24", "BMP":
+		return wsireader.CompressionBMP
+	}
+	return wsireader.CompressionUnknown
 }

@@ -2,6 +2,7 @@ package mrxs
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	_ "image/jpeg"
@@ -55,19 +56,20 @@ func TestContainerSamples(t *testing.T) {
 					if err != nil {
 						t.Fatalf("level %d image (%d,%d): %v", li, im.x, im.y, err)
 					}
-					cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
+					cfg, format, err := storedConfig(b)
 					if err != nil {
 						t.Fatalf("level %d image (%d,%d): %v", li, im.x, im.y, err)
 					}
-					if cfg.Width != lv.imageW || cfg.Height != lv.imageH || !strings.EqualFold(format, lv.format) {
+					if cfg.Width != lv.imageW || cfg.Height != lv.imageH || compressionOf(format) != compressionOf(lv.format) {
 						t.Fatalf("level %d image (%d,%d): %dx%d %s, want %dx%d %s", li, im.x, im.y, cfg.Width, cfg.Height, format, lv.imageW, lv.imageH, lv.format)
 					}
 				}
 				t.Logf("level %d: %d images %dx%d %s, overlap %.4g, concat %d", li, len(lv.images), lv.imageW, lv.imageH, lv.format, lv.overlapX, lv.concat)
 			}
 
-			if len(c.associated) != 3 {
-				t.Errorf("%d associated images, want label, overview and thumbnail", len(c.associated))
+			// A grid slide (CMU-1-Exported) carries none; OpenSlide lists none.
+			if want := map[bool]int{false: 3, true: 0}[c.grid]; len(c.associated) != want {
+				t.Errorf("%d associated images, want %d", len(c.associated), want)
 			}
 			for _, a := range c.associated {
 				b, err := c.read(a.item)
@@ -84,6 +86,9 @@ func TestContainerSamples(t *testing.T) {
 			}
 
 			cols, rows := c.imagesX/c.divisions, c.imagesY/c.divisions
+			if c.grid {
+				cols, rows = 0, 0 // no camera layout
+			}
 			if len(c.positions) != cols*rows {
 				t.Errorf("%d camera positions, want %d×%d", len(c.positions), cols, rows)
 			}
@@ -104,4 +109,15 @@ func TestContainerSamples(t *testing.T) {
 			t.Logf("version %s, grid %d×%d (%d×%d camera frames, %d scanned), %d data files opened", c.slideVersion, c.imagesX, c.imagesY, cols, rows, scanned, len(c.files))
 		})
 	}
+}
+
+// storedConfig is image.DecodeConfig plus the uncompressed BMP header
+// (24/32-bit, the layout Mirax2.2-4-BMP stores), which the standard
+// library doesn't decode.
+func storedConfig(b []byte) (image.Config, string, error) {
+	if len(b) >= 26 && b[0] == 'B' && b[1] == 'M' {
+		h := int(int32(binary.LittleEndian.Uint32(b[22:])))
+		return image.Config{Width: int(int32(binary.LittleEndian.Uint32(b[18:]))), Height: max(h, -h)}, "bmp", nil
+	}
+	return image.DecodeConfig(bytes.NewReader(b))
 }

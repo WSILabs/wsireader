@@ -7,7 +7,7 @@ import "github.com/wsilabs/wsireader/decoder"
 // waiting for an error wrapping decoder.ErrCodecUnavailable.
 //
 // It answers from the same places a decode dispatches through: PNG is
-// decoded with the standard library; every other compression goes through
+// decoded with the standard library and BMP by wsireader in pure Go; every other compression goes through
 // the decoder registry by its TIFF Compression tag. A codec is available
 // when a decoder is registered for it and is not the stub a cgo codec
 // registers when it is built out (cgo disabled, -tags nocgo or
@@ -21,8 +21,8 @@ import "github.com/wsilabs/wsireader/decoder"
 // Philips sparse tiles, OME-TIFF one-frame levels).
 func CodecAvailable(c Compression) bool {
 	switch c {
-	case CompressionPNG:
-		return true // image/png
+	case CompressionPNG, CompressionBMP:
+		return true // image/png; the BMP decoder is our own, in pure Go
 	case CompressionUnknown, CompressionIRIS:
 		return false
 	}

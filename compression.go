@@ -64,6 +64,14 @@ const (
 	//
 	// Added in v0.16.
 	CompressionPNG
+	// CompressionBMP identifies an uncompressed Windows bitmap tile ("BM"
+	// magic), as MIRAX slides written with IMAGE_FORMAT = BMP24 store
+	// them. Tile bytes are a complete BMP file. Decoded in pure Go
+	// (24- and 32-bit BI_RGB, either row order); other BMP variants fail
+	// to decode.
+	//
+	// Added in v0.77.0.
+	CompressionBMP
 )
 
 // CompressionToTIFFTag returns the TIFF Compression tag value that
@@ -71,8 +79,8 @@ const (
 // Used internally by Level.DecodedTile to dispatch through the
 // decoder package's GetByCompressionTag registry.
 //
-// CompressionIRIS and CompressionPNG return 0 because neither has
-// a TIFF-registered decoder; DecodedTile surfaces ErrCodecNotRegistered
+// CompressionIRIS, CompressionPNG and CompressionBMP return 0 because
+// none has a TIFF-registered decoder; DecodedTile surfaces ErrCodecNotRegistered
 // for these.
 func CompressionToTIFFTag(c Compression) uint16 {
 	switch c {
@@ -124,6 +132,8 @@ func (c Compression) String() string {
 		return "htj2k"
 	case CompressionPNG:
 		return "png"
+	case CompressionBMP:
+		return "bmp"
 	default:
 		return fmt.Sprintf("unknown(%d)", uint8(c))
 	}

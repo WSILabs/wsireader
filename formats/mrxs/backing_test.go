@@ -36,11 +36,14 @@ func TestBacking(t *testing.T) {
 			if got := readAll(t, path, wsireader.BackingAuto, false); !equalAll(got, want) {
 				t.Error("BackingAuto fallback: bytes differ from BackingPread")
 			}
-			// Open reads the camera positions from a data file, so it fails.
-			if tl, err := OpenBacking(path, wsireader.BackingMmap); !errors.Is(err, wsireader.ErrMmapUnavailable) {
-				if err == nil {
-					tl.Close()
-				}
+			// Open reads the camera positions from a data file, so it fails;
+			// a grid slide has none, so its first image read fails instead.
+			tl, err := OpenBacking(path, wsireader.BackingMmap)
+			if err == nil {
+				_, err = tl.c.read(tl.c.levels[0].images[0].item)
+				tl.Close()
+			}
+			if !errors.Is(err, wsireader.ErrMmapUnavailable) {
 				t.Errorf("BackingMmap without mapping: err = %v, want ErrMmapUnavailable", err)
 			}
 		})
