@@ -2,7 +2,10 @@ package ometiff
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+
+	"github.com/wsilabs/wsireader"
 )
 
 // omeClassification names which OME Image indices map to which series
@@ -60,4 +63,54 @@ func classifyImages(metas []OMEImage) (omeClassification, error) {
 		return c, errNoLevelImages
 	}
 	return c, nil
+}
+
+// pageOf returns the top-level TIFF page index holding OME Image i: its
+// first <TiffData IFD> when one is given, else i (one directory per Image,
+// in order, which is what files without TiffData IFDs use).
+func pageOf(metas []OMEImage, i int) int {
+	if metas[i].IFD >= 0 {
+		return metas[i].IFD
+	}
+	return i
+}
+
+// checkSinglePlane refuses a main-pyramid Image whose pixels are stored as
+// more than one plane: channels in separate grayscale directories
+// (fluorescence), several focal planes (SizeZ) or time points (SizeT). The
+// reader reads one directory per pyramid, so such a file would otherwise
+// fail with an unrelated error or show one channel as the slide.
+//
+// Channel planes are counted from the base directory, not the <Channel>
+// list: SizeC over the directory's samples per pixel (spp). Brightfield RGB
+// is 3 channels in one 3-sample directory, though writers describe it
+// either way: CMU-1-Small-Region.ome.tiff lists three 1-sample Channels for
+// one interleaved RGB directory. Measured on LuCa-7color (SizeC 5, spp 1)
+// and retina_large (SizeC 2, spp 1, 64 Z); see #42. The error wraps
+// wsireader.ErrUnsupportedFormat.
+func checkSinglePlane(m OMEImage, i, spp int) error {
+	sizeC := m.SizeC
+	if sizeC <= 0 {
+		sizeC = m.Channels
+	}
+	c := 1
+	if spp > 0 && sizeC > spp {
+		c = (sizeC + spp - 1) / spp
+	}
+	z, t := max(m.SizeZ, 1), max(m.SizeT, 1)
+	if c*z*t == 1 {
+		return nil
+	}
+	var parts []string
+	if c > 1 {
+		parts = append(parts, fmt.Sprintf("%d channels stored as separate planes", c))
+	}
+	if z > 1 {
+		parts = append(parts, fmt.Sprintf("%d focal planes", z))
+	}
+	if t > 1 {
+		parts = append(parts, fmt.Sprintf("%d time points", t))
+	}
+	return fmt.Errorf("ome: image %d (%q) has %s; multichannel, Z-stack and time-series OME-TIFF aren't supported yet (#42): %w",
+		i, m.Name, strings.Join(parts, ", "), wsireader.ErrUnsupportedFormat)
 }

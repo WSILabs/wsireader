@@ -27,6 +27,7 @@ Distilled from the [OME-TIFF specification](https://ome-model.readthedocs.io/en/
 | OneFrame (non-tiled) levels | ✅ | Mixed tiled/non-tiled within a pyramid. L0/L1 typically tiled; L2+ typically OneFrame. Shared `internal/oneframe` package (factored from NDPI in v0.6) drives both formats |
 | SubIFD-based pyramid traversal | ✅ via `internal/tiff.Page.SubIFDOffsets()` + `tiff.File.PageAtOffset()` (added in v0.6) |
 | Multi-image files | ✅ | All main pyramids exposed via `s.Pyramids()`. Single-image files (Leica-1) return a one-element slice; multi-image files (Leica-2) return N |
+| OME Image → TIFF directory | ✅ by `<TiffData IFD>` (#42) | Each Image is read from its lowest `<TiffData IFD>`, falling back to its position when no TiffData gives one. Upstream opentile maps by position, which is the same on every brightfield file we hold (IFD = position), but wrong once an Image takes several directories: LuCa-7color's five channel planes are IFDs 0–4, so its thumbnail is IFD 5, not 1 |
 | Associated macro / label / thumbnail | ✅ | Single-strip raw bytes (no splice on our fixtures); multi-strip planar pages take strip 0 only matching upstream |
 | BigTIFF | ✅ (both fixtures are BigTIFF) |
 | OME-XML metadata | ✅ via `ometiff.MetadataOf(t)` — exposes PhysicalSize per Image |
@@ -60,10 +61,15 @@ Both paths are covered end-to-end by a synthetic in-tree fixture in `ometiff_str
 | Non-uint8 pixel types | ❌ errored | Our fixtures all use uint8. Higher bit-depth and float pixel types are valid OME-XML but beyond wsireader's tile-passthrough scope |
 | Non-RGB photometric / non-JPEG compression | ❌ errored | The spec allows them; our fixtures don't exercise them |
 | Per-image pyramid for macro/label | ❌ ignored | Macro pages have their own SubIFDs (the macro pyramid). We expose only macro L0 as the AssociatedImage, matching upstream |
-| Multi-Z / multi-T / multi-C OME `TileAt(z != 0)` | ⚠️ deferred — half-supported (since v0.7 multi-dim) | `Image.SizeZ()/SizeC()/SizeT()` reflect the OME-XML's `<Pixels SizeZ/SizeT>` + `<Channel>` count (per the T2 gate outcome); but `Level.TileAt(coord{Z != 0, ...})` returns `ErrDimensionUnavailable` because the per-IFD addressing logic isn't wired yet. See "Active limitations" below. |
+| Multichannel (channels in separate directories), multi-Z, multi-T | ❌ refused (#42) | Open fails with an error wrapping `ErrUnsupportedFormat` that names what the image has ("5 channels stored as separate planes", "64 focal planes"). Channel planes are SizeC over the base directory's samples per pixel, not the `<Channel>` count: CMU-1-Small-Region.ome.tiff lists three 1-sample Channels for one interleaved RGB directory. Measured on LuCa-7color (5 channels) and retina_large (2 channels × 64 Z); both previously failed with unrelated errors. Fluorescence/Z support is in discovery (`docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md`) |
 | Multi-file OME sets (companion `.ome.tif` + UUID) | ❌ single-file only | OME allows a logical image split across files via the OME-XML root `UUID` plus `<TiffData><UUID FileName="…">` children and `BinaryOnly` / `MetadataFile` companions. wsireader reads a single self-contained `.ome.tiff`; it does not resolve cross-file `UUID FileName` references. (wsitools likewise emits single-file output only.) BigTIFF OME "should" use `.ome.tf2` / `.ome.tf8` / `.ome.btf` extensions but `.ome.tif(f)` is used regardless — we detect by content, not extension |
 
 ## Multi-dimensional reading (since v0.7)
+
+> **Historical.** The v0.7 multi-dimensional API below (`Level.TileAt`,
+> `Image.SizeZ/SizeC/…`) was removed from the public surface in v0.41, and
+> multi-plane OME images are now refused at open (#42). Kept as a record of
+> the OME plane-addressing notes, which still apply.
 
 wsireader's v0.7 multi-dim closeout introduced cross-format
 `Level.TileAt(TileCoord)` + `Image.SizeZ/SizeC/SizeT/ChannelName/

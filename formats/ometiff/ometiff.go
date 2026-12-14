@@ -71,10 +71,24 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	if err != nil {
 		return nil, err
 	}
+	levelPages := make([]int, len(cls.LevelImages))
+	for k, i := range cls.LevelImages {
+		levelPages[k] = pageOf(md.Images, i)
+		if levelPages[k] >= len(pages) {
+			return nil, fmt.Errorf("ome: OME Image %d is at TIFF page %d, but there are only %d top-level pages", i, levelPages[k], len(pages))
+		}
+		spp, ok := pages[levelPages[k]].SamplesPerPixel()
+		if !ok {
+			spp = 1 // the TIFF default
+		}
+		if err := checkSinglePlane(md.Images[i], i, int(spp)); err != nil {
+			return nil, err
+		}
+	}
 
 	// Default OneFrame tile size: derive from first main pyramid's base page.
 	// cfg is ignored for OME (mirrors upstream Python opentile behavior).
-	oneFrameTileSize, err := defaultOneFrameTileSizeFromFile(pages, cls.LevelImages)
+	oneFrameTileSize, err := defaultOneFrameTileSizeFromFile(pages, levelPages)
 	if err != nil {
 		return nil, err
 	}
@@ -83,10 +97,10 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	allEngines := make([][]omeLevel, 0, len(cls.LevelImages))
 	var dirSpecs []omeDirSpec
 	for k, omeIdx := range cls.LevelImages {
-		if omeIdx >= len(pages) {
-			return nil, fmt.Errorf("ome: OME Image %d has no corresponding TIFF page (only %d top-level pages)", omeIdx, len(pages))
+		if levelPages[k] >= len(pages) {
+			return nil, fmt.Errorf("ome: OME Image %d is at TIFF page %d, but there are only %d top-level pages", omeIdx, levelPages[k], len(pages))
 		}
-		basePage := pages[omeIdx]
+		basePage := pages[levelPages[k]]
 		baseSize, err := pageDims(basePage)
 		if err != nil {
 			return nil, fmt.Errorf("ome: image %d base page: %w", omeIdx, err)
@@ -126,16 +140,17 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if spec.omeIdx < 0 {
 			continue
 		}
-		if spec.omeIdx >= len(pages) {
-			return nil, fmt.Errorf("ome: associated %s OME Image %d has no corresponding TIFF page", spec.imageType, spec.omeIdx)
+		pi := pageOf(md.Images, spec.omeIdx)
+		if pi >= len(pages) {
+			return nil, fmt.Errorf("ome: associated %s OME Image %d is at TIFF page %d, but there are only %d top-level pages", spec.imageType, spec.omeIdx, pi, len(pages))
 		}
-		a, err := newAssociatedImage(spec.imageType, pages[spec.omeIdx], file.ReaderAt())
+		a, err := newAssociatedImage(spec.imageType, pages[pi], file.ReaderAt())
 		if err != nil {
 			return nil, fmt.Errorf("ome: associated %s: %w", spec.imageType, err)
 		}
 		associated = append(associated, a)
 		// Capture associated dirSpec; spec.imageType matches AssociatedImage.Type().
-		dirSpecs = append(dirSpecs, omeDirSpec{page: pages[spec.omeIdx], typ: wsireader.DirAssociated, assoc: spec.imageType})
+		dirSpecs = append(dirSpecs, omeDirSpec{page: pages[pi], typ: wsireader.DirAssociated, assoc: spec.imageType})
 	}
 
 	icc, _ := pages[0].ICCProfile()
@@ -154,12 +169,15 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 
 // defaultOneFrameTileSizeFromFile picks the tile size for non-tiled
 // (OneFrame) levels from the first main pyramid's base page. Mirrors
-// defaultOneFrameTileSize but takes a plain pages slice + indices.
-func defaultOneFrameTileSizeFromFile(pages []*tiff.Page, levelImageIndices []int) (wsireader.Size, error) {
-	if len(levelImageIndices) == 0 {
+// defaultOneFrameTileSize but takes a plain pages slice + page indices.
+func defaultOneFrameTileSizeFromFile(pages []*tiff.Page, levelPages []int) (wsireader.Size, error) {
+	if len(levelPages) == 0 {
 		return wsireader.Size{}, fmt.Errorf("ome: cannot derive tile size — no main pyramids")
 	}
-	first := pages[levelImageIndices[0]]
+	if levelPages[0] >= len(pages) {
+		return wsireader.Size{}, fmt.Errorf("ome: first main pyramid is at TIFF page %d, but there are only %d top-level pages", levelPages[0], len(pages))
+	}
+	first := pages[levelPages[0]]
 	tw, ok := first.TileWidth()
 	if !ok || tw == 0 {
 		return wsireader.Size{}, fmt.Errorf("ome: first main pyramid base page has no TileWidth — cannot default OneFrame tile size")
