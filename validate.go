@@ -56,6 +56,11 @@ const (
 	// several fragments. The slide reads correctly; locating its frames costs
 	// a scan. A Warning.
 	CheckUnverifiedIndex CheckCode = "unverified-index"
+	// CheckUnverifiedVersion flags a file declaring a format version the
+	// reader hasn't been checked against: e.g. an NDPI FileFormat (tag
+	// 65420) other than 1. It is read as the known version; the finding
+	// says the result is unverified. A Warning.
+	CheckUnverifiedVersion CheckCode = "unverified-version"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -112,6 +117,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckInconsistentPyramid: Warning,
 	CheckMissingMetadata:     Warning,
 	CheckUnverifiedIndex:     Warning,
+	CheckUnverifiedVersion:   Warning,
 	CheckOrphanIFD:           Info,
 }
 

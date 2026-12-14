@@ -15,6 +15,19 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **NDPI AuthCode and format version** (#9, #11). `ndpi.Metadata` gains
+  `AuthCode`/`AuthCodeTag` (tag 65428, or 65429; level 0) and `FileFormat`
+  (tag 65420), also as `Properties["hamamatsu.AuthCode"]` and
+  `["hamamatsu.FileFormat"]`. `Validate` warns about a level with a McuStarts
+  table but no AuthCode (`missing-metadata`) and about a FileFormat other
+  than 1 (new `CheckUnverifiedVersion`, `unverified-version`). The basis is
+  20 NanoZoomer files from 4 scanner models: every McuStarts level carries 65428 (an
+  opaque code, different on each level), 65429 is on none, and FileFormat is always 1. None of
+  them gets a finding. `docs/formats/ndpi.md` gains a table of the vendor tags
+  on each page type. Reading is unchanged.
+
 ## [0.76.0] — 2026-12-13
 
 ### Changed

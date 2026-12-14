@@ -20,7 +20,7 @@ Hamamatsu's NanoZoomer scanner output. File extension `.ndpi`. Common in patholo
 | Associated overview | ✅ | The `Magnification == -1.0` page; cropped + pixel-equivalent re-encode |
 | Associated label (synthesized) | ✅ deviation | Cropped from the left 30% of overview — Go-side extension. Disable with `wsireader.WithNDPISynthesizedLabel(false)` |
 | Associated Map pages | ✅ deviation | The `Magnification == -2.0` page (single-channel grayscale uncompressed strip) surfaced as `AssociatedImage` with `Type() == "map"`. Go-side extension; Python opentile filters them out |
-| Format-specific metadata | ✅ via `ndpi.MetadataOf(t)` — source-lens magnification, focal offset, scanner serial |
+| Format-specific metadata | ✅ via `ndpi.MetadataOf(t)` — source-lens magnification, focal offset, scanner serial, FileFormat version, AuthCode |
 
 ## Edge tile semantics
 
@@ -39,7 +39,7 @@ None of our 3 local NDPI fixtures (`CMU-1.ndpi`, `OS-2.ndpi`, `Hamamatsu-1.ndpi`
 
 | Capability | Status |
 |---|---|
-| Multi-Z / multi-T NDPI files | ❌ — wsireader targets 2D pathology slides only |
+| Multi-Z / multi-T NDPI files | ❌ — wsireader targets 2D pathology slides only. When several pages share the top magnification, Hamamatsu's viewer is reported to take the one with the smallest \|ZOffsetFromSlideCenter\| (65424) as the base plane; unmeasured, as no sample has more than one plane (#12) |
 
 ## Parity
 
@@ -66,8 +66,35 @@ NDPI's pixel-size lives on the per-axis TIFF resolution tags — and on every fi
 | `XOffsetFromSlideCenter` / `YOffsetFromSlideCenter` tags (65422 / 65423, SLONG nm) | `Properties["hamamatsu.XOffsetFromSlideCenter"]` / `["hamamatsu.YOffsetFromSlideCenter"]` in nm, written even when 0 and omitted only when the tag is absent; also `ndpi.Metadata.X/YOffsetFromSlideCenterNM` + `HasSlideCenterOffset` (opentile-go#142). Places NDPA annotations (nm from slide center): `px = (x_nm − XOffset) / (MPP.X·1000) + width/2`, likewise for y. |
 | — | NDPI has no `ImageDescription` tag and no operator/user field; `ImageDescription` and `Properties[PropertyUserName]` remain empty |
 | TIFF `Model` tag (e.g. `NanoZoomer`) | `Metadata.Writer` (v0.20) |
+| `FileFormat` tag (65420) on the first page | `Properties["hamamatsu.FileFormat"]`, `ndpi.Metadata.FileFormat` (#11) |
+| `AuthCode` tag (65428, or 65429) on level 0 | `Properties["hamamatsu.AuthCode"]` (decimal), `ndpi.Metadata.AuthCode` + `AuthCodeTag` (#9). Other levels' codes: `Slide.TIFFDirectories()` |
 
 `ndpi.MetadataOf(t)` continues to expose the raw NDPI scanner / source-lens fields.
+
+## Vendor tags by page type (measured)
+
+Measured on 20 NanoZoomer files from 4 scanner models (TIFF `Model`
+`NanoZoomer`, `C12000-02`, `C13220`, `C16300-21MDEU`), 0.1–3.7 GB, by
+walking every IFD (#11). Newer models add many more vendor tags (65433,
+65439–65497); the table lists the ones every file has.
+
+| Page | Compression | Vendor tags on every file |
+|---|---|---|
+| Level with a McuStarts table | 7 (JPEG) | 65420–65426, **65428** |
+| Level without one (CMU-1's smallest, a one-frame JPEG) | 7 (JPEG) | 65420–65425 |
+| Overview (`Magnification` −1) | 7 (JPEG) | 65420–65423 |
+| Map (`Magnification` −2; absent on CMU-1) | **1 (uncompressed)** | 65420–65423 |
+
+- **65420 (FileFormat)** is 1 on every page of every file, the only version
+  Hamamatsu documents. Another value is read the same way, and `Validate`
+  reports `unverified-version` (Warning).
+- **65428 (AuthCode)** is on every level that has 65426 and on nothing
+  else. It is an opaque LONG, different on each level, and not the JPEG
+  restart interval. 65429, reported as a fallback, is on no file. A McuStarts level
+  without either one gets a `missing-metadata` warning from `Validate`.
+  The reader never needs either tag.
+- **65432 (McuStartsHighBytes)** and **65324/65325** are on no file here: all
+  are under 4 GB (#10).
 
 ## Implementation references
 
