@@ -15,6 +15,25 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **OME-TIFF levels stored as JPEG strips now read correctly** (#60).
+  - **What was wrong:** Leica-1/-2.ome.tiff store their small levels
+    (2 and up) as planar JPEG strips, one per row per color plane. wsireader
+    read only strip 0, as upstream opentile does, so those levels showed
+    one row over gray.
+  - **How it surfaced:** with libjpeg-turbo 3.x, one such level (Leica-1
+    level 3) failed outright with "Transform is not perfect".
+  - **Now:** every strip is decoded and the level assembled. Decoded reads
+    are pixel-identical to tifffile on every such level of both files.
+    `Level.Tile` re-encodes each tile as JPEG (quality 95), and
+    `TileLocation` reports `ErrTileNotStored`.
+  - **Tests:** the Leica parity snapshots, which pinned the gray output,
+    now pin the real tiles (levels 2+ only). The Python oracle skips these
+    levels, as it skips labels.
+  - **Related fix:** single-strip one-frame levels now compare the JPEG's
+    own SOF size, not the page size, before padding.
+
 ### Tests
 
 - **MRXS: CMU-2 and CMU-3 measured.** Both are version 1.9 full scans like

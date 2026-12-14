@@ -24,7 +24,8 @@ Distilled from the [OME-TIFF specification](https://ome-model.readthedocs.io/en/
 | Capability | Status | Notes |
 |---|---|---|
 | Tiled pyramid levels | ✅ | Tile bytes are self-contained — OME doesn't carry shared JPEGTables on either of our fixtures, so no splice needed (verified per the v0.6 T5 audit) |
-| OneFrame (non-tiled) levels | ✅ | Mixed tiled/non-tiled within a pyramid. L0/L1 typically tiled; L2+ typically OneFrame. Shared `internal/oneframe` package (factored from NDPI in v0.6) drives both formats |
+| OneFrame (non-tiled) levels | ✅ | Mixed tiled/non-tiled within a pyramid. L0/L1 typically tiled; L2+ typically OneFrame. A single-strip JPEG level goes through the shared `internal/oneframe` package (factored from NDPI in v0.6) |
+| Non-tiled levels in several JPEG strips | ✅ since v0.78 (#60) | Bio-Formats' small levels in Leica-1/-2: planar, one 1-component JPEG per row per plane. Every strip is decoded and the level assembled (pixel-identical to tifffile on every such level); `Tile` re-encodes JPEG q95, `TileLocation` reports `ErrTileNotStored`. Upstream opentile reads strip 0 only — one row over gray — and so did wsireader before (deviation: `docs/deferred.md` §1a) |
 | SubIFD-based pyramid traversal | ✅ via `internal/tiff.Page.SubIFDOffsets()` + `tiff.File.PageAtOffset()` (added in v0.6) |
 | Multi-image files | ✅ | All main pyramids exposed via `s.Pyramids()`. Single-image files (Leica-1) return a one-element slice; multi-image files (Leica-2) return N |
 | OME Image → TIFF directory | ✅ by `<TiffData IFD>` (#42) | Each Image is read from its lowest `<TiffData IFD>`, falling back to its position when no TiffData gives one. Upstream opentile maps by position, which is the same on every brightfield file we hold (IFD = position), but wrong once an Image takes several directories: LuCa-7color's five channel planes are IFDs 0–4, so its thumbnail is IFD 5, not 1 |

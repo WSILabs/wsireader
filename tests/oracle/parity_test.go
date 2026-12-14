@@ -86,6 +86,14 @@ func runParityOnSlide(t *testing.T, slide string) {
 	}
 	pyImage := images[len(images)-1]
 	for li, lvl := range pyImage.Levels {
+		// OME levels stored as JPEG strips (Leica-1/-2's small levels):
+		// Python opentile reads strip 0 only, so its tiles are one row
+		// over gray; wsireader assembles every strip and re-encodes (#60,
+		// docs/deferred.md §1a). The bytes legitimately diverge.
+		if stripLevel(tiler, len(images)-1, li) {
+			t.Logf("slide %s level %d: skipping parity (stored as JPEG strips; Python opentile reads strip 0 only — #60)", filepath.Base(slide), li)
+			continue
+		}
 		positions := samplePositions(lvl.Grid, *fullParity)
 		for _, pos := range positions {
 			our, err := lvl.Tile(pos.X, pos.Y)
@@ -219,4 +227,30 @@ func resolveSlide(dir, name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// stripLevel reports whether level li of pyramid image is an untiled TIFF
+// directory with more than one strip (RowsPerStrip below its height).
+func stripLevel(s *wsireader.Slide, image, li int) bool {
+	dirs, ok := s.TIFFDirectories()
+	if !ok || s.Format() != wsireader.FormatOMETIFF {
+		return false
+	}
+	for _, d := range dirs {
+		if d.Type != wsireader.DirLevel || d.Image != image || d.Level != li {
+			continue
+		}
+		if _, tiled := d.Tag(322); tiled {
+			return false
+		}
+		rps, ok1 := d.Tag(278)
+		h, ok2 := d.Tag(257)
+		if !ok1 || !ok2 {
+			return false
+		}
+		r, _ := rps.Uints()
+		hh, _ := h.Uints()
+		return len(r) == 1 && len(hh) == 1 && r[0] < hh[0]
+	}
+	return false
 }
