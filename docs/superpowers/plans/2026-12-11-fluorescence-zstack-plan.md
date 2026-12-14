@@ -28,6 +28,8 @@ only then decide the API and the order of work.
 | IDC htan_hms (one 2 MB instance of a 53 GB series) | CC BY 4.0 | 36 per series (216 instances = 36 × 6 levels) | **16 allocated, 15 used** (max 24,958) | same structure, uncompressed | 1 |
 | IDC htan_tnp_sardana (one instance of a 43 GB series) | CC BY 4.0 | 40 per series (240 = 40 × 6) | 16 | same structure, **JPEG 2000 lossless** | 1 |
 | IDC htan_wustl (smallest series, 0.5 MB) | CC BY 4.0 | 26 | 16 allocated, values ≤ 88 | same structure, uncompressed; 84×54 images, no pyramid | 1 |
+| LuCa-7color_Scan1.ome.tiff (2.1 GB, local `P:`) | OME sample data by name (a PerkinElmer Vectra scan, converted by Bio-Formats 6.0.0-rc1); **license to check** | **5** despite the name: DAPI, FITC, CY3, Texas Red, CY5, each with an OME display color | **8** (`uint8`, `SignificantBits` 8) | BigTIFF; **one IFD per channel** (IFDs 0–4, `CYX`), each 512-px tiled LZW, 1 sample, BlackIsZero, with its pyramid as **5 SubIFDs** (6 levels, 24,960×34,560 down to 780×1,080); thumbnail, overview and label as RGB LZW strips in IFDs 5–7; 0.498 µm/px, 10× objective | 1 |
+| retina_large.ome.tiff (225 MB, local `P:`) | OME sample data by name (an Imaris `.ims` confocal file, converted by Bio-Formats 6.0.0-rc1); **license to check** | 2 (no names; OME colors red, green) | **8** | classic TIFF; **one IFD per (channel, plane)**, `XYZCT` order: 128 = 2 × 64 at full size; Deflate strips of 1 row, **palette** photometric (3) with a 256-entry colormap per IFD; 3 SubIFD levels (2,048×1,567 to 512×391); Imaris' second resolution level as a separate OME Image (256×195, 32 planes) | **64**, 0.2 µm apart; microscopy (confocal), not a slide scan |
 
 Notes:
 
@@ -71,6 +73,23 @@ Notes:
   planes for brightfield, so finding a DICOM Z-stack means sampling headers.
 - The other Leica samples (Leica-1/-2.scn) aren't on this Windows machine;
   SCN tests have been skipping here.
+- **OME-TIFF multichannel is one grayscale IFD per channel** (and per Z
+  plane), each with its own SubIFD pyramid: the opposite of MIRAX's packing
+  into JPEG components, and the same shape as SCN and DICOM (one image per
+  channel). Both samples are 8-bit, so neither is the >8-bit case.
+- **wsireader can't open either today, and the errors are misleading.**
+  LuCa-7color fails with "associated thumbnail StripOffsets: tag 273
+  missing": the reader takes the OME Image named `thumbnail` to be IFD 1,
+  which is the FITC channel's tiled page; the thumbnail is IFD 5. It assumes
+  one IFD per OME Image instead of reading each Image's `TiffData IFD=`
+  mapping. retina_large fails with "base page has no TileWidth", because its
+  levels are strips. Neither says "multichannel" or "Z-stack". A clear
+  refusal (as MIRAX and DICOM give) is worth doing before any channel
+  support; the IFD mapping is a reader bug in its own right.
+- **retina_large is the first real Z-stack we hold** (64 planes, 0.2 µm).
+  It is microscopy material, like ZVI: a confocal volume, not a scanned
+  slide. It still shows how OME-TIFF stores planes: one IFD per (C, Z), in
+  `DimensionOrder`.
 
 ## IDC survey (v25, 2026-12-11)
 
@@ -122,7 +141,9 @@ Notes:
   channel 0 only.
 - **BIF:** per-Z reads exist internally (synthetic fixture only); the public
   API reaches the nominal plane only.
-- **OME-TIFF:** channel and Z counts only; the reader is 8-bit RGB.
+- **OME-TIFF:** channel and Z counts only; the reader is 8-bit RGB, and
+  multichannel or multi-Z files fail to open with unrelated errors (see the
+  notes on LuCa-7color and retina_large).
 - **DICOM:** refuses multi-optical-path and Z series.
 - **MIRAX:** refuses fluorescence (#6 scope).
 - **NDPI:** `Level.FocalPlane` set from tag 65424; multi-focal grouping
@@ -142,7 +163,7 @@ Notes:
 | MIRAX component mapping | a 3DHISTECH-rendered view of a fluorescence slide (SlideViewer/CaseViewer export), or a slide with one channel known to be empty | settles which JPEG component is which channel |
 | ~~DICOM fluorescence (incl. multiplex)~~ | done: IDC htan_* (see table) | larger HMS/Sardana series are 43–64 GB each |
 | DICOM Z-stack | IDC, DICOM WG26 connectathon data | |
-| OME-TIFF multichannel | OME sample data, HTAN (via IDC/Synapse), Bio-Formats test images | likely the >8-bit cases; check licenses |
+| OME-TIFF multichannel | done for 8-bit: LuCa-7color (5 ch), retina_large (2 ch × 64 Z); a **>8-bit** one still wanted (HTAN, Bio-Formats test images) | check the two samples' licenses |
 | BIF Z-stack | Roche, scanner users | none public known |
 | NDPI Z-stack | Hamamatsu users | none public known |
 
