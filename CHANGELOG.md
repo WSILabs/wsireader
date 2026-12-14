@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.76.0] — 2026-12-13
+
 ### Changed
 
 - **An Aperio SVS thumbnail now takes the slide's ICC profile** (#53).

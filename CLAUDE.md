@@ -177,6 +177,17 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   tiles/s at 1 goroutine, 47k → ~250–350k at 8); flat scaling past that is
   Go allocation, same as SVS. #10 parked: 65324/65325 came from reading
   NDP.view2's code; no file carries them.
+- **v0.76.0 (2026-12-13):** **color speed + Aperio thumbnail color** (#53,
+  openscope-qt's report). The cost wasn't the duplicate transform the issue
+  suspected: profiling the release DLL showed RGBA skipped the codec-scaled
+  fast path (64-px RGBA thumbnail ~300 ms per call, color on or off → ~10
+  ms). Also one lcms2 transform per profile; RGBA packs through the RGB one,
+  byte-identical to lcms2's RGBA transform on all 16.7 M colors. Aperio SVS
+  thumbnails report `ColorSourceSlide` (new optional `SlideColorer`): no
+  document says so, so the bar became "documented **or measured**" — 25
+  Aperio files register with a pyramid render at zero offset, no color
+  shift; Grundium thumbnails are recolored (G +30–39) and stay NONE, as does
+  IFE (Iris copies associated images from its source).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
