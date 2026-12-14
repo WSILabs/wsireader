@@ -89,12 +89,19 @@ func downsample2RGBA(src []byte, w, h int) []byte {
 }
 
 // tissueRegions picks up to n regions of size s at level lvl, centered on
-// scanned cameras, that our level-lvl composite covers at least 3/4 of.
+// scanned cameras (on a grid slide, on level-0 images), that our level-lvl
+// composite covers at least 3/4 of.
 func tissueRegions(t *testing.T, c *container, l *levelLayout, lvl, s, n int, rng *rand.Rand) [][2]int {
 	var scanned []cameraPos
 	for _, p := range c.positions {
 		if p.scanned {
 			scanned = append(scanned, p)
+		}
+	}
+	if c.grid {
+		l0 := c.levels[0]
+		for _, im := range l0.images {
+			scanned = append(scanned, cameraPos{x: im.x/c.base*l0.imageW + l0.imageW/2, y: im.y/c.base*l0.imageH + l0.imageH/2, scanned: true})
 		}
 	}
 	var out [][2]int

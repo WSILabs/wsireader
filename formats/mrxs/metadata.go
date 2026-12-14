@@ -60,7 +60,7 @@ func (c *container) metadata() wsireader.Metadata {
 }
 
 // associatedImage is a label, overview or thumbnail stored as a
-// non-hierarchical record: a standalone JPEG or PNG.
+// non-hierarchical record: a standalone JPEG, PNG or BMP.
 type associatedImage struct {
 	c    *container
 	rec  assocRecord
@@ -70,9 +70,9 @@ type associatedImage struct {
 func (t *Tiler) buildAssociated() []wsireader.AssociatedImage {
 	var out []wsireader.AssociatedImage
 	for _, r := range t.c.associated {
-		comp := map[string]wsireader.Compression{"JPEG": wsireader.CompressionJPEG, "PNG": wsireader.CompressionPNG}[strings.ToUpper(r.format)]
+		comp := compressionOf(r.format)
 		if comp == wsireader.CompressionUnknown {
-			continue // BMP or undeclared: nothing to decode it with yet
+			continue // undeclared or unknown: nothing to decode it with
 		}
 		out = append(out, &associatedImage{c: t.c, rec: r, comp: comp})
 	}

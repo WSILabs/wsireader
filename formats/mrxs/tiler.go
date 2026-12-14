@@ -112,11 +112,7 @@ func OpenBacking(path string, b wsireader.Backing) (_ *Tiler, err error) {
 	var values []wsireader.Level
 	for n := range c.levels {
 		zl := &c.levels[n]
-		comp := map[string]wsireader.Compression{"JPEG": wsireader.CompressionJPEG, "PNG": wsireader.CompressionPNG}[zl.format]
-		if comp == wsireader.CompressionUnknown {
-			// BMP: no sample measured yet and no decoder wired.
-			return nil, fmt.Errorf("mrxs: level %d: %s images aren't supported yet", n, zl.format)
-		}
+		comp := compressionOf(zl.format) // readLevel accepted it
 		tl := &tilerLevel{c: c, n: n, zl: zl, step: base << n, grid: make(map[[2]int]int, len(zl.images)), comp: comp}
 		w, h := c.canvas(n)
 		for i, im := range zl.images {
@@ -293,14 +289,14 @@ func (t *Tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 	}
 }
 
-// ImageDecodedTile decodes PNG stored images (PNG has no TIFF compression
-// tag, so the pooled codec path can't); JPEG falls through to it.
+// ImageDecodedTile decodes PNG and BMP stored images (neither has a TIFF
+// compression tag, so the pooled codec path can't); JPEG falls through to it.
 func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	tl, err := t.level(image, level)
 	if err != nil {
 		return nil, err
 	}
-	if tl.comp != wsireader.CompressionPNG {
+	if tl.comp != wsireader.CompressionPNG && tl.comp != wsireader.CompressionBMP {
 		return nil, fmt.Errorf("mrxs: ImageDecodedTile: %w", fastpath.ErrUnsupported)
 	}
 	b, err := t.ImageRawTile(image, level, tx, ty)

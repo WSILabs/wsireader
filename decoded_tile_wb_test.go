@@ -23,6 +23,7 @@ func TestCompressionToTIFFTag(t *testing.T) {
 		// no-decoder compressions → 0
 		{CompressionIRIS, 0},
 		{CompressionPNG, 0},
+		{CompressionBMP, 0},
 		{CompressionUnknown, 0},
 	}
 	for _, tc := range cases {

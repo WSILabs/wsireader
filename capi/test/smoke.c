@@ -133,14 +133,14 @@ int main(int argc, char** argv) {
     printf("libwsireader api %d.%d, wsireader %s, jpeg=%d lcms2=%d\n", maj, min, ver, jpeg, cm);
 
     /* A release build decodes everything but Iris; Unknown is never available. */
-    for (int32_t c = WR_COMPRESSION_UNKNOWN; c <= WR_COMPRESSION_PNG; c++) {
+    for (int32_t c = WR_COMPRESSION_UNKNOWN; c <= WR_COMPRESSION_BMP; c++) {
         int32_t avail = -1;
         OK(wr_codec_available(c, &avail));
         int want = c != WR_COMPRESSION_UNKNOWN && c != WR_COMPRESSION_IRIS;
         CHECK(avail == want, "wr_codec_available(%d) = %d, want %d", c, avail, want);
     }
     int32_t avail_bad;
-    CHECK(wr_codec_available(WR_COMPRESSION_PNG + 1, &avail_bad) == WR_ERR_ARG, "unknown compression code accepted");
+    CHECK(wr_codec_available(WR_COMPRESSION_BMP + 1, &avail_bad) == WR_ERR_ARG, "unknown compression code accepted");
 
     /* errors */
     wr_slide bad = 0;

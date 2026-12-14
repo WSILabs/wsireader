@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	_ "github.com/wsilabs/wsireader/decoder/all"
 	"github.com/wsilabs/wsireader/internal/assocdecode"
@@ -35,7 +34,7 @@ type oracleDoc struct {
 func composeRGBA(t *testing.T, c *container, lv *zoomLevel, l *levelLayout, x0, y0, w, h int) (rgba []byte, covered int) {
 	t.Helper()
 	rgba = make([]byte, w*h*4)
-	comp := map[string]wsireader.Compression{"JPEG": wsireader.CompressionJPEG, "PNG": wsireader.CompressionPNG}[lv.format]
+	comp := compressionOf(lv.format)
 	decoded := map[int]*decoder.Image{}
 	for _, i := range l.intersecting(x0, y0, w, h) {
 		u := l.units[i]

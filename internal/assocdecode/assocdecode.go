@@ -28,9 +28,14 @@ import (
 // pure Go, needs no cgo decoder, and is not a TIFF codec (no compression tag),
 // so it does not go through the registry. This covers PNG-encoded associated
 // images, e.g. IFE IMAGE_ENCODING_PNG=1 (opentile-go#74), and works under nocgo.
+// BMP (CompressionBMP, MIRAX BMP24 tiles) is decoded the same way, by
+// decodeBMP.
 func ViaCodec(comp wsireader.Compression, data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
-	if comp == wsireader.CompressionPNG {
+	switch comp {
+	case wsireader.CompressionPNG:
 		return decodePNG(data, opts)
+	case wsireader.CompressionBMP:
+		return decodeBMP(data, opts)
 	}
 	tag := wsireader.CompressionToTIFFTag(comp)
 	fac, ok := decoder.GetByCompressionTag(tag)

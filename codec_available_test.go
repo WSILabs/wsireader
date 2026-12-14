@@ -17,6 +17,7 @@ var allCompressions = []wsireader.Compression{
 	wsireader.CompressionJP2K, wsireader.CompressionLZW, wsireader.CompressionAVIF,
 	wsireader.CompressionIRIS, wsireader.CompressionDeflate, wsireader.CompressionWebP,
 	wsireader.CompressionJPEGXL, wsireader.CompressionHTJ2K, wsireader.CompressionPNG,
+	wsireader.CompressionBMP,
 }
 
 func TestAllCompressionsListed(t *testing.T) {
@@ -36,9 +37,9 @@ func TestCodecAvailableMatchesDecode(t *testing.T) {
 	for _, c := range allCompressions {
 		got := wsireader.CodecAvailable(c)
 		t.Logf("%-8s available=%v", c, got)
-		if c == wsireader.CompressionPNG {
+		if c == wsireader.CompressionPNG || c == wsireader.CompressionBMP {
 			if !got {
-				t.Errorf("png: want available (decoded with image/png)")
+				t.Errorf("%s: want available (decoded in pure Go)", c)
 			}
 			continue
 		}
@@ -64,7 +65,7 @@ func TestCodecAvailableMatchesDecode(t *testing.T) {
 func TestCodecAvailablePureGo(t *testing.T) {
 	for _, c := range []wsireader.Compression{
 		wsireader.CompressionNone, wsireader.CompressionLZW,
-		wsireader.CompressionDeflate, wsireader.CompressionPNG,
+		wsireader.CompressionDeflate, wsireader.CompressionPNG, wsireader.CompressionBMP,
 	} {
 		if !wsireader.CodecAvailable(c) {
 			t.Errorf("%s: want available", c)

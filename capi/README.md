@@ -48,6 +48,13 @@ so check `wr_api_version` first. An opened DICOM slide's `wr_metadata_json`
 `properties` include `dicom.series_count`. Schema and rules:
 [`docs/formats/dicom.md`](../docs/formats/dicom.md#listing-and-choosing-a-series).
 
+## BMP tiles (API 1.5)
+
+`WR_COMPRESSION_BMP` (12) is a level or associated image stored as an
+uncompressed Windows bitmap: MIRAX slides written with `IMAGE_FORMAT = BMP24`
+(#40). `wr_tile_raw` returns the BMP file; decoded reads work in every build.
+A library before API 1.5 refuses such a slide at open.
+
 ## Tile locations (API 1.4)
 
 For serving stored tiles straight from object storage with one range read.

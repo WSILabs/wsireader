@@ -52,7 +52,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 1
-#define WR_API_VERSION_MINOR 4
+#define WR_API_VERSION_MINOR 5
 
 typedef uint64_t wr_slide;
 
@@ -99,6 +99,7 @@ typedef uint64_t wr_slide;
 #define WR_COMPRESSION_JPEGXL   9
 #define WR_COMPRESSION_HTJ2K   10
 #define WR_COMPRESSION_PNG     11
+#define WR_COMPRESSION_BMP     12  /* MIRAX BMP24 tiles (since API 1.5) */
 
 #define WR_OVERLAP_NONE      0  /* Grid tiles Size cleanly */
 #define WR_OVERLAP_BORDERED  1  /* tiles carry a redundant border */

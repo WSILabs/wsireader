@@ -40,6 +40,7 @@ var compressionCodes = map[wsireader.Compression]int32{
 	wsireader.CompressionJPEGXL:  9,
 	wsireader.CompressionHTJ2K:   10,
 	wsireader.CompressionPNG:     11,
+	wsireader.CompressionBMP:     12,
 }
 
 var overlapCodes = map[wsireader.OverlapMode]int32{
