@@ -188,6 +188,20 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   Aperio files register with a pyramid render at zero offset, no color
   shift; Grundium thumbnails are recolored (G +30–39) and stay NONE, as does
   IFE (Iris copies associated images from its source).
+- **v0.77.0 (2026-12-13):** **MRXS BMP/PNG/2.3 + NDPI AuthCode.** #40: BMP24
+  tiles (plain 24-bit bottom-up bitmaps) decoded in pure Go — new
+  `CompressionBMP`, **C API 1.5** (`WR_COMPRESSION_BMP` 12); PNG confirmed;
+  version 2.3 = SlideMaster's overlap-free MRXS export, no camera layout,
+  256-px images edge to edge (grid mode only when divisions, positions and
+  overlap are all absent). All three bit-exact vs OpenSlide at level 0, the
+  export on every level. 1/16 quick-save canvas left as documented blank
+  margin (one sample; no rule fits all three). #9/#11: `ndpi.Metadata`
+  AuthCode (65428, opaque, per level) + FileFormat (65420, always 1);
+  `Validate` warns on a McuStarts level without AuthCode and on FileFormat
+  ≠ 1 (new `CheckUnverifiedVersion`); measured on 20 files, 4 scanner models.
+  Claims about Hamamatsu's viewer behavior recorded as unmeasured, not fact.
+  Lesson again: the C smoke test pinned "PNG is the last compression" — a new
+  enum value needs every "last value" bound updated (Go, C, header test).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

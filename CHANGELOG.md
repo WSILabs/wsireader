@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.77.0] — 2026-12-13
+
 ### Added
 
 - **MRXS: BMP and PNG images, and exported slides** (#40). Three
