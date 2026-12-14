@@ -216,7 +216,9 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   CMU-2/3 measured; the adjacent-level gate skips blank glass. Lessons: a
   snapshot made from upstream output can pin a shared bug — look at the
   pixels (identical hashes on every corner tile were the tell); and the Leica
-  OME files had silently left the machine, so nothing ran this path.
+  OME files were never on the Windows dev machine (it was set up from
+  wsi-fixtures + openscope samples), so their tests skipped unnoticed and
+  nothing ran this path.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
@@ -778,7 +780,14 @@ Bare DZI (R19) still parked but pre-prepared via internal/dzi.
 
 ## Sample slides
 
-Local slides live in `/sample_files/` (gitignored). v0.6 fixture set:
+Local slides live in `/sample_files/` (gitignored). **Not every machine has
+all of them:** the list below is the full set the tests know about, from the
+original dev machine. The Windows machine was set up from wsi-fixtures (the
+CI corpus) plus links into `openscope/samples`, and a test whose slide is
+absent skips with "fixture missing" / "not present", which is easy to miss.
+Before relying on a format's local coverage, check the files are actually
+there. Extra local samples: `P:\wsi_sample_files` and `openscope/samples`.
+v0.6 fixture set:
 - `sample_files/svs/CMU-1-Small-Region.svs` (1.9 MB, JPEG) — primary fixture
 - `sample_files/svs/CMU-1.svs` (177 MB, JPEG) — full-slide fixture
 - `sample_files/svs/JP2K-33003-1.svs` (63 MB, JPEG 2000 passthrough) — proves JP2K path works without a codec
