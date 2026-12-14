@@ -203,6 +203,161 @@ should not change after them.
 - openscope-qt: report what it needs (the C calls above, a channel panel,
   GPU windowing); its session builds it.
 
+## API examples
+
+Sketches, not final signatures. Channels use XT375 (22 channels, 16-bit),
+Z uses retina_large (2 channels × 64 planes). Existing calls are as in
+`capi/wsireader.h` 1.5 and `python/wsireader/slide.py`.
+
+### Go
+
+Channels:
+
+```go
+s, err := wsireader.OpenFile("XT375.ome.tif", wsireader.WithPlanes()) // without it: today's #58 refusal
+if err != nil {
+    return err
+}
+defer s.Close()
+
+p, _ := s.Pyramid(0)
+for c, ch := range p.Channels {
+    fmt.Println(c, ch.Name, ch.BitsStored, ch.Color) // 0 DNA1 16 &{0 0 255} ...
+}
+
+// One channel is an ordinary *Pyramid; every existing read works on it.
+cd45, err := p.Plane(1, p.NominalFocalPlane)
+lvl, _ := cd45.Level(0)
+r := wsireader.Region{X: 2000, Y: 1500, W: 512, H: 512}
+img, err := lvl.ReadRegion(r)
+// img.Format == decoder.PixelFormatGray16; img.Pix holds little-endian uint16
+_, err = lvl.ReadRegion(r, wsireader.WithFormat(decoder.PixelFormatRGB)) // fails: no RGB from Gray16
+
+raw, _ := lvl.Tile(3, 2)         // that channel's stored Deflate tile
+loc, _ := lvl.TileLocation(3, 2) // its bytes in the file, for tile servers
+
+// The base pyramid: metadata reads, pixel reads fail.
+base, _ := p.Level(0)
+_, err = base.ReadRegion(r) // errors.Is(err, wsireader.ErrPlaneRequired)
+
+// Display: a window and a color per channel, added into RGB8.
+d, _ := p.DisplayDefaults(p.NominalFocalPlane) // windows from percentiles, colors from the file
+d[1].Max = 4000
+rgb, _ := p.RenderComposite(p.NominalFocalPlane,
+    wsireader.Region{W: 5712, H: 4779}, wsireader.Size{W: 1024, H: 857}, d)
+```
+
+Z (retina_large):
+
+```go
+p, _ := s.Pyramid(0)
+for z, fp := range p.FocalPlanes {
+    fmt.Printf("z=%d offset=%+.1f µm\n", z, fp.OffsetMicrons) // per plane, not a fixed step
+}
+green, _ := p.Plane(1, 40) // channel 1, plane 40
+img, _ := green.ReadRegionScaled(src, wsireader.Size{W: 512, H: 391}) // Gray8
+
+// Focus through the stack: one channel, every plane.
+for z := range p.FocalPlanes {
+    v, _ := p.Plane(1, z)
+    img, _ := v.ReadRegion(r)
+    _ = img
+}
+```
+
+A brightfield Z-stack (BIF, NDPI, once we have samples) needs no option:
+the base pyramid reads the nominal plane as today, and the other planes
+are RGB.
+
+```go
+s, _ := wsireader.OpenFile("stack.bif")
+p, _ := s.Pyramid(0)
+img, _ := p.ReadRegionScaled(src, out)        // nominal plane, RGB, as today
+above, _ := p.Plane(0, p.NominalFocalPlane+1) // RGB; WithSRGB still applies the slide's ICC
+```
+
+### C (API 1.6)
+
+```c
+wr_open_opts oo = { .struct_size = sizeof oo, .flags = WR_OPEN_PLANES };
+wr_slide s;
+if (wr_open("XT375.ome.tif", &oo, &s) != WR_OK) { /* wr_last_error */ }
+
+wr_pyramid_info pi = { .struct_size = sizeof pi };
+wr_pyramid_info_get(s, 0, &pi); /* new tail fields: channel_count,
+                                   focal_plane_count, nominal_focal_plane */
+
+for (int32_t c = 0; c < pi.channel_count; c++) {
+    wr_channel_info ci = { .struct_size = sizeof ci };
+    wr_channel_info_get(s, 0, c, &ci); /* name[64], samples, bits_stored,
+                                          has_color, color_rgb[3], component */
+}
+
+/* A plane view is a pyramid id: pass it wherever a pyramid argument goes. */
+int32_t cd45;
+wr_plane(s, /*pyramid*/ 0, /*c*/ 1, /*z*/ pi.nominal_focal_plane, &cd45);
+
+wr_decode_opts d = { .struct_size = sizeof d, .pixel_format = WR_PIXEL_GRAY16 };
+wr_image img = { .struct_size = sizeof img };                 /* data == NULL: size query */
+wr_read_region(s, cd45, 0, 2000, 1500, 512, 512, &d, &img);
+img.capacity = (size_t)img.stride * img.height;
+img.data = malloc(img.capacity);
+wr_read_region(s, cd45, 0, 2000, 1500, 512, 512, &d, &img); /* little-endian uint16 */
+
+wr_tile_raw(s, cd45, 0, 3, 2, buf, cap, &n);              /* existing call, the plane's tile */
+wr_read_region(s, 0, 0, 0, 0, 512, 512, &d, &img);        /* base pyramid: WR_ERR_PLANE_REQUIRED */
+
+/* Z */
+wr_focal_plane_info fi = { .struct_size = sizeof fi };
+wr_focal_plane_info_get(s, 0, 40, &fi);                   /* fi.offset_microns */
+int32_t g40;
+wr_plane(s, 0, 1, 40, &g40);
+
+/* Composite */
+wr_channel_display cd[22];
+wr_display_defaults(s, 0, z, cd, 22);
+cd[1].max = 4000;
+wr_render_composite(s, 0, z, x, y, w, h, out_w, out_h, cd, 22, &img); /* RGB8 */
+```
+
+### Python
+
+```python
+import numpy as np
+import wsireader
+
+with wsireader.Slide("XT375.ome.tif", planes=True) as s:
+    p = s.pyramids[0]
+    for ch in p.channels:
+        print(ch.name, ch.bits_stored, ch.color)   # 'CD45', 16, (0, 255, 0)
+
+    cd45 = p.plane(c=1, z=p.nominal_focal_plane)   # the same Pyramid type
+    a = cd45.levels[0].read_region(2000, 1500, 512, 512)
+    a.dtype, a.shape                               # uint16, (512, 512)
+
+    d = p.display_defaults()                       # list of ChannelDisplay
+    d[1].max = 4000
+    rgb = p.render_composite(out=(1024, 857), display=d)  # uint8, (857, 1024, 3)
+
+with wsireader.Slide("retina_large.ome.tiff", planes=True) as s:
+    p = s.pyramids[0]
+    offsets = [fp.offset_microns for fp in p.focal_planes]  # 64 values
+    stack = np.stack([p.plane(1, z).levels[2].read_region(0, 0, 512, 391)
+                      for z in range(len(p.focal_planes))])  # (64, 391, 512) uint8
+```
+
+### What the examples surface
+
+- **Python needs a `Pyramid` class first.** `Slide.levels` reaches only
+  pyramid 0 today, so `s.pyramids[i]` is new work. It's worth doing anyway
+  for OME files that hold several images.
+- **Z profiles take one `Plane()` call per plane.** A view is only an id,
+  so that's cheap, but a `ReadRegionZ` that returns a whole stack could
+  come later. Wait for a real Z sample to ask for it.
+- **`WR_ERR_PLANE_REQUIRED` exists only if open question 2 is answered
+  "choose a plane".** Channel 0 or a composite as the base wouldn't need
+  it.
+
 ## Gates
 
 - **Exact pixels per plane:** every plane, every level, compared to the
