@@ -28,8 +28,9 @@ only then decide the API and the order of work.
 | IDC htan_hms (one 2 MB instance of a 53 GB series) | CC BY 4.0 | 36 per series (216 instances = 36 × 6 levels) | **16 allocated, 15 used** (max 24,958) | same structure, uncompressed | 1 |
 | IDC htan_tnp_sardana (one instance of a 43 GB series) | CC BY 4.0 | 40 per series (240 = 40 × 6) | 16 | same structure, **JPEG 2000 lossless** | 1 |
 | IDC htan_wustl (smallest series, 0.5 MB) | CC BY 4.0 | 26 | 16 allocated, values ≤ 88 | same structure, uncompressed; 84×54 images, no pyramid | 1 |
-| LuCa-7color_Scan1.ome.tiff (2.1 GB, local `P:`) | OME sample data by name (a PerkinElmer Vectra scan, converted by Bio-Formats 6.0.0-rc1); **license to check** | **5** despite the name: DAPI, FITC, CY3, Texas Red, CY5, each with an OME display color | **8** (`uint8`, `SignificantBits` 8) | BigTIFF; **one IFD per channel** (IFDs 0–4, `CYX`), each 512-px tiled LZW, 1 sample, BlackIsZero, with its pyramid as **5 SubIFDs** (6 levels, 24,960×34,560 down to 780×1,080); thumbnail, overview and label as RGB LZW strips in IFDs 5–7; 0.498 µm/px, 10× objective | 1 |
-| retina_large.ome.tiff (225 MB, local `P:`) | OME sample data by name (an Imaris `.ims` confocal file, converted by Bio-Formats 6.0.0-rc1); **license to check** | 2 (no names; OME colors red, green) | **8** | classic TIFF; **one IFD per (channel, plane)**, `XYZCT` order: 128 = 2 × 64 at full size; Deflate strips of 1 row, **palette** photometric (3) with a 256-entry colormap per IFD; 3 SubIFD levels (2,048×1,567 to 512×391); Imaris' second resolution level as a separate OME Image (256×195, 32 planes) | **64**, 0.2 µm apart; microscopy (confocal), not a slide scan |
+| LuCa-7color_Scan1.ome.tiff (2.1 GB, local `P:`) | OME sample data, `sub-resolutions/Fluorescence/` (a PerkinElmer Vectra scan, converted by Bio-Formats 6.0.0-rc1); **CC BY 4.0** | **5** despite the name: DAPI, FITC, CY3, Texas Red, CY5, each with an OME display color | **8** (`uint8`, `SignificantBits` 8) | BigTIFF; **one IFD per channel** (IFDs 0–4, `CYX`), each 512-px tiled LZW, 1 sample, BlackIsZero, with its pyramid as **5 SubIFDs** (6 levels, 24,960×34,560 down to 780×1,080); thumbnail, overview and label as RGB LZW strips in IFDs 5–7; 0.498 µm/px, 10× objective | 1 |
+| retina_large.ome.tiff (225 MB, local `P:`) | OME sample data, `sub-resolutions/Z-stack/` (an Imaris `.ims` confocal file, converted by Bio-Formats 6.0.0-rc1); **CC BY 4.0** | 2 (no names; OME colors red, green) | **8** | classic TIFF; **one IFD per (channel, plane)**, `XYZCT` order: 128 = 2 × 64 at full size; Deflate strips of 1 row, **palette** photometric (3) with a 256-entry colormap per IFD; 3 SubIFD levels (2,048×1,567 to 512×391); Imaris' second resolution level as a separate OME Image (256×195, 32 planes) | **64**, 0.2 µm apart; microscopy (confocal), not a slide scan |
+| XT375.ome.tif (682 MB, `sample_files/ome-tiff/`) | Zenodo [19355873](https://zenodo.org/records/19355873) (porcine kidney xenograft multiplex IF, written by `palom 2025.7.1`), **CC BY 4.0** | **22**, named (DNA1, CD45, Ki67, CD3e, CD8a, FOXP3, PD1, HLA-DR, CD31, SMA, …) | **16, all used**: maxima up to 65,074, 11 channels use all 16 bits, but the 99.9th percentiles are 406–16,095 | BigTIFF; one grayscale IFD per channel (22), 1024-px **Deflate** tiles, each with a 3-SubIFD pyramid (5,712×4,779 down to 714×598); 0.65 µm/px | 1 |
 
 Notes:
 
@@ -86,6 +87,14 @@ Notes:
   levels are strips. Neither says "multichannel" or "Z-stack". A clear
   refusal (as MIRAX and DICOM give) is worth doing before any channel
   support; the IFD mapping is a reader bug in its own right.
+- **XT375 is the first >8-bit multichannel pyramid we hold** (the IDC
+  HTAN series are DICOM). It uses its 16 bits, but faint: most channels'
+  99.9th percentile sits under a quarter of the range, so display needs a
+  per-channel window (as Bio-Formats/OMERO rendering settings do), and a
+  fixed 16→8-bit scaling would flatten most markers to black. Same layout
+  as LuCa-7color (one IFD per channel, SubIFD pyramids) with Deflate
+  instead of LZW. wsireader refuses it with the #58 error ("22 channels
+  stored as separate planes").
 - **retina_large is the first real Z-stack we hold** (64 planes, 0.2 µm).
   It is microscopy material, like ZVI: a confocal volume, not a scanned
   slide. It still shows how OME-TIFF stores planes: one IFD per (C, Z), in
@@ -162,8 +171,8 @@ Notes:
 | ~~Zeiss fluorescence + Z~~ | done: these are **ZVI**, not CZI (the CZI samples are brightfield) | Zeiss-2-Stacked.zvi (15 planes) and the two mosaic ZVIs (2.2 GB) not fetched |
 | MIRAX component mapping | a 3DHISTECH-rendered view of a fluorescence slide (SlideViewer/CaseViewer export), or a slide with one channel known to be empty | settles which JPEG component is which channel |
 | ~~DICOM fluorescence (incl. multiplex)~~ | done: IDC htan_* (see table) | larger HMS/Sardana series are 43–64 GB each |
-| DICOM Z-stack | IDC, DICOM WG26 connectathon data | |
-| OME-TIFF multichannel | done for 8-bit: LuCa-7color (5 ch), retina_large (2 ch × 64 Z); a **>8-bit** one still wanted (HTAN, Bio-Formats test images) | check the two samples' licenses |
+| DICOM Z-stack | IDC, DICOM WG26 connectathon data | WG-26's connectathon site (2024–2026 pages, checked 2026-12-13) links requirements and results slides but no image downloads, and nothing mentions focal planes; the 2024 event required one focal plane. Its 2025 minutes list multiple Z-planes as planned for future events |
+| OME-TIFF multichannel | done: LuCa-7color (5 ch, 8-bit), retina_large (2 ch × 64 Z, 8-bit), **XT375 (22 ch, 16-bit, pyramid)**, all CC BY 4.0 | OME's sample page (<https://ome-model.readthedocs.io/en/stable/ome-tiff/data.html>, 2026-12-13) lists no >8-bit multichannel file: the only stated bit depth is 8 (Tubhiswt). XT375 came from Zenodo instead (found 2026-12-14); the record's five other slides are 0.7–22 GB. MCMICRO's exemplars ship raw camera tiles only (CC BY-NC) |
 | BIF Z-stack | Roche, scanner users | none public known |
 | NDPI Z-stack | Hamamatsu users | none public known |
 
