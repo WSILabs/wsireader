@@ -23,6 +23,8 @@ import (
 	"iter"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/internal/fastpath"
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
@@ -120,6 +122,7 @@ func pageDims(p *tiff.Page) (wsireader.Size, error) {
 // *tiff.Page slice in the same order (used by the TIFF-tag provider to
 // capture dirSpecs at Open time).
 // Dispatches per-page on TileWidth: tiled pages → tiledImage,
+// non-tiled JPEG pages in several strips → stripImage (#60), other
 // non-tiled pages → oneframe.Image.
 func buildLevels(
 	file *tiff.File,
@@ -159,6 +162,22 @@ func buildLevels(
 				Downsample:   float64(baseSize.W) / float64(ti.size.W),
 			})
 			engines = append(engines, ti)
+		} else if isMultiStripJPEG(p) {
+			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
+			}
+			valueLevels = append(valueLevels, wsireader.Level{
+				Index:        si.index,
+				PyramidIndex: si.pyrIndex,
+				Size:         si.size,
+				TileSize:     si.tileSize,
+				Grid:         si.grid,
+				Compression:  wsireader.CompressionJPEG,
+				MPP:          si.mpp,
+				Downsample:   float64(baseSize.W) / float64(si.size.W),
+			})
+			engines = append(engines, si)
 		} else {
 			of, err := newOneFrameImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
 			if err != nil {
@@ -362,4 +381,19 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	}
 	off, n, err := tl.tileLocation(tx, ty)
 	return 0, off, n, err
+}
+
+// ImageDecodedTile decodes strip levels (stripImage) from their assembled
+// pixels, exactly; other levels decline (fastpath.ErrUnsupported) and take
+// the raw-tile path.
+func (t *tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOptions) (*decoder.Image, error) {
+	eng, err := t.engine(image, level)
+	if err != nil {
+		return nil, err
+	}
+	si, ok := eng.(*stripImage)
+	if !ok {
+		return nil, fastpath.ErrUnsupported
+	}
+	return si.decodedTile(tx, ty, opts)
 }

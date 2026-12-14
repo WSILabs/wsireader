@@ -319,7 +319,13 @@ func (l *Image) buildPaddedJPEG() ([]byte, error) {
 	if paddedW > 0xFFFF || paddedH > 0xFFFF {
 		return nil, fmt.Errorf("%w: oneframe page %dx%d exceeds SOF uint16 range", wsireader.ErrBadJPEGBitstream, paddedW, paddedH)
 	}
-	if paddedW == l.size.W && paddedH == l.size.H {
+	// Compare with the SOF's own dimensions, not the page's: an OME
+	// one-frame strip declares only part of the level (Leica-1.ome.tiff
+	// level 3: SOF 576×1 for a 576×600 page, #60). Leaving that SOF in
+	// place when the page size happens to be MCU-aligned made the
+	// extend-frame crop reach past the declared image, which libjpeg-turbo
+	// 3.x rejects ("Transform is not perfect").
+	if int(sof.Width) == paddedW && int(sof.Height) == paddedH {
 		return buf, nil
 	}
 	rewrote, err := jpeg.ReplaceSOFDimensions(buf, uint16(paddedW), uint16(paddedH))

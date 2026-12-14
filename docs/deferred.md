@@ -82,6 +82,24 @@ Python opentile 0.20.0. Each entry names the upstream behavior, our
 deviation, and why. This section is the canonical source of truth;
 README.md and per-format docs link here.
 
+### OME-TIFF levels stored as JPEG strips (since v0.78, #60)
+
+- **Upstream:** a non-tiled OME level is read from its first strip only
+  (one-frame model). Bio-Formats stores the small levels of Leica-1/-2
+  as planar JPEG strips, one 1-component JPEG per row per plane (Leica-1
+  level 3: 3 × 600 = 1,800 strips), so upstream serves one row of the
+  first plane over gray.
+- **wsireader:** decodes every strip and assembles the level
+  (`formats/ometiff/stripimage.go`); decoded reads are pixel-identical to
+  tifffile on every such level of Leica-1 and Leica-2. `Level.Tile`
+  re-encodes each tile as JPEG (quality 95), since strips can't be cut
+  into tiles losslessly, and `TileLocation` reports `ErrTileNotStored`.
+- **Reason:** upstream's output for these levels is not the image. The
+  old parity snapshots pinned it, which hid the bug until libjpeg-turbo
+  3.x refused one of the crops ("Transform is not perfect").
+- **Parity:** the Python oracle skips these levels
+  (`tests/oracle/parity_test.go`, `stripLevel`), as it skips labels (L10).
+
 ### NDPI synthesized label (since v0.2)
 
 - **Upstream:** `NdpiTiler.labels` returns empty — Python opentile does
