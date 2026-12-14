@@ -202,6 +202,21 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   Claims about Hamamatsu's viewer behavior recorded as unmeasured, not fact.
   Lesson again: the C smoke test pinned "PNG is the last compression" — a new
   enum value needs every "last value" bound updated (Go, C, header test).
+- **v0.78.0 (2026-12-13):** **OME-TIFF correctness.** #60: Leica-1/-2's small
+  levels are planar JPEG strips (one 1-component JPEG per row per plane);
+  wsireader — like upstream opentile — read strip 0 only, serving one row
+  over gray, and the parity snapshots pinned it. Surfaced only because
+  libjpeg-turbo 3.x refused one crop ("Transform is not perfect": a 576×1
+  SOF left unpadded on an MCU-aligned page). New `stripImage` assembles every
+  strip — pixel-identical to tifffile on every such level — and re-encodes
+  raw tiles (q95); deviation in deferred.md §1a, oracle skips them. #58: OME
+  Images map to directories by `<TiffData IFD>`; multichannel/Z/T images
+  refused clearly (channel planes = SizeC ÷ the directory's spp, since
+  CMU-1-Small-Region lists three 1-sample Channels for RGB). #59: MRXS
+  CMU-2/3 measured; the adjacent-level gate skips blank glass. Lessons: a
+  snapshot made from upstream output can pin a shared bug — look at the
+  pixels (identical hashes on every corner tile were the tell); and the Leica
+  OME files had silently left the machine, so nothing ran this path.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

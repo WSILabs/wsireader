@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.78.0] — 2026-12-13
+
 ### Fixed
 
 - **OME-TIFF levels stored as JPEG strips now read correctly** (#60).
@@ -34,18 +36,6 @@ is archived.
   - **Related fix:** single-strip one-frame levels now compare the JPEG's
     own SOF size, not the page size, before padding.
 
-### Tests
-
-- **MRXS: CMU-2 and CMU-3 measured.** Both are version 1.9 full scans like
-  CMU-1. Level 0 is bit-exact against OpenSlide (24 more golden regions), and
-  every level registers with OpenSlide within 0.31 px.
-  - The adjacent-level registration gate now skips blank-glass regions
-    (luminance standard deviation below 2), where the shift estimator has
-    nothing to lock onto. It drifted to its ±3 px window edge on three
-    CMU-3 regions (texture ≤ 0.3).
-
-### Fixed
-
 - **OME-TIFF: multichannel and Z-stack files are refused clearly** (#42).
   - **Before:** they failed with unrelated errors. LuCa-7color (5
     fluorescence channels) gave "associated thumbnail StripOffsets: tag 273
@@ -59,6 +49,16 @@ is archived.
     `<TiffData IFD>` rather than by position, which picked the wrong page
     once an image took several. Every brightfield file we hold maps the same
     either way.
+
+### Tests
+
+- **MRXS: CMU-2 and CMU-3 measured.** Both are version 1.9 full scans like
+  CMU-1. Level 0 is bit-exact against OpenSlide (24 more golden regions), and
+  every level registers with OpenSlide within 0.31 px.
+  - The adjacent-level registration gate now skips blank-glass regions
+    (luminance standard deviation below 2), where the shift estimator has
+    nothing to lock onto. It drifted to its ±3 px window edge on three
+    CMU-3 regions (texture ≤ 0.3).
 
 ## [0.77.0] — 2026-12-13
 
