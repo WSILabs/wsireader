@@ -39,18 +39,18 @@ full pyramid with the same levels. Raw tiles, tile locations and caches can
 only be per plane. Any API can choose how planes are named and grouped, not
 what is stored.
 
-## The model: Slide → Scene → Plane → Level
+## The model: Slide → Pyramid → Plane → Level
 
 ```go
-s.Scenes() []*Scene              // OME Images, SCN regions, DICOM pyramids (CP 2135); usually 1
-s.Scene(i) (*Scene, error)
-s.Default() *Plane               // scene 0, channel 0, nominal Z: the brightfield shortcut
+s.Pyramids() []*Pyramid          // DICOM Pyramid UIDs, OME Images, SCN regions; usually 1
+s.Pyramid(i) (*Pyramid, error)
+s.Default() *Plane               // pyramid 0, channel 0, nominal Z: the brightfield shortcut
 
-sc.Channels    []Channel         // len 1 for brightfield
-sc.FocalPlanes []FocalPlane      // len 1 without Z
-sc.NominalFocalPlane int          // BIF: the middle plane; NDPI: offset 0
-sc.Plane(c, z int) (*Plane, error)
-sc.LevelCount() int; sc.Size() Size // geometry shared by every plane
+pyr.Channels    []Channel         // len 1 for brightfield
+pyr.FocalPlanes []FocalPlane      // len 1 without Z
+pyr.NominalFocalPlane int          // BIF: the middle plane; NDPI: offset 0
+pyr.Plane(c, z int) (*Plane, error)
+pyr.LevelCount() int; pyr.Size() Size // geometry shared by every plane
 
 p.Levels []Level; p.Level(i) (*Level, error)
 p.Channel Channel; p.FocalPlane FocalPlane; p.C, p.Z int
@@ -75,33 +75,64 @@ type FocalPlane struct {
 }
 ```
 
-- **Only planes read pixels.** A Scene is metadata plus display (composite,
+- **Only planes read pixels.** A Pyramid is metadata plus display (composite,
   thumbnail); there is no half-usable container whose reads fail.
-- **A Plane is today's `Pyramid`**, renamed and given its (C, Z). Every
-  read we have keeps working on it unchanged.
-- **`Scene`, not `Image`:** v0.41 renamed `Image` to `Pyramid` once, and
-  `decoder.Image` is the pixel buffer; signatures like
-  `func (*Scene) RenderThumbnail() *decoder.Image` stay unambiguous. "Scene"
-  is CZI's and Bio-Formats-adjacent usage for one imaged area (open
-  question 1).
+- **`Pyramid` keeps its navigation role and gives its reads to `Plane`.**
+  `s.Pyramid(i)` still returns the i-th imaged area; today's cross-level
+  reads (`ReadRegionScaled`, `ScaledStrips`, `RenderThumbnail`…) move down
+  to `Plane`, which is given its (C, Z). Old read calls on a `*Pyramid`
+  fail to compile instead of silently changing meaning.
+- **`Pyramid` in DICOM's sense** (see "Why Pyramid: DICOM's meaning"
+  below): one multi-resolution representation of an imaged area, holding
+  every channel (optical path) and focal plane.
 - **Internally** each plane gets its own image id. Readers keep their
   `(image, level)` signatures, with `image` now a plane id; a reader with
-  planes implements `planeReader.Plane(scene, c, z) (id int, err error)`.
+  planes implements `planeReader.Plane(pyramid, c, z) (id int, err error)`.
   The caches, already keyed by image (`frameCacheKey`, per-pyramid strip
   caches), keep planes apart with no new key.
 - **Planes must share level geometry** (sizes, tile sizes, downsamples):
-  true of every sample; a scene where they differ refuses to open.
+  true of every sample; a pyramid where they differ refuses to open.
 - **Every consumer ports**, so the additive draft's safeguards go: no
   `WithPlanes` opt-in, no `ErrPlaneRequired`. An RGB-only consumer is
   protected by pixel formats instead: asking for RGB from a Gray16 plane
   fails.
+
+### Why Pyramid: DICOM's meaning (checked 2026-12-14)
+
+The name follows DICOM, the standard our users meet most.
+
+- **The standard:** PS3.3 C.7.11.1 (Multi-Resolution Pyramid Module)
+  defines Pyramid UID (0008,0019) as the "unique identifier of a
+  multi-resolution representation of an image". A.32.8.1 says a VL Whole
+  Slide Microscopy image "may be one layer of a Multi-Resolution Pyramid",
+  and its note says one instance may hold "an entire high resolution,
+  multi-focal depth, multi-spectral Acquisition". So **one layer of a
+  DICOM pyramid can carry every focal plane and optical path**: the
+  pyramid is the container of planes, not a plane.
+- **The files agree:** all 60 instances of IDC-HTAN-OHSU (12 optical paths
+  × 5 levels, one channel per instance) carry **one** Pyramid UID. In
+  IDC-TCGA-LUAD the THUMBNAIL instance shares its pyramid's UID too (the
+  standard calls a thumbnail a possible apex layer; we keep surfacing it
+  as an associated image). The native-scanner DICOM we hold (Leica-4,
+  3DHISTECH-2, Grundium) carry no Pyramid UID; for them a series is one
+  pyramid, as now.
+- **No DICOM Z sample** shares a pyramid with other planes yet; the
+  standard's note is the evidence for Z until one turns up.
+- **The other names:** "Image" (OME, QuPath) clashes with `decoder.Image`
+  and was renamed away in v0.41; "Series" (Bio-Formats, tifffile) clashes
+  with DICOM Series, which we expose; "Region" (Leica SCN) clashes with
+  `wsireader.Region`; "Scene" (Zeiss CZI, BioIO) is microscopy vocabulary
+  with no DICOM match.
+
+The DICOM reader groups instances by Pyramid UID when present: several
+pyramids in one series become several `Pyramid`s.
 
 ### Keeping Z in mind: what not to bake in
 
 - **Plane, not channel.** `Plane(c, z)` takes both from the first release,
   even while Z stays 1 for most formats.
 - **A plane isn't always grayscale.** BIF and NDPI Z planes are RGB, so the
-  pixel format belongs to the plane, not the scene.
+  pixel format belongs to the plane, not the pyramid.
 - **Z spacing isn't uniform and Z 0 isn't nominal.** Each `FocalPlane`
   carries its own offset; the nominal plane is an index.
 - **Channels compose, focal planes don't.** The composite combines channels
@@ -133,7 +164,7 @@ What follows for this design:
   recommendation matches.
 - **QuPath's all-channels read** is a real need for analysis, but with
   channels stored apart it costs one read per channel: a helper over plane
-  reads (`Scene.ReadPlanes`), not the core.
+  reads (`Pyramid.ReadPlanes`), not the core.
 - **The display model is the same everywhere** (color, window, on/off).
   From it: `ChannelDisplay` keeps the **data range** next to the window
   (OME-Zarr's `min`/`max` vs `start`/`end`), and the composite takes a
@@ -213,9 +244,9 @@ type ChannelDisplay struct {
 }
 type Combine int // CombineAdd (OMERO) or CombineMax ("lighten", large_image)
 
-func (sc *Scene) DisplayDefaults(z int) ([]ChannelDisplay, error)
-func (sc *Scene) RenderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) (*decoder.Image, error)
-func (sc *Scene) RenderThumbnail(bounds Size) (*decoder.Image, error) // composite with defaults; a one-plane scene renders that plane
+func (pyr *Pyramid) DisplayDefaults(z int) ([]ChannelDisplay, error)
+func (pyr *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) (*decoder.Image, error)
+func (pyr *Pyramid) RenderThumbnail(bounds Size) (*decoder.Image, error) // composite with defaults; a one-plane pyramid renders that plane
 ```
 
 - **Colors** come from the file when present (OME `Color`, SCN, MIRAX);
@@ -224,7 +255,7 @@ func (sc *Scene) RenderThumbnail(bounds Size) (*decoder.Image, error) // composi
   channel's coarsest level, because OME-TIFF and DICOM carry no rendering
   window. XT375 is the test case: a full-range window shows almost nothing.
 - **Linear only** in the first version; no gamma.
-- `Scene.RenderThumbnail` makes the gallery case one call for brightfield
+- `Pyramid.RenderThumbnail` makes the gallery case one call for brightfield
   and fluorescence alike.
 
 ## C API 2.0: level handles
@@ -233,21 +264,21 @@ func (sc *Scene) RenderThumbnail(bounds Size) (*decoder.Image, error) // composi
 (no free; invalid after `wr_close`, which returns `WR_ERR_CLOSED` on use):
 
 ```c
-wr_plane pl;  wr_plane_get(s, scene, c, z, &pl);
+wr_plane pl;  wr_plane_get(s, pyramid, c, z, &pl);
 wr_level lv;  wr_level_get(pl, level, &lv);
 
 wr_read_region(lv, x, y, w, h, &opts, &px);
 wr_tile_raw(lv, tx, ty, buf, cap, &n);
 wr_tile_location_get(lv, tx, ty, &loc);
 wr_read_region_scaled(pl, x, y, w, h, out_w, out_h, &opts, &px);
-wr_render_composite(s, scene, z, x, y, w, h, out_w, out_h, disp, n, mode, &px);
+wr_render_composite(s, pyramid, z, x, y, w, h, out_w, out_h, disp, n, mode, &px);
 ```
 
 - Every read loses two arguments, and planes need no trick (the additive
   draft smuggled plane ids into the pyramid-index space).
 - The pixel output struct is renamed `wr_pixels` (it was `wr_image`), and
   its and `wr_decode_opts`' `pixel_format` becomes `samples` + `bits`.
-- New: `wr_scene_info_get` (channel/focal-plane counts, nominal plane),
+- New: `wr_pyramid_info_get` (channel/focal-plane counts, nominal plane),
   `wr_channel_info_get`, `wr_focal_plane_info_get`,
   `wr_display_defaults`, `wr_render_composite`.
 - `struct_size` versioning continues; 2.0 resets the frozen minimum sizes.
@@ -255,9 +286,9 @@ wr_render_composite(s, scene, z, x, y, w, h, out_w, out_h, disp, n, mode, &px);
 
 ## Python
 
-`Slide.scenes[i].plane(c, z).levels[n]`, `Slide.default`; numpy arrays
+`Slide.pyramids[i].plane(c, z).levels[n]`, `Slide.default`; numpy arrays
 shaped `(H, W)` for gray and `(H, W, 3)` for RGB, dtype `uint8` or
-`uint16`. The binding gains the `Scene` and `Plane` classes it never had
+`uint16`. The binding gains the `Pyramid` and `Plane` classes it never had
 (today `Slide.levels` reaches only pyramid 0).
 
 ## API examples
@@ -274,12 +305,12 @@ if err != nil {
 }
 defer s.Close()
 
-sc, _ := s.Scene(0)
-for c, ch := range sc.Channels {
+pyr, _ := s.Pyramid(0)
+for c, ch := range pyr.Channels {
     fmt.Println(c, ch.Name, ch.BitsStored, ch.Color) // 0 DNA1 16 &{0 0 255} ...
 }
 
-cd45, _ := sc.Plane(1, sc.NominalFocalPlane)
+cd45, _ := pyr.Plane(1, pyr.NominalFocalPlane)
 lvl, _ := cd45.Level(0)
 r := wsireader.Region{X: 2000, Y: 1500, W: 512, H: 512}
 img, _ := lvl.ReadRegion(r)                      // img.Format == decoder.Gray16
@@ -288,23 +319,23 @@ _, err = lvl.ReadRegion(r, wsireader.WithFormat(decoder.RGB8)) // fails: no 16 �
 raw, _ := lvl.Tile(3, 2)         // that channel's stored Deflate tile
 loc, _ := lvl.TileLocation(3, 2) // its bytes in the file, for tile servers
 
-d, _ := sc.DisplayDefaults(sc.NominalFocalPlane) // windows from percentiles, colors from the file
+d, _ := pyr.DisplayDefaults(pyr.NominalFocalPlane) // windows from percentiles, colors from the file
 d[1].End = 4000
-rgb, _ := sc.RenderComposite(sc.NominalFocalPlane,
+rgb, _ := pyr.RenderComposite(pyr.NominalFocalPlane,
     wsireader.Region{W: 5712, H: 4779}, wsireader.Size{W: 1024, H: 857}, d, wsireader.CombineAdd)
 
-stack, _ := sc.ReadPlanes(0, r, []wsireader.PlaneRef{{C: 0}, {C: 1}, {C: 5}}) // analysis helper
+stack, _ := pyr.ReadPlanes(0, r, []wsireader.PlaneRef{{C: 0}, {C: 1}, {C: 5}}) // analysis helper
 ```
 
 Z (retina_large):
 
 ```go
-sc, _ := s.Scene(0)
-for z, fp := range sc.FocalPlanes {
+pyr, _ := s.Pyramid(0)
+for z, fp := range pyr.FocalPlanes {
     fmt.Printf("z=%d offset=%+.1f µm\n", z, fp.OffsetMicrons)
 }
-for z := range sc.FocalPlanes { // focus through the stack
-    p, _ := sc.Plane(1, z)
+for z := range pyr.FocalPlanes { // focus through the stack
+    p, _ := pyr.Plane(1, z)
     img, _ := p.ReadRegionScaled(src, wsireader.Size{W: 512, H: 391}) // Gray8
     _ = img
 }
@@ -315,8 +346,8 @@ Brightfield, today's code after the port:
 ```go
 p := s.Default()                     // was s.Pyramid(0)
 img, _ := p.ReadRegionScaled(src, out) // RGB8, byte-identical to today
-sc, _ := s.Scene(0)
-above, _ := sc.Plane(0, sc.NominalFocalPlane+1) // a BIF/NDPI Z plane, RGB8, once we have samples
+pyr, _ := s.Pyramid(0)
+above, _ := pyr.Plane(0, pyr.NominalFocalPlane+1) // a BIF/NDPI Z plane, RGB8, once we have samples
 ```
 
 ### C (API 2.0)
@@ -325,8 +356,8 @@ above, _ := sc.Plane(0, sc.NominalFocalPlane+1) // a BIF/NDPI Z plane, RGB8, onc
 wr_slide s;
 if (wr_open("XT375.ome.tif", NULL, &s) != WR_OK) { /* wr_last_error */ }
 
-wr_scene_info si = { .struct_size = sizeof si };
-wr_scene_info_get(s, 0, &si);  /* channel_count, focal_plane_count, nominal_focal_plane, level_count */
+wr_pyramid_info si = { .struct_size = sizeof si };
+wr_pyramid_info_get(s, 0, &si);  /* channel_count, focal_plane_count, nominal_focal_plane, level_count */
 
 for (int32_t c = 0; c < si.channel_count; c++) {
     wr_channel_info ci = { .struct_size = sizeof ci };
@@ -365,23 +396,23 @@ import numpy as np
 import wsireader
 
 with wsireader.Slide("XT375.ome.tif") as s:
-    sc = s.scenes[0]
-    for ch in sc.channels:
+    pyr = s.pyramids[0]
+    for ch in pyr.channels:
         print(ch.name, ch.bits_stored, ch.color)   # 'CD45', 16, (0, 255, 0)
 
-    cd45 = sc.plane(c=1, z=sc.nominal_focal_plane)
+    cd45 = pyr.plane(c=1, z=pyr.nominal_focal_plane)
     a = cd45.levels[0].read_region(2000, 1500, 512, 512)
     a.dtype, a.shape                               # uint16, (512, 512)
 
-    d = sc.display_defaults()
+    d = pyr.display_defaults()
     d[1].end = 4000
-    rgb = sc.render_composite(out=(1024, 857), display=d)  # uint8, (857, 1024, 3)
+    rgb = pyr.render_composite(out=(1024, 857), display=d)  # uint8, (857, 1024, 3)
 
 with wsireader.Slide("retina_large.ome.tiff") as s:
-    sc = s.scenes[0]
-    offsets = [fp.offset_microns for fp in sc.focal_planes]  # 64 values
-    stack = np.stack([sc.plane(1, z).levels[2].read_region(0, 0, 512, 391)
-                      for z in range(len(sc.focal_planes))])  # (64, 391, 512) uint8
+    pyr = s.pyramids[0]
+    offsets = [fp.offset_microns for fp in pyr.focal_planes]  # 64 values
+    stack = np.stack([pyr.plane(1, z).levels[2].read_region(0, 0, 512, 391)
+                      for z in range(len(pyr.focal_planes))])  # (64, 391, 512) uint8
 
 with wsireader.Slide("CMU-1.svs") as s:
     rgb = s.default.levels[0].read_region(0, 0, 512, 512)    # uint8, (512, 512, 3), as today
@@ -391,7 +422,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 
 | Step | What | Samples | Gate |
 |---|---|---|---|
-| 0 | **The break, brightfield only:** Scene/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Scene/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet |
+| 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet |
 | 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level |
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) |
@@ -410,10 +441,12 @@ Mechanical for brightfield consumers:
 
 | Today | After |
 |---|---|
-| `s.Pyramid(0)` / `s.Pyramids()[0]` | `s.Default()` |
-| `s.Pyramid(i)` (OME multi-image) | `sc, _ := s.Scene(i); sc.Plane(0, sc.NominalFocalPlane)` |
+| `s.Pyramid(0).ReadRegionScaled(…)` (any read) | `s.Default().ReadRegionScaled(…)` |
+| `s.Pyramid(i).ReadRegionScaled(…)` (OME multi-image) | `pyr, _ := s.Pyramid(i); pyr.Plane(0, pyr.NominalFocalPlane)` then the read |
+| `s.Pyramid(i)`, `s.Pyramids()` for navigation | unchanged (now the container of planes) |
 | `s.Level(i)` / `s.Levels()` | `s.Default().Level(i)` / `.Levels` |
-| `*wsireader.Pyramid` | `*wsireader.Plane` |
+| `p.Levels`, `p.Level(i)` on a pyramid | on the plane: `s.Default().Levels` |
+| a `*wsireader.Pyramid` passed around to read from | `*wsireader.Plane` |
 | `Level.PyramidIndex` | `Level.Plane` (back-reference) |
 | `decoder.PixelFormatRGB` / `RGBA` | `decoder.RGB8` / `RGBA8` |
 | `wr_*(s, pyramid, level, …)` | `wr_*(lv, …)` with `wr_plane_get` + `wr_level_get` |
@@ -444,9 +477,9 @@ openscope-qt ports to C API 2.0 in its session. A guide goes in
 
 ## Open questions for review
 
-1. **`Scene` vs `Image`** for the level above planes. Recommended: `Scene`
-   (no clash with `decoder.Image`, no reversal of v0.41).
-2. **`s.Default()` on a multichannel scene:** channel 0 at the nominal Z
+1. ~~Name of the level above planes~~ **decided: `Pyramid`**, in DICOM's
+   sense (the standard's text and the IDC files agree; see "Why Pyramid").
+2. **`s.Default()` on a multichannel pyramid:** channel 0 at the nominal Z
    (recommended; it's a plane like any other) vs. an error.
 3. **RGB8 from Gray16:** refuse (recommended) vs. scale by the default
    window.
@@ -479,7 +512,7 @@ outside our projects pays for the break.
   `lvl.Read(region, Sel{C: All, Z: Range(…)})`): good for analysis, but
   storage is per plane, so raw tiles and tile locations would still need a
   per-plane API, and RGB samples vs channels gets ambiguous. Kept as the
-  `Scene.ReadPlanes` helper.
+  `Pyramid.ReadPlanes` helper.
 - **A flat plane index** (Bio-Formats, large_image): simple, but hides
   which axis moves and is how T crept into those APIs. Used only as opaque
   handles in C.
@@ -492,4 +525,4 @@ outside our projects pays for the break.
 - **Rendering as a separate layer** (sRGB, composite, thumbnails and scaled
   reads in one render step over planes): the cleanest model, but it moves
   `WithSRGB` and the #53 fast path out of the decode path. Deferred; the
-  Scene composite is a step toward it.
+  Pyramid composite is a step toward it.
