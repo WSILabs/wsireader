@@ -435,11 +435,17 @@ int main(int argc, char** argv) {
                ai.height, ai.compression, a.width, a.height, ai.color_source, (unsigned long long)ai.icc_size);
         free(a.data);
 
-        /* API 1.2 color: an image's own profile, never the slide's. */
-        CHECK(ai.color_source == WR_COLOR_SOURCE_NONE || ai.color_source == WR_COLOR_SOURCE_OWN,
+        /* API 1.2 color: an image's own profile, or the slide's for an image
+         * built from the pyramid (WR_COLOR_SOURCE_SLIDE, e.g. an Aperio SVS
+         * thumbnail), whose icc_size is the slide's. */
+        CHECK(ai.color_source == WR_COLOR_SOURCE_NONE || ai.color_source == WR_COLOR_SOURCE_OWN ||
+                  ai.color_source == WR_COLOR_SOURCE_SLIDE,
               "associated[%d] color_source %d", i, ai.color_source);
-        CHECK((ai.icc_size != 0) == (ai.color_source == WR_COLOR_SOURCE_OWN), "associated[%d] icc_size %llu vs color_source %d",
-              i, (unsigned long long)ai.icc_size, ai.color_source);
+        CHECK(ai.color_source == WR_COLOR_SOURCE_NONE   ? ai.icc_size == 0
+              : ai.color_source == WR_COLOR_SOURCE_OWN ? ai.icc_size != 0
+                                                       : ai.icc_size == ilen,
+              "associated[%d] icc_size %llu vs color_source %d (slide icc %zu)", i, (unsigned long long)ai.icc_size,
+              ai.color_source, ilen);
         size_t icc_n = 12345;
         OK(wr_associated_icc_profile(s, i, NULL, 0, &icc_n));
         CHECK(icc_n == ai.icc_size, "wr_associated_icc_profile size %zu != icc_size %llu", icc_n, (unsigned long long)ai.icc_size);
@@ -450,7 +456,7 @@ int main(int argc, char** argv) {
             free(icc);
         }
         int arc = wr_associated_srgb_check(s, i);
-        if (ai.color_source == WR_COLOR_SOURCE_NONE) CHECK(arc == WR_OK, "unprofiled associated[%d] must pass its srgb check (%d)", i, arc);
+        if (ai.icc_size == 0) CHECK(arc == WR_OK, "unprofiled associated[%d] must pass its srgb check (%d)", i, arc);
         else CHECK(arc == (cm ? WR_OK : WR_ERR_UNSUPPORTED), "associated[%d] srgb check %d with lcms2=%d", i, arc, cm);
         wr_decode_opts srgb = {sizeof srgb, WR_PIXEL_RGB8, WR_DECODE_SRGB};
         wr_image sq = {sizeof sq};
@@ -461,7 +467,7 @@ int main(int argc, char** argv) {
             need = (size_t)sq.stride * (sq.height - 1) + (size_t)sq.width * 3;
             sa.data = malloc(need); sa.capacity = need;
             OK(wr_associated_decode(s, i, &srgb, &sa));
-            CHECK(sa.color_managed == (ai.color_source == WR_COLOR_SOURCE_OWN),
+            CHECK(sa.color_managed == (ai.icc_size != 0),
                   "associated[%d] color_managed %d, color_source %d", i, sa.color_managed, ai.color_source);
             printf("  associated[%d] srgb: color_managed %d\n", i, sa.color_managed);
             free(sa.data);

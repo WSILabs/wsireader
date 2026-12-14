@@ -113,3 +113,59 @@ func TestDecodeAssociatedDICOMOwnProfile(t *testing.T) {
 		})
 	}
 }
+
+// An Aperio SVS thumbnail is built from the pyramid (#53, measured; see
+// svs.thumbnailFromPyramid): the slide's profile describes it, and WithSRGB
+// converts it exactly as ToSRGB converts pyramid pixels. Its label and
+// overview come from cameras and stay unconverted. CMU-1-Small-Region has
+// no profile: its thumbnail is SLIDE with nothing to apply.
+func TestSVSThumbnailSlideColor(t *testing.T) {
+	for _, rel := range []string{"svs/CMU-2.svs", "svs/CMU-1-Small-Region.svs"} {
+		t.Run(rel, func(t *testing.T) {
+			s, err := wsireader.OpenFile(crossFixture(t, rel)) // t.Skip if missing
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			slideICC := s.ICCProfile()
+			seen := false
+			for _, a := range s.AssociatedImages() {
+				src, icc := s.AssociatedColor(a)
+				if a.Type() != wsireader.AssociatedThumbnail {
+					if src != wsireader.ColorSourceNone {
+						t.Errorf("%s: AssociatedColor = %v, want none", a.Type(), src)
+					}
+					continue
+				}
+				seen = true
+				if src != wsireader.ColorSourceSlide || !bytes.Equal(icc, slideICC) {
+					t.Fatalf("thumbnail: AssociatedColor = %v, %d bytes; want slide, the slide's %d", src, len(icc), len(slideICC))
+				}
+				plain, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+				testutil.SkipIfNoDecode(t, err)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := s.DecodeAssociated(a, wsireader.WithSRGB())
+				if len(slideICC) > 0 && !wantColorManagement {
+					if !errors.Is(err, wsireader.ErrColorManagementUnavailable) {
+						t.Errorf("DecodeAssociated + WithSRGB without lcms2 = %v", err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := cloneImage(plain)
+				converted := s.ToSRGB(want)
+				if got.ColorManaged != converted || converted != (len(slideICC) > 0) || !bytes.Equal(got.Pix, want.Pix) {
+					t.Errorf("thumbnail + WithSRGB: ColorManaged %v, want %v; pixels equal to ToSRGB: %v",
+						got.ColorManaged, converted, bytes.Equal(got.Pix, want.Pix))
+				}
+			}
+			if !seen {
+				t.Fatal("no thumbnail")
+			}
+		})
+	}
+}

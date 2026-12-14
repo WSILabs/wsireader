@@ -25,19 +25,53 @@ func SetSRGBTransformHook(fn func(profile []byte, rgba bool) (apply func(pix []b
 // nocgo leaves it out.
 func ColorManagementAvailable() bool { return srgbHook != nil }
 
-// srgbTransform is one profile's transform for one pixel format.
+// srgbTransform is one profile's transform. It is built for 3-byte RGB
+// pixels and serves RGBA too (see convert), so a profile costs one lcms2
+// build (~120-180 ms) however callers mix pixel formats (#53).
 type srgbTransform struct {
-	apply func(pix []byte, width, height, stride int)
+	apply func(pix []byte, width, height, stride int) // RGB pixels
 	free  func()
 }
 
-// profileColor holds one ICC profile's lazily resolved transforms, [0] RGB
-// and [1] RGBA. A nil transform has err saying why.
+// rgbaChunk is how many RGBA pixels convert packs into one RGB scratch run.
+const rgbaChunk = 16 << 10
+
+var rgbScratch = sync.Pool{New: func() any { b := make([]byte, 3*rgbaChunk); return &b }}
+
+// convert applies the transform to img (RGB or RGBA) in place. RGBA pixels
+// are packed to RGB in chunks, converted and written back with alpha
+// untouched, as lcms2's own RGBA transform with cmsFLAGS_COPY_ALPHA does.
+func (t *srgbTransform) convert(img *decoder.Image) {
+	if img.Format != decoder.PixelFormatRGBA {
+		t.apply(img.Pix, img.Width, img.Height, img.Stride)
+		return
+	}
+	bp := rgbScratch.Get().(*[]byte)
+	defer rgbScratch.Put(bp)
+	buf := *bp
+	for y := 0; y < img.Height; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+4*img.Width]
+		for x0 := 0; x0 < img.Width; x0 += rgbaChunk {
+			n := min(rgbaChunk, img.Width-x0)
+			seg, rgb := row[4*x0:4*(x0+n)], buf[:3*n]
+			for i, j := 0, 0; i < len(seg); i, j = i+4, j+3 {
+				rgb[j], rgb[j+1], rgb[j+2] = seg[i], seg[i+1], seg[i+2]
+			}
+			t.apply(rgb, n, 1, 3*n)
+			for i, j := 0, 0; i < len(seg); i, j = i+4, j+3 {
+				seg[i], seg[i+1], seg[i+2] = rgb[j], rgb[j+1], rgb[j+2]
+			}
+		}
+	}
+}
+
+// profileColor holds one ICC profile's lazily resolved transform. A nil
+// transform has err saying why.
 type profileColor struct {
 	profile []byte
-	once    [2]sync.Once
-	t       [2]*srgbTransform
-	err     [2]error
+	once    sync.Once
+	t       *srgbTransform
+	err     error
 }
 
 // slideColor is a slide's transform cache, keyed by profile content so
@@ -52,15 +86,12 @@ type slideColor struct {
 	byProfile map[string]*profileColor
 }
 
-// formatIndex maps an RGB/RGBA pixel format to its transform slot.
-func formatIndex(f decoder.PixelFormat) (int, error) {
-	switch f {
-	case decoder.PixelFormatRGB:
-		return 0, nil
-	case decoder.PixelFormatRGBA:
-		return 1, nil
+// checkFormat accepts the pixel formats a transform converts.
+func checkFormat(f decoder.PixelFormat) error {
+	if f == decoder.PixelFormatRGB || f == decoder.PixelFormatRGBA {
+		return nil
 	}
-	return 0, fmt.Errorf("%w: pixel format %d is not RGB", ErrICCProfileUnusable, f)
+	return fmt.Errorf("%w: pixel format %d is not RGB", ErrICCProfileUnusable, f)
 }
 
 // profileColorFor returns the cache entry for profile (non-empty),
@@ -79,24 +110,24 @@ func (s *Slide) profileColorFor(profile []byte) *profileColor {
 	return pc
 }
 
-// transform resolves pc's transform for pixel format f.
+// transform resolves pc's transform for pixel format f, building it on
+// first use for any format.
 func (pc *profileColor) transform(f decoder.PixelFormat) (*srgbTransform, error) {
-	i, err := formatIndex(f)
-	if err != nil {
+	if err := checkFormat(f); err != nil {
 		return nil, err
 	}
-	pc.once[i].Do(func() {
+	pc.once.Do(func() {
 		if srgbHook == nil {
-			pc.err[i] = ErrColorManagementUnavailable
+			pc.err = ErrColorManagementUnavailable
 			return
 		}
-		if apply, free, ok := srgbHook(pc.profile, i == 1); ok {
-			pc.t[i] = &srgbTransform{apply: apply, free: free}
+		if apply, free, ok := srgbHook(pc.profile, false); ok {
+			pc.t = &srgbTransform{apply: apply, free: free}
 		} else {
-			pc.err[i] = ErrICCProfileUnusable
+			pc.err = ErrICCProfileUnusable
 		}
 	})
-	return pc.t[i], pc.err[i]
+	return pc.t, pc.err
 }
 
 // profileTransformFor resolves the transform for an ICC profile and pixel
@@ -105,7 +136,7 @@ func (pc *profileColor) transform(f decoder.PixelFormat) (*srgbTransform, error)
 // unmanaged).
 func (s *Slide) profileTransformFor(profile []byte, f decoder.PixelFormat) (*srgbTransform, error) {
 	if len(profile) == 0 {
-		if _, err := formatIndex(f); err != nil {
+		if err := checkFormat(f); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -123,7 +154,7 @@ func (s *Slide) srgbTransformFor(f decoder.PixelFormat) (*srgbTransform, error) 
 		}
 	})
 	if s.color.slide == nil {
-		if _, err := formatIndex(f); err != nil {
+		if err := checkFormat(f); err != nil {
 			return nil, err
 		}
 		return nil, nil
@@ -137,11 +168,9 @@ func (s *Slide) closeColor() {
 	s.color.mu.Lock()
 	defer s.color.mu.Unlock()
 	for _, pc := range s.color.byProfile {
-		for i, t := range pc.t {
-			if t != nil {
-				t.free()
-				pc.t[i] = nil
-			}
+		if pc.t != nil {
+			pc.t.free()
+			pc.t = nil
 		}
 	}
 }
@@ -174,7 +203,7 @@ func (s *Slide) CheckSRGB() error {
 // thumbnails) are not described by the slide's profile: decode them with
 // [Slide.DecodeAssociated], which applies the image's own profile if it
 // has one. Safe for concurrent use; the transform is built once per
-// profile and pixel format.
+// profile and serves RGB and RGBA.
 func (s *Slide) ToSRGB(img *decoder.Image) bool {
 	if img == nil {
 		return false
@@ -186,7 +215,7 @@ func (s *Slide) ToSRGB(img *decoder.Image) bool {
 	if t == nil {
 		return false
 	}
-	t.apply(img.Pix, img.Width, img.Height, img.Stride)
+	t.convert(img)
 	img.ColorManaged = true
 	return true
 }
@@ -224,7 +253,7 @@ func (s *Slide) finishSRGB(img *decoder.Image, opts []DecodeOption) error {
 	}
 	t, err := s.srgbTransformFor(img.Format)
 	if t != nil {
-		t.apply(img.Pix, img.Width, img.Height, img.Stride)
+		t.convert(img)
 		img.ColorManaged = true
 	}
 	return err

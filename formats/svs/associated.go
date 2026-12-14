@@ -51,6 +51,7 @@ type strippedJPEGAssociated struct {
 	reader       io.ReaderAt
 	ifdOffset    int64
 	tiffTags     wsireader.TIFFTags
+	slideColor   bool // built from the pyramid; see markSlideColor
 }
 
 func (a *strippedJPEGAssociated) Type() wsireader.AssociatedType { return a.imageType }
@@ -312,6 +313,7 @@ type strippedAssociated struct {
 	reader       io.ReaderAt
 	ifdOffset    int64
 	tiffTags     wsireader.TIFFTags
+	slideColor   bool // built from the pyramid; see markSlideColor
 }
 
 func (a *strippedAssociated) Type() wsireader.AssociatedType     { return a.imageType }
@@ -500,4 +502,41 @@ func readStrips(r io.ReaderAt, offsets, counts []uint64) ([][]byte, error) {
 		strips[i] = buf
 	}
 	return strips, nil
+}
+
+// thumbnailFromPyramid reports whether an SVS file's thumbnail was built
+// from its pyramid, so that the slide's ICC profile describes it (#53).
+// No specification says so; it was measured. On 25 files whose
+// ImageDescription starts "Aperio Image Library" (Aperio Image Library
+// v8.0.19 to v12.4.7, FS90, ImageScope exports, JPEG and JPEG 2000
+// pyramids, slides with and without a profile), the thumbnail registers
+// with a render of the pyramid at zero offset and differs only by
+// resampling: mean absolute difference 1.5-10, a brightening of at most
+// +5 that is about equal in R, G and B. It also covers exactly the
+// scanned area, which a separate camera would not. Grundium files
+// ("Aperio Image, Grundium Ocus") are built from the pyramid too but
+// recolored (green +30-39 on tissue, background pushed to white, offset
+// 1-2 px), so the slide's profile does not describe them; other writers
+// are unmeasured. wsitools keeps this line only where the thumbnail is
+// the source's or one it rebuilt from the pyramid (crops); its
+// conversions write "Aperio Image, wsitools/...".
+func thumbnailFromPyramid(softwareLine string) bool {
+	return DetectWriter(softwareLine).Manufacturer == "Aperio"
+}
+
+// SlideColor implements wsireader.SlideColorer.
+func (a *strippedJPEGAssociated) SlideColor() bool { return a.slideColor }
+
+// SlideColor implements wsireader.SlideColorer.
+func (a *strippedAssociated) SlideColor() bool { return a.slideColor }
+
+// markSlideColor records that a, an associated image this package built,
+// is described by the slide's ICC profile.
+func markSlideColor(a wsireader.AssociatedImage) {
+	switch a := a.(type) {
+	case *strippedJPEGAssociated:
+		a.slideColor = true
+	case *strippedAssociated:
+		a.slideColor = true
+	}
 }

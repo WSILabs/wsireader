@@ -125,7 +125,8 @@ typedef uint64_t wr_slide;
 #define WR_COLOR_SOURCE_UNKNOWN  0  /* not reported (a library older than 1.2 leaves 0) */
 #define WR_COLOR_SOURCE_NONE     1  /* no profile: WR_DECODE_SRGB returns it unconverted */
 #define WR_COLOR_SOURCE_OWN      2  /* its own profile (DICOM instance, TIFF tag 34675) */
-#define WR_COLOR_SOURCE_SLIDE    3  /* the slide's profile; reserved, not reported today */
+#define WR_COLOR_SOURCE_SLIDE    3  /* the slide's profile: built from the pyramid
+                                      (an Aperio SVS thumbnail; since wsireader v0.76.0) */
 
 /* Convert decoded pixels to sRGB from the ICC profile that describes them.
  *  - Pyramid pixels (tiles, regions, wr_thumbnail, and the tissue of
@@ -134,11 +135,13 @@ typedef uint64_t wr_slide;
  *    color_managed = 0). A profile that can't be applied (no lcms2 in this
  *    build, or one lcms2 can't use) fails the call with WR_ERR_UNSUPPORTED;
  *    wr_srgb_check reports that up front.
- *  - Associated images (wr_associated_decode), since API 1.2: never the
- *    slide's profile, which describes the pyramid. An image with its own
- *    profile (color_source WR_COLOR_SOURCE_OWN) is converted with it, under
- *    the same failure rule (wr_associated_srgb_check); one without
- *    (WR_COLOR_SOURCE_NONE) is returned unconverted, color_managed = 0.
+ *  - Associated images (wr_associated_decode), since API 1.2: the profile
+ *    color_source names. An image with its own profile
+ *    (WR_COLOR_SOURCE_OWN) is converted with it, and one built from the
+ *    pyramid (WR_COLOR_SOURCE_SLIDE) with the slide's, under the same
+ *    failure rule (wr_associated_srgb_check); one no profile describes
+ *    (WR_COLOR_SOURCE_NONE, or SLIDE on a slide without a profile) is
+ *    returned unconverted, color_managed = 0.
  *    (API 1.1 libraries converted associated images with the slide's
  *    profile.) */
 #define WR_DECODE_SRGB  (1u << 0)
@@ -196,7 +199,8 @@ typedef struct {
     int32_t  compression;                 /* WR_COMPRESSION_* */
     /* Since API 1.2 (a 1.0/1.1 caller's struct_size omits them): */
     int32_t  color_source;                /* WR_COLOR_SOURCE_* */
-    uint64_t icc_size;                    /* own profile bytes; 0 unless WR_COLOR_SOURCE_OWN */
+    uint64_t icc_size;                    /* bytes of that profile; 0 for NONE, or SLIDE
+                                             on a slide without one */
 } wr_associated_info;
 
 typedef struct {
@@ -359,12 +363,13 @@ WR_API int wr_associated_raw(wr_slide s, int32_t index,
                              uint8_t* dst, size_t capacity, size_t* out_len);
 WR_API int wr_associated_tiff_tags_json(wr_slide s, int32_t index,
                                         char* dst, size_t capacity, size_t* out_len);
-/* The associated image's own ICC profile; *out_len = 0 when it has none
- * (it is never the slide's profile). Since API 1.2. */
+/* The ICC profile that describes the associated image (its color_source):
+ * its own, or the slide's for WR_COLOR_SOURCE_SLIDE; *out_len = 0 when none
+ * does. Since API 1.2. */
 WR_API int wr_associated_icc_profile(wr_slide s, int32_t index,
                                      uint8_t* dst, size_t capacity, size_t* out_len);
 /* WR_OK when wr_associated_decode with WR_DECODE_SRGB will succeed for this
- * image (it has no profile of its own, or one lcms2 can use); otherwise the
+ * image (no profile describes it, or the one that does is usable); otherwise the
  * WR_ERR_UNSUPPORTED that call would return. Since API 1.2. */
 WR_API int wr_associated_srgb_check(wr_slide s, int32_t index);
 

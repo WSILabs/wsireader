@@ -248,8 +248,10 @@ class Slide:
         the library's metadata: ``index``, ``type``, ``size``,
         ``compression`` and, with libwsireader API 1.2 or later,
         ``color_source`` (``"own"`` when the image carries its own ICC
-        profile, ``"none"`` when it has none) and ``icc_size`` (bytes of its
-        own profile).
+        profile, ``"slide"`` when it was built from the pyramid so the
+        slide's profile describes it, e.g. an Aperio SVS thumbnail,
+        ``"none"`` otherwise) and ``icc_size`` (bytes of that profile, 0
+        for ``"none"`` or a slide without one).
 
     Raises
     ------
@@ -296,13 +298,14 @@ class Slide:
         rgba : bool, optional
             If ``True`` return ``(H, W, 4)`` RGBA; otherwise ``(H, W, 3)`` RGB.
         srgb : bool, optional
-            If ``True`` convert an image that carries its own ICC profile
-            (``associated_info[name]["color_source"] == "own"``, e.g. a DICOM
-            label) to sRGB with that profile; one whose profile can't be
-            applied raises :class:`WSIReaderError` (see
-            :meth:`check_associated_srgb`). An image without its own profile
-            is returned as decoded: the slide's profile describes the
-            pyramid, not labels or overviews, and is never applied here.
+            If ``True`` convert the image to sRGB with the ICC profile that
+            describes it: its own (``associated_info[name]["color_source"]
+            == "own"``, e.g. a DICOM label), or the slide's for an image
+            built from the pyramid (``"slide"``, e.g. an Aperio SVS
+            thumbnail). One whose profile can't be applied raises
+            :class:`WSIReaderError` (see :meth:`check_associated_srgb`). An
+            image no profile describes is returned as decoded: the slide's
+            profile describes the pyramid, not labels or overviews.
             Needs libwsireader API 1.2 or later.
 
         Returns
@@ -321,8 +324,9 @@ class Slide:
     def check_associated_srgb(self, name):
         """Check that ``associated_image(name, srgb=True)`` will succeed.
 
-        Returns ``None`` when the image has no ICC profile of its own (it is
-        then returned as decoded) or has one this build can apply.
+        Returns ``None`` when no ICC profile describes the image (it is then
+        returned as decoded) or the one that does, its own or the slide's
+        (see :attr:`associated_info`), is one this build can apply.
 
         Raises
         ------

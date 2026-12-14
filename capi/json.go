@@ -49,8 +49,8 @@ type jsonAssociated struct {
 	Type        string `json:"type"`
 	Size        [2]int `json:"size"`
 	Compression string `json:"compression"`
-	ColorSource string `json:"color_source"` // "none", "own" (API 1.2)
-	ICCSize     int    `json:"icc_size"`     // own profile bytes (API 1.2)
+	ColorSource string `json:"color_source"` // "none", "own", "slide" (API 1.2)
+	ICCSize     int    `json:"icc_size"`     // bytes of that profile (API 1.2)
 }
 
 type jsonMetadata struct {

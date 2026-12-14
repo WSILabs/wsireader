@@ -24,10 +24,12 @@ const (
 	// IFD's InterColorProfile tag 34675). WithSRGB converts it with that
 	// profile.
 	ColorSourceOwn ColorSource = 2
-	// ColorSourceSlide: the slide's profile describes the image (an image
-	// derived from the pyramid). Reserved: no reader reports it today,
-	// because no format is known to derive a stored image from the
-	// pyramid.
+	// ColorSourceSlide: the slide's profile describes the image, because
+	// the writer built it from the pyramid's pixels. Reported only where
+	// that is known (see [SlideColorer]): today the thumbnail of an SVS
+	// written by Aperio software. WithSRGB converts it with the slide's
+	// profile, and returns it unconverted when the slide has none, like
+	// the pyramid.
 	ColorSourceSlide ColorSource = 3
 )
 
@@ -54,20 +56,34 @@ type ICCProfiler interface {
 	ICCProfile() []byte
 }
 
+// SlideColorer is implemented by an [AssociatedImage] whose reader knows
+// whether the image was built from the pyramid's pixels, so that the
+// slide's ICC profile describes it. SlideColor reports that. Readers
+// implement it only where the format documents it or it was measured on
+// real files; an image that doesn't implement it is never taken to share
+// the slide's color. Optional, like [ICCProfiler].
+type SlideColorer interface {
+	SlideColor() bool
+}
+
 // AssociatedColor reports which ICC profile describes a's pixels and
-// returns it (nil unless the source is ColorSourceOwn). The rule:
+// returns it (nil for ColorSourceNone, and for ColorSourceSlide when the
+// slide has no profile). The rule:
 //
 //   - an image implementing [ICCProfiler] is described by the profile it
 //     returns, ColorSourceNone when that is empty (DICOM associated
 //     instances: each carries its own optional profile);
 //   - otherwise an image whose TIFF tags carry an InterColorProfile (tag
 //     34675) is described by that profile;
+//   - otherwise an image whose [SlideColorer] reports true is described
+//     by the slide's profile ([Slide.ICCProfile]), ColorSourceSlide;
 //   - otherwise ColorSourceNone.
 //
-// The slide's profile ([Slide.ICCProfile]) describes the pyramid; it is
-// never applied to an associated image: labels and overviews come from
-// separate cameras, and no format is known to derive a stored thumbnail
-// from the pyramid. A nil a returns ColorSourceUnknown.
+// The slide's profile describes the pyramid. It is applied to an
+// associated image only through SlideColorer: labels and overviews come
+// from separate cameras, and a stored thumbnail is built from the pyramid
+// only by some writers (an Aperio SVS thumbnail is; a Grundium one is
+// recolored). A nil a returns ColorSourceUnknown.
 func (s *Slide) AssociatedColor(a AssociatedImage) (ColorSource, []byte) {
 	if a == nil {
 		return ColorSourceUnknown, nil
@@ -83,6 +99,9 @@ func (s *Slide) AssociatedColor(a AssociatedImage) (ColorSource, []byte) {
 			return ColorSourceOwn, t.Raw
 		}
 	}
+	if c, ok := a.(SlideColorer); ok && c.SlideColor() {
+		return ColorSourceSlide, s.ICCProfile()
+	}
 	return ColorSourceNone, nil
 }
 
@@ -90,9 +109,9 @@ func (s *Slide) AssociatedColor(a AssociatedImage) (ColorSource, []byte) {
 const tiffTagInterColorProfile = 34675
 
 // CheckAssociatedSRGB reports whether [Slide.DecodeAssociated] of a with
-// [WithSRGB] will succeed. It returns nil when a has no profile of its own
-// (ColorSourceNone: it is returned unconverted, whatever the slide's
-// profile) or has one lcms2 can use. Otherwise it returns the error that
+// [WithSRGB] will succeed. It returns nil when no profile describes a
+// (it is returned unconverted) or the one that does, its own or the
+// slide's (see [Slide.AssociatedColor]), is one lcms2 can use. Otherwise it returns the error that
 // decode would: [ErrColorManagementUnavailable] (no lcms2 in this build)
 // or [ErrICCProfileUnusable].
 func (s *Slide) CheckAssociatedSRGB(a AssociatedImage) error {
@@ -106,12 +125,11 @@ func (s *Slide) CheckAssociatedSRGB(a AssociatedImage) error {
 // [WithSRGB]; other options are ignored. Without WithSRGB it returns what
 // a.Decode does.
 //
-// WithSRGB follows [Slide.AssociatedColor]: an image with its own ICC
-// profile is converted to sRGB with that profile (ColorManaged true), and
-// an image without one is returned as decoded (ColorManaged false), never
-// with the slide's profile, which describes the pyramid. An own profile
-// that can't be applied fails before decoding, like the slide's profile
-// for pyramid reads: [ErrColorManagementUnavailable] or
+// WithSRGB follows [Slide.AssociatedColor]: an image described by a
+// profile, its own or (ColorSourceSlide) the slide's, is converted to sRGB
+// with it (ColorManaged true); an image no profile describes is returned
+// as decoded (ColorManaged false). A profile that can't be applied fails
+// before decoding, like the slide's profile for pyramid reads: [ErrColorManagementUnavailable] or
 // [ErrICCProfileUnusable] ([Slide.CheckAssociatedSRGB] reports this up
 // front).
 func (s *Slide) DecodeAssociated(a AssociatedImage, opts ...DecodeOption) (*decoder.Image, error) {
@@ -138,7 +156,7 @@ func (s *Slide) DecodeAssociated(a AssociatedImage, opts ...DecodeOption) (*deco
 	if err != nil {
 		return nil, err
 	}
-	t.apply(img.Pix, img.Width, img.Height, img.Stride)
+	t.convert(img)
 	img.ColorManaged = true
 	return img, nil
 }
