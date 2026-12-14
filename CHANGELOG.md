@@ -15,6 +15,16 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **MRXS: CMU-2 and CMU-3 measured.** Both are version 1.9 full scans like
+  CMU-1. Level 0 is bit-exact against OpenSlide (24 more golden regions), and
+  every level registers with OpenSlide within 0.31 px.
+  - The adjacent-level registration gate now skips blank-glass regions
+    (luminance standard deviation below 2), where the shift estimator has
+    nothing to lock onto. It drifted to its ±3 px window edge on three
+    CMU-3 regions (texture ≤ 0.3).
+
 ### Fixed
 
 - **OME-TIFF: multichannel and Z-stack files are refused clearly** (#42).
