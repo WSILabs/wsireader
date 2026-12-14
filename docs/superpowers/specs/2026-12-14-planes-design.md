@@ -102,6 +102,50 @@ an internal image id; formats without planes don't implement it.
   `ErrDimensionUnavailable` from the v0.7 API stay unused; new code doesn't
   build on them. Deprecate them in a later breaking pass.
 
+### How other readers do it (2026-12-14)
+
+| Library | Channels | Z | Pixels | Display |
+|---|---|---|---|---|
+| OpenSlide | none; fluorescence MIRAX comes back as plain RGB (measured) | none: issue #31 ("Add API to get alternate focal planes") still open; a 2012 design thread stalled | 8-bit RGBA | — |
+| Bio-Formats | `setSeries`/`setResolution`, then `openBytes(no, …)` with a flat plane number from `getIndex(z, c, t)` | same flat index | native type; `isRGB`/`getRGBChannelCount` for channels packed in samples; `isIndexed` + lookup table for palette images | outside the reader (OMERO rendering settings) |
+| QuPath | every read returns **all channels**; `ImageChannel` has a name and color | `RegionRequest` carries `z`, `t`; one uniform z spacing | per channel | color + min/max in the viewer |
+| dicomslide | `get_image_region(…, channel_index, focal_plane_index)` | same call; µm offset → index helper | native | — |
+| wsidicom | `metadata.optical_paths` | `read_region(…, z, path)` recalled, not confirmed | — | — |
+| large_image | one flat `frame` per request | same | native | `style.bands`: `frame`, `palette`, `min`/`max` (`auto`, `min:<threshold>`, `full`); `composite`: `lighten` (max, default) or `multiply` |
+| OME-Zarr | `c` axis | `z` axis | native | `omero` per channel: `label`, `color`, `window {start, end, min, max}`, `active` (from memory) |
+
+What follows for this design:
+
+- **Choosing a plane per read is the norm**; the plane view is the same
+  model, bound once. Flat plane numbers (Bio-Formats, large_image) are how
+  T slips in; separate C and Z keep it out.
+- **No library scales 16-bit to 8-bit in its read path**: open question 3's
+  recommendation matches.
+- **QuPath's all-channels read** is a real need for analysis (every channel
+  at one pixel), but with channels stored apart it costs one read per
+  channel. A later convenience over plane reads, not the core.
+- **The display model is the same everywhere** (color, window, on/off).
+  Two changes taken from it:
+  - `ChannelDisplay` gets the **data range** next to the window (OME-Zarr's
+    `min`/`max` vs `start`/`end`), which a viewer needs for slider bounds.
+  - **How channels combine** differs: OMERO adds, large_image takes the
+    maximum ("lighten"). Adding saturates where many channels overlap. The
+    composite takes a mode (open question 6).
+- **Automatic windows from the data** have precedent (large_image's
+  `auto:<threshold>`).
+- **Per-plane Z offsets** (dicomslide, NDPI's per-page tag) are more general
+  than QuPath's uniform spacing; kept.
+- **Palette planes:** Bio-Formats exposes them as indices plus a lookup
+  table, a likely model for retina_large once measured.
+- **Channels packed in one image:** Bio-Formats' `getRGBChannelCount` is
+  the MIRAX case (`Channel.Component`).
+
+Sources: OpenSlide issue #31 and the openslide-users list (2012, 2014);
+the Bio-Formats reader guide; the QuPath javadoc (`RegionRequest`,
+`ImageServer`, `ImageServerMetadata`); the dicomslide API docs; the
+wsidicom README; large_image's tile source options. The OME-Zarr spec page
+fetched empty, so that row is from memory.
+
 ## Pixel formats
 
 New `decoder.PixelFormat` values:
@@ -161,9 +205,11 @@ thumbnails and wsitools need it on the CPU.
 type ChannelDisplay struct {
     Channel   int
     Color     RGB
-    Min, Max  float64 // window in stored units
-    Visible   bool
+    Start, End float64 // display window, in stored units
+    Min, Max   float64 // data range (slider bounds), from the data or the type
+    Visible    bool
 }
+// RenderComposite takes a combine mode: additive (OMERO) or max ("lighten", large_image).
 func (p *Pyramid) DisplayDefaults(z int) ([]ChannelDisplay, error)
 func (p *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisplay) (*decoder.Image, error)
 ```
@@ -387,3 +433,5 @@ with wsireader.Slide("retina_large.ome.tiff", planes=True) as s:
    wsitools) vs. leaving it to consumers.
 5. **C API plane ids** in the pyramid-argument space (recommended) vs.
    `_ex` functions with plane arguments.
+6. **Composite combine mode:** additive (OMERO) vs. maximum (large_image's
+   "lighten"); offering both is cheap.
