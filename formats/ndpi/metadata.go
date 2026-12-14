@@ -29,6 +29,19 @@ type Metadata struct {
 	XOffsetFromSlideCenterNM int32
 	YOffsetFromSlideCenterNM int32
 	HasSlideCenterOffset     bool // both tags 65422 and 65423 present
+
+	// FileFormat is the value of tag 65420 on the first page: 1 on every
+	// file we've seen, and the only version Hamamatsu documents.
+	FileFormat uint32
+
+	// AuthCode is the first level's opaque 32-bit code (tag 65428, or
+	// 65429 if a file carries that instead; AuthCodeTag says which, 0 when
+	// absent). Every Hamamatsu file we've seen carries 65428 on each level
+	// with a McuStarts table (65426), with a different value per level; it
+	// is not the JPEG restart interval. Other levels' codes are in their
+	// TIFF tags (Slide.TIFFDirectories). wsireader#9.
+	AuthCode    uint32
+	AuthCodeTag uint16
 }
 
 // NDPI vendor-private tag IDs (verified against cgohlke/tifffile NDPI_TAGS registry).
@@ -40,6 +53,8 @@ const (
 	tagZOffsetFromSlideCenter uint16 = 65424 // SLONG (nanometers; focal plane)
 	tagTissueIndex            uint16 = 65425
 	tagSlideLabel             uint16 = 65427 // ASCII
+	tagAuthCode               uint16 = 65428 // LONG, opaque (tifffile "AuthCode")
+	tagAuthCodeAlt            uint16 = 65429 // reported fallback for 65428; never seen
 	tagCaptureMode            uint16 = 65441
 	tagReference              uint16 = 65442 // ScannerSerialNumber (ASCII)
 )
@@ -68,6 +83,9 @@ type metadataFields struct {
 	HasXOffset             bool  // tag 65422 present
 	HasYOffset             bool  // tag 65423 present
 	Reference              string
+	FileFormat             uint32 // tag 65420
+	AuthCode               uint32 // tag 65428 or 65429
+	AuthCodeTag            uint16 // which of the two; 0 when absent
 }
 
 // parseMetadata reads NDPI metadata from the first TIFF page.
@@ -102,7 +120,20 @@ func parseMetadata(p *tiff.Page) (Metadata, error) {
 		f.YOffsetFromSlideCenter, f.HasYOffset = int32(v), true
 	}
 	f.Reference, _ = p.ASCII(tagReference)
+	f.FileFormat, _ = p.ScalarU32(tagFileFormat)
+	f.AuthCode, f.AuthCodeTag = authCode(p)
 	return parseFromFields(f), nil
+}
+
+// authCode returns a page's AuthCode and the tag that carried it (65428,
+// else 65429), or 0, 0 when it has neither.
+func authCode(p *tiff.Page) (uint32, uint16) {
+	for _, tag := range []uint16{tagAuthCode, tagAuthCodeAlt} {
+		if v, ok := p.ScalarU32(tag); ok {
+			return v, tag
+		}
+	}
+	return 0, 0
 }
 
 // parseFromFields builds a Metadata from its un-marshaled tag values. Kept
@@ -116,6 +147,10 @@ func parseFromFields(f metadataFields) Metadata {
 		XOffsetFromSlideCenterNM: f.XOffsetFromSlideCenter,
 		YOffsetFromSlideCenterNM: f.YOffsetFromSlideCenter,
 		HasSlideCenterOffset:     f.HasXOffset && f.HasYOffset,
+
+		FileFormat:  f.FileFormat,
+		AuthCode:    f.AuthCode,
+		AuthCodeTag: f.AuthCodeTag,
 	}
 	// NDPI magnification may be negative for associated-image pages (-1 Macro,
 	// -2 Map). For the pyramid-level metadata path we clamp to >=0, so a
@@ -188,6 +223,12 @@ func parseFromFields(f metadataFields) Metadata {
 	if f.HasYOffset {
 		md.SetProperty("hamamatsu.YOffsetFromSlideCenter",
 			strconv.FormatInt(int64(f.YOffsetFromSlideCenter), 10))
+	}
+	if f.FileFormat != 0 {
+		md.SetProperty("hamamatsu.FileFormat", strconv.FormatUint(uint64(f.FileFormat), 10))
+	}
+	if f.AuthCodeTag != 0 {
+		md.SetProperty("hamamatsu.AuthCode", strconv.FormatUint(uint64(f.AuthCode), 10))
 	}
 	return md
 }
