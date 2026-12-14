@@ -179,6 +179,15 @@ instance) and `dicom.series_count` — the number of WSM series in the scanned
 folder, so a caller can tell that opening a folder chose one of several
 (`dicom.Metadata.SeriesCount` holds the same number). The library never logs.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Row-major:** IDC-TCGA-LUAD, 3DHISTECH-2 (TILED_SPARSE, two concatenated instances at level 0) and Grundium are row-major on every level.
+- **Leica GT450** (Leica-4, TILED_SPARSE) stores the bottom row first, each row left to right. It is no known strategy, which is why `TileOrder` measures rather than trusting the dimension organization.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Reader package: `formats/dicom/`

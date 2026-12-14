@@ -186,6 +186,15 @@ Upstream Python opentile doesn't read COG-WSI, so the v0.19 reader is technicall
 | COG-WSI reader | v0.19 | not opt-out-able once registered | First spec-validated COG-profile reader wsireader ships; pairs WSI-domain semantics (private tags 65080-87 + `COG_WSI_VERSION` marker) with the GDAL Cloud Optimized GeoTIFF base structure. Generic COG files continue to read via `generic-tiff`. |
 | Integer-multiple pyramid ratio acceptance | v0.19 | not opt-out-able | Generic-TIFF standalone benefit from Issue opentile-go#5 part B: pre-v0.19 the strict drift check rejected mixed-ratio chains (e.g., Aperio / Grundium SVS 4×/2×/2×); v0.19 accepts clean integer-multiple ratios per level. |
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Row-major:** the sample is row-major.
+- **wsitools:** it can write Hilbert or Morton orders.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/cogwsi/`

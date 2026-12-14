@@ -89,6 +89,15 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 
 `svs.MetadataOf(t)` continues to expose the format-specific `MPP`, `SoftwareLine`, and `Filename` fields; the cross-format additions are duplicates surfaced through the embedded `wsireader.Metadata`.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Aperio scanners: level 0 is column-major**, column by column from the left, each top to bottom: CMU-1, CMU-2, JP2K-33003-1, 239551. Their other levels are row-major. So the order differs between levels of one file.
+- **Grundium** (scan_620_, svs_40x_bigtiff) and **ImageScope exports** (590_crop_*) are row-major on every level.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/svs/`

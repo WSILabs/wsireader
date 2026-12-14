@@ -89,6 +89,10 @@ type Slide struct {
 	// both pointer-identity and the lock-free hot-path contract.
 	pyramidsOnce sync.Once
 	pyramids     []Pyramid
+
+	// Level.TileOrder results, keyed by levelKey. Measured lazily, once
+	// per level.
+	tileOrders sync.Map
 }
 
 // ensurePyramids materializes the navigation cache exactly once. After

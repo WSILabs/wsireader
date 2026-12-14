@@ -135,6 +135,14 @@ This reads `max_scale` from the file's own `LAYER_EXTENTS` and writes `magnifica
 
 The cervix fixture's encoder doesn't write `ScannerManufacturer/Model/Serial` METADATA fields, so those cross-format positions remain empty for it. Per Q4 Option B, the format-specific `ife.Metadata.MicronsPerPixel` was retired (the cross-format `MPP.X`/`MPP.Y` fields cover it); `ife.MetadataOf(t)` continues to expose IFE-specific structural fields.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **cervix_2x_jpeg.iris** is written row by row, but shuffled within each row on the large levels (it looks like a parallel encoder's completion order). Levels 6 to 8 are exactly row-major.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/ife/`.

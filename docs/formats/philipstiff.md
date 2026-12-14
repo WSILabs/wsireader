@@ -63,6 +63,15 @@ Philips's DICOM-attribute XML carries the cross-format-canonical fields. v0.17 s
 
 `philipstiff.MetadataOf(t)` continues to expose the typed DICOM fields (`PixelSpacing`, `BitsAllocated`, etc.).
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **No known order.** Philips-1/-2/-3 write level 0 roughly column by column and levels 1 and up column by column from the bottom.
+- **Philips-4** (sparse) writes region by region, in scan order.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/philipstiff/`

@@ -96,6 +96,14 @@ walking every IFD (#11). Newer models add many more vendor tags (65433,
 - **65432 (McuStartsHighBytes)** and **65324/65325** are on no file here: all
   are under 4 GB (#10).
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **No order:** wsireader builds every NDPI tile from strips or frames, so no tile has a stored byte range. `TileOrder` and `TilesInFileOrder` return `ErrTileNotStored`.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/ndpi/`

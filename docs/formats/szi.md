@@ -205,6 +205,14 @@ Upstream Python opentile doesn't read SZI, so every v0.16 behavior in this packa
 |---|---|---|---|
 | Smart Zoom Image (SZI) reader | v0.16 | not opt-out-able once registered | First ZIP-backed format wsireader reads; first format to surface `CompressionPNG`. Spec-mandated uncompressed-stored ZIP entries preserve the v0.9 mmap-aliased fast path |
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Row-major:** scan_618_grundium_SZI is row-major from level 0 to level 4. Smaller levels follow the ZIP entry order.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/szi/`

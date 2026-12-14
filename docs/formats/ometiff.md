@@ -187,6 +187,15 @@ consumers needing scanner identity should read `ScannerManufacturer`.
 This distinction (writer vs. scanner OEM) is intentional per the
 v0.18 spec — see `docs/superpowers/specs/2026-05-09-wsireader-v18-svs-writer-detection-design.md`.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Tiled levels** are row-major (CMU-1-Small-Region, Leica-1/-2 levels 0 and 1).
+- **Built levels:** one-frame and strip levels store no tiles wsireader can point at (`ErrTileNotStored`), so they have no order.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/ometiff/`
