@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/decoder"
 )
 
 var update = flag.Bool("update", false, "rewrite libwsireader.def from wsireader.h")
@@ -134,7 +136,6 @@ func TestHeaderConstants(t *testing.T) {
 		"WR_ERR_BUFFER": errBuffer, "WR_ERR_RANGE": errRange, "WR_ERR_FORMAT": errFormat,
 		"WR_ERR_IO": errIO, "WR_ERR_CODEC": errCodec, "WR_ERR_CORRUPT": errCorrupt,
 		"WR_ERR_UNSUPPORTED": errUnsupported, "WR_ERR_SPARSE": errSparse, "WR_ERR_NOT_STORED": errNotStored,
-		"WR_PIXEL_RGB8": pixelRGB8, "WR_PIXEL_RGBA8": pixelRGBA8,
 		"WR_BACKING_DEFAULT": backingDefault, "WR_BACKING_MMAP": backingMmap, "WR_BACKING_PREAD": backingPread,
 		"WR_CORRUPT_TILE_ERROR": corruptTileError, "WR_CORRUPT_TILE_BLANK": corruptTileBlank,
 		"WR_DECODE_SRGB":    decodeSRGB,
@@ -162,6 +163,12 @@ func TestHeaderConstants(t *testing.T) {
 	for v := range kernelCodes {
 		wantDefine(t, d, "WR_KERNEL_"+kernelNames[v], int64(v))
 	}
+	// API 2.0 replaced the WR_PIXEL_* codes with samples and bits.
+	for name := range d {
+		if strings.HasPrefix(name, "WR_PIXEL_") {
+			t.Errorf("%s is still in wsireader.h (removed in API 2.0)", name)
+		}
+	}
 	// Every format the Go library defines must have a code.
 	for _, f := range []wsireader.Format{
 		wsireader.FormatSVS, wsireader.FormatNDPI, wsireader.FormatPhilipsTIFF, wsireader.FormatOMETIFF,
@@ -177,6 +184,98 @@ func TestHeaderConstants(t *testing.T) {
 		if _, ok := compressionCodes[c]; !ok {
 			t.Errorf("compression %v has no WR_COMPRESSION_ code", c)
 		}
+	}
+}
+
+var (
+	structRe  = regexp.MustCompile(`(?s)typedef struct \{(.*?)\}\s*(wr_\w+);`)
+	frozenRe  = regexp.MustCompile(`(?s)typedef struct \{(.*?)\}\s*wr__(\w+)_v2_(\d+);`)
+	commentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	handleRe  = regexp.MustCompile(`typedef uint64_t (wr_\w+);`)
+)
+
+// structFields returns a struct body's field declarations, without
+// comments and with whitespace collapsed ("int32_t width, height").
+func structFields(body string) []string {
+	body = commentRe.ReplaceAllString(body, " ")
+	var out []string
+	for _, f := range strings.Split(body, ";") {
+		if f = strings.Join(strings.Fields(f), " "); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func readFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
+}
+
+// TestFrozenStructs checks the struct-growth rules of internal.h: every
+// public struct has a frozen copy of its first layout (wr__<name>_v2_<minor>)
+// that is a prefix of the public struct, a WR__SAME_PREFIX assertion over
+// it, and a minimum struct_size in capi.go taken from that copy.
+func TestFrozenStructs(t *testing.T) {
+	pub := map[string][]string{}
+	for _, m := range structRe.FindAllStringSubmatch(readFile(t, "wsireader.h"), -1) {
+		pub[m[2]] = structFields(m[1])
+	}
+	if len(pub) == 0 {
+		t.Fatal("no structs parsed from wsireader.h")
+	}
+	internal := readFile(t, "internal.h")
+	frozen := map[string]string{} // public name -> frozen name
+	for _, m := range frozenRe.FindAllStringSubmatch(internal, -1) {
+		name, fname := "wr_"+m[2], "wr__"+m[2]+"_v2_"+m[3]
+		fields, ok := pub[name]
+		if !ok {
+			t.Errorf("internal.h freezes %s, which isn't a struct in wsireader.h", fname)
+			continue
+		}
+		if prev, dup := frozen[name]; dup {
+			t.Errorf("%s is frozen twice (%s, %s)", name, prev, fname)
+		}
+		frozen[name] = fname
+		ff := structFields(m[1])
+		if len(ff) > len(fields) || !slices.Equal(fields[:len(ff)], ff) {
+			t.Errorf("%s is not a prefix of %s:\n frozen %q\n public %q", fname, name, ff, fields)
+			continue
+		}
+		last := ff[len(ff)-1]
+		last = last[strings.LastIndexAny(last, " *")+1:]
+		if i := strings.IndexByte(last, '['); i >= 0 {
+			last = last[:i]
+		}
+		if want := fmt.Sprintf("WR__SAME_PREFIX(%s, %s, %s);", name, fname, last); !strings.Contains(internal, want) {
+			t.Errorf("internal.h lacks %s", want)
+		}
+	}
+	capi := readFile(t, "capi.go")
+	for name := range pub {
+		fname, ok := frozen[name]
+		if !ok {
+			t.Errorf("%s has no frozen layout in internal.h", name)
+			continue
+		}
+		if !strings.Contains(capi, "C.sizeof_"+fname) {
+			t.Errorf("capi.go takes no minimum struct_size from %s", fname)
+		}
+	}
+}
+
+// TestHandleTypes checks the handle typedefs: one per kind, all uint64_t.
+func TestHandleTypes(t *testing.T) {
+	var got []string
+	for _, m := range handleRe.FindAllStringSubmatch(readFile(t, "wsireader.h"), -1) {
+		got = append(got, m[1])
+	}
+	if want := []string{"wr_slide", "wr_plane", "wr_level"}; !slices.Equal(got, want) {
+		t.Errorf("handle typedefs %v, want %v", got, want)
 	}
 }
 
@@ -218,6 +317,9 @@ func TestCodeOf(t *testing.T) {
 		want int
 	}{
 		{wsireader.ErrLevelOutOfRange, errRange},
+		{fmt.Errorf("x: %w", wsireader.ErrPyramidOutOfRange), errRange},
+		{fmt.Errorf("x: %w", wsireader.ErrPlaneOutOfRange), errRange},
+		{fmt.Errorf("x: %w", decoder.ErrUnsupportedPixelFormat), errUnsupported},
 		{wsireader.ErrSparseTile, errSparse},
 		{fmt.Errorf("x: %w", wsireader.ErrTileNotStored), errNotStored},
 		{fmt.Errorf("x: %w", wsireader.ErrDICOMSeriesNotFound), errRange},

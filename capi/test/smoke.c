@@ -1,5 +1,8 @@
-/* C smoke test for libwsireader: exercises every entry point against one
- * slide. Usage: smoke <slide-path> [dicom-folder]. Exit 0 on success.
+/* C smoke test for libwsireader (API 2.0): exercises every entry point
+ * against one slide, walks its navigation (pyramids, channels, focal
+ * planes, planes, levels) and prints a checksum of the pixels of a region, a
+ * scaled read and a decoded tile, and of raw tile bytes.
+ * Usage: smoke <slide-path> [dicom-folder]. Exit 0 on success.
  * With a DICOM folder, also lists its series and opens each one by UID.
  * Builds as C99 with gcc/clang/MSVC; links against libwsireader. */
 #include <stdio.h>
@@ -22,32 +25,48 @@ static void print_error(const char* what, int rc) {
 
 #define OK(call) do { int rc_ = (call); if (rc_ != WR_OK) { print_error(#call, rc_); failures++; } } while (0)
 
-static size_t image_bytes(const wr_image* m) {
-    return (size_t)m->stride * (m->height - 1) + (size_t)m->width * (m->pixel_format == WR_PIXEL_RGBA8 ? 4 : 3);
+static size_t pixel_bytes(const wr_pixels* m) {
+    return (size_t)m->stride * (m->height - 1) + (size_t)m->width * m->samples * m->bits / 8;
+}
+
+/* FNV-1a 64. */
+#define FNV_INIT 14695981039346656037ULL
+static uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ULL; }
+    return h;
+}
+
+/* FNV-1a 64 over the pixel rows (not the stride padding). */
+static uint64_t pixel_sum(const wr_pixels* m) {
+    uint64_t h = FNV_INIT;
+    size_t row = (size_t)m->width * m->samples * m->bits / 8;
+    for (int32_t y = 0; y < m->height; y++) h = fnv(h, m->data + (size_t)y * m->stride, row);
+    return h;
 }
 
 /* Decode with a size query first, then into a right-sized buffer. Any error
  * counts as a failure; *out always ends up with data NULL or malloc'd. */
-static int decode_two_step(const char* what, int (*fn)(wr_image*, void*), void* ctx, wr_image* out) {
-    wr_image q = {sizeof q};
+static int decode_two_step(const char* what, int (*fn)(wr_pixels*, void*), void* ctx, wr_pixels* out) {
+    wr_pixels q = {sizeof q};
     out->data = NULL;
     int rc = fn(&q, ctx);
     if (rc != WR_OK) { print_error(what, rc); failures++; return rc; }
-    size_t need = image_bytes(&q);
-    wr_image img = {sizeof img};
-    img.data = malloc(need);
-    img.capacity = need;
-    rc = fn(&img, ctx);
+    size_t need = pixel_bytes(&q);
+    wr_pixels px = {sizeof px};
+    px.data = malloc(need);
+    px.capacity = need;
+    rc = fn(&px, ctx);
     if (rc != WR_OK) { print_error(what, rc); failures++; }
     else {
-        printf("  %-22s %dx%d stride %d fmt %d cm %d\n", what, img.width, img.height, img.stride, img.pixel_format, img.color_managed);
+        printf("  %-22s %dx%d stride %d %dx%d-bit cm %d sum %016llx\n", what, px.width, px.height, px.stride,
+               px.samples, px.bits, px.color_managed, (unsigned long long)pixel_sum(&px));
         /* The size query must describe exactly the image the decode returns. */
-        CHECK(img.width == q.width && img.height == q.height && img.stride == q.stride &&
-              img.pixel_format == q.pixel_format,
-              "%s: size query %dx%d stride %d fmt %d != decode %dx%d stride %d fmt %d", what,
-              q.width, q.height, q.stride, q.pixel_format, img.width, img.height, img.stride, img.pixel_format);
+        CHECK(px.width == q.width && px.height == q.height && px.stride == q.stride &&
+              px.samples == q.samples && px.bits == q.bits,
+              "%s: size query %dx%d stride %d %dx%d != decode %dx%d stride %d %dx%d", what,
+              q.width, q.height, q.stride, q.samples, q.bits, px.width, px.height, px.stride, px.samples, px.bits);
     }
-    *out = img;
+    *out = px;
     return rc;
 }
 
@@ -71,7 +90,9 @@ static void dicom_folder(const char* dir) {
     char* json = list_series(dir, &rc);
     if (!json) { print_error("wr_dicom_list_series(folder)", rc); failures++; return; }
     printf("dicom series json %zu bytes: %s\n", strlen(json), json);
-    CHECK(strncmp(json, "{\"api_version\":[1,2],\"series\":[", 31) == 0, "series json prefix");
+    char prefix[64];
+    snprintf(prefix, sizeof prefix, "{\"api_version\":[%d,%d],\"series\":[", WR_API_VERSION_MAJOR, WR_API_VERSION_MINOR);
+    CHECK(strncmp(json, prefix, strlen(prefix)) == 0, "series json prefix");
     int found = 0;
     const char* key = "\"series_uid\":\"";
     for (const char* p = strstr(json, key); p; p = strstr(p, key)) {
@@ -110,14 +131,83 @@ static void dicom_folder(const char* dir) {
     free(json);
 }
 
-typedef struct { wr_slide s; int32_t level; wr_decode_opts* o; } ctx_t;
+/* Walk pyramid p's channels, focal planes, planes and levels. Returns its
+ * nominal plane (channel 0). */
+static wr_plane walk_pyramid(wr_slide s, int32_t p) {
+    wr_pyramid_info pi = {sizeof pi};
+    OK(wr_pyramid_info_get(s, p, &pi));
+    printf("pyramid %d: %dx%d, %d level(s), %d channel(s), %d focal plane(s), nominal %d\n", p, pi.width,
+           pi.height, pi.level_count, pi.channel_count, pi.focal_plane_count, pi.nominal_focal_plane);
+    CHECK(pi.level_count >= 1 && pi.channel_count >= 1 && pi.focal_plane_count >= 1, "pyramid %d counts", p);
+    CHECK(pi.nominal_focal_plane >= 0 && pi.nominal_focal_plane < pi.focal_plane_count, "pyramid %d nominal plane", p);
 
-static int do_tile(wr_image* img, void* c) { ctx_t* x = c; return wr_tile_decoded(x->s, 0, x->level, 0, 0, x->o, img); }
-static int do_stitched(wr_image* img, void* c) { ctx_t* x = c; return wr_tile_stitched(x->s, 0, x->level, 0, 0, x->o, img); }
-static int do_region(wr_image* img, void* c) { ctx_t* x = c; return wr_read_region(x->s, 0, x->level, 100, 100, 300, 200, x->o, img); }
-static int do_scaled(wr_image* img, void* c) { ctx_t* x = c; return wr_read_region_scaled(x->s, 0, 0, 0, 4000, 4000, 250, 250, x->o, img); }
-static int do_thumb(wr_image* img, void* c) { ctx_t* x = c; return wr_thumbnail(x->s, 256, 256, x->o, img); }
-static int do_macro(wr_image* img, void* c) { ctx_t* x = c; return wr_macro(x->s, 400, 0, x->o, img); }
+    for (int32_t c = 0; c < pi.channel_count; c++) {
+        wr_channel_info ci;
+        memset(&ci, 0xCD, sizeof ci);
+        ci.struct_size = sizeof ci;
+        OK(wr_channel_info_get(s, p, c, &ci));
+        CHECK(memchr(ci.name, 0, sizeof ci.name) != NULL, "channel %d name not NUL-terminated", c);
+        printf("  channel %d \"%s\": %d sample(s) x %d bits, color %s%d,%d,%d, component %d\n", c, ci.name,
+               ci.samples, ci.bits_stored, ci.has_color ? "" : "(none) ", ci.color_rgb[0], ci.color_rgb[1],
+               ci.color_rgb[2], ci.component);
+        if (!ci.has_color) CHECK(ci.color_rgb[0] == 0 && ci.color_rgb[1] == 0 && ci.color_rgb[2] == 0, "no color, not 0");
+    }
+    wr_channel_info cbad = {sizeof cbad};
+    CHECK(wr_channel_info_get(s, p, pi.channel_count, &cbad) == WR_ERR_RANGE, "channel OOR");
+    CHECK(wr_channel_info_get(s, p, -1, &cbad) == WR_ERR_RANGE, "channel -1");
+    for (int32_t z = 0; z < pi.focal_plane_count; z++) {
+        wr_focal_plane_info fi = {sizeof fi};
+        OK(wr_focal_plane_info_get(s, p, z, &fi));
+        printf("  focal plane %d: %+.2f um\n", z, fi.offset_microns);
+    }
+    wr_focal_plane_info fbad = {sizeof fbad};
+    CHECK(wr_focal_plane_info_get(s, p, pi.focal_plane_count, &fbad) == WR_ERR_RANGE, "focal plane OOR");
+
+    wr_plane pl = 0, again = 0;
+    OK(wr_plane_get(s, p, 0, pi.nominal_focal_plane, &pl));
+    OK(wr_plane_get(s, p, 0, pi.nominal_focal_plane, &again));
+    CHECK(pl != 0 && pl == again, "plane handle %llu, again %llu", (unsigned long long)pl, (unsigned long long)again);
+    CHECK(pl != s, "plane handle equals the slide handle");
+    wr_plane nope = 0;
+    CHECK(wr_plane_get(s, p, pi.channel_count, pi.nominal_focal_plane, &nope) == WR_ERR_RANGE, "plane c OOR");
+    CHECK(wr_plane_get(s, p, 0, pi.focal_plane_count, &nope) == WR_ERR_RANGE, "plane z OOR");
+    CHECK(wr_plane_get(s, p, 0, pi.nominal_focal_plane, NULL) == WR_ERR_ARG, "plane NULL out");
+
+    wr_plane_info pli = {sizeof pli};
+    OK(wr_plane_info_get(pl, &pli));
+    printf("  plane (c %d, z %d) of pyramid %d: %d x %d-bit, %d level(s)\n", pli.c, pli.z, pli.pyramid,
+           pli.samples, pli.bits, pli.level_count);
+    CHECK(pli.pyramid == p && pli.c == 0 && pli.z == pi.nominal_focal_plane && pli.level_count == pi.level_count,
+          "plane info");
+    CHECK(pli.samples == 3 && pli.bits == 8, "brightfield plane is %d x %d-bit", pli.samples, pli.bits);
+
+    for (int32_t l = 0; l < pli.level_count; l++) {
+        wr_level lv = 0, lv2 = 0;
+        OK(wr_level_get(pl, l, &lv));
+        OK(wr_level_get(pl, l, &lv2));
+        CHECK(lv != 0 && lv == lv2 && lv != pl, "level %d handle %llu, again %llu", l, (unsigned long long)lv,
+              (unsigned long long)lv2);
+        wr_level_info li = {sizeof li};
+        OK(wr_level_info_get(lv, &li));
+        printf("  L%d %dx%d tile %dx%d grid %dx%d sgrid %dx%d overlap %d comp %d ds %.2f max %llu\n", l,
+               li.width, li.height, li.tile_w, li.tile_h, li.grid_w, li.grid_h, li.stitched_grid_w,
+               li.stitched_grid_h, li.overlap_mode, li.compression, li.downsample,
+               (unsigned long long)li.tile_max_bytes);
+        if (l == 0) CHECK(li.width == pi.width && li.height == pi.height, "level 0 size != pyramid size");
+    }
+    wr_level lbad = 0;
+    CHECK(wr_level_get(pl, pli.level_count, &lbad) == WR_ERR_RANGE, "level OOR");
+    return pl;
+}
+
+typedef struct { wr_level lv; wr_plane pl; wr_slide s; wr_decode_opts* o; } ctx_t;
+
+static int do_tile(wr_pixels* px, void* c) { ctx_t* x = c; return wr_tile_decoded(x->lv, 0, 0, x->o, px); }
+static int do_stitched(wr_pixels* px, void* c) { ctx_t* x = c; return wr_tile_stitched(x->lv, 0, 0, x->o, px); }
+static int do_region(wr_pixels* px, void* c) { ctx_t* x = c; return wr_read_region(x->lv, 100, 100, 300, 200, x->o, px); }
+static int do_scaled(wr_pixels* px, void* c) { ctx_t* x = c; return wr_read_region_scaled(x->pl, 0, 0, 4000, 4000, 250, 250, x->o, px); }
+static int do_thumb(wr_pixels* px, void* c) { ctx_t* x = c; return wr_thumbnail(x->s, 256, 256, x->o, px); }
+static int do_macro(wr_pixels* px, void* c) { ctx_t* x = c; return wr_macro(x->s, 400, 0, x->o, px); }
 
 int main(int argc, char** argv) {
     if (argc < 2) { fprintf(stderr, "usage: smoke <slide>\n"); return 2; }
@@ -150,6 +240,12 @@ int main(int argc, char** argv) {
     OK(wr_last_error(NULL, 0, &elen));
     CHECK(elen > 0, "empty error message");
     CHECK(wr_close(12345) == WR_ERR_HANDLE, "close of bogus handle");
+    {
+        wr_plane_info bpi = {sizeof bpi};
+        wr_level_info bli = {sizeof bli};
+        CHECK(wr_plane_info_get(12345, &bpi) == WR_ERR_HANDLE, "bogus plane handle");
+        CHECK(wr_level_info_get(12345, &bli) == WR_ERR_HANDLE, "bogus level handle");
+    }
     wr_slide_info tiny = {4};
     CHECK(wr_slide_info_get(1, &tiny) == WR_ERR_ARG, "short struct_size accepted");
 
@@ -168,9 +264,9 @@ int main(int argc, char** argv) {
 
     /* A caller newer than the library has larger structs. Output: the
      * library fills what it knows, zeroes the rest and keeps struct_size.
-     * Input: the extra tail is ignored, garbage or not. The older-caller
-     * direction is checked with wr_associated_info (grown in 1.2) and the
-     * API 1.0 wr_open_opts check below. */
+     * Input: the extra tail is ignored, garbage or not. API 2.0 reset the
+     * minimum sizes: a struct smaller than its 2.0 layout (an API 1.x
+     * caller's, say) is refused. */
     {
         struct { wr_slide_info si; unsigned char extra[24]; } big;
         memset(&big, 0xAB, sizeof big);
@@ -193,24 +289,22 @@ int main(int argc, char** argv) {
 
         wr_open_opts short_oo = {8}; /* below any version's size */
         wr_slide s3 = 0;
-        CHECK(wr_open(argv[1], &short_oo, &s3) == WR_ERR_ARG, "wr_open_opts below its 1.0 size accepted");
+        CHECK(wr_open(argv[1], &short_oo, &s3) == WR_ERR_ARG, "wr_open_opts below its 2.0 size accepted");
 
-        /* An API 1.0 caller: its struct ends where dicom_series_uid (API
-         * 1.2) begins. The library must not read past its struct_size, so
-         * the bogus UID set here is ignored and the open succeeds. */
-        CHECK(sizeof(void*) != 8 || offsetof(wr_open_opts, dicom_series_uid) == 40,
-              "dicom_series_uid at offset %d, want 40 (the API 1.0 size)",
-              (int)offsetof(wr_open_opts, dicom_series_uid));
+        /* An API 1.0 caller's wr_open_opts ended where dicom_series_uid
+         * begins: below the 2.0 size, so refused. */
         wr_open_opts old_oo;
         memset(&old_oo, 0, sizeof old_oo);
         old_oo.struct_size = (uint32_t)offsetof(wr_open_opts, dicom_series_uid);
-        old_oo.dicom_series_uid = "9.9.9.9";
         wr_slide s4 = 0;
-        OK(wr_open(argv[1], &old_oo, &s4));
-        if (s4) OK(wr_close(s4));
+        CHECK(wr_open(argv[1], &old_oo, &s4) == WR_ERR_ARG, "API 1.0 wr_open_opts accepted");
+
+        wr_pixels short_px = {(uint32_t)offsetof(wr_pixels, color_managed)};
+        wr_level dummy = 0;
+        CHECK(wr_tile_decoded(dummy, 0, 0, NULL, &short_px) == WR_ERR_ARG, "wr_pixels below its 2.0 size accepted");
     }
 
-    /* DICOM series (API 1.2). */
+    /* DICOM series. */
     {
         size_t n;
         CHECK(wr_dicom_list_series(NULL, NULL, 0, &n) == WR_ERR_ARG, "list series: NULL path accepted");
@@ -237,21 +331,49 @@ int main(int argc, char** argv) {
         if (argc > 2) dicom_folder(argv[2]);
     }
 
-    wr_pyramid_info pi = {sizeof pi};
-    OK(wr_pyramid_info_get(s, 0, &pi));
-    CHECK(wr_pyramid_info_get(s, si.pyramid_count, &pi) == WR_ERR_RANGE, "pyramid OOR");
-    int32_t stitched_level = -1;
-    for (int32_t l = 0; l < pi.level_count; l++) {
-        wr_level_info li = {sizeof li};
-        OK(wr_level_info_get(s, 0, l, &li));
-        printf("  L%d %dx%d tile %dx%d grid %dx%d sgrid %dx%d overlap %d comp %d ds %.2f max %llu\n", l,
-               li.width, li.height, li.tile_w, li.tile_h, li.grid_w, li.grid_h,
-               li.stitched_grid_w, li.stitched_grid_h, li.overlap_mode, li.compression, li.downsample,
-               (unsigned long long)li.tile_max_bytes);
-        if (li.overlap_mode != WR_OVERLAP_NONE && stitched_level < 0) stitched_level = l;
+    /* navigation */
+    wr_plane pl0 = 0;
+    for (int32_t p = 0; p < si.pyramid_count; p++) {
+        wr_plane pl = walk_pyramid(s, p);
+        if (p == 0) pl0 = pl;
     }
-    wr_level_info oor = {sizeof oor};
-    CHECK(wr_level_info_get(s, 0, pi.level_count, &oor) == WR_ERR_RANGE, "level OOR");
+    {
+        wr_pyramid_info pbad = {sizeof pbad};
+        CHECK(wr_pyramid_info_get(s, si.pyramid_count, &pbad) == WR_ERR_RANGE, "pyramid OOR");
+        wr_plane nope = 0;
+        CHECK(wr_plane_get(s, si.pyramid_count, 0, 0, &nope) == WR_ERR_RANGE, "plane of pyramid OOR");
+        wr_plane def = 0;
+        OK(wr_default_plane(s, &def));
+        CHECK(def == pl0, "default plane %llu != pyramid 0's nominal plane %llu", (unsigned long long)def,
+              (unsigned long long)pl0);
+        CHECK(wr_default_plane(s, NULL) == WR_ERR_ARG, "default plane NULL out");
+        /* A handle of one kind is not accepted as another. */
+        wr_plane_info pli = {sizeof pli};
+        wr_level_info li = {sizeof li};
+        wr_slide_info sinfo = {sizeof sinfo};
+        CHECK(wr_plane_info_get(s, &pli) == WR_ERR_HANDLE, "slide handle accepted as a plane");
+        CHECK(wr_level_info_get(def, &li) == WR_ERR_HANDLE, "plane handle accepted as a level");
+        CHECK(wr_slide_info_get(def, &sinfo) == WR_ERR_HANDLE, "plane handle accepted as a slide");
+    }
+    wr_plane plane = pl0;
+    wr_level lv0 = 0;
+    OK(wr_level_get(plane, 0, &lv0));
+    wr_level_info l0 = {sizeof l0};
+    OK(wr_level_info_get(lv0, &l0));
+    int32_t nlevels = 0;
+    {
+        wr_plane_info pli = {sizeof pli};
+        OK(wr_plane_info_get(plane, &pli));
+        nlevels = pli.level_count;
+    }
+    wr_level stitched_lv = 0;
+    for (int32_t l = 0; l < nlevels && !stitched_lv; l++) {
+        wr_level lv = 0;
+        wr_level_info li = {sizeof li};
+        OK(wr_level_get(plane, l, &lv));
+        OK(wr_level_info_get(lv, &li));
+        if (li.overlap_mode != WR_OVERLAP_NONE) stitched_lv = lv;
+    }
 
     /* JSON + ICC */
     size_t jlen;
@@ -261,43 +383,50 @@ int main(int argc, char** argv) {
     char* json = malloc(jlen + 1);
     OK(wr_metadata_json(s, json, jlen + 1, &jlen));
     CHECK(strlen(json) == jlen && json[0] == '{', "json not NUL-terminated object");
+    {
+        char prefix[64];
+        snprintf(prefix, sizeof prefix, "{\"api_version\":[%d,%d],", WR_API_VERSION_MAJOR, WR_API_VERSION_MINOR);
+        CHECK(strncmp(json, prefix, strlen(prefix)) == 0, "metadata json prefix");
+        CHECK(strstr(json, "\"channels\":[{") && strstr(json, "\"focal_planes\":[{") &&
+              strstr(json, "\"nominal_focal_plane\":"), "metadata json lacks the 2.0 pyramid keys");
+        CHECK(!strstr(json, "\"focal_plane\":"), "metadata json still has a level focal_plane");
+    }
     printf("metadata json %zu bytes: %.120s...\n", jlen, json);
     free(json);
     size_t ilen;
     OK(wr_icc_profile(s, NULL, 0, &ilen));
     CHECK(ilen == si.icc_size, "icc size mismatch");
-    rc = wr_tiff_tags_json(s, 0, 0, NULL, 0, &jlen);
+    rc = wr_tiff_tags_json(lv0, NULL, 0, &jlen);
     CHECK(rc == WR_OK || rc == WR_ERR_UNSUPPORTED, "tiff tags rc %d", rc);
     if (rc == WR_OK) printf("tiff tags json %zu bytes\n", jlen);
 
     /* raw tile */
-    wr_level_info l0 = {sizeof l0};
-    OK(wr_level_info_get(s, 0, 0, &l0));
     size_t rlen;
-    OK(wr_tile_raw(s, 0, 0, 0, 0, NULL, 0, &rlen));
+    OK(wr_tile_raw(lv0, 0, 0, NULL, 0, &rlen));
     uint8_t* raw = malloc(rlen);
-    OK(wr_tile_raw(s, 0, 0, 0, 0, raw, rlen, &rlen));
-    printf("raw tile (0,0) %zu bytes, first %02x %02x\n", rlen, raw[0], raw[1]);
+    OK(wr_tile_raw(lv0, 0, 0, raw, rlen, &rlen));
+    printf("raw tile (0,0) %zu bytes, first %02x %02x, sum %016llx\n", rlen, raw[0], raw[1],
+           (unsigned long long)fnv(FNV_INIT, raw, rlen));
     CHECK(l0.tile_max_bytes == 0 || rlen <= l0.tile_max_bytes, "raw tile exceeds tile_max_bytes");
     free(raw);
-    CHECK(wr_tile_raw(s, 0, 0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");
+    CHECK(wr_tile_raw(lv0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");
 
-    /* tile location (API 1.4): the stored bytes, spliced with the prefix,
-     * are the raw tile. */
+    /* tile location: the stored bytes, spliced with the prefix, are the raw
+     * tile. */
     {
         wr_tile_location loc = {sizeof loc};
-        int lrc = wr_tile_location_get(s, 0, 0, 0, 0, &loc);
+        int lrc = wr_tile_location_get(lv0, 0, 0, &loc);
         CHECK(lrc == WR_OK || lrc == WR_ERR_NOT_STORED || lrc == WR_ERR_SPARSE, "tile location rc %d", lrc);
-        CHECK(wr_tile_location_get(s, 0, 0, l0.grid_w, 0, &loc) == WR_ERR_RANGE, "tile location OOR");
+        CHECK(wr_tile_location_get(lv0, l0.grid_w, 0, &loc) == WR_ERR_RANGE, "tile location OOR");
         int32_t nsrc = 0;
         OK(wr_source_count(s, &nsrc));
         CHECK(nsrc >= 1, "no sources");
         CHECK(wr_source_path(s, nsrc, NULL, 0, &rlen) == WR_ERR_RANGE, "source OOR");
-        lrc = wr_tile_location_get(s, 0, 0, 0, 0, &loc);
+        lrc = wr_tile_location_get(lv0, 0, 0, &loc);
         if (lrc == WR_OK) {
             CHECK(loc.source >= 0 && loc.source < nsrc, "source %d of %d", loc.source, nsrc);
             size_t plen, slen;
-            OK(wr_tile_prefix(s, 0, 0, NULL, 0, &plen));
+            OK(wr_tile_prefix(lv0, NULL, 0, &plen));
             OK(wr_source_path(s, loc.source, NULL, 0, &slen));
             char* rel = malloc(slen + 1);
             OK(wr_source_path(s, loc.source, rel, slen + 1, &slen));
@@ -318,16 +447,18 @@ int main(int argc, char** argv) {
             }
             CHECK(f != NULL, "open source %s", full);
             uint8_t* body = malloc((size_t)loc.length);
+            if (f) {
 #ifdef _WIN32
-            int seek_rc = _fseeki64(f, loc.offset, SEEK_SET);
+                int seek_rc = _fseeki64(f, loc.offset, SEEK_SET);
 #else
-            int seek_rc = fseeko(f, (off_t)loc.offset, SEEK_SET);
+                int seek_rc = fseeko(f, (off_t)loc.offset, SEEK_SET);
 #endif
-            CHECK(seek_rc == 0 && fread(body, 1, (size_t)loc.length, f) == (size_t)loc.length, "read source");
-            fclose(f);
-            OK(wr_tile_raw(s, 0, 0, 0, 0, NULL, 0, &rlen));
+                CHECK(seek_rc == 0 && fread(body, 1, (size_t)loc.length, f) == (size_t)loc.length, "read source");
+                fclose(f);
+            }
+            OK(wr_tile_raw(lv0, 0, 0, NULL, 0, &rlen));
             uint8_t* want = malloc(rlen);
-            OK(wr_tile_raw(s, 0, 0, 0, 0, want, rlen, &rlen));
+            OK(wr_tile_raw(lv0, 0, 0, want, rlen, &rlen));
             CHECK((size_t)loc.length + plen == rlen, "located %lld + prefix %zu != raw %zu", (long long)loc.length, plen, rlen);
             if (plen == 0) CHECK(memcmp(body, want, rlen) == 0, "located bytes differ from raw tile");
             printf("tile location: %s @ %lld, %lld bytes, prefix %zu\n", rel, (long long)loc.offset, (long long)loc.length, plen);
@@ -345,18 +476,48 @@ int main(int argc, char** argv) {
     if (si.icc_size != 0 && !cm) CHECK(srgb_rc == WR_ERR_UNSUPPORTED, "profile without lcms2 must fail");
     printf("srgb check %d\n", srgb_rc);
     if (srgb_rc != WR_OK) {
-        wr_decode_opts bad = {sizeof bad, WR_PIXEL_RGBA8, WR_DECODE_SRGB};
-        wr_image q = {sizeof q};
-        CHECK(wr_tile_decoded(s, 0, 0, 0, 0, &bad, &q) == WR_ERR_UNSUPPORTED, "srgb decode must fail like wr_srgb_check");
+        wr_decode_opts bad_o = {sizeof bad_o, 4, 8, WR_DECODE_SRGB};
+        wr_pixels q = {sizeof q};
+        CHECK(wr_tile_decoded(lv0, 0, 0, &bad_o, &q) == WR_ERR_UNSUPPORTED, "srgb decode must fail like wr_srgb_check");
+    }
+
+    /* pixel formats: both 0 = native (RGB, 3 x 8); one without the other is
+     * an argument error; one the plane can't produce is unsupported, also
+     * for a size query. */
+    {
+        wr_decode_opts native = {sizeof native};
+        wr_pixels q = {sizeof q};
+        OK(wr_read_region(lv0, 0, 0, 16, 16, &native, &q));
+        CHECK(q.samples == 3 && q.bits == 8 && q.stride == 48, "native region %dx%d-bit stride %d", q.samples, q.bits, q.stride);
+        OK(wr_read_region(lv0, 0, 0, 16, 16, NULL, &q));
+        CHECK(q.samples == 3 && q.bits == 8, "NULL opts region %dx%d-bit", q.samples, q.bits);
+        wr_decode_opts half = {sizeof half, 3, 0};
+        CHECK(wr_read_region(lv0, 0, 0, 16, 16, &half, &q) == WR_ERR_ARG, "samples without bits accepted");
+        half.samples = 0; half.bits = 8;
+        CHECK(wr_read_region(lv0, 0, 0, 16, 16, &half, &q) == WR_ERR_ARG, "bits without samples accepted");
+        wr_decode_opts gray = {sizeof gray, 1, 8};
+        CHECK(wr_read_region(lv0, 0, 0, 16, 16, &gray, &q) == WR_ERR_UNSUPPORTED, "gray8 region size query");
+        CHECK(wr_read_region_scaled(plane, 0, 0, 100, 100, 10, 10, &gray, &q) == WR_ERR_UNSUPPORTED, "gray8 scaled");
+        CHECK(wr_tile_decoded(lv0, 0, 0, &gray, &q) == WR_ERR_UNSUPPORTED, "gray8 tile");
+        CHECK(wr_thumbnail(s, 64, 64, &gray, &q) == WR_ERR_UNSUPPORTED, "gray8 thumbnail");
+        wr_decode_opts rgb16 = {sizeof rgb16, 3, 16};
+        CHECK(wr_read_region(lv0, 0, 0, 16, 16, &rgb16, &q) == WR_ERR_UNSUPPORTED, "rgb16 region");
+        uint8_t buf[16 * 16 * 4];
+        wr_pixels full = {sizeof full, buf, sizeof buf};
+        wr_decode_opts rgba = {sizeof rgba, 4, 8};
+        OK(wr_read_region(lv0, 0, 0, 16, 16, &rgba, &full));
+        CHECK(full.samples == 4 && full.bits == 8 && full.stride == 64, "rgba region %dx%d-bit", full.samples, full.bits);
+        CHECK(buf[3] == 0xFF, "alpha not opaque");
     }
 
     /* pixels */
-    wr_decode_opts rgba = {sizeof rgba, WR_PIXEL_RGBA8, srgb_rc == WR_OK ? WR_DECODE_SRGB : 0};
-    wr_decode_opts rgb = {sizeof rgb, WR_PIXEL_RGB8, 0};
-    wr_image img;
-    ctx_t c = {s, 0, &rgba};
+    wr_decode_opts rgba = {sizeof rgba, 4, 8, srgb_rc == WR_OK ? WR_DECODE_SRGB : 0};
+    wr_decode_opts rgb = {sizeof rgb, 3, 8, 0};
+    wr_pixels img;
+    ctx_t c = {lv0, plane, s, &rgba};
     if (decode_two_step("tile rgba+srgb", do_tile, &c, &img) == WR_OK) {
         CHECK(img.width == l0.tile_w && img.height == l0.tile_h, "tile size");
+        CHECK(img.samples == 4 && img.bits == 8, "tile format %dx%d-bit", img.samples, img.bits);
         CHECK(img.data[3] == 0xFF, "alpha not opaque");
         CHECK(img.color_managed == (srgb_rc == WR_OK && si.icc_size != 0), "color_managed %d", img.color_managed);
     }
@@ -364,29 +525,30 @@ int main(int argc, char** argv) {
 
     /* caller stride + exact-capacity BUFFER check */
     {
-        wr_image p = {sizeof p};
+        wr_pixels p = {sizeof p};
         p.stride = 300 * 3 + 16;
         size_t need = (size_t)p.stride * 199 + 300 * 3;
         p.data = malloc(need);
         p.capacity = need - 1;
-        CHECK(wr_read_region(s, 0, 0, 100, 100, 300, 200, &rgb, &p) == WR_ERR_BUFFER, "short capacity");
+        CHECK(wr_read_region(lv0, 100, 100, 300, 200, &rgb, &p) == WR_ERR_BUFFER, "short capacity");
         p.capacity = need;
-        OK(wr_read_region(s, 0, 0, 100, 100, 300, 200, &rgb, &p));
+        OK(wr_read_region(lv0, 100, 100, 300, 200, &rgb, &p));
         CHECK(p.stride == 300 * 3 + 16 && p.width == 300 && p.height == 200, "strided region");
         free(p.data);
     }
     c.o = &rgb;
+    decode_two_step("tile rgb", do_tile, &c, &img); free(img.data);
     decode_two_step("region rgb", do_region, &c, &img); free(img.data);
     decode_two_step("region scaled", do_scaled, &c, &img); free(img.data);
     if (decode_two_step("thumbnail", do_thumb, &c, &img) == WR_OK) {
         /* opts->scale is ignored by wr_thumbnail: same pixels at scale 2. */
         wr_decode_opts rgb2 = rgb;
-        wr_image img2;
+        wr_pixels img2;
         rgb2.scale = 2;
         c.o = &rgb2;
         if (decode_two_step("thumbnail scale 2", do_thumb, &c, &img2) == WR_OK) {
             CHECK(img2.width == img.width && img2.height == img.height &&
-                  memcmp(img2.data, img.data, image_bytes(&img)) == 0,
+                  memcmp(img2.data, img.data, pixel_bytes(&img)) == 0,
                   "thumbnail differs with opts->scale 2");
         }
         free(img2.data);
@@ -412,32 +574,35 @@ int main(int argc, char** argv) {
         }
     } else {
         /* No physical scale: the size query must fail like the render. */
-        wr_image q = {sizeof q};
+        wr_pixels q = {sizeof q};
         CHECK(wr_macro(s, 400, 0, &rgb, &q) != WR_OK, "macro size query without MPP succeeded");
     }
-    if (stitched_level >= 0) {
-        c.level = stitched_level;
+    if (stitched_lv) {
+        c.lv = stitched_lv;
         decode_two_step("stitched tile", do_stitched, &c, &img); free(img.data);
+        c.lv = lv0;
     }
 
     /* associated */
     for (int32_t i = 0; i < si.associated_count; i++) {
         wr_associated_info ai = {sizeof ai};
         OK(wr_associated_info_get(s, i, &ai));
-        wr_image q = {sizeof q};
+        wr_pixels q = {sizeof q};
         OK(wr_associated_decode(s, i, &rgb, &q));
-        size_t need = (size_t)q.stride * (q.height - 1) + (size_t)q.width * 3;
-        wr_image a = {sizeof a};
+        size_t need = pixel_bytes(&q);
+        wr_pixels a = {sizeof a};
         a.data = malloc(need); a.capacity = need;
         rc = wr_associated_decode(s, i, &rgb, &a);
         if (rc != WR_OK) print_error("wr_associated_decode", rc);
         printf("  associated[%d] %-10s %dx%d comp %d -> %dx%d, color_source %d icc %llu\n", i, ai.type, ai.width,
                ai.height, ai.compression, a.width, a.height, ai.color_source, (unsigned long long)ai.icc_size);
         free(a.data);
+        wr_decode_opts gray = {sizeof gray, 1, 8};
+        CHECK(wr_associated_decode(s, i, &gray, &q) == WR_ERR_UNSUPPORTED, "gray8 associated[%d]", i);
 
-        /* API 1.2 color: an image's own profile, or the slide's for an image
-         * built from the pyramid (WR_COLOR_SOURCE_SLIDE, e.g. an Aperio SVS
-         * thumbnail), whose icc_size is the slide's. */
+        /* An image's own profile, or the slide's for an image built from the
+         * pyramid (WR_COLOR_SOURCE_SLIDE, e.g. an Aperio SVS thumbnail),
+         * whose icc_size is the slide's. */
         CHECK(ai.color_source == WR_COLOR_SOURCE_NONE || ai.color_source == WR_COLOR_SOURCE_OWN ||
                   ai.color_source == WR_COLOR_SOURCE_SLIDE,
               "associated[%d] color_source %d", i, ai.color_source);
@@ -458,13 +623,13 @@ int main(int argc, char** argv) {
         int arc = wr_associated_srgb_check(s, i);
         if (ai.icc_size == 0) CHECK(arc == WR_OK, "unprofiled associated[%d] must pass its srgb check (%d)", i, arc);
         else CHECK(arc == (cm ? WR_OK : WR_ERR_UNSUPPORTED), "associated[%d] srgb check %d with lcms2=%d", i, arc, cm);
-        wr_decode_opts srgb = {sizeof srgb, WR_PIXEL_RGB8, WR_DECODE_SRGB};
-        wr_image sq = {sizeof sq};
+        wr_decode_opts srgb = {sizeof srgb, 3, 8, WR_DECODE_SRGB};
+        wr_pixels sq = {sizeof sq};
         rc = wr_associated_decode(s, i, &srgb, &sq);
         CHECK(rc == arc, "associated[%d] srgb size query %d, srgb check %d", i, rc, arc);
         if (arc == WR_OK) {
-            wr_image sa = {sizeof sa};
-            need = (size_t)sq.stride * (sq.height - 1) + (size_t)sq.width * 3;
+            wr_pixels sa = {sizeof sa};
+            need = pixel_bytes(&sq);
             sa.data = malloc(need); sa.capacity = need;
             OK(wr_associated_decode(s, i, &srgb, &sa));
             CHECK(sa.color_managed == (ai.icc_size != 0),
@@ -473,19 +638,15 @@ int main(int argc, char** argv) {
             free(sa.data);
         }
 
-        /* An API 1.0/1.1 caller's wr_associated_info: the library fills the
-         * 1.0 fields and writes nothing past its struct_size. */
+        /* An API 1.0 caller's wr_associated_info (48 bytes, before
+         * color_source) is below the 2.0 size: refused, nothing written. */
         struct { wr_associated_info ai; unsigned char canary[32]; } old;
         memset(&old, 0xCD, sizeof old);
-        old.ai.struct_size = (uint32_t)offsetof(wr_associated_info, color_source); /* 48, the 1.0 size */
-        CHECK(old.ai.struct_size == 48, "API 1.0 wr_associated_info size %u", old.ai.struct_size);
-        OK(wr_associated_info_get(s, i, &old.ai));
-        CHECK(old.ai.struct_size == 48, "old struct_size not kept");
-        CHECK(strcmp(old.ai.type, ai.type) == 0 && old.ai.width == ai.width && old.ai.height == ai.height &&
-              old.ai.compression == ai.compression, "API 1.0 wr_associated_info: fields differ");
+        old.ai.struct_size = (uint32_t)offsetof(wr_associated_info, color_source);
+        CHECK(wr_associated_info_get(s, i, &old.ai) == WR_ERR_ARG, "API 1.0 wr_associated_info accepted");
         int untouched = 1;
-        for (size_t k = 48; k < sizeof old; k++) untouched &= ((const unsigned char*)&old)[k] == 0xCD;
-        CHECK(untouched, "API 1.0 wr_associated_info: bytes written past struct_size");
+        for (size_t k = sizeof old.ai.struct_size; k < sizeof old; k++) untouched &= ((const unsigned char*)&old)[k] == 0xCD;
+        CHECK(untouched, "refused wr_associated_info: bytes written");
     }
     {
         size_t n;
@@ -494,10 +655,31 @@ int main(int argc, char** argv) {
         CHECK(wr_associated_icc_profile(s, 0, NULL, 0, NULL) == WR_ERR_ARG, "associated icc NULL out_len");
     }
 
+    /* close: the slide's plane and level handles go with it */
     OK(wr_close(s));
     CHECK(wr_close(s) == WR_ERR_HANDLE, "double close");
-    wr_slide_info after = {sizeof after};
-    CHECK(wr_slide_info_get(s, &after) == WR_ERR_HANDLE, "use after close");
+    {
+        wr_slide_info after = {sizeof after};
+        wr_plane_info pafter = {sizeof pafter};
+        wr_level_info lafter = {sizeof lafter};
+        wr_level lv = 0;
+        wr_pixels q = {sizeof q};
+        CHECK(wr_slide_info_get(s, &after) == WR_ERR_HANDLE, "slide use after close");
+        CHECK(wr_plane_info_get(plane, &pafter) == WR_ERR_HANDLE, "plane use after close");
+        CHECK(wr_level_get(plane, 0, &lv) == WR_ERR_HANDLE, "level get after close");
+        CHECK(wr_level_info_get(lv0, &lafter) == WR_ERR_HANDLE, "level use after close");
+        CHECK(wr_read_region(lv0, 0, 0, 16, 16, NULL, &q) == WR_ERR_HANDLE, "level read after close");
+        CHECK(wr_read_region_scaled(plane, 0, 0, 16, 16, 4, 4, NULL, &q) == WR_ERR_HANDLE, "plane read after close");
+        /* Handles are not reused: a new slide's handles are new values. */
+        wr_slide s5 = 0;
+        OK(wr_open(argv[1], NULL, &s5));
+        wr_plane p5 = 0;
+        OK(wr_default_plane(s5, &p5));
+        CHECK(s5 > lv0 && p5 > lv0, "handles reused after close (%llu, %llu <= %llu)", (unsigned long long)s5,
+              (unsigned long long)p5, (unsigned long long)lv0);
+        CHECK(wr_plane_info_get(plane, &pafter) == WR_ERR_HANDLE, "old plane handle valid on a new slide");
+        OK(wr_close(s5));
+    }
 
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     printf("OK\n");

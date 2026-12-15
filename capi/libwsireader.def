@@ -8,18 +8,24 @@ EXPORTS
     wr_associated_raw
     wr_associated_srgb_check
     wr_associated_tiff_tags_json
+    wr_channel_info_get
     wr_close
     wr_codec_available
     wr_color_management_available
+    wr_default_plane
     wr_dicom_list_series
+    wr_focal_plane_info_get
     wr_icc_profile
     wr_last_error
     wr_last_error_code
+    wr_level_get
     wr_level_info_get
     wr_library_version
     wr_macro
     wr_metadata_json
     wr_open
+    wr_plane_get
+    wr_plane_info_get
     wr_pyramid_info_get
     wr_read_region
     wr_read_region_scaled
