@@ -479,16 +479,17 @@ openscope-qt ports to C API 2.0 in its session. A guide goes in
 
 1. ~~Name of the level above planes~~ **decided: `Pyramid`**, in DICOM's
    sense (the standard's text and the IDC files agree; see "Why Pyramid").
-2. **`s.Default()` on a multichannel pyramid:** channel 0 at the nominal Z
-   (recommended; it's a plane like any other) vs. an error.
-3. **RGB8 from Gray16:** refuse (recommended) vs. scale by the default
-   window.
-4. **Composite in wsireader** (recommended, for galleries, thumbnails and
-   wsitools) vs. leaving it to consumers.
-5. **Composite combine mode:** offer both add and max (recommended; cheap)
-   vs. one.
-6. **Release shape:** step 0 as its own breaking release, byte-identical
-   brightfield (recommended), vs. one release with step 1.
+2. ~~`s.Default()` on a multichannel pyramid~~ **decided: channel 0** at
+   the nominal Z; it's a plane like any other.
+3. ~~RGB8 from Gray16~~ **decided: refuse** (`ErrUnsupportedFormat`); the
+   composite is the way to 8 bits.
+4. ~~Composite in wsireader~~ **decided: in wsireader** (`RenderComposite`,
+   `RenderThumbnail`), for galleries, thumbnails and wsitools.
+5. ~~Composite combine mode~~ **decided: both** add and max.
+6. ~~Release shape~~ **decided: step 0 is its own breaking release**, with
+   brightfield output byte-identical.
+
+All decided 2026-12-14.
 
 ## Appendix A: the additive alternative
 
