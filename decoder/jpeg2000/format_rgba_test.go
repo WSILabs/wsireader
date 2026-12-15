@@ -10,7 +10,7 @@ import (
 )
 
 // TestDecodeRGBAFormat verifies the decoder honors opts.Format ==
-// PixelFormatRGBA (opentile-go#8 bug 1). Before the fix jpeg2000 always returned
+// RGBA8 (opentile-go#8 bug 1). Before the fix jpeg2000 always returned
 // RGB regardless of the requested format — the lone codec that ignored
 // opts.Format. The RGBA result must carry opaque alpha and RGB channels
 // identical to the RGB decode.
@@ -24,12 +24,12 @@ func TestDecodeRGBAFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rgb decode: %v", err)
 	}
-	rgba, err := dec.Decode(src, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+	rgba, err := dec.Decode(src, decoder.DecodeOptions{Format: decoder.RGBA8})
 	if err != nil {
 		t.Fatalf("rgba decode: %v", err)
 	}
-	if rgba.Format != decoder.PixelFormatRGBA {
-		t.Fatalf("Format = %v, want PixelFormatRGBA", rgba.Format)
+	if rgba.Format != decoder.RGBA8 {
+		t.Fatalf("Format = %v, want RGBA8", rgba.Format)
 	}
 	if rgba.Stride != 4*rgba.Width {
 		t.Fatalf("Stride = %d, want %d", rgba.Stride, 4*rgba.Width)

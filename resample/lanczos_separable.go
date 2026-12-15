@@ -60,10 +60,7 @@ func buildLanczosWeights(dstLen, srcLen int, scale, support float64) []weightRow
 // TestLanczosSeparableEquivalence). Rounding happens only once, at the end of
 // the vertical pass, to avoid double-rounding.
 func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {
-	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := src.Format.BytesPerPixel() // RGB8 or RGBA8, checked by imageInto
 
 	scaleX := float64(src.Width) / float64(dst.Width)
 	scaleY := float64(src.Height) / float64(dst.Height)

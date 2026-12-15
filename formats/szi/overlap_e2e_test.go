@@ -32,7 +32,7 @@ func gradient(w, h int) *image.NRGBA {
 
 func maxAbsDiff(img *decoder.Image, src *image.NRGBA) int {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	max := 0

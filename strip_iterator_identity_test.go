@@ -36,7 +36,7 @@ func TestScaledStripsIdentityIsExact(t *testing.T) {
 			ref, err := l0.ReadRegion(wsireader.Region{
 				Origin: wsireader.Point{X: region.Origin.X, Y: region.Origin.Y + y},
 				Size:   wsireader.Size{W: img.Width, H: img.Height},
-			}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -268,7 +268,7 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 // the per-byte loop it replaces took ~0.2 s per 40 MB strip (#14).
 func fillWhite(img *decoder.Image) {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	rowBytes := img.Width * bpp
@@ -288,7 +288,7 @@ func fillWhite(img *decoder.Image) {
 // fillWhiteRect fills the w×h rectangle of img at (x, y) with opaque white.
 func fillWhiteRect(img *decoder.Image, x, y, w, h int) {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	rowBytes := w * bpp

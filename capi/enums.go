@@ -86,18 +86,13 @@ func overlapCode(m wsireader.OverlapMode) int32 { return overlapCodes[m] }
 
 func colorSourceCode(c wsireader.ColorSource) int32 { return colorSourceCodes[c] }
 
+// pixelCode maps a decoded image's format to its WR_PIXEL_* code. The core
+// only ever hands capi RGB8 or RGBA8 (it asks for one of them).
 func pixelCode(f decoder.PixelFormat) int32 {
-	if f == decoder.PixelFormatRGBA {
+	if f == decoder.RGBA8 {
 		return pixelRGBA8
 	}
 	return pixelRGB8
-}
-
-func bytesPerPixel(f decoder.PixelFormat) int {
-	if f == decoder.PixelFormatRGBA {
-		return 4
-	}
-	return 3
 }
 
 // compressionFromCode is the inverse of compressionCode.

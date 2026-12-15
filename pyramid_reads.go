@@ -38,7 +38,7 @@ func (p *Pyramid) BestLevelForDownsample(downsample float64) *Level {
 // because the output size is fixed by out and the codec-domain scale is
 // chosen automatically.
 func (p *Pyramid) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := p.slide.checkSRGB(opts); err != nil {
+	if err := p.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
 	img, err := p.slide.imageReadRegionScaled(p.Index, src, out, opts...)
@@ -52,8 +52,10 @@ func (p *Pyramid) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (
 // L0-coord rectangle within this pyramid. As with ReadRegionScaled,
 // WithScale is ignored.
 func (p *Pyramid) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...DecodeOption) error {
-	resetColorManaged(dst)
-	if err := p.slide.checkSRGB(opts); err != nil {
+	if err := prepareInto(dst); err != nil {
+		return err
+	}
+	if err := p.slide.checkRead(opts); err != nil {
 		return err
 	}
 	err := p.slide.imageReadRegionScaledInto(p.Index, src, dst, opts...)

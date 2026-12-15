@@ -156,12 +156,12 @@ func TestReadRegionEntirelyOutOfBounds(t *testing.T) {
 
 func TestReadRegionWithRGBA(t *testing.T) {
 	slide := openSampleSlide(t)
-	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 64, H: 64}}, wsireader.WithFormat(decoder.PixelFormatRGBA))
+	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 64, H: 64}}, wsireader.WithFormat(decoder.RGBA8))
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("ReadRegion: %v", err)
 	}
-	if img.Format != decoder.PixelFormatRGBA {
+	if img.Format != decoder.RGBA8 {
 		t.Errorf("format: got %v, want RGBA", img.Format)
 	}
 	for i := 3; i < len(img.Pix); i += 4 {

@@ -31,8 +31,8 @@ func TestDecodedTileWithJPEGDecoder(t *testing.T) {
 	if img.Width == 0 || img.Height == 0 {
 		t.Errorf("decoded image has zero dimensions: %+v", img)
 	}
-	if img.Format != decoder.PixelFormatRGB {
-		t.Errorf("default format: got %v, want PixelFormatRGB", img.Format)
+	if img.Format != decoder.RGB8 {
+		t.Errorf("default format: got %v, want RGB8", img.Format)
 	}
 }
 
@@ -68,12 +68,12 @@ func TestDecodedTileWithRGBAFormat(t *testing.T) {
 	}
 	defer slide.Close()
 
-	img, err := mustLevel(t, slide, 0).DecodedTile(0, 0, wsireader.WithFormat(decoder.PixelFormatRGBA))
+	img, err := mustLevel(t, slide, 0).DecodedTile(0, 0, wsireader.WithFormat(decoder.RGBA8))
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("DecodedTile(RGBA): %v", err)
 	}
-	if img.Format != decoder.PixelFormatRGBA {
-		t.Errorf("WithFormat(RGBA): got %v, want PixelFormatRGBA", img.Format)
+	if img.Format != decoder.RGBA8 {
+		t.Errorf("WithFormat(RGBA): got %v, want RGBA8", img.Format)
 	}
 }

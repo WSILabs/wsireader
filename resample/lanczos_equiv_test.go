@@ -12,7 +12,7 @@ import (
 // rewrite: lanczosSeparableInto must match it to within 1 LSB per channel.
 func lanczosNaiveRef(src, dst *decoder.Image) error {
 	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
+	if src.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	scaleX := float64(src.Width) / float64(dst.Width)
@@ -81,7 +81,7 @@ func lanczosNaiveRef(src, dst *decoder.Image) error {
 // that resampling weights and edge clamping actually exercise the kernel.
 func fillLanczosPattern(img *decoder.Image) {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	for y := 0; y < img.Height; y++ {
@@ -122,13 +122,13 @@ func TestLanczosSeparableEquivalence(t *testing.T) {
 		sw, sh, dw, dh int
 		format         decoder.PixelFormat
 	}{
-		{"rgb_down_2x", 64, 64, 32, 32, decoder.PixelFormatRGB},
-		{"rgb_down_4x", 64, 64, 16, 16, decoder.PixelFormatRGB},
-		{"rgb_down_noninteger", 70, 70, 20, 20, decoder.PixelFormatRGB},
-		{"rgba_down_2x", 48, 48, 24, 24, decoder.PixelFormatRGBA},
-		{"rgb_edge_clamped_small", 5, 5, 3, 3, decoder.PixelFormatRGB},
-		{"rgb_upsample_2x", 16, 16, 32, 32, decoder.PixelFormatRGB},
-		{"rgb_asymmetric", 80, 50, 33, 27, decoder.PixelFormatRGB},
+		{"rgb_down_2x", 64, 64, 32, 32, decoder.RGB8},
+		{"rgb_down_4x", 64, 64, 16, 16, decoder.RGB8},
+		{"rgb_down_noninteger", 70, 70, 20, 20, decoder.RGB8},
+		{"rgba_down_2x", 48, 48, 24, 24, decoder.RGBA8},
+		{"rgb_edge_clamped_small", 5, 5, 3, 3, decoder.RGB8},
+		{"rgb_upsample_2x", 16, 16, 32, 32, decoder.RGB8},
+		{"rgb_asymmetric", 80, 50, 33, 27, decoder.RGB8},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

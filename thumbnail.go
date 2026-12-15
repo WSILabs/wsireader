@@ -29,7 +29,7 @@ import (
 // scale is chosen automatically (see ReadRegionScaled). ThumbnailSize reports
 // the output size without rendering.
 func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := p.slide.checkSRGB(opts); err != nil {
+	if err := p.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
 	out, err := p.ThumbnailSize(bounds)

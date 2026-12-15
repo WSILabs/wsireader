@@ -290,6 +290,10 @@ func (l *strippedImage) DecodedTile(tx, ty int, opts decoder.DecodeOptions) (*de
 	if tx < 0 || ty < 0 || tx >= l.grid.W || ty >= l.grid.H {
 		return nil, &wsireader.TileError{Level: l.index, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
 	}
+	outFormat, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("ndpi: %w", err)
+	}
 	// Slow-path triggers: WithScale > 1 OR edge tile. Both share the
 	// fallthrough to Tile() + handle-decode.
 	tileXOrigin := tx * l.tileSize.W
@@ -320,7 +324,7 @@ func (l *strippedImage) DecodedTile(tx, ty int, opts decoder.DecodeOptions) (*de
 		}
 		defer l.decHandle.Return(dec)
 		return dec.Decode(jpegFrame, decoder.DecodeOptions{
-			Format: decoder.PixelFormatRGB,
+			Format: decoder.RGB8,
 		})
 	})
 	if err != nil {
@@ -333,20 +337,17 @@ func (l *strippedImage) DecodedTile(tx, ty int, opts decoder.DecodeOptions) (*de
 	left := (tx * l.tileSize.W) % denomX
 	top := (ty * l.tileSize.H) % denomY
 
-	outFormat := opts.Format
-	if outFormat == 0 {
-		outFormat = decoder.PixelFormatRGB
-	}
 	// v0.29 Layer 2 prereq: honor opts.Dst when caller provides a
-	// buffer of matching dimensions+format. Falls back to allocation
-	// otherwise (defensive — callers passing arbitrary Dst don't
-	// panic).
+	// buffer of matching dimensions+format (a zero Dst format counts as
+	// RGB8 and is filled in). Falls back to allocation otherwise
+	// (defensive — callers passing arbitrary Dst don't panic).
 	var out *decoder.Image
 	if opts.Dst != nil &&
 		opts.Dst.Width == l.tileSize.W &&
 		opts.Dst.Height == l.tileSize.H &&
-		opts.Dst.Format == outFormat {
+		decoder.Resolve(opts.Dst.Format, decoder.RGB8) == outFormat {
 		out = opts.Dst
+		out.Format = outFormat
 	} else {
 		out = decoder.NewImageFormat(l.tileSize.W, l.tileSize.H, outFormat)
 	}
@@ -409,14 +410,8 @@ func (l *strippedImage) closeResources() error {
 // from RGB src → RGBA dst pads alpha=0xFF, narrowing from RGBA src →
 // RGB dst drops alpha. dst's bounds determine the blit extent.
 func blitFromFrame(src *decoder.Image, srcX, srcY, srcW, srcH int, dst *decoder.Image) {
-	srcBpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
-		srcBpp = 4
-	}
-	dstBpp := 3
-	if dst.Format == decoder.PixelFormatRGBA {
-		dstBpp = 4
-	}
+	srcBpp := src.Format.BytesPerPixel()
+	dstBpp := dst.Format.BytesPerPixel()
 	rows := srcH
 	if rows > dst.Height {
 		rows = dst.Height

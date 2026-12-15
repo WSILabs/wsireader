@@ -140,14 +140,6 @@ func newAssociatedImage(imageType wsireader.AssociatedType, info associatedSourc
 	return ai, nil
 }
 
-// bytesPerPixel for a decoder pixel format.
-func bytesPerPixel(f decoder.PixelFormat) int {
-	if f == decoder.PixelFormatRGBA {
-		return 4
-	}
-	return 3
-}
-
 // decodeJPEGStripStack decodes each strip as an independent JPEG (the
 // libtiff "one complete JPEG per strip" layout — abbreviated, tables in
 // JPEGTables) and stacks them vertically into the full image. Used when the
@@ -157,14 +149,18 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions) (*dec
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("generic: %w", err)
+	}
 	fac, ok := decoder.GetByCompressionTag(7) // JPEG
 	if !ok {
 		return nil, fmt.Errorf("generic: no JPEG decoder: %w", decoder.ErrCodecUnavailable)
 	}
 	dec := fac.New()
 	defer dec.Close()
-	full := decoder.NewImageFormat(a.size.W, a.size.H, opts.Format)
-	bpp := bytesPerPixel(opts.Format)
+	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
+	bpp := format.BytesPerPixel()
 	rps := int(a.info.rowsPerStrip)
 	if rps <= 0 {
 		rps = a.size.H
@@ -182,7 +178,7 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions) (*dec
 				return nil, fmt.Errorf("generic: splice tables strip %d: %w", i, err)
 			}
 		}
-		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: opts.Format})
+		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: format})
 		if err != nil {
 			return nil, fmt.Errorf("generic: decode JPEG strip %d: %w", i, err)
 		}

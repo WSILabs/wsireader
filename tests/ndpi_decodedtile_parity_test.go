@@ -107,5 +107,5 @@ func decodeRefRGB(b []byte) (*decoder.Image, error) {
 	}
 	d := fac.New()
 	defer d.Close()
-	return d.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	return d.Decode(b, decoder.DecodeOptions{Format: decoder.RGB8})
 }

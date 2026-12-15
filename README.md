@@ -321,7 +321,7 @@ for _, a := range t.AssociatedImages() {
     fmt.Printf("%s: %v, %s, %d bytes\n", a.Type(), a.Size(), a.Compression(), len(b))
 
     // Decoded: faithful RGB(A) pixels (needs `_ "…/decoder/all"`).
-    img, err := a.Decode(decoder.DecodeOptions{}) // or {Format: decoder.PixelFormatRGBA}
+    img, err := a.Decode(decoder.DecodeOptions{}) // or {Format: decoder.RGBA8}
     // img is *decoder.Image{Width, Height, Stride, Format, Pix}
 }
 ```

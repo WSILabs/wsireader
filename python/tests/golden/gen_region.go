@@ -32,7 +32,7 @@ func main() {
 		panic(err)
 	}
 	bands := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bands = 4
 	}
 	row := img.Width * bands

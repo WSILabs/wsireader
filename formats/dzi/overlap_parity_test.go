@@ -96,10 +96,10 @@ func scaleRegion(r wsireader.Region, level int) wsireader.Region {
 
 func regionMAD(a, b *decoder.Image) float64 {
 	bppA, bppB := 3, 3
-	if a.Format == decoder.PixelFormatRGBA {
+	if a.Format == decoder.RGBA8 {
 		bppA = 4
 	}
-	if b.Format == decoder.PixelFormatRGBA {
+	if b.Format == decoder.RGBA8 {
 		bppB = 4
 	}
 	w, h := a.Width, a.Height
@@ -230,7 +230,7 @@ func assembleScaledStrips(t *testing.T, pyr *wsireader.Pyramid, src wsireader.Re
 	// Allocate output image and blit strips top-to-bottom.
 	w := rows[0].Width
 	bpp := 3
-	if rows[0].Format == decoder.PixelFormatRGBA {
+	if rows[0].Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	stride := w * bpp

@@ -41,14 +41,14 @@ func TestBlitIntoSubregion(t *testing.T) {
 }
 
 func TestBlitIntoRGBAPreservesAlpha(t *testing.T) {
-	src := decoder.NewImageFormat(2, 2, decoder.PixelFormatRGBA)
+	src := decoder.NewImageFormat(2, 2, decoder.RGBA8)
 	for i := 0; i < len(src.Pix); i += 4 {
 		src.Pix[i] = 10
 		src.Pix[i+1] = 20
 		src.Pix[i+2] = 30
 		src.Pix[i+3] = 255
 	}
-	dst := decoder.NewImageFormat(2, 2, decoder.PixelFormatRGBA)
+	dst := decoder.NewImageFormat(2, 2, decoder.RGBA8)
 	blitInto(src, 0, 0, 2, 2, dst, 0, 0)
 	for i := 3; i < len(dst.Pix); i += 4 {
 		if dst.Pix[i] != 255 {

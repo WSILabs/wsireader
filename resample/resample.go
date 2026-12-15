@@ -26,7 +26,9 @@ func Image(src *decoder.Image, outW, outH int, k Kernel) *decoder.Image {
 }
 
 // ImageInto writes the resampled output into dst (dimensions
-// determined by dst). dst.Format must match src.Format.
+// determined by dst). dst.Format must match src.Format, and both must be
+// RGB8 or RGBA8 (the zero format counts as RGB8); any other format fails
+// with an error wrapping decoder.ErrUnsupportedPixelFormat.
 func ImageInto(src, dst *decoder.Image, k Kernel) error {
 	return imageInto(src, dst, k, nil)
 }
@@ -51,8 +53,17 @@ func checkDone(done func() error, row int) error {
 }
 
 func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
-	if src.Format != dst.Format {
-		return fmt.Errorf("resample: format mismatch: src=%d dst=%d", src.Format, dst.Format)
+	// The kernels handle 8-bit RGB and RGBA; a zero (native) format is RGB8.
+	sf, err := decoder.ResolveRGB8(src.Format)
+	if err != nil {
+		return fmt.Errorf("resample: src: %w", err)
+	}
+	df, err := decoder.ResolveRGB8(dst.Format)
+	if err != nil {
+		return fmt.Errorf("resample: dst: %w", err)
+	}
+	if sf != df {
+		return fmt.Errorf("resample: format mismatch: src=%v dst=%v", src.Format, dst.Format)
 	}
 	switch k {
 	case Nearest:

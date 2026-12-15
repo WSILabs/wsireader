@@ -50,7 +50,7 @@ func checkDecode(t *testing.T, label string, a wsireader.AssociatedImage, format
 		t.Errorf("%s %q: format %v != requested %v", label, a.Type(), img.Format, format)
 	}
 	bpp := 3
-	if format == decoder.PixelFormatRGBA {
+	if format == decoder.RGBA8 {
 		bpp = 4
 	}
 	if want := img.Height * img.Width * bpp; len(img.Pix) < want-img.Width*bpp { // allow stride padding
@@ -104,8 +104,8 @@ func TestAssociatedDecodeAllFormats(t *testing.T) {
 				// The cog-wsi fixtures were regenerated with a fixed
 				// cogwsiwriter; the label now decodes correctly, so it goes
 				// through the normal check like every other associated image.)
-				checkDecode(t, rel, a, decoder.PixelFormatRGB)
-				checkDecode(t, rel, a, decoder.PixelFormatRGBA)
+				checkDecode(t, rel, a, decoder.RGB8)
+				checkDecode(t, rel, a, decoder.RGBA8)
 			}
 		})
 	}

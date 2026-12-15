@@ -45,7 +45,7 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 	if p == nil {
 		return nil, ErrImageIndexOutOfRange
 	}
-	if err := s.checkSRGB(opts); err != nil {
+	if err := s.checkRead(opts); err != nil {
 		return nil, err
 	}
 	canvas, mppX, mppY, err := s.macroGeometry(bounds)

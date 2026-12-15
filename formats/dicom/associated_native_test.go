@@ -48,7 +48,7 @@ func TestNativeAssociatedRGB_PadByte(t *testing.T) {
 				samples:     tc.samples,
 				photometric: "RGB",
 			}
-			img, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+			img, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 			if err != nil {
 				t.Fatalf("Decode: %v", err)
 			}

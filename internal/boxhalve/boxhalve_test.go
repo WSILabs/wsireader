@@ -38,9 +38,9 @@ func TestHalveTimesZeroReturnsInput(t *testing.T) {
 }
 
 func TestToRGBA(t *testing.T) {
-	src := decoder.NewImageFormat(8, 8, decoder.PixelFormatRGBA)
+	src := decoder.NewImageFormat(8, 8, decoder.RGBA8)
 	got := To(src, 2, 2) // 8->2 is two halvings
-	if got.Width != 2 || got.Height != 2 || got.Format != decoder.PixelFormatRGBA {
+	if got.Width != 2 || got.Height != 2 || got.Format != decoder.RGBA8 {
 		t.Fatalf("got %dx%d fmt %v", got.Width, got.Height, got.Format)
 	}
 }

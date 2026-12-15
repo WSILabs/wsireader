@@ -171,7 +171,7 @@ type decodeOpts struct {
 }
 
 func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
-	var d decodeOpts
+	d := decodeOpts{format: decoder.RGB8} // WR_PIXEL_RGB8, the default
 	if p == nil {
 		return d, statusOK
 	}
@@ -183,9 +183,9 @@ func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
 	p = &local
 	switch p.pixel_format {
 	case pixelRGB8:
-		d.format = decoder.PixelFormatRGB
+		d.format = decoder.RGB8
 	case pixelRGBA8:
-		d.format = decoder.PixelFormatRGBA
+		d.format = decoder.RGBA8
 	default:
 		return d, fail(errArg, "wsireader: unknown wr_decode_opts.pixel_format")
 	}
@@ -236,7 +236,7 @@ func checkImage(img *C.wr_image) C.int {
 // describe fills the output geometry of img for a w x h image in format f
 // and returns the number of bytes required.
 func describe(img *C.wr_image, w, h int, f decoder.PixelFormat) (need int, st C.int) {
-	row := w * bytesPerPixel(f)
+	row := w * f.BytesPerPixel()
 	stride := int(img.stride)
 	if stride == 0 {
 		stride = row
@@ -295,7 +295,7 @@ func emit(e *entry, src *decoder.Image, d decodeOpts, img *C.wr_image) C.int {
 	if need == 0 {
 		return statusOK
 	}
-	row := src.Width * bytesPerPixel(src.Format)
+	row := src.Width * src.Format.BytesPerPixel()
 	stride := int(img.stride)
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(img.data)), need)
 	for y := 0; y < src.Height; y++ {

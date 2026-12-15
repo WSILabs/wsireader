@@ -332,7 +332,7 @@ func (l *synthesizedLabel) Decode(opts decoder.DecodeOptions) (*decoder.Image, e
 
 // Bytes returns the cropped label as tightly-packed RGB (Compression() == None).
 func (l *synthesizedLabel) Bytes() ([]byte, error) {
-	img, err := l.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	img, err := l.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 	if err != nil {
 		return nil, err
 	}
@@ -353,10 +353,7 @@ func cropTopRows(src *decoder.Image, h int) *decoder.Image {
 	if h > src.Height {
 		h = src.Height
 	}
-	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := src.Format.BytesPerPixel()
 	dst := decoder.NewImageFormat(src.Width, h, src.Format)
 	for y := 0; y < h; y++ {
 		copy(dst.Pix[y*dst.Stride:y*dst.Stride+src.Width*bpp], src.Pix[y*src.Stride:y*src.Stride+src.Width*bpp])

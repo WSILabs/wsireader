@@ -227,10 +227,14 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		return nil, fmt.Errorf("decoder/jpegxl: empty input: %w", decoder.ErrCorruptInput)
 	}
 
-	channels := 3
-	if opts.Format == decoder.PixelFormatRGBA {
-		channels = 4
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpegxl: %w", err)
 	}
+	if opts.Dst != nil && opts.Dst.Format.IsZero() {
+		opts.Dst.Format = format
+	}
+	channels := format.BytesPerPixel()
 
 	var outW, outH C.uint32_t
 	var outBuf *C.uint8_t
@@ -265,7 +269,7 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		return opts.Dst, nil
 	}
 
-	dst := decoder.NewImageFormat(w, h, opts.Format)
+	dst := decoder.NewImageFormat(w, h, format)
 	copy(dst.Pix, C.GoBytes(unsafe.Pointer(outBuf), C.int(w*h*channels)))
 	return dst, nil
 }

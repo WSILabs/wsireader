@@ -13,12 +13,12 @@ func TestFillWhite(t *testing.T) {
 		w, h, bpp, stride int
 		f                 decoder.PixelFormat
 	}{
-		{7, 5, 3, 21, decoder.PixelFormatRGB},
-		{7, 5, 3, 24, decoder.PixelFormatRGB}, // padded rows
-		{7, 5, 4, 28, decoder.PixelFormatRGBA},
-		{7, 5, 4, 32, decoder.PixelFormatRGBA},
-		{1, 1, 3, 3, decoder.PixelFormatRGB},
-		{0, 3, 3, 0, decoder.PixelFormatRGB},
+		{7, 5, 3, 21, decoder.RGB8},
+		{7, 5, 3, 24, decoder.RGB8}, // padded rows
+		{7, 5, 4, 28, decoder.RGBA8},
+		{7, 5, 4, 32, decoder.RGBA8},
+		{1, 1, 3, 3, decoder.RGB8},
+		{0, 3, 3, 0, decoder.RGB8},
 	} {
 		img := &decoder.Image{Width: c.w, Height: c.h, Stride: c.stride, Format: c.f, Pix: make([]byte, c.stride*c.h)}
 		for i := range img.Pix {

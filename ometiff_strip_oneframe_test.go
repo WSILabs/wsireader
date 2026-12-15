@@ -227,7 +227,7 @@ func TestOMEStripBasedOneFrameLevel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Level(1): %v", err)
 	}
-	got, err := lv1.DecodedTile(0, 0, wsireader.WithFormat(decoder.PixelFormatRGB))
+	got, err := lv1.DecodedTile(0, 0, wsireader.WithFormat(decoder.RGB8))
 	if err != nil {
 		t.Fatalf("L1 DecodedTile via oneframe: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestOMEStripBasedOneFrameLevel(t *testing.T) {
 	}
 	dec := fac.New()
 	defer dec.Close()
-	want, err := dec.Decode(subJPEG, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	want, err := dec.Decode(subJPEG, decoder.DecodeOptions{Format: decoder.RGB8})
 	if err != nil {
 		t.Fatalf("direct decode of SubIFD JPEG: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestOMEStripBasedOneFrameLevel(t *testing.T) {
 
 	// ReadRegion over the oneframe level returns the same pixels for a sub-rect.
 	reg, err := lv1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 8, Y: 8}, Size: wsireader.Size{W: 32, H: 16}},
-		wsireader.WithFormat(decoder.PixelFormatRGB))
+		wsireader.WithFormat(decoder.RGB8))
 	if err != nil {
 		t.Fatalf("L1 ReadRegion: %v", err)
 	}

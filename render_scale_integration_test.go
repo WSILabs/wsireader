@@ -126,7 +126,7 @@ func TestReadRegionScaleUnsupported(t *testing.T) {
 						t.Errorf("L%d ReadRegion WithScale(%d) err = %v, want ErrUnsupportedScale", l.Index, sc, err)
 					}
 				}
-				dst := decoder.NewImageFormat(64, 64, decoder.PixelFormatRGB)
+				dst := decoder.NewImageFormat(64, 64, decoder.RGB8)
 				if err := l.ReadRegionInto(wsireader.Point{}, dst, wsireader.WithScale(2)); !errors.Is(err, decoder.ErrUnsupportedScale) {
 					t.Errorf("L%d ReadRegionInto WithScale(2) err = %v, want ErrUnsupportedScale", l.Index, err)
 				}

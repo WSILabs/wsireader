@@ -72,7 +72,7 @@ func TestMacroSizeMatchesRender(t *testing.T) {
 	for _, c := range renderSizeBounds {
 		t.Run(c.name, func(t *testing.T) {
 			sz, sErr := s.MacroSize(c.bounds)
-			img, rErr := s.RenderMacro(c.bounds, WithFormat(decoder.PixelFormatRGBA))
+			img, rErr := s.RenderMacro(c.bounds, WithFormat(decoder.RGBA8))
 			if sameErr(t, sErr, rErr) {
 				return
 			}

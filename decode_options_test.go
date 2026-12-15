@@ -8,8 +8,8 @@ import (
 
 func TestDecodeConfigDefaults(t *testing.T) {
 	c := newDecodeConfig(nil)
-	if c.format != decoder.PixelFormatRGB {
-		t.Errorf("default format: got %v, want PixelFormatRGB", c.format)
+	if c.format != decoder.RGB8 {
+		t.Errorf("default format: got %v, want RGB8", c.format)
 	}
 	if c.scale != 1 {
 		t.Errorf("default scale: got %d, want 1", c.scale)
@@ -17,8 +17,8 @@ func TestDecodeConfigDefaults(t *testing.T) {
 }
 
 func TestWithFormat(t *testing.T) {
-	c := newDecodeConfig([]DecodeOption{WithFormat(decoder.PixelFormatRGBA)})
-	if c.format != decoder.PixelFormatRGBA {
+	c := newDecodeConfig([]DecodeOption{WithFormat(decoder.RGBA8)})
+	if c.format != decoder.RGBA8 {
 		t.Errorf("WithFormat(RGBA): got %v", c.format)
 	}
 }
@@ -32,10 +32,10 @@ func TestWithScale(t *testing.T) {
 
 func TestMultipleOptions(t *testing.T) {
 	c := newDecodeConfig([]DecodeOption{
-		WithFormat(decoder.PixelFormatRGBA),
+		WithFormat(decoder.RGBA8),
 		WithScale(2),
 	})
-	if c.format != decoder.PixelFormatRGBA || c.scale != 2 {
+	if c.format != decoder.RGBA8 || c.scale != 2 {
 		t.Errorf("multi-option: got format=%v scale=%d", c.format, c.scale)
 	}
 }

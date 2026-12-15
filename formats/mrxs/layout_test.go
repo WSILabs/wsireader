@@ -44,7 +44,7 @@ func composeRGBA(t *testing.T, c *container, lv *zoomLevel, l *levelLayout, x0, 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if img, err = assocdecode.ViaCodec(comp, b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB}); err != nil {
+			if img, err = assocdecode.ViaCodec(comp, b, decoder.DecodeOptions{Format: decoder.RGB8}); err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)
 			}

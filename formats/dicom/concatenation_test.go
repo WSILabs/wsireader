@@ -84,7 +84,7 @@ func TestConcatenationRegistration(t *testing.T) {
 			if !dicom.HasTile(tl, 1, tx/2, ty/2) || !dicom.HasTile(tl, 1, tx/2+1, ty/2) {
 				continue
 			}
-			a, err := l0.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts, Y: ty * ts}, Size: wsireader.Size{W: ts, H: ts}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			a, err := l0.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts, Y: ty * ts}, Size: wsireader.Size{W: ts, H: ts}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)
@@ -93,12 +93,12 @@ func TestConcatenationRegistration(t *testing.T) {
 				continue // background: matches anything
 			}
 			half := downsample2(a)
-			b, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts / 2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			b, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts / 2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)
 			}
-			shifted, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx*ts/2 + ts/2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			shifted, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx*ts/2 + ts/2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)

@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/wsilabs/wsireader/decoder"
 )
@@ -116,7 +117,7 @@ const tiffTagInterColorProfile = 34675
 // or [ErrICCProfileUnusable].
 func (s *Slide) CheckAssociatedSRGB(a AssociatedImage) error {
 	_, profile := s.AssociatedColor(a)
-	_, err := s.profileTransformFor(profile, decoder.PixelFormatRGB)
+	_, err := s.profileTransformFor(profile, decoder.RGB8)
 	return err
 }
 
@@ -137,6 +138,10 @@ func (s *Slide) DecodeAssociated(a AssociatedImage, opts ...DecodeOption) (*deco
 		return nil, errors.New("wsireader: DecodeAssociated: nil associated image")
 	}
 	cfg := newDecodeConfig(opts)
+	// Associated images are RGB8, readable as RGB8 or RGBA8.
+	if _, err := decoder.ResolveRGB8(cfg.format); err != nil {
+		return nil, fmt.Errorf("wsireader: DecodeAssociated: %w", err)
+	}
 	var profile []byte
 	if cfg.srgb {
 		_, profile = s.AssociatedColor(a)

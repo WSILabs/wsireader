@@ -64,10 +64,7 @@ func (r *knownPixelReader) Close() error { return nil }
 // filled with r.fill — or writes into opts.Dst if provided, per the
 // v0.29 Layer 2 contract.
 func (r *knownPixelReader) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOptions) (*decoder.Image, error) {
-	format := opts.Format
-	if format == 0 {
-		format = decoder.PixelFormatRGB
-	}
+	format := decoder.Resolve(opts.Format, decoder.RGB8)
 	var out *decoder.Image
 	if opts.Dst != nil &&
 		opts.Dst.Width == r.tileSize.W &&
@@ -91,7 +88,7 @@ func TestReadRegionFullyInBoundsPathSkipsFillWhite(t *testing.T) {
 	}}
 	defer s.Close()
 
-	dst := decoder.NewImageFormat(512, 512, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(512, 512, decoder.RGB8)
 	for i := range dst.Pix {
 		dst.Pix[i] = 0xAA // sentinel: NOT 0xFF (fillWhite) and NOT 0x42 (blit)
 	}
@@ -115,7 +112,7 @@ func TestReadRegionEdgeRegionForceFillWhite(t *testing.T) {
 	}}
 	defer s.Close()
 
-	dst := decoder.NewImageFormat(512, 512, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(512, 512, decoder.RGB8)
 	for i := range dst.Pix {
 		dst.Pix[i] = 0xAA
 	}

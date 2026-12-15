@@ -23,7 +23,7 @@ func TestNearestIdentity(t *testing.T) {
 
 func TestNearestFormatMismatch(t *testing.T) {
 	src := decoder.NewImage(4, 4)
-	dst := decoder.NewImageFormat(4, 4, decoder.PixelFormatRGBA)
+	dst := decoder.NewImageFormat(4, 4, decoder.RGBA8)
 	if err := ImageInto(src, dst, Nearest); err == nil {
 		t.Error("expected format mismatch error")
 	}

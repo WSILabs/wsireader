@@ -124,7 +124,7 @@ func TestStripImagePlanar(t *testing.T) {
 		t.Fatalf("grid %v pyramid index %d, want 2x1 and 2", si.grid, si.pyrIndex)
 	}
 	for tx := 0; tx < 2; tx++ {
-		img, err := si.decodedTile(tx, 0, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+		img, err := si.decodedTile(tx, 0, decoder.DecodeOptions{Format: decoder.RGB8})
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
 			t.Fatal(err)

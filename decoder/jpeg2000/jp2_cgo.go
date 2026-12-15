@@ -326,6 +326,19 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		return nil, fmt.Errorf("decoder/jpeg2000: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
 	}
 
+	// Pixel format / bpp (RGB default, RGBA with opaque alpha). A Dst's own
+	// format wins over opts.Format; a zero one is the native RGB8.
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpeg2000: %w", err)
+	}
+	if opts.Dst != nil {
+		if format, err = decoder.ResolveRGB8(opts.Dst.Format); err != nil {
+			return nil, fmt.Errorf("decoder/jpeg2000: dst: %w", err)
+		}
+	}
+	bpp := format.BytesPerPixel()
+
 	codecFmt := detectCodecFormat(src)
 
 	// Phase 1: read header for the codec-reduced dimensions. Because
@@ -356,20 +369,13 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		finalH = (finalH + 1) / 2
 	}
 
-	// Pixel format / bpp (RGB default, RGBA with opaque alpha).
-	format := opts.Format
-	if opts.Dst != nil {
-		format = opts.Dst.Format
-	}
-	bpp := 3
-	if format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
-
 	// A caller-provided Dst is validated against the FINAL dimensions.
 	if opts.Dst != nil && (opts.Dst.Width != finalW || opts.Dst.Height != finalH) {
 		return nil, fmt.Errorf("decoder/jpeg2000: dst %dx%d != decoded %dx%d: %w",
 			opts.Dst.Width, opts.Dst.Height, finalW, finalH, decoder.ErrDestinationSize)
+	}
+	if opts.Dst != nil {
+		opts.Dst.Format = format // fills in a zero (native) Format
 	}
 
 	// Phase 2: decode at the codec-reduced resolution. With no box-finish we

@@ -97,12 +97,12 @@ func TestSlideToSRGBRGBA(t *testing.T) {
 		func() {
 			defer s.Close()
 			lv := s.Levels()[len(s.Levels())-1]
-			rgb, err := lv.DecodedTile(0, 0, wsireader.WithFormat(decoder.PixelFormatRGB))
+			rgb, err := lv.DecodedTile(0, 0, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Logf("%s: %v", rel, err)
 				return
 			}
-			rgba := decoder.NewImageFormat(rgb.Width, rgb.Height, decoder.PixelFormatRGBA)
+			rgba := decoder.NewImageFormat(rgb.Width, rgb.Height, decoder.RGBA8)
 			for y := 0; y < rgb.Height; y++ {
 				for x := 0; x < rgb.Width; x++ {
 					copy(rgba.Pix[y*rgba.Stride+4*x:], rgb.Pix[y*rgb.Stride+3*x:y*rgb.Stride+3*x+3])

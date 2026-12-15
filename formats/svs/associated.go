@@ -79,17 +79,18 @@ func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("svs: %w", err)
+	}
 	fac, ok := decoder.GetByCompressionTag(7) // JPEG
 	if !ok {
 		return nil, fmt.Errorf("svs: no JPEG decoder: %w", decoder.ErrCodecUnavailable)
 	}
 	dec := fac.New()
 	defer dec.Close()
-	full := decoder.NewImageFormat(a.size.W, a.size.H, opts.Format)
-	bpp := 3
-	if opts.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
+	bpp := format.BytesPerPixel()
 	y0 := 0
 	for i := range a.stripOffsets {
 		buf := make([]byte, a.stripCounts[i])
@@ -104,7 +105,7 @@ func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*
 			}
 			data = d
 		}
-		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: opts.Format})
+		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: format})
 		if err != nil {
 			return nil, fmt.Errorf("svs: decode associated strip %d: %w", i, err)
 		}

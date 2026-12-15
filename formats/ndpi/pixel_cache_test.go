@@ -13,7 +13,7 @@ import (
 func mkImg(w, h int) *decoder.Image {
 	return &decoder.Image{
 		Width: w, Height: h,
-		Format: decoder.PixelFormatRGB,
+		Format: decoder.RGB8,
 		Stride: w * 3,
 		Pix:    make([]byte, w*h*3),
 	}

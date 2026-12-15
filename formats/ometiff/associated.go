@@ -175,17 +175,18 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions, strip
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("ome: %w", err)
+	}
 	fac, ok := decoder.GetByCompressionTag(7) // JPEG
 	if !ok {
 		return nil, fmt.Errorf("ome: no JPEG decoder: %w", decoder.ErrCodecUnavailable)
 	}
 	dec := fac.New()
 	defer dec.Close()
-	full := decoder.NewImageFormat(a.size.W, a.size.H, opts.Format)
-	bpp := 3
-	if opts.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
+	bpp := format.BytesPerPixel()
 	rps := a.rowsPerStrip
 	if rps <= 0 {
 		rps = a.size.H
@@ -203,7 +204,7 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions, strip
 				return nil, fmt.Errorf("ome: splice tables strip %d: %w", i, err)
 			}
 		}
-		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: opts.Format})
+		sub, err := dec.Decode(data, decoder.DecodeOptions{Format: format})
 		if err != nil {
 			return nil, fmt.Errorf("ome: decode JPEG strip %d: %w", i, err)
 		}
@@ -258,6 +259,10 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("ome: %w", err)
+	}
 	fac, ok := decoder.GetByCompressionTag(7) // JPEG
 	if !ok {
 		return nil, fmt.Errorf("ome: no JPEG decoder: %w", decoder.ErrCodecUnavailable)
@@ -278,11 +283,8 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 		return nil, fmt.Errorf("ome: planar strip count %d != %d planes x %d strips/plane",
 			len(a.stripOffsets), spp, stripsPerPlane)
 	}
-	full := decoder.NewImageFormat(w, h, opts.Format)
-	bpp := 3
-	if opts.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	full := decoder.NewImageFormat(w, h, format)
+	bpp := format.BytesPerPixel()
 	planes := spp
 	if planes > 3 {
 		planes = 3
@@ -300,7 +302,7 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 					data = d
 				}
 			}
-			sub, err := dec.Decode(data, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+			sub, err := dec.Decode(data, decoder.DecodeOptions{Format: decoder.RGB8})
 			if err != nil {
 				return nil, fmt.Errorf("ome: decode planar strip %d: %w", idx, err)
 			}
@@ -314,7 +316,7 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 			}
 		}
 	}
-	if opts.Format == decoder.PixelFormatRGBA {
+	if format == decoder.RGBA8 {
 		for i := 3; i < len(full.Pix); i += 4 {
 			full.Pix[i] = 0xFF
 		}

@@ -9,7 +9,7 @@ import (
 )
 
 // TestRoundTripRGBA encodes a synthetic 8x4 RGB image via encodeTestLossless
-// (lossless HTJ2K) and decodes it requesting PixelFormatRGBA output.
+// (lossless HTJ2K) and decodes it requesting RGBA8 output.
 // It checks: correct format, correct dimensions, R/G/B match original (lossless),
 // and alpha == 0xFF for every pixel.
 func TestRoundTripRGBA(t *testing.T) {
@@ -39,12 +39,12 @@ func TestRoundTripRGBA(t *testing.T) {
 	dec := f.New()
 	defer dec.Close()
 
-	img, err := dec.Decode(cs, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+	img, err := dec.Decode(cs, decoder.DecodeOptions{Format: decoder.RGBA8})
 	if err != nil {
 		t.Fatalf("Decode RGBA: %v", err)
 	}
-	if img.Format != decoder.PixelFormatRGBA {
-		t.Errorf("Format: got %v want PixelFormatRGBA", img.Format)
+	if img.Format != decoder.RGBA8 {
+		t.Errorf("Format: got %v want RGBA8", img.Format)
 	}
 	if img.Width != w || img.Height != h {
 		t.Fatalf("dims: got %dx%d want %dx%d", img.Width, img.Height, w, h)
@@ -73,7 +73,7 @@ func TestRoundTripRGBA(t *testing.T) {
 }
 
 // TestRoundTripRGBAWithDst is the same test but uses a caller-provided opts.Dst
-// allocated via decoder.NewImageFormat(w, h, PixelFormatRGBA).
+// allocated via decoder.NewImageFormat(w, h, RGBA8).
 func TestRoundTripRGBAWithDst(t *testing.T) {
 	const w, h = 8, 4
 	orig := make([]byte, w*h*3)
@@ -98,9 +98,9 @@ func TestRoundTripRGBAWithDst(t *testing.T) {
 	dec := f.New()
 	defer dec.Close()
 
-	dst := decoder.NewImageFormat(w, h, decoder.PixelFormatRGBA)
+	dst := decoder.NewImageFormat(w, h, decoder.RGBA8)
 	got, err := dec.Decode(cs, decoder.DecodeOptions{
-		Format: decoder.PixelFormatRGBA,
+		Format: decoder.RGBA8,
 		Dst:    dst,
 	})
 	if err != nil {
@@ -109,8 +109,8 @@ func TestRoundTripRGBAWithDst(t *testing.T) {
 	if got != dst {
 		t.Errorf("returned image pointer != supplied Dst")
 	}
-	if got.Format != decoder.PixelFormatRGBA {
-		t.Errorf("Format: got %v want PixelFormatRGBA", got.Format)
+	if got.Format != decoder.RGBA8 {
+		t.Errorf("Format: got %v want RGBA8", got.Format)
 	}
 	if got.Width != w || got.Height != h {
 		t.Fatalf("dims: got %dx%d want %dx%d", got.Width, got.Height, w, h)

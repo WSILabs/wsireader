@@ -46,13 +46,13 @@ func TestDecodeBMP(t *testing.T) {
 		topDown bool
 	}{{24, false}, {24, true}, {32, false}, {32, true}} {
 		const w, h = 5, 3 // 15-byte rows pad to 16 at 24 bits
-		for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+		for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 			img, err := ViaCodec(wsireader.CompressionBMP, makeBMP(w, h, c.bpp, c.topDown), decoder.DecodeOptions{Format: f})
 			if err != nil {
 				t.Fatalf("%d-bit top-down %v: %v", c.bpp, c.topDown, err)
 			}
 			n := 3
-			if f == decoder.PixelFormatRGBA {
+			if f == decoder.RGBA8 {
 				n = 4
 			}
 			for y := 0; y < h; y++ {

@@ -5,13 +5,6 @@ package boxhalve
 
 import "github.com/wsilabs/wsireader/decoder"
 
-func bpp(f decoder.PixelFormat) int {
-	if f == decoder.PixelFormatRGBA {
-		return 4
-	}
-	return 3
-}
-
 // Halve box-reduces img by 2^times in each dimension (ceil), averaging
 // 2x2 source blocks (edge blocks average the available 1- or 2-wide cells).
 // times <= 0 returns img unchanged.
@@ -35,7 +28,7 @@ func To(img *decoder.Image, w, h int) *decoder.Image {
 }
 
 func halveOnce(src *decoder.Image) *decoder.Image {
-	b := bpp(src.Format)
+	b := src.Format.BytesPerPixel() // 8-bit samples (RGB8 or RGBA8)
 	dw := (src.Width + 1) / 2
 	dh := (src.Height + 1) / 2
 	dst := decoder.NewImageFormat(dw, dh, src.Format)

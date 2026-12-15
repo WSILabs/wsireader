@@ -27,7 +27,7 @@ func (it *StripIterator) decodeWorker() {
 // any error). The caller (lookahead) has already reserve()'d the
 // key, so this is unconditional put.
 func (it *StripIterator) decodeAndStore(k tileKey) {
-	opts := []DecodeOption{WithFormat(decoder.PixelFormatRGB)}
+	opts := []DecodeOption{WithFormat(decoder.RGB8)}
 	if it.idctScale > 1 {
 		opts = append(opts, WithScale(it.idctScale))
 	}

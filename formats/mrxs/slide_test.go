@@ -86,7 +86,7 @@ func TestSlideReads(t *testing.T) {
 				regions := tissueRegions(t, tr.c, tl.layout(), n, size, 2, rng)
 				for _, r := range regions {
 					x, y := max(r[0], 0), max(r[1], 0)
-					img, err := lv.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: x, Y: y}, Size: wsireader.Size{W: size, H: size}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+					img, err := lv.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: x, Y: y}, Size: wsireader.Size{W: size, H: size}}, wsireader.WithFormat(decoder.RGB8))
 					testutil.SkipIfNoDecode(t, err)
 					if err != nil {
 						t.Fatalf("level %d ReadRegion: %v", n, err)
@@ -97,7 +97,7 @@ func TestSlideReads(t *testing.T) {
 				if len(regions) > 0 {
 					ts := lv.TileSize
 					tx, ty := max(regions[0][0], 0)/ts.W, max(regions[0][1], 0)/ts.H
-					img, err := lv.StitchedTile(tx, ty, wsireader.WithFormat(decoder.PixelFormatRGB))
+					img, err := lv.StitchedTile(tx, ty, wsireader.WithFormat(decoder.RGB8))
 					testutil.SkipIfNoDecode(t, err)
 					if err != nil {
 						t.Fatalf("level %d StitchedTile: %v", n, err)
@@ -137,11 +137,11 @@ func TestSlideReads(t *testing.T) {
 
 // toRGB converts a strip to packed RGB if it isn't already.
 func toRGB(img *decoder.Image) *decoder.Image {
-	if img.Format == decoder.PixelFormatRGB {
+	if img.Format == decoder.RGB8 {
 		return img
 	}
 	bpp := len(img.Pix) / max(img.Height, 1) / max(img.Width, 1)
-	out := decoder.NewImageFormat(img.Width, img.Height, decoder.PixelFormatRGB)
+	out := decoder.NewImageFormat(img.Width, img.Height, decoder.RGB8)
 	for y := 0; y < img.Height; y++ {
 		for x := 0; x < img.Width; x++ {
 			copy(out.Pix[y*out.Stride+x*3:y*out.Stride+x*3+3], img.Pix[y*img.Stride+x*bpp:])
@@ -180,7 +180,7 @@ func TestSlideTilesAndMetadata(t *testing.T) {
 	types := map[wsireader.AssociatedType]bool{}
 	for _, a := range s.AssociatedImages() {
 		types[a.Type()] = true
-		img, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+		img, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
 			t.Fatalf("%s: %v", a.Type(), err)

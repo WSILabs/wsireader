@@ -71,7 +71,7 @@ func TestLegacyClassicTIFFBIF(t *testing.T) {
 				t.Fatalf("Level(0): %v", err)
 			}
 			bg := p.Levels[0].Grid
-			img, err := base.DecodedTile(bg.W/2, bg.H/2, wsireader.WithFormat(decoder.PixelFormatRGB))
+			img, err := base.DecodedTile(bg.W/2, bg.H/2, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Fatalf("L0 DecodedTile: %v", err)
 			}
@@ -81,7 +81,7 @@ func TestLegacyClassicTIFFBIF(t *testing.T) {
 
 			// Associated images (label/overview) are present and decode.
 			for _, a := range s.AssociatedImages() {
-				if _, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB}); err != nil {
+				if _, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8}); err != nil {
 					t.Errorf("associated %q Decode: %v", a.Type(), err)
 				}
 			}

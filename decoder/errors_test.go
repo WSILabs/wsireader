@@ -10,7 +10,7 @@ func TestSentinelErrorsExist(t *testing.T) {
 	for _, e := range []error{
 		ErrCodecUnavailable,
 		ErrUnsupportedScale,
-		ErrUnsupportedFormat,
+		ErrUnsupportedPixelFormat,
 		ErrDestinationSize,
 		ErrCorruptInput,
 	} {

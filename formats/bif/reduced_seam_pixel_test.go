@@ -128,7 +128,7 @@ func bandCompare(a, b *decoder.Image, band int) (mad, vari float64) {
 }
 
 func bpp(im *decoder.Image) int {
-	if im.Format == decoder.PixelFormatRGBA {
+	if im.Format == decoder.RGBA8 {
 		return 4
 	}
 	return 3

@@ -38,7 +38,7 @@ func TestStitchedLevelsNoWhiteSeams(t *testing.T) {
 				// One display tile covering the whole level: pixel-identical to
 				// ReadRegion, but composited from the decoded-frame cache rather
 				// than re-decoding the stored tile once per subtile.
-				img := decoder.NewImageFormat(l.Size.W, l.Size.H, decoder.PixelFormatRGB)
+				img := decoder.NewImageFormat(l.Size.W, l.Size.H, decoder.RGB8)
 				err := l.StitchedTileInto(0, 0, img)
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
@@ -60,7 +60,7 @@ func TestStitchedLevelsNoWhiteSeams(t *testing.T) {
 // TestStitchedLevelsNoWhiteSeams).
 func whiteSeams(img *decoder.Image) (rows, cols []int) {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	white := func(x, y int) bool {

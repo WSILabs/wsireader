@@ -29,6 +29,15 @@ func (d *lzwDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (*dec
 	if opts.Dst == nil {
 		return nil, fmt.Errorf("decoder/lzw: Dst is required (decompressed bytes carry no dimensions): %w", decoder.ErrDestinationSize)
 	}
+	// The stored samples are copied verbatim; the format only has to be
+	// one an RGB8 source can produce.
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/lzw: %w", err)
+	}
+	if opts.Dst.Format.IsZero() {
+		opts.Dst.Format = format
+	}
 	r := tifflzw.NewReader(bytes.NewReader(compressed), tifflzw.MSB, 8)
 	defer r.Close()
 	n, err := io.ReadFull(r, opts.Dst.Pix)

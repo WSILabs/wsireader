@@ -148,10 +148,10 @@ func TestReducedDeepLevelRegistration(t *testing.T) {
 // smaller patch a centered inside b (min mean-abs-diff over RGB).
 func alignOffset(a, b *decoder.Image, rad int) (int, int) {
 	ba, bb := 3, 3
-	if a.Format == decoder.PixelFormatRGBA {
+	if a.Format == decoder.RGBA8 {
 		ba = 4
 	}
-	if b.Format == decoder.PixelFormatRGBA {
+	if b.Format == decoder.RGBA8 {
 		bb = 4
 	}
 	cx, cy := (b.Width-a.Width)/2, (b.Height-a.Height)/2
@@ -209,7 +209,7 @@ func pickTextured(t *testing.T, l *wsireader.Level, w, h int) (int, int) {
 
 func box2(im *decoder.Image) *decoder.Image {
 	bpp := 3
-	if im.Format == decoder.PixelFormatRGBA {
+	if im.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	ow, oh := im.Width/2, im.Height/2
@@ -228,7 +228,7 @@ func box2(im *decoder.Image) *decoder.Image {
 
 func regionMAD(a, b *decoder.Image) float64 {
 	bpp := 3
-	if a.Format == decoder.PixelFormatRGBA {
+	if a.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	w, h := a.Width, a.Height
@@ -256,7 +256,7 @@ func regionMAD(a, b *decoder.Image) float64 {
 
 func regionVar(im *decoder.Image) float64 {
 	bpp := 3
-	if im.Format == decoder.PixelFormatRGBA {
+	if im.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	var s, sq, n float64

@@ -44,8 +44,8 @@ func srgbReads(s *wsireader.Slide) map[string]error {
 	lvl := levels[len(levels)-1]
 	p := s.Pyramid(0)
 	r := wsireader.Region{Size: wsireader.Size{W: 16, H: 16}}
-	tile := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.PixelFormatRGB)
-	region := decoder.NewImageFormat(16, 16, decoder.PixelFormatRGB)
+	tile := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.RGB8)
+	region := decoder.NewImageFormat(16, 16, decoder.RGB8)
 	errs := map[string]error{}
 	_, errs["DecodedTile"] = lvl.DecodedTile(0, 0, wsireader.WithSRGB())
 	errs["DecodedTileInto"] = lvl.DecodedTileInto(0, 0, tile, wsireader.WithSRGB())
@@ -53,7 +53,7 @@ func srgbReads(s *wsireader.Slide) map[string]error {
 	errs["ReadRegionInto"] = lvl.ReadRegionInto(r.Origin, region, wsireader.WithSRGB())
 	_, errs["StitchedTile"] = lvl.StitchedTile(0, 0, wsireader.WithSRGB())
 	_, errs["ReadRegionScaled"] = p.ReadRegionScaled(r, wsireader.Size{W: 8, H: 8}, wsireader.WithSRGB())
-	errs["ReadRegionScaledInto"] = p.ReadRegionScaledInto(r, decoder.NewImageFormat(8, 8, decoder.PixelFormatRGB), wsireader.WithSRGB())
+	errs["ReadRegionScaledInto"] = p.ReadRegionScaledInto(r, decoder.NewImageFormat(8, 8, decoder.RGB8), wsireader.WithSRGB())
 	_, errs["RenderThumbnail"] = s.RenderThumbnail(wsireader.Size{W: 64}, wsireader.WithSRGB())
 	_, errs["RenderMacro"] = s.RenderMacro(wsireader.Size{W: 64}, wsireader.WithSRGB())
 	return errs
@@ -85,7 +85,7 @@ func TestWithSRGBProfileNotApplied(t *testing.T) {
 					t.Errorf("%s + WithSRGB: err = %v, want %v", name, err, c.want)
 				}
 			}
-			img := decoder.NewImageFormat(4, 4, decoder.PixelFormatRGB)
+			img := decoder.NewImageFormat(4, 4, decoder.RGB8)
 			if s.ToSRGB(img) || img.ColorManaged {
 				t.Error("ToSRGB reported a conversion it couldn't apply")
 			}
@@ -164,7 +164,7 @@ func TestWithSRGB(t *testing.T) {
 	lvl := levels[len(levels)-1]
 	r := wsireader.Region{Size: lvl.Size}
 
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		plain, err := lvl.ReadRegion(r, wsireader.WithFormat(f))
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
@@ -195,7 +195,7 @@ func TestWithSRGB(t *testing.T) {
 		if !s.ToSRGB(manual) || !bytes.Equal(manual.Pix, conv.Pix) {
 			t.Errorf("format %d: second ToSRGB changed the image", f)
 		}
-		if f == decoder.PixelFormatRGBA {
+		if f == decoder.RGBA8 {
 			for i := 3; i < len(conv.Pix); i += 4 {
 				if conv.Pix[i] != plain.Pix[i] {
 					t.Fatalf("alpha changed at byte %d", i)
@@ -205,7 +205,7 @@ func TestWithSRGB(t *testing.T) {
 	}
 
 	// Into: a reused destination's flag reflects the latest read.
-	dst := decoder.NewImageFormat(r.Size.W, r.Size.H, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(r.Size.W, r.Size.H, decoder.RGB8)
 	if err := lvl.ReadRegionInto(r.Origin, dst, wsireader.WithSRGB()); err != nil {
 		t.Fatal(err)
 	}

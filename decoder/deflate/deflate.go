@@ -27,6 +27,15 @@ func (d *deflateDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (
 	if opts.Dst == nil {
 		return nil, fmt.Errorf("decoder/deflate: Dst is required (decompressed bytes carry no dimensions): %w", decoder.ErrDestinationSize)
 	}
+	// The stored samples are copied verbatim; the format only has to be
+	// one an RGB8 source can produce.
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/deflate: %w", err)
+	}
+	if opts.Dst.Format.IsZero() {
+		opts.Dst.Format = format
+	}
 	zr, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, fmt.Errorf("decoder/deflate: zlib header: %w (%w)", err, decoder.ErrCorruptInput)

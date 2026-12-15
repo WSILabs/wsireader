@@ -65,6 +65,10 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	if scale != 1 && scale != 2 && scale != 4 && scale != 8 {
 		return nil, fmt.Errorf("decoder/webp: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/webp: %w", err)
+	}
 	if d.closed {
 		return nil, fmt.Errorf("decoder/webp: decoder closed")
 	}
@@ -94,14 +98,14 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 				opts.Dst.Width, opts.Dst.Height, outW, outH, decoder.ErrDestinationSize)
 		}
 		dst = opts.Dst
+		if dst.Format.IsZero() {
+			dst.Format = format
+		}
 	} else {
-		dst = decoder.NewImageFormat(outW, outH, opts.Format)
+		dst = decoder.NewImageFormat(outW, outH, format)
 	}
 
-	channels := 3
-	if opts.Format == decoder.PixelFormatRGBA {
-		channels = 4
-	}
+	channels := format.BytesPerPixel()
 	rc := C.wsi_webp_decode(
 		(*C.uint8_t)(unsafe.Pointer(&src[0])),
 		C.size_t(len(src)),

@@ -29,7 +29,7 @@ func (d *fakeDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.I
 	d.decoded++
 	return &decoder.Image{
 		Width: 1, Height: 1,
-		Format: decoder.PixelFormatRGB,
+		Format: decoder.RGB8,
 		Stride: 3,
 		Pix:    []byte{0, 0, 0},
 	}, nil

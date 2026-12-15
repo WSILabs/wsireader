@@ -1,7 +1,8 @@
 package decoder
 
 // DecodeOptions configures a single Decode call. The zero value is
-// valid (Scale=1, Format=PixelFormatRGB, Dst=nil → allocate fresh RGB).
+// valid (Scale=1, Format = the native format, RGB8 for every codec today,
+// Dst=nil → allocate fresh RGB8).
 type DecodeOptions struct {
 	// Scale is the in-codec downscale factor. Valid values: 1, 2, 4, 8;
 	// other values return ErrUnsupportedScale. The zero value (0) is
@@ -12,9 +13,12 @@ type DecodeOptions struct {
 	// return ErrUnsupportedScale if Scale != 1.
 	Scale int
 
-	// Format is the requested output pixel format. Decoders return
-	// ErrUnsupportedFormat if they can't produce the requested format.
-	// Today: PixelFormatRGB and PixelFormatRGBA are universal.
+	// Format is the requested output pixel format; the zero value is the
+	// codestream's native format, RGB8 for every codec today (see
+	// ResolveRGB8). Decoders return an error wrapping
+	// ErrUnsupportedPixelFormat if they can't produce the requested
+	// format. Today: RGB8 and RGBA8 are universal. The returned Image's
+	// Format is never the zero value.
 	Format PixelFormat
 
 	// Dst is an optional caller-supplied destination Image. If nil, the
