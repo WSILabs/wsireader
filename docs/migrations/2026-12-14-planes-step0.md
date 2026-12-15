@@ -1,9 +1,9 @@
-# Migrating to planes (v0.80.0, #42 step 0)
+# Migrating to planes (v0.81.0, #42 step 0)
 
-v0.80.0 changes how a slide is navigated, so that fluorescence channels and
+v0.81.0 changes how a slide is navigated, so that fluorescence channels and
 focal planes can come next without a second API break. It is a **breaking
 release with identical output**: every tile, region, scaled read, strip and
-associated image is byte-for-byte what v0.79.0 returned (checked by hashing
+associated image is byte-for-byte what v0.80.0 returned (checked by hashing
 every read on 147 local samples). Only the way you reach a level, and the
 way pixel formats are named, changed.
 
@@ -13,7 +13,7 @@ The new shape is **Slide → Pyramid → Plane → Level**:
   of the word). Most slides have one; multi-image OME-TIFF can have several.
 - A **plane** is one (channel, focal plane) pair of a pyramid. Every plane
   of a pyramid has the same levels. Brightfield slides have one plane per
-  pyramid; in v0.80.0 every reader reports exactly one.
+  pyramid; in v0.81.0 every reader reports exactly one.
 - A **level** is one resolution of a plane, with the same reads as before.
 
 `Slide.Default()` is the shortcut most code wants: pyramid 0, channel 0,
@@ -24,7 +24,7 @@ Design: `docs/superpowers/specs/2026-12-14-planes-design.md`. Plan:
 
 ## Go
 
-| v0.79.0 | v0.80.0 |
+| v0.80.0 | v0.81.0 |
 |---|---|
 | `s.Level(i)` | `s.Default().Level(i)` |
 | `s.Levels()` (`[]*Level`) | `s.Default().Levels` (`[]Level`; take `&p.Levels[i]` or use `p.Level(i)` for a stable `*Level`) |
@@ -40,7 +40,7 @@ Design: `docs/superpowers/specs/2026-12-14-planes-design.md`. Plan:
 | `decoder.ErrUnsupportedFormat` | `decoder.ErrUnsupportedPixelFormat` |
 | `switch f { case decoder.PixelFormatRGB: … }` on an `int` | `decoder.PixelFormat` is `struct{Samples, Bits uint8}`; compare with `==` or use `f.BytesPerPixel()` |
 
-New in v0.80.0: `Channel`, `FocalPlane`, `RGB`, `Plane`;
+New in v0.81.0: `Channel`, `FocalPlane`, `RGB`, `Plane`;
 `Pyramid.Channels`, `FocalPlanes`, `NominalFocalPlane`, `Planes`,
 `Plane(c, z)`, `LevelCount()`, `Size()`; `Plane.Format()`, `C`, `Z`,
 `Channel`, `FocalPlane`, `Pyramid()`; `Level.Plane()`; `decoder.Gray8`,
@@ -111,7 +111,7 @@ wr_read_region(lv, x, y, w, h, &opts, &px);
 
 The binding needs libwsireader 2.x and refuses any other major version.
 
-| v0.79.0 | v0.80.0 |
+| v0.80.0 | v0.81.0 |
 |---|---|
 | `slide.levels[i]` | `slide.default.levels[i]` |
 | — | `slide.pyramids`, `slide.pyramid(i)`; `Pyramid.plane(c=0, z=None)` (z defaults to the nominal plane), `channels`, `focal_planes`, `nominal_focal_plane`, `level_count`, `size` |

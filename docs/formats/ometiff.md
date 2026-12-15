@@ -199,7 +199,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 ## Implementation references
 
 - Our package: `formats/ometiff/`
-- Public API: `s.Pyramids() []*Pyramid` + `s.Pyramid(i) (*Pyramid, error)` (the `Pyramid` type, added in v0.6; since v0.80.0 a container of planes); `s.Default()` is pyramid 0's plane (channel 0, nominal focal plane).
+- Public API: `s.Pyramids() []*Pyramid` + `s.Pyramid(i) (*Pyramid, error)` (the `Pyramid` type, added in v0.6; since v0.81.0 a container of planes); `s.Default()` is pyramid 0's plane (channel 0, nominal focal plane).
 - Our metadata accessor: `ometiff.MetadataOf(wsireader.Tiler) (*OMEMetadata, bool)`.
 - Shared OneFrame machinery: `internal/oneframe/`.
 - Upstream Python: [`opentile/formats/ometiff/`](https://github.com/imi-bigpicture/opentile/tree/main/opentile/formats/ome).
