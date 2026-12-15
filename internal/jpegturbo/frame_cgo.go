@@ -35,6 +35,17 @@ static void wr_jerr_emit(j_common_ptr c, int level) {
 	}
 }
 
+// The libjpeg API differs by JPEG_LIB_VERSION: 62 (vcpkg's default) or 80
+// (libjpeg-turbo built WITH_JPEG8, as Ubuntu and Homebrew ship it). The crop
+// follows transupp.c's branch for whichever version it is compiled against.
+#if JPEG_LIB_VERSION >= 70
+#define WR_MIN_DCT_H(d) ((d)->min_DCT_h_scaled_size)
+#define WR_MIN_DCT_V(d) ((d)->min_DCT_v_scaled_size)
+#else
+#define WR_MIN_DCT_H(d) ((d)->min_DCT_scaled_size)
+#define WR_MIN_DCT_V(d) ((d)->min_DCT_scaled_size)
+#endif
+
 static void wr_jerr_init(wr_jerr *e) {
 	jpeg_std_error(&e->pub);
 	e->pub.error_exit = wr_jerr_exit;
@@ -101,6 +112,9 @@ static wr_frame *wr_frame_open(const unsigned char *src, unsigned long n,
 		wr_frame_free(f);
 		return NULL;
 	}
+#if JPEG_LIB_VERSION >= 80
+	jpeg_core_output_dimensions(&f->d);  // as jtransform_request_workspace
+#endif
 	jvirt_barray_ptr *coefs = jpeg_read_coefficients(&f->d);
 	if (f->err.warned) {
 		snprintf(msg, cap, "%s", f->err.msg);
@@ -110,10 +124,11 @@ static wr_frame *wr_frame_open(const unsigned char *src, unsigned long n,
 	f->width = (int)f->d.image_width;
 	f->height = (int)f->d.image_height;
 	if (f->d.num_components == 1) {
-		f->mcu_w = f->mcu_h = DCTSIZE;
+		f->mcu_w = WR_MIN_DCT_H(&f->d);
+		f->mcu_h = WR_MIN_DCT_V(&f->d);
 	} else {
-		f->mcu_w = f->d.max_h_samp_factor * DCTSIZE;
-		f->mcu_h = f->d.max_v_samp_factor * DCTSIZE;
+		f->mcu_w = f->d.max_h_samp_factor * WR_MIN_DCT_H(&f->d);
+		f->mcu_h = f->d.max_v_samp_factor * WR_MIN_DCT_V(&f->d);
 	}
 	for (int ci = 0; ci < f->d.num_components; ci++) {
 		jpeg_component_info *cp = f->d.comp_info + ci;
@@ -169,8 +184,16 @@ static int wr_frame_crop(wr_frame *f, int x, int y, int w, int h,
 		c.comp_info[0].h_samp_factor = 1;
 		c.comp_info[0].v_samp_factor = 1;
 	}
-	c.image_width = (JDIMENSION)w;   // jtransform_adjust_parameters, JPEG_LIB_VERSION < 80
+	// jtransform_adjust_parameters: the 8 API sizes the output through
+	// jpeg_width/jpeg_height (image_width/height keep the source's); the 6.2
+	// API through image_width/height.
+#if JPEG_LIB_VERSION >= 80
+	c.jpeg_width = (JDIMENSION)w;
+	c.jpeg_height = (JDIMENSION)h;
+#else
+	c.image_width = (JDIMENSION)w;
 	c.image_height = (JDIMENSION)h;
+#endif
 	c.restart_interval = 0;          // tj3Transform's defaults
 	c.restart_in_rows = 0;
 	JDIMENSION wi = (JDIMENSION)((w + f->mcu_w - 1) / f->mcu_w);
