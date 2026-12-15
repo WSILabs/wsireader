@@ -215,6 +215,7 @@ func TestScaledStripsCancellation(t *testing.T) {
 	)
 	// Read one strip then close mid-stream.
 	if _, err := it.Next(); err != nil {
+		testutil.SkipIfNoDecode(t, err)
 		t.Fatalf("first Next: %v", err)
 	}
 	if err := it.Close(); err != nil {

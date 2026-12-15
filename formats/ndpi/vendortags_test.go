@@ -9,6 +9,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/formats/ndpi"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 // CMU-1.ndpi's FileFormat and level-0 AuthCode (wsireader#9, #11), as
@@ -92,7 +93,9 @@ func TestNDPIValidateVendorTags(t *testing.T) {
 	if md.FileFormat != 2 || md.AuthCodeTag != 0 {
 		t.Errorf("patched file: FileFormat %d, AuthCodeTag %d; want 2, 0", md.FileFormat, md.AuthCodeTag)
 	}
-	if _, err := s.Default().Levels[0].Tile(0, 0); err != nil {
+	// Without cgo the raw tile can't be cropped; the metadata checks above
+	// still ran.
+	if _, err := s.Default().Levels[0].Tile(0, 0); err != nil && !testutil.NoDecode(err) {
 		t.Errorf("patched file no longer reads: %v", err)
 	}
 

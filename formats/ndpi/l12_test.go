@@ -9,6 +9,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 // TestL12OOBFillIsWhite locks in the L12 fix: NDPI edge tiles whose
@@ -47,6 +48,7 @@ func TestL12OOBFillIsWhite(t *testing.T) {
 	}
 	jpegBytes, err := lvl5.Tile(3, 0)
 	if err != nil {
+		testutil.SkipIfNoDecode(t, err)
 		t.Fatalf("RawTile(5, 3, 0): %v", err)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(jpegBytes))

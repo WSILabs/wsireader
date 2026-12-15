@@ -8,6 +8,11 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
+	// Register every codec (stubs under nocgo, whose errors the
+	// SkipIfNoDecode calls recognize); otherwise this package registers
+	// them only through a cgo-only file and nocgo reads fail with
+	// ErrCodecNotRegistered.
+	_ "github.com/wsilabs/wsireader/decoder/all"
 	_ "github.com/wsilabs/wsireader/formats/all"
 	"github.com/wsilabs/wsireader/internal/testutil"
 )
