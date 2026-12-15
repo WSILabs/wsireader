@@ -117,7 +117,17 @@ func newSlide(r slideReader, size int64, budget int64) (*Slide, error) {
 		r.Close()
 		return nil, err
 	}
+	if b, ok := findInChain[readBudgetSetter](r); ok {
+		b.SetReadBudget(budget)
+	}
 	return s, nil
+}
+
+// readBudgetSetter is implemented by readers that size a cache from the
+// Slide's read memory budget (WithMemoryBudget): NDPI's raw-tile cache of
+// decoded frames.
+type readBudgetSetter interface {
+	SetReadBudget(bytes int64)
 }
 
 // ensureNav builds the navigation cache exactly once and returns the

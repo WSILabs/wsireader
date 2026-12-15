@@ -3,6 +3,11 @@
 // wsireader needs for one-frame NDPI pyramid levels and NDPI label
 // cropping. It is deliberately the only cgo package in the module.
 //
+// Frame (frame_cgo.go) uses the libjpeg API of the same library to decode a
+// JPEG's DCT coefficients once and crop many regions from them, byte-identical
+// to tjTransform, for the NDPI raw-tile path where one frame holds several
+// tiles.
+//
 // Default builds link libjpeg-turbo 2.1+ via pkg-config. The `nocgo` build
 // tag (or CGO_ENABLED=0) swaps in a stub Crop that returns ErrCGORequired,
 // letting the rest of the library build and run for SVS-only consumers who

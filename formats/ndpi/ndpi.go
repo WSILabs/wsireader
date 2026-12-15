@@ -110,6 +110,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 
 	var levelImpls []ndpiLevel
 	var associated []wsireader.AssociatedImage
+	coefs := newCoefFrameCache(coefCacheBytes)
 	var overview *overviewImage
 	var dirSpecs []ndpiDirSpec
 	levelIdx := 0
@@ -125,6 +126,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 				if err != nil {
 					return nil, fmt.Errorf("ndpi: level %d: %w", levelIdx, err)
 				}
+				lvl.coefs = coefs
 				levelImpls = append(levelImpls, lvl)
 			} else {
 				lvl, err := newOneFrameImage(levelIdx, p, adjusted, file.ReaderAt())
@@ -188,5 +190,5 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		Index:  0,
 		Planes: []wsireader.Plane{{Levels: levelToValueSlice(levelImpls)}},
 	}}
-	return &tiler{md: md, images: images, levelImpls: levelImpls, associated: associated, dirSpecs: dirSpecs, file: file}, nil
+	return &tiler{md: md, images: images, levelImpls: levelImpls, associated: associated, dirSpecs: dirSpecs, file: file, coefs: coefs}, nil
 }

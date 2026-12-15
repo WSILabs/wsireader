@@ -24,6 +24,17 @@ licenses/tifffile/LICENSE).
 
 ----
 
+internal/jpegturbo/frame_cgo.go crops JPEGs from decoded DCT coefficients by
+taking, through the libjpeg API, the steps libjpeg-turbo's tj3Transform takes
+for a lossless crop (turbojpeg.c, and the marker copying and do_crop of
+transupp.c), so that its output matches tjTransform's byte for byte. That logic
+follows libjpeg-turbo (https://libjpeg-turbo.org), used under the IJG License
+and the BSD 3-Clause License; the text is in third_party/libjpeg-turbo/LICENSE
+(in binary packages, licenses/libjpeg-turbo/LICENSE). This software is based in
+part on the work of the Independent JPEG Group.
+
+----
+
 internal/tifflzw/ contains an LZW reader/writer adapted from:
   - golang.org/x/image/tiff/lzw (reader; the upstream "off by one" comment is preserved)
   - the Go standard library compress/lzw (writer; the same off-by-one
