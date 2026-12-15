@@ -192,6 +192,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 
 - **Row-major:** the sample is row-major.
 - **wsitools:** it can write Hilbert or Morton orders.
+- **Declared order:** since COG-WSI v0.2 the ghost area's `BLOCK_ORDER` names the order (`ROW_MAJOR`, `COLUMN_MAJOR`, `HILBERT`, `MORTON`; spec §4.1, §4.3). The reader accepts any value and does not use it to find tiles. Files written by wsitools v0.10.0 up to v0.32.0 in Hilbert or Morton order declare `ROW_MAJOR` and `COG_WSI_VERSION=0.1` wrongly; they still open, and `Level.TileOrder` reports their real order.
 
 `Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
 

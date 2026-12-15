@@ -16,7 +16,7 @@ import (
 func TestValidateGhost(t *testing.T) {
 	good := cog.GhostArea{
 		Layout:                   expectedLayout,
-		BlockOrder:               expectedBlockOrder,
+		BlockOrder:               "ROW_MAJOR",
 		BlockLeader:              expectedBlockLeader,
 		BlockTrailer:             expectedBlockTrailer,
 		KnownIncompatibleEdition: expectedKnownIncompatibleEdition,
@@ -31,7 +31,6 @@ func TestValidateGhost(t *testing.T) {
 		mutate func(*cog.GhostArea)
 	}{
 		{"bad LAYOUT", func(g *cog.GhostArea) { g.Layout = "OTHER" }},
-		{"bad BLOCK_ORDER", func(g *cog.GhostArea) { g.BlockOrder = "COLUMN_MAJOR" }},
 		{"bad BLOCK_LEADER", func(g *cog.GhostArea) { g.BlockLeader = "NONE" }},
 		{"bad BLOCK_TRAILER", func(g *cog.GhostArea) { g.BlockTrailer = "NONE" }},
 		{"KNOWN_INCOMPATIBLE_EDITION=YES", func(g *cog.GhostArea) { g.KnownIncompatibleEdition = "YES" }},
@@ -47,6 +46,25 @@ func TestValidateGhost(t *testing.T) {
 				t.Errorf("err = %v, want ErrNotConformantCOGWSI", err)
 			}
 		})
+	}
+}
+
+// TestValidateGhostAnyBlockOrder: since COG-WSI v0.2, BLOCK_ORDER names the
+// order of each level's tiles, and a reader must open the file whatever the
+// value, including one it doesn't know (spec §4.1).
+func TestValidateGhostAnyBlockOrder(t *testing.T) {
+	for _, order := range []string{"ROW_MAJOR", "COLUMN_MAJOR", "HILBERT", "MORTON", "SPIRAL"} {
+		g := cog.GhostArea{
+			Layout:                   expectedLayout,
+			BlockOrder:               order,
+			BlockLeader:              expectedBlockLeader,
+			BlockTrailer:             expectedBlockTrailer,
+			KnownIncompatibleEdition: expectedKnownIncompatibleEdition,
+			COGWSIVersion:            "0.2",
+		}
+		if err := validateGhost(g); err != nil {
+			t.Errorf("BLOCK_ORDER=%s: validateGhost = %v, want nil", order, err)
+		}
 	}
 }
 
