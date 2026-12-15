@@ -120,3 +120,66 @@ func TestDecodedTilePredictor(t *testing.T) {
 		t.Fatalf("ReadRegion %v: LZW+Predictor pixels != uncompressed pixels", shared)
 	}
 }
+
+// widenRGBA returns an RGB8 image's pixels as RGBA8 with alpha 0xFF.
+func widenRGBA(img *decoder.Image) []byte {
+	out := make([]byte, 0, img.Width*img.Height*4)
+	for y := 0; y < img.Height; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+img.Width*3]
+		for x := 0; x < img.Width; x++ {
+			out = append(out, row[3*x], row[3*x+1], row[3*x+2], 0xFF)
+		}
+	}
+	return out
+}
+
+// TestRawCodecRGBA: RGBA8 reads of LZW and uncompressed levels used to
+// fail with a destination-size error, because those codecs copy the stored
+// RGB samples verbatim into a Dst allocated in the requested format. They
+// now decode the stored layout and add alpha, matching the RGB8 read.
+func TestRawCodecRGBA(t *testing.T) {
+	for _, rel := range []string{"svs/590_crop_lzw_imagescope.tif", "svs/590_crop_none_imagescope.tif"} {
+		t.Run(rel, func(t *testing.T) {
+			s, err := wsireader.OpenFile(crossFixture(t, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			l, err := s.Default().Level(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, ty := l.Grid.W/2, l.Grid.H/2
+			rgb, err := l.DecodedTile(tx, ty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rgba, err := l.DecodedTile(tx, ty, wsireader.WithFormat(decoder.RGBA8))
+			if err != nil {
+				t.Fatalf("DecodedTile RGBA8: %v", err)
+			}
+			if rgba.Format != decoder.RGBA8 || !bytes.Equal(rgba.Pix, widenRGBA(rgb)) {
+				t.Errorf("DecodedTile RGBA8 != RGB8 read plus alpha")
+			}
+			dst := decoder.NewImageFormat(rgb.Width, rgb.Height, decoder.RGBA8)
+			if err := l.DecodedTileInto(tx, ty, dst); err != nil {
+				t.Fatalf("DecodedTileInto RGBA8 dst: %v", err)
+			}
+			if !bytes.Equal(dst.Pix, widenRGBA(rgb)) {
+				t.Errorf("DecodedTileInto RGBA8 != RGB8 read plus alpha")
+			}
+			r := wsireader.Region{Origin: wsireader.Point{X: tx*l.TileSize.W - 37, Y: ty*l.TileSize.H - 21}, Size: wsireader.Size{W: 300, H: 200}}
+			rrgb, err := l.ReadRegion(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rrgba, err := l.ReadRegion(r, wsireader.WithFormat(decoder.RGBA8))
+			if err != nil {
+				t.Fatalf("ReadRegion RGBA8: %v", err)
+			}
+			if !bytes.Equal(rrgba.Pix, widenRGBA(rrgb)) {
+				t.Errorf("ReadRegion RGBA8 != RGB8 read plus alpha")
+			}
+		})
+	}
+}

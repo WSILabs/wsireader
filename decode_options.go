@@ -50,22 +50,51 @@ func (s *Slide) checkRead(opts []DecodeOption) error {
 	return s.CheckSRGB()
 }
 
-// prepareInto readies a caller's Into destination before a read: it clears
-// ColorManaged and fills in a zero Format with the plane's native format
-// (RGB8). A destination in a format the plane can't produce fails with an
-// error wrapping decoder.ErrUnsupportedPixelFormat. A nil dst is left to
-// the read to reject.
-func prepareInto(dst *decoder.Image) error {
+// prepareInto readies a caller's Into destination before a read and returns
+// the options to read with. The destination's Format and WithFormat must
+// agree (#69): with neither set, the plane's native format (RGB8); with one
+// set, that one; with both set and different, ErrFormatMismatch. The agreed
+// format is written to dst.Format and appended to the options, so every
+// codec writes the destination's layout (the JPEG codec used to follow
+// WithFormat alone and pack RGB into an RGBA destination). ColorManaged is
+// cleared. A format the plane can't produce fails with an error wrapping
+// decoder.ErrUnsupportedPixelFormat. A nil dst is left to the read to
+// reject.
+func prepareInto(dst *decoder.Image, opts []DecodeOption) ([]DecodeOption, error) {
 	if dst == nil {
-		return nil
+		return opts, nil
 	}
 	dst.ColorManaged = false
-	f, err := decoder.ResolveRGB8(dst.Format)
-	if err != nil {
-		return fmt.Errorf("wsireader: dst: %w", err)
+	req := requestedFormat(opts)
+	// A format the plane can't produce is the more useful error, so check
+	// each given format before checking that they agree.
+	for _, f := range []decoder.PixelFormat{req, dst.Format} {
+		if f.IsZero() {
+			continue
+		}
+		if _, err := decoder.ResolveRGB8(f); err != nil {
+			return nil, fmt.Errorf("wsireader: %w", err)
+		}
 	}
+	f := dst.Format
+	switch {
+	case f.IsZero():
+		f = req
+	case !req.IsZero() && req != f:
+		return nil, fmt.Errorf("%w: WithFormat(%v), destination %v", ErrFormatMismatch, req, f)
+	}
+	f, _ = decoder.ResolveRGB8(f) // zero → the native RGB8; both checked above
 	dst.Format = f
-	return nil
+	return append(opts[:len(opts):len(opts)], WithFormat(f)), nil
+}
+
+// requestedFormat is the WithFormat the options carry, zero when none.
+func requestedFormat(opts []DecodeOption) decoder.PixelFormat {
+	var c decodeConfig
+	for _, o := range opts {
+		o(&c)
+	}
+	return c.format
 }
 
 // WithFormat sets the requested output pixel format. The default, and the
@@ -73,6 +102,10 @@ func prepareInto(dst *decoder.Image) error {
 // pixel, alpha-free) for every plane today. decoder.RGBA8 is also
 // universally supported; any other format fails the read with an error
 // wrapping decoder.ErrUnsupportedPixelFormat.
+//
+// For a read into a caller's image (the Into methods), the destination's
+// Format decides when WithFormat isn't given, and a WithFormat that differs
+// from it fails with ErrFormatMismatch.
 func WithFormat(f decoder.PixelFormat) DecodeOption {
 	return func(c *decodeConfig) { c.format = f }
 }

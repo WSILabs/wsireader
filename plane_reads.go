@@ -42,13 +42,14 @@ func (p *Plane) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (*d
 // L0-coord rectangle within this plane. As with ReadRegionScaled,
 // WithScale is ignored.
 func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...DecodeOption) error {
-	if err := prepareInto(dst); err != nil {
+	opts, err := prepareInto(dst, opts)
+	if err != nil {
 		return err
 	}
 	if err := p.slide.checkRead(opts); err != nil {
 		return err
 	}
-	err := p.slide.imageReadRegionScaledInto(p.id, src, dst, opts...)
+	err = p.slide.imageReadRegionScaledInto(p.id, src, dst, opts...)
 	if err == nil {
 		err = p.slide.finishSRGB(dst, opts)
 	}

@@ -80,8 +80,12 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	// AVIF / JPEG XL / PNG self-describe and allocate their own output). A
 	// tiled TIFF tile is always TileWidth×TileLength — even at the image edge,
 	// where it is zero-padded — so the level's TileSize is the decoded size.
+	// These codecs copy the stored samples verbatim, so they decode into the
+	// stored layout (RGB8 for every such level today) and are widened to the
+	// requested format afterwards; an RGBA8 Dst used to fail on size.
 	if needsExplicitTileDims(lvl.Compression) {
-		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, cfg.format)
+		dopts.Format = storedRawFormat
+		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, storedRawFormat)
 	}
 	img, err := dec.Decode(compressed, dopts)
 	if err != nil {
@@ -90,8 +94,19 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if err := undoPredictor(img, lvl); err != nil {
 		return nil, err
 	}
+	if img.Format != cfg.format {
+		out := decoder.NewImageFormat(img.Width, img.Height, cfg.format)
+		if err := copyImageInto(img, out); err != nil {
+			return nil, err
+		}
+		img = out
+	}
 	return img, nil
 }
+
+// storedRawFormat is the layout the raw codecs (LZW, Deflate, uncompressed)
+// decode to: the stored samples, interleaved RGB for every such level today.
+var storedRawFormat = decoder.RGB8
 
 // undoPredictor reverses a TIFF Predictor on a freshly decoded raw-codec tile
 // (wsireader#50). LZW / Deflate / uncompressed tiles decode to the stored
@@ -177,6 +192,19 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 		return err
 	}
 	defer pool.Return(dec)
+	// Raw codecs copy the stored samples verbatim (see imageDecodedTile):
+	// decode into a stored-layout scratch when dst is wider, then widen.
+	if needsExplicitTileDims(lvl.Compression) && dst.Format != storedRawFormat {
+		scratch := decoder.NewImageFormat(dst.Width, dst.Height, storedRawFormat)
+		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: storedRawFormat, Dst: scratch})
+		if err != nil {
+			return err
+		}
+		if err := undoPredictor(out, lvl); err != nil {
+			return err
+		}
+		return copyImageInto(out, dst)
+	}
 	out, err := dec.Decode(compressed, decoder.DecodeOptions{
 		Scale:  cfg.scale,
 		Format: cfg.format,
