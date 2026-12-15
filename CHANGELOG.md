@@ -71,7 +71,8 @@ is archived.
   - **New:** `Slide.pyramids`, `Slide.pyramid(i)` and `Slide.default`;
     `Pyramid.plane(c, z)`; channel and focal-plane info.
   - **New reads:** `Plane.read_region_scaled` and `Level.stitched_tile`,
-    which the binding didn't have before.
+    which the binding didn't have before. The scaled read's output size is
+    keyword-only: `read_region_scaled(x, y, w, h, out_w=512, out_h=384)`.
   - **Removed:** `Slide.levels`; use `slide.default.levels`.
   - **Library:** the binding requires libwsireader 2.x.
 

@@ -79,9 +79,11 @@ def test_navigation_errors(slide_path):
             with pytest.raises(WSIReaderError, match="level index out of range"):
                 d.level(i)
         with pytest.raises(WSIReaderError, match="unknown kernel"):
-            d.read_region_scaled(0, 0, 8, 8, 4, 4, kernel="cubic")
+            d.read_region_scaled(0, 0, 8, 8, out_w=4, out_h=4, kernel="cubic")
         with pytest.raises(WSIReaderError):
-            d.read_region_scaled(0, 0, 0, 8, 4, 4)  # sizes must be positive
+            d.read_region_scaled(0, 0, 0, 8, out_w=4, out_h=4)  # sizes must be positive
+        with pytest.raises(TypeError):
+            d.read_region_scaled(0, 0, 8, 8, 4, 4)  # the output size is keyword-only
 
 
 def test_use_after_close(slide_path):
@@ -99,7 +101,7 @@ def test_use_after_close(slide_path):
         lambda: lv.tile_location(0, 0),
         lambda: lv.tile_prefix(),
         lambda: lv.tiff_tags,
-        lambda: d.read_region_scaled(0, 0, 8, 8, 4, 4),
+        lambda: d.read_region_scaled(0, 0, 8, 8, out_w=4, out_h=4),
         lambda: pyr.plane(),
         lambda: s.thumbnail(width=64),
         lambda: s.sources,
@@ -136,11 +138,11 @@ def test_shapes_and_dtypes(slide_path):
 
         w, h = d.pyramid.size
         for kernel in ("default", "nearest", "bilinear", "lanczos", "box"):
-            out = d.read_region_scaled(0, 0, w, h, 64, 48, kernel=kernel)
+            out = d.read_region_scaled(0, 0, w, h, out_w=64, out_h=48, kernel=kernel)
             assert out.shape == (48, 64, 3) and out.dtype == np.uint8
-        out4 = d.read_region_scaled(0, 0, w, h, 64, 48, rgba=True)
+        out4 = d.read_region_scaled(0, 0, w, h, out_w=64, out_h=48, rgba=True)
         assert out4.shape == (48, 64, 4)
-        assert np.array_equal(out4[..., :3], d.read_region_scaled(0, 0, w, h, 64, 48))
+        assert np.array_equal(out4[..., :3], d.read_region_scaled(0, 0, w, h, out_w=64, out_h=48))
 
 
 def _fake_reader(width, height, samples, bits, data):
