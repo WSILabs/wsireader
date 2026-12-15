@@ -15,6 +15,62 @@ is archived.
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- **Slide → Pyramid → Plane → Level** (#42 step 0). Navigation changes so
+  that fluorescence channels and focal planes can come next without another
+  break. **Output is identical:** every tile, region, scaled read, strip,
+  stitched tile, tile location and associated image matches v0.80.0 byte
+  for byte. This was checked by hashing every read on 147 local samples,
+  86 of them IDC DICOM series. Migration guide:
+  `docs/migrations/2026-12-14-planes-step0.md`.
+  - **Pyramid** is now a container of **planes**, one per (channel, focal
+    plane), in DICOM's sense of the word. New fields and methods:
+    `Channels`, `FocalPlanes`, `NominalFocalPlane`, `Planes`, `Plane(c, z)`,
+    `LevelCount()`, `Size()`.
+  - **Plane** holds the levels and the cross-level reads that were on
+    `Pyramid`: `ReadRegionScaled(Into)`, `ScaledStrips`,
+    `BestLevelForDownsample`, `RenderThumbnail`, `ThumbnailSize`, plus
+    `Format()`.
+  - **`Slide.Default()`** is pyramid 0, channel 0, the nominal focal plane:
+    the brightfield shortcut. `Slide.Levels()` and `Slide.Level(i)` are
+    gone; `Slide.Pyramid(i)` now returns an error (`ErrPyramidOutOfRange`).
+  - **Level:** `PyramidIndex` and `FocalPlane` are replaced by
+    `Level.Plane()`.
+  - **Removed:** the unused v0.7 `TileCoord`, `Level.TileAt` and
+    `ErrDimensionUnavailable`. There is no time axis.
+  - **Every reader reports one plane per pyramid for now.** Fluorescence and
+    Z-stacks are still refused at open.
+- **`decoder.PixelFormat` is samples × bits**: `struct{Samples, Bits
+  uint8}`, with `RGB8`, `RGBA8`, `Gray8`, `Gray16` and `RGB16`
+  (`PixelFormatRGB`/`RGBA` are gone).
+  - The zero value means the plane's native format, which is RGB8 for every
+    slide today.
+  - A format the plane can't produce fails before decoding with
+    `decoder.ErrUnsupportedPixelFormat`, which replaces
+    `decoder.ErrUnsupportedFormat`. That old name was easy to confuse with
+    `wsireader.ErrUnsupportedFormat`.
+  - An unknown format used to fall through to RGB in some paths; it now
+    fails.
+- **C API 2.0:**
+  - **Handles:** `wr_plane` and `wr_level` handles come from
+    `wr_default_plane`, `wr_plane_get` and `wr_level_get`. They are owned by
+    the slide and invalid after `wr_close`.
+  - **Signatures:** per-level calls take a `wr_level`, and
+    `wr_read_region_scaled` takes a `wr_plane`.
+  - **New calls and fields:** `wr_channel_info_get`,
+    `wr_focal_plane_info_get` and `wr_plane_info_get`; `wr_pyramid_info`
+    gains the channel and focal-plane counts, the nominal plane and the
+    level-0 size.
+  - **Pixels:** `wr_image` is renamed `wr_pixels`. `pixel_format` becomes
+    `samples` + `bits` in it and in `wr_decode_opts`, and `WR_PIXEL_*` is
+    removed.
+  - **Removed fields:** `wr_level_info.focal_plane`.
+  - **Struct sizes:** the minimum struct sizes are the 2.0 layouts.
+- **Python:** `Slide.pyramids`, `Slide.default`, `Pyramid.plane(c, z)`,
+  channel and focal-plane info; `Slide.levels` is gone (use
+  `slide.default.levels`).
+
 ## [0.80.0] — 2026-12-15
 
 ### Changed

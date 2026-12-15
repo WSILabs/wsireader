@@ -1,0 +1,118 @@
+# Migrating to planes (v0.80.0, #42 step 0)
+
+v0.80.0 changes how a slide is navigated, so that fluorescence channels and
+focal planes can come next without a second API break. It is a **breaking
+release with identical output**: every tile, region, scaled read, strip and
+associated image is byte-for-byte what v0.79.0 returned (checked by hashing
+every read on 147 local samples). Only the way you reach a level, and the
+way pixel formats are named, changed.
+
+The new shape is **Slide → Pyramid → Plane → Level**:
+
+- A **pyramid** is one imaged area at several resolutions (DICOM's meaning
+  of the word). Most slides have one; multi-image OME-TIFF can have several.
+- A **plane** is one (channel, focal plane) pair of a pyramid. Every plane
+  of a pyramid has the same levels. Brightfield slides have one plane per
+  pyramid; in v0.80.0 every reader reports exactly one.
+- A **level** is one resolution of a plane, with the same reads as before.
+
+`Slide.Default()` is the shortcut most code wants: pyramid 0, channel 0,
+the nominal focal plane.
+
+Design: `docs/superpowers/specs/2026-12-14-planes-design.md`. Plan:
+`docs/superpowers/plans/2026-12-14-planes-step0-plan.md`.
+
+## Go
+
+| v0.79.0 | v0.80.0 |
+|---|---|
+| `s.Level(i)` | `s.Default().Level(i)` |
+| `s.Levels()` (`[]*Level`) | `s.Default().Levels` (`[]Level`; take `&p.Levels[i]` or use `p.Level(i)` for a stable `*Level`) |
+| `s.Pyramid(i)` (returns nil when out of range) | `pyr, err := s.Pyramid(i)` (`ErrPyramidOutOfRange`) |
+| `pyr.Levels`, `pyr.Level(i)` | on the plane: `p, _ := pyr.Plane(0, pyr.NominalFocalPlane)`, then `p.Levels` / `p.Level(i)`; `pyr.LevelCount()` for the count |
+| `pyr.ReadRegionScaled`, `ReadRegionScaledInto`, `ScaledStrips`, `BestLevelForDownsample` | the same methods on `*Plane` (`s.Default().ReadRegionScaled(…)`) |
+| `pyr.RenderThumbnail`, `pyr.ThumbnailSize` | unchanged (they render the pyramid's main plane); also on `*Plane` |
+| a `*wsireader.Pyramid` passed around to read from | a `*wsireader.Plane` |
+| `Level.PyramidIndex` | `l.Plane().Pyramid().Index` |
+| `Level.FocalPlane` (always 0) | `l.Plane().FocalPlane.OffsetMicrons` |
+| `TileCoord`, `Level.TileAt`, `ErrDimensionUnavailable` (unused) | removed; channels and focal planes are planes: `pyr.Plane(c, z)` |
+| `decoder.PixelFormatRGB` / `PixelFormatRGBA` | `decoder.RGB8` / `decoder.RGBA8` |
+| `decoder.ErrUnsupportedFormat` | `decoder.ErrUnsupportedPixelFormat` |
+| `switch f { case decoder.PixelFormatRGB: … }` on an `int` | `decoder.PixelFormat` is `struct{Samples, Bits uint8}`; compare with `==` or use `f.BytesPerPixel()` |
+
+New in v0.80.0: `Channel`, `FocalPlane`, `RGB`, `Plane`;
+`Pyramid.Channels`, `FocalPlanes`, `NominalFocalPlane`, `Planes`,
+`Plane(c, z)`, `LevelCount()`, `Size()`; `Plane.Format()`, `C`, `Z`,
+`Channel`, `FocalPlane`, `Pyramid()`; `Level.Plane()`; `decoder.Gray8`,
+`Gray16`, `RGB16`, `decoder.Resolve`, `decoder.ResolveRGB8`;
+`ErrPyramidOutOfRange`, `ErrPlaneOutOfRange`.
+
+### Pixel formats
+
+- The zero `decoder.PixelFormat` means "the plane's native format"
+  (`Plane.Format()`), which is RGB8 for every slide today. A read with no
+  `WithFormat`, or a `decoder.Image` destination with a zero `Format`, gets
+  RGB8 exactly as before. A decoded image never carries the zero value.
+- Asking for a format the plane can't produce fails before decoding with an
+  error wrapping `decoder.ErrUnsupportedPixelFormat`. Today every plane
+  produces RGB8 and RGBA8 only. An unknown format value used to fall
+  through to RGB in some paths; it now fails.
+- `Gray8`, `Gray16` and `RGB16` are declared so the type is final; no
+  reader produces them yet. 16-bit planes will never be scaled to 8 bits by
+  a read: the coming composite renderer is the way to 8-bit display pixels.
+
+### Mechanical rewrite
+
+Most brightfield code ports with a few substitutions; review the diff, since
+`s.Levels()` returned `[]*Level` and `Plane.Levels` is `[]Level`:
+
+```sh
+grep -rl 'wsireader' --include='*.go' . | xargs sed -i -E \
+  -e 's/decoder\.PixelFormatRGBA\b/decoder.RGBA8/g' \
+  -e 's/decoder\.PixelFormatRGB\b/decoder.RGB8/g' \
+  -e 's/decoder\.ErrUnsupportedFormat\b/decoder.ErrUnsupportedPixelFormat/g' \
+  -e 's/\b(s|slide|t)\.Level\(/\1.Default().Level(/g'
+```
+
+## C (API 2.0)
+
+`wr_api_version` reports 2.0. Every struct's layout changed, so rebuild
+against the new `wsireader.h`; a 1.x `struct_size` is rejected with
+`WR_ERR_ARG`.
+
+| API 1.5 | API 2.0 |
+|---|---|
+| `(wr_slide s, int32_t pyramid, int32_t level, …)` on `wr_tile_raw`, `wr_tile_decoded`, `wr_tile_stitched`, `wr_read_region`, `wr_tile_location_get`, `wr_tile_prefix`, `wr_tiff_tags_json`, `wr_level_info_get` | `(wr_level lv, …)` |
+| `wr_read_region_scaled(s, pyramid, …)` | `wr_read_region_scaled(wr_plane pl, …)` |
+| — | `wr_default_plane(s, &pl)`, `wr_plane_get(s, pyramid, c, z, &pl)`, `wr_level_get(pl, level, &lv)` |
+| `wr_pyramid_info.level_count` | also `channel_count`, `focal_plane_count`, `nominal_focal_plane`, `width`, `height` |
+| — | `wr_channel_info_get`, `wr_focal_plane_info_get`, `wr_plane_info_get` |
+| `wr_image` | `wr_pixels` |
+| `pixel_format` (`WR_PIXEL_RGB8` 0, `WR_PIXEL_RGBA8` 1) in `wr_image` and `wr_decode_opts` | `samples`, `bits`: RGB8 is 3, 8; RGBA8 is 4, 8; 0, 0 in `wr_decode_opts` means native. Bytes per pixel = samples × bits / 8 |
+| `wr_level_info.focal_plane` | `wr_focal_plane_info_get(s, pyramid, z, &fi)` |
+| metadata JSON `api_version` `[1,5]`, `pyramids[].levels[].focal_plane` | `[2,0]`; `focal_plane` removed; `pyramids[]` gains `channels`, `focal_planes`, `nominal_focal_plane` |
+
+Plane and level handles belong to their slide: there is no free function,
+and they stop working when the slide is closed (`WR_ERR_HANDLE`).
+`wr_close` waits for calls in flight on any of the slide's handles. Looking
+the same plane or level up again returns the same handle, so caching them
+is optional. Status codes and every other enum are unchanged.
+
+A typical brightfield port:
+
+```c
+wr_plane pl;  wr_default_plane(s, &pl);
+wr_level lv;  wr_level_get(pl, level, &lv);
+wr_pixels px = { .struct_size = sizeof px };
+wr_read_region(lv, x, y, w, h, &opts, &px);
+```
+
+## Python
+
+| v0.79.0 | v0.80.0 |
+|---|---|
+| `slide.levels[i]` | `slide.default.levels[i]` |
+| — | `slide.pyramids`, `slide.pyramid(i)`, `pyramid.plane(c, z)`, `pyramid.channels`, `pyramid.focal_planes` |
+
+Arrays keep their shapes and dtypes for brightfield (`uint8`, `(H, W, 3)` or
+`(H, W, 4)`).

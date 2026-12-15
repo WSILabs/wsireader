@@ -39,7 +39,7 @@ The two fixtures are deliberately complementary — one tests the spec-compliant
 | Generation-aware metadata via `bif.MetadataOf` | ✅ | Generation, ScanRes, ScanWhitePoint+Present, ZLayers, ZSpacing, ZPlaneFoci, AOIs, AOIOrigins, EncodeInfoVer |
 | EncodeInfo Ver < 2 rejection | ✅ | spec mandates Ver≥2; `bifxml.ParseEncodeInfo` enforces; `Open` propagates the error |
 | Defensive Direction value tolerance | ✅ | All 4 spec values + any unknown string passes through verbatim into `bifxml.TileJoint.Direction` (no enum validation, unlike openslide) |
-| Volumetric Z-stack reading (since v0.7 multi-dim closeout) | ✅ | `IMAGE_DEPTH` (tag 32997) drives `Image.SizeZ()`; per-Z tile data read via `Level.TileAt(TileCoord{Z, X, Y})` with stride `Z * (cols*rows) + serpIdx` per BIF whitepaper §"Whole slide imaging process" storage layout. `<iScan>/@Z-spacing` drives `Image.ZPlaneFocus(z)`: Z=0 nominal, Z=1..nNear near focus, Z=nNear+1..N-1 far focus. Synthetic-fixture coverage only — both real fixtures have IMAGE_DEPTH=1 (verified via the multi-dim T1 gate) |
+| Volumetric Z-stack reading | Internal only | Not public: the v0.7 `TileCoord` / `Level.TileAt` API was removed in v0.80.0; channels and focal planes are planes now (Pyramid → Plane → Level, #42), and BIF Z planes aren't reported as planes yet (no real sample). Internally `IMAGE_DEPTH` (tag 32997) gives the plane count; per-Z tile data is read with stride `Z * (cols*rows) + serpIdx` per BIF whitepaper §"Whole slide imaging process" storage layout. `<iScan>/@Z-spacing` drives `Image.ZPlaneFocus(z)`: Z=0 nominal, Z=1..nNear near focus, Z=nNear+1..N-1 far focus. Synthetic-fixture coverage only — both real fixtures have IMAGE_DEPTH=1 (verified via the multi-dim T1 gate) |
 
 ## Tile stitching & dimensions
 
@@ -209,7 +209,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 ## Implementation references
 
 - Our package: `formats/bif/`
-- Public API: `bif.New() wsireader.FormatFactory` + the existing `Tiler` / `Image` / `Level` / `AssociatedImage` interfaces; v0.7 additions: `Level.TileOverlap()`, `Level.TileAt(TileCoord)`, `Image.SizeZ/SizeC/SizeT/ChannelName/ZPlaneFocus`.
+- Public API: `bif.New() wsireader.FormatFactory`; the slide is read through `wsireader.Slide` → `Pyramid` → `Plane` → `Level` like every format. `Level.TileOverlap` was a v0.7 addition; the v0.7 `TileAt`/`TileCoord` multi-dim API is gone (the v0.7 `TileCoord` / `Level.TileAt` API was removed in v0.80.0; channels and focal planes are planes now (Pyramid → Plane → Level, #42)).
 - Our metadata accessor: `bif.MetadataOf(wsireader.Tiler) (*Metadata, bool)` — exposes `ZSpacing` and `ZPlaneFoci` for multi-Z slides in addition to the v0.7-base fields.
 - BIF XMP walker: `internal/bifxml/`.
 - Blank-tile generator (empty-tile fill): `formats/bif/blanktile.go`.

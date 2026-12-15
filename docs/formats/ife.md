@@ -32,7 +32,6 @@ Cervix's finest layer (126,976 × 88,576) **is** the 40× reference: the embedde
 | 9 pyramid levels exposed native-first | ✅ | All cervix levels pin against `tests/parity/ife_geometry_test.go` |
 | Per-tile `ReadAt` lookup via 40+24-bit (offset, size) | ✅ | `Tile(col, row)` does prefix-sum lookup → tileOffsets[idx] → ReadAt; no decode |
 | Sparse tiles via `ErrSparseTile` sentinel | ✅ | New v0.8 sentinel in `errors.go`; cervix has zero sparse entries — synthetic tests exercise the path |
-| `TileAt(TileCoord)` 2D-only delegate | ✅ | Non-zero Z/C/T returns `ErrDimensionUnavailable` (matches the v0.7 multi-dim 2D-format pattern) |
 | `TileReader` streaming | ✅ via `io.NewSectionReader` |
 | `Tiles` iterator (row-major, serial) | ✅ |
 | Three encoding values exposed via `Compression()` | ✅ | JPEG → `CompressionJPEG`; AVIF → `CompressionAVIF` (new); IRIS → `CompressionIRIS` (new) |

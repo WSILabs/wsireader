@@ -36,13 +36,13 @@ t, err := wsireader.OpenFile("slide.svs")
 if err != nil { /* ... */ }
 defer t.Close()
 
-base, _ := t.Level(0)
-tile, err := base.Tile(0, 0) // raw compressed JPEG / JP2K / etc. bytes
+base, _ := t.Default().Level(0) // the slide's main plane, full resolution
+tile, err := base.Tile(0, 0)    // raw compressed JPEG / JP2K / etc. bytes
 ```
 
 `Tile(x, y)` returns the raw compressed bitstream exactly as stored on disk — pure Go, no cgo, zero-copy. Hand it to any JPEG / JPEG 2000 / etc. decoder downstream, or let wsireader decode for you — see [decoded pixel regions](#reading-pixel-regions-and-scaled-strips) below.
 
-**Decoded pixels (shipped).** For decoded regions instead of raw bytes — `level.ReadRegion`, `level.DecodedTile`, `pyr.ReadRegionScaled`, `pyr.ScaledStrips`, all returning `*decoder.Image` — also register the codec decoders, the same side-effect-import pattern as `formats/all`:
+**Decoded pixels (shipped).** For decoded regions instead of raw bytes — `level.ReadRegion`, `level.DecodedTile`, `plane.ReadRegionScaled`, `plane.ScaledStrips`, all returning `*decoder.Image` — also register the codec decoders, the same side-effect-import pattern as `formats/all`:
 
 ```go
 import (
@@ -129,7 +129,7 @@ if err != nil { /* ErrUnsupportedFormat or open error */ }
 defer t.Close()
 
 fmt.Println("format:", t.Format())                 // "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "leica-scn", "szi", "cog-wsi", "dicom", "dzi", "mrxs"
-fmt.Println("levels:", len(t.Levels()))
+fmt.Println("levels:", len(t.Default().Levels))
 ```
 
 Pass options to override defaults:
@@ -147,10 +147,24 @@ For an `io.ReaderAt` source (S3, in-memory, etc.) instead of a filename:
 t, err := wsireader.Open(reader, size, opts...)
 ```
 
+### Slide, pyramid, plane, level
+
+A slide holds one or more **pyramids** (an imaged area; OME-TIFF can
+carry several). A pyramid holds one or more **planes**, one per (channel,
+focal plane) pair, all with the same **levels**. Brightfield slides have
+one plane per pyramid; `t.Default()` is the shortcut to it (pyramid 0,
+channel 0, nominal focal plane):
+
+```go
+p := t.Default()        // *wsireader.Plane
+lvl, _ := p.Level(2)    // *wsireader.Level
+fmt.Println(p.Format()) // decoder.RGB8: the plane's native pixels
+```
+
 ### Reading tiles
 
 ```go
-base, _ := t.Level(0)
+base, _ := t.Default().Level(0)
 
 // Per-tile metadata.
 fmt.Printf("base: %v tiles of %v pixels, compression %s, mpp %v\n",
@@ -179,19 +193,20 @@ for pos, res := range base.Tiles(ctx) {
 
 ### Multi-image files
 
-OME-TIFF can carry multiple main pyramids in a single file. `s.Pyramids()` returns them all; `s.Levels()` is a shortcut for the first pyramid's levels (`s.Pyramids()[0].Levels`) for callers that don't need to distinguish.
+OME-TIFF can carry multiple main pyramids in a single file. `s.Pyramids()` returns them all; `s.Default()` is the first pyramid's main plane, for callers that don't need to distinguish.
 
 ```go
 for _, pyr := range t.Pyramids() {
-    l0, _ := pyr.Level(0)
+    p, _ := pyr.Plane(0, pyr.NominalFocalPlane)
+    l0, _ := p.Level(0)
     fmt.Printf("Pyramid %d (%q): %d levels, %v µm/px\n",
-        pyr.Index, pyr.Name, len(pyr.Levels), l0.MPP)
+        pyr.Index, pyr.Name, pyr.LevelCount(), l0.MPP)
     tile, _ := l0.Tile(0, 0)
     _ = tile
 }
 ```
 
-For SVS, NDPI, and Philips, `Pyramids()` always returns a one-element slice — `Levels()` / `Level(i)` work as before.
+For SVS, NDPI, and Philips, `Pyramids()` always returns a one-element slice.
 
 ### Reading pixel regions and scaled strips
 
@@ -203,7 +218,7 @@ region/strip API. All of these return `*decoder.Image` (`Width`,
 
 ```go
 // A decoded pixel region at a given level (level coords).
-base, _ := t.Level(0)
+base, _ := t.Default().Level(0)
 img, err := base.ReadRegion(wsireader.Region{
     Origin: wsireader.Point{X: x, Y: y},
     Size:   wsireader.Size{W: w, H: h},
@@ -211,10 +226,9 @@ img, err := base.ReadRegion(wsireader.Region{
 
 // An L0 region scaled to an explicit output size. IDCT-time downscale
 // + resample under the hood.
-l0 := t.Levels()[0]
-pyr := t.Pyramid(0)
-region, err := pyr.ReadRegionScaled(
-    wsireader.Region{Size: l0.Size}, // full L0 extent
+p := t.Default()
+region, err := p.ReadRegionScaled(
+    wsireader.Region{Size: p.Levels[0].Size}, // full L0 extent
     wsireader.Size{W: 1024, H: 1024},
 )
 
@@ -245,9 +259,9 @@ bounded internal cache + lookahead prefetch; you pull one strip at a
 time:
 
 ```go
-l0 := t.Levels()[0]
-pyr := t.Pyramid(0)
-it := pyr.ScaledStrips(
+p := t.Default()
+l0 := p.Levels[0]
+it := p.ScaledStrips(
     wsireader.Region{Size: l0.Size},          // L0 region (here: whole slide)
     l0.Size,                                 // output size (here: native res)
     256,                                     // strip height in output rows
@@ -280,7 +294,7 @@ decode-once cache. For the non-overlapping formats it is exactly `DecodedTile`,
 so a viewer treats every format uniformly.
 
 ```go
-l, _ := t.Level(0)
+l, _ := t.Default().Level(0)
 grid := l.StitchedGrid() // == ceil(Size/TileSize)
 dst := decoder.NewImage(l.TileSize.W, l.TileSize.H)
 for ty := 0; ty < grid.H; ty++ {
@@ -366,7 +380,7 @@ as typed `Metadata` fields — are available per IFD, anchored to the level or
 associated image you already hold:
 
 ```go
-base, _ := slide.Level(0)
+base, _ := slide.Default().Level(0)
 tags, ok := base.TIFFTags()                  // level-0 IFD tags
 if ok {
     if tag, ok := tags.Tag(65420); ok {      // a vendor/private tag by number
@@ -488,11 +502,11 @@ wsireader aims for byte-parity with Python opentile 0.20.0. A small number of de
 |---|---|---|---|---|
 | Synthesized label | NDPI | v0.2 | `WithNDPISynthesizedLabel(false)` | Upstream doesn't surface NDPI labels at all; we crop the left 30% of the overview to provide an Aperio-style label affordance. |
 | Map pages exposed | NDPI | v0.4 | not opt-out-able (silent absence) | tifffile already classifies them as `series.name == 'Map'`; surfacing matches the underlying TIFF carrying. |
-| Multi-image OME pyramids | OME | v0.6 | use `s.Levels()` instead of `s.Pyramids()` for first-pyramid-only behavior | Upstream's base Tiler loop silently drops 3 of 4 main pyramids in multi-image files via an unintentional last-wins assignment. We expose all of them via `s.Pyramids()`. |
+| Multi-image OME pyramids | OME | v0.6 | use `s.Default()` instead of `s.Pyramids()` for first-pyramid-only behavior | Upstream's base Tiler loop silently drops 3 of 4 main pyramids in multi-image files via an unintentional last-wins assignment. We expose all of them via `s.Pyramids()`. |
 | Probability map exposed as `type="probability"` | BIF | v0.7 | iterate `s.AssociatedImages()` and skip the type | Upstream doesn't read BIF; openslide drops the probability map. We surface it for downstream tools that want it. |
 | `Level.TileOverlap` field | BIF + all | v0.7 | non-BIF formats return `Point{}` (zero) — no caller change needed | BIF level-0 stores tiles with horizontal overlap; consumer needs the value to position raw tile bytes correctly. |
 | Non-strict `ScannerModel` acceptance | BIF | v0.7 | not opt-out-able | The BIF spec mandates rejecting any slide whose `ScannerModel != "VENTANA DP 200"`; we accept any iScan-tagged TIFF (BigTIFF or classic, per opentile-go#37) and route via `HasPrefix("VENTANA DP")` so legacy iScan slides aren't worse-than-openslide. |
-| Multi-dimensional WSI API addition (`TileCoord` + `Level.TileAt`) | All formats | v0.7 | additive — 2D-only formats return defaults | Modern WSI consumers (fluorescence, focal-plane viewers, time series) need explicit multi-dim addressing. BIF reads multi-Z natively; full Z/C/T surface deferred to a future format-package milestone. |
+| Multi-dimensional WSI API (v0.7 `TileCoord` + `Level.TileAt`, replaced in v0.80.0 by Pyramid → Plane → Level) | All formats | v0.7 | — | Fluorescence and focal-plane viewers need channel and focal-plane addressing. Planes, one per (channel, focal plane), replaced the unused v0.7 `TileCoord`; there is no time axis (#42). |
 | Non-TIFF dispatch path (`FormatFactory.SupportsRaw` + `OpenRaw` + `RawUnsupported` base) | All formats | v0.8 | additive — TIFF factories embed `RawUnsupported` and inherit defaults | Iris IFE is the first non-TIFF format wsireader reads. Table-driven dispatch lets each format own its detection; future non-TIFF formats drop in additively. |
 | `TILE_TABLE.x_extent` / `y_extent` ignored | IFE | v0.8 | not opt-out-able | The IFE v1.0 spec doc claims these fields carry image pixel dims, but the cervix fixture stores tile counts (matching `LAYER_EXTENTS.x_tiles`). Reader derives image dims from `LAYER_EXTENTS × 256` instead — unambiguous either way. |
 | Default mmap-backed `OpenFile` | All formats | v0.9 | `WithBacking(BackingPread)` | Universal perf win on the hot path (8–145× speedup; cervix serial Tile dropped from 22µs to 0.75µs). Auto-fallback to pread on mmap failure; SIGBUS on file truncation documented in the OpenFile docstring. |
