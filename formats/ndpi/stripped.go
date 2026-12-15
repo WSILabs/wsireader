@@ -78,6 +78,10 @@ type strippedImage struct {
 	// lazily by strippedImage.DecodedTile (v0.27).
 	pixelCache *pixelFrameCache
 
+	// Frames held as DCT coefficients, shared by the slide's stripped
+	// levels (raw Tile path; see coefFrameCache). Nil disables it.
+	coefs *coefFrameCache
+
 	// Reusable decoder handle for the fast pixel path. Lazy-init on
 	// first DecodedTile call via decHandleOnce so non-DecodedTile
 	// users pay no decoder-creation cost.
@@ -207,10 +211,6 @@ func (l *strippedImage) Tile(x, y int) ([]byte, error) {
 	}
 	frameSize := l.frameSizeForTile(x, y)
 	framePos := l.framePosition(x, y, frameSize)
-	frame, err := l.getFrame(framePos, frameSize)
-	if err != nil {
-		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
-	}
 	// Position of the tile's top-left inside the frame.
 	denomX := maxInt(frameSize.W, l.tileSize.W)
 	denomY := maxInt(frameSize.H, l.tileSize.H)
@@ -243,6 +243,15 @@ func (l *strippedImage) Tile(x, y int) ([]byte, error) {
 	tileXOrigin := x * l.tileSize.W
 	tileYOrigin := y * l.tileSize.H
 	extendsBeyond := tileXOrigin+l.tileSize.W > l.size.W || tileYOrigin+l.tileSize.H > l.size.H
+	if !extendsBeyond {
+		if out, ok := l.tileFromCoefficients(framePos, frameSize, region); ok {
+			return out, nil
+		}
+	}
+	frame, err := l.getFrame(framePos, frameSize)
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
 	var out []byte
 	if extendsBeyond {
 		out, err = jpegturbo.CropWithBackgroundLuminanceOpts(
@@ -453,6 +462,42 @@ func (l *strippedImage) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, ws
 			}
 		}
 	}
+}
+
+// tileFromCoefficients crops an interior tile from its frame's DCT
+// coefficients, decoded once per frame and shared by the frame's tiles,
+// instead of decoding the whole frame for every tile as tjTransform does.
+// It applies only when the frame holds more than one tile (with one tile
+// there is nothing to share). The output is byte-identical to the
+// jpegturbo.Crop path (jpegturbo.Frame). ok is false when it does not apply
+// or anything fails; the caller then takes the Crop path, which returns
+// the result or error callers have always seen.
+func (l *strippedImage) tileFromCoefficients(framePos, frameSize wsireader.Size, region jpegturbo.Region) ([]byte, bool) {
+	if l.coefs == nil || (frameSize.W <= l.tileSize.W && frameSize.H <= l.tileSize.H) {
+		return nil, false
+	}
+	key := frameKey{posX: framePos.W, posY: framePos.H, w: frameSize.W, h: frameSize.H}
+	e, err := l.coefs.acquire(coefKey{level: l.index, frameKey: key}, func() (*jpegturbo.Frame, error) {
+		// The assembled JPEG is needed only to decode it; reuse a cached
+		// copy but don't cache a new one.
+		b, ok := l.frames.get(key)
+		if !ok {
+			var err error
+			if b, err = l.assembleFrame(framePos, frameSize); err != nil {
+				return nil, err
+			}
+		}
+		return jpegturbo.OpenFrame(b)
+	})
+	if err != nil {
+		return nil, false
+	}
+	defer l.coefs.release(e)
+	out, err := e.frame.Crop(region)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
 }
 
 // frameSizeForTile mirrors NdpiStripedImage._get_frame_size_for_tile. The

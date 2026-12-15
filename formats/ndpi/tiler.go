@@ -44,8 +44,9 @@ type tiler struct {
 	levelImpls []ndpiLevel // parallel to images[0].Planes[0].Levels
 	associated []wsireader.AssociatedImage
 	icc        []byte
-	dirSpecs   []ndpiDirSpec // page→role mapping captured at Open; used by TIFFDirectories
-	file       *tiff.File    // retained for Validate; may be nil for unit-test tilers
+	dirSpecs   []ndpiDirSpec   // page→role mapping captured at Open; used by TIFFDirectories
+	file       *tiff.File      // retained for Validate; may be nil for unit-test tilers
+	coefs      *coefFrameCache // frames held as DCT coefficients for raw tiles; may be nil
 }
 
 func (t *tiler) Format() wsireader.Format                      { return wsireader.FormatNDPI }
@@ -53,7 +54,21 @@ func (t *tiler) Pyramids() []wsireader.Pyramid                 { return t.images
 func (t *tiler) AssociatedImages() []wsireader.AssociatedImage { return t.associated }
 func (t *tiler) Metadata() wsireader.Metadata                  { return t.md.Metadata }
 func (t *tiler) ICCProfile() []byte                            { return t.icc }
+
+// SetReadBudget sizes the raw-tile cache of decoded frames to
+// 1/coefCacheShare of the Slide's read memory budget. The wsireader Slide
+// calls it after open (WithMemoryBudget, WSIREADER_READ_MEMORY_BUDGET, or
+// the C API's memory_budget).
+func (t *tiler) SetReadBudget(bytes int64) {
+	if t.coefs != nil && bytes > 0 {
+		t.coefs.setMaxBytes(bytes / coefCacheShare)
+	}
+}
+
 func (t *tiler) Close() error {
+	if t.coefs != nil {
+		t.coefs.close()
+	}
 	// v0.27: release each strippedImage's long-lived decoder handle.
 	var firstErr error
 	for _, lvl := range t.levelImpls {

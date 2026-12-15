@@ -76,6 +76,44 @@ is archived.
   - **Removed:** `Slide.levels`; use `slide.default.levels`.
   - **Library:** the binding requires libwsireader 2.x.
 
+### Changed
+
+- **NDPI raw tiles decode each frame once.** NDPI stores a level as strips
+  8 rows tall and up to 4096 pixels wide. wsireader builds each raw tile by
+  cropping it, losslessly, out of a frame of strips, and libjpeg-turbo's crop
+  decoded the whole frame for every tile. A frame often holds several tiles
+  (8 on Hamamatsu-1's level 0 at the default 480-px tiles, 16 at 240 px), so
+  one frame was decoded up to 16 times.
+  - **Now:** a frame's DCT coefficients are decoded once into a per-slide
+    cache, and each tile is cropped from them (`internal/jpegturbo` `Frame`,
+    through the libjpeg API). Output is **byte-identical**: every raw tile
+    of 7 NDPI files, at three tile sizes, hashes the same as before. Tiles
+    that cross the image edge, frames holding one tile, and anything that
+    fails take the old path.
+  - **Speed** (Hamamatsu-1 level 0, 480-px tiles):
+    - A row-by-row walk, as in raw-tile copies such as wsitools' lossless
+      conversions: 56 → 280 tiles/s. A full walk of all 7 files took 760 →
+      126 s at 240-px tiles.
+    - 8 concurrent requests for one frame: p50 24.6 → 20.7 ms.
+    - 16 workers panning like viewers: 501 → 614 tiles/s with the default
+      cache, about 1,370 with a 1 GiB cache.
+    - 16 workers reading random tiles, with no locality: about 4% slower
+      (≈476 → ≈456 tiles/s), the cost of keeping frames that are never
+      reused.
+  - **Memory:** the cache holds 1/16 of the read memory budget
+    (`WithMemoryBudget`, `WSIREADER_READ_MEMORY_BUDGET`, the C API's
+    `memory_budget`): 64 MiB by default. A decoded frame takes about 6 bytes
+    per pixel, 10.5 MiB for 3840×480, so 64 MiB holds about six level-0
+    frames of Hamamatsu-1. A tile server with many concurrent viewers can
+    raise the budget. Decoded-pixel reads (`DecodedTile`, `ReadRegion`,
+    `ScaledStrips`) are unchanged: they already decode each strip once.
+  - **Build:** `internal/jpegturbo` now also uses libjpeg-turbo's libjpeg
+    API (`jpeglib.h`, pkg-config `libjpeg`). Linux builds need the
+    libjpeg-turbo development package (`libjpeg-turbo8-dev` on Ubuntu).
+  - **License:** the crop repeats libjpeg-turbo's own `tjTransform` steps,
+    so it is credited in `NOTICE`, with its license in
+    `third_party/libjpeg-turbo/`.
+
 ## [0.80.0] — 2026-12-15
 
 ### Changed

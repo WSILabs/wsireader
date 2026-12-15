@@ -33,6 +33,49 @@ contentH := min(ts.H, sz.H - y*ts.H)
 
 Matches upstream Python opentile. SZI/DZI is the exception — its readers return border-sized tiles per spec; see `docs/formats/szi.md`.
 
+## Raw tile speed
+
+NDPI stores no tiles. A stripped level is one JPEG whose restart intervals
+are strips, 8 rows tall and as wide as 4096 pixels. wsireader assembles the
+strips covering a tile into a frame (as wide as the larger of a strip and a
+tile) and crops the tile out of it losslessly. Measured strip widths at level
+0: CMU-1 2048, OS-2 4096, Hamamatsu-1 3840. So at the default tile size a
+level-0 frame holds 4 to 8 tiles, and more at smaller tile sizes.
+
+libjpeg-turbo's crop (`tjTransform`) decodes its whole input, so cropping
+each tile separately decodes its frame once per tile. Instead, when a frame
+holds more than one tile, wsireader decodes the frame's DCT coefficients
+once, keeps them in a per-slide cache, and crops each tile from them
+(`internal/jpegturbo` `Frame`):
+
+- **Byte-identical** to `tjTransform`: the crop takes the same steps through
+  the libjpeg API (copy the critical parameters, write the coefficients and
+  the saved markers, copy the region's blocks). Checked on every raw tile of
+  7 NDPI files at three tile sizes, and on every iMCU-aligned region of test
+  JPEGs in each subsampling.
+- **Falls back** to `tjTransform` for tiles that cross the image edge (white
+  fill), frames that hold one tile, and any failure, so errors are the same
+  as before.
+- **Cache:** 1/16 of the Slide's read memory budget (`WithMemoryBudget`,
+  default 1 GiB → 64 MiB). A decoded frame takes about 6 bytes per pixel
+  (10.5 MiB for 3840×480). Concurrent requests for one frame share one
+  decode, and a frame in use is never freed.
+
+Hamamatsu-1, level 0, 480-px tiles, on a 16-thread machine:
+
+| Access pattern | Before | After |
+|---|---|---|
+| One worker walking rows | 56 tiles/s | 280 tiles/s |
+| 8 concurrent requests for one frame | p50 24.6 ms | p50 20.7 ms |
+| 16 workers panning like viewers, 64 MiB cache | 501 tiles/s | 614 tiles/s |
+| Same, 1 GiB cache | | about 1,370 tiles/s |
+| 16 workers, random tiles (no locality) | ≈476 tiles/s | ≈456 tiles/s |
+
+With no locality, frames are decoded and kept but never reused, so random
+access is about 4% slower. Decoded-pixel reads (`DecodedTile`, `ReadRegion`,
+`ScaledStrips`) do not use this path: they decode each strip once already
+(the v0.27 pixel cache).
+
 ## What's not supported
 
 None of our 3 local NDPI fixtures (`CMU-1.ndpi`, `OS-2.ndpi`, `Hamamatsu-1.ndpi`) hits any unsupported path. Documented limitations:

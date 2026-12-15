@@ -89,9 +89,9 @@ rm -f "$stage/${lib%.*}.h" # Go's generated header; wsireader.h is the public on
 cp "$capi/wsireader.h" "$stage/include/"
 [ "$os" = windows ] && cp "$capi/libwsireader.def" "$stage/lib/"
 cp "$root/LICENSE" "$root/NOTICE" "$stage/"
-# The licenses of the code wsireader derives from (NOTICE): opentile (Apache 2.0)
-# and tifffile (BSD 3-Clause).
-for up in opentile tifffile; do
+# The licenses of the code wsireader derives from (NOTICE): opentile (Apache 2.0),
+# tifffile (BSD 3-Clause) and libjpeg-turbo (IJG and BSD 3-Clause).
+for up in opentile tifffile libjpeg-turbo; do
     mkdir -p "$stage/licenses/$up"
     cp "$root/third_party/$up/LICENSE" "$stage/licenses/$up/LICENSE"
 done
