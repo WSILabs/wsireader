@@ -237,6 +237,28 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   `TileOffsets`; `Level.TileOrder` still measures the real order. Vendored
   spec updated to v0.2 (new §4.3 defines each order). wsitools had been
   writing Hilbert/Morton COG-WSI files that claimed `ROW_MAJOR`.
+- **v0.81.0 (2026-12-15):** **Slide → Pyramid → Plane → Level** (#42 step 0)
+  + **NDPI frames decoded once.** The planes API break with output
+  byte-identical (every read hashed on 147 samples vs v0.80.0): a Pyramid
+  (DICOM sense) holds Planes, one per (channel, focal plane);
+  `Slide.Default()` is the brightfield shortcut; `decoder.PixelFormat` is
+  samples × bits (zero = the plane's native format); **C API 2.0** (`wr_plane`/
+  `wr_level` handles owned by the slide, `wr_pixels`); Python `Pyramid`/`Plane`,
+  output sizes keyword-only `out_w=`/`out_h=` (never a `(w, h)` tuple next to
+  numpy's `(H, W)`). Every reader still reports one plane; fluorescence is
+  step 1. Migration: `docs/migrations/2026-12-14-planes-step0.md`. NDPI raw
+  tiles: a frame (strips up to 4096 px wide) held 4–16 tiles and
+  `tjTransform` decoded it once per tile; `jpegturbo.Frame` decodes its DCT
+  coefficients once (libjpeg API) and crops each tile byte-identically to
+  `tjTransform`, in a per-slide cache of 1/16 of `WithMemoryBudget`. Row walk
+  56 → 280 tiles/s; random access with no locality ~4% slower. Lessons: the
+  libjpeg API differs by build — vcpkg ships `JPEG_LIB_VERSION` 62, Ubuntu
+  and Homebrew 80, and `transupp.c`'s branches differ (the 6.2-only mirror
+  corrupted the heap on CI; MSYS2's libjpeg-turbo is a local 8-API stand-in).
+  A byte-identity gate must build both sides in one environment (the
+  2026-12-14 tools linked MSYS2's lcms2 2.20 DLL, today's vcpkg's 2.19: 15
+  sRGB hashes moved on both sides). Never `t.Skip` inside a load another
+  goroutine waits on.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

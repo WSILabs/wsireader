@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.81.0] — 2026-12-15
+
 ### Changed (breaking)
 
 - **Slide → Pyramid → Plane → Level** (#42 step 0). Navigation changes so
