@@ -25,7 +25,7 @@ func (r *sparseReader) ImageDecodedTile(image, level, tx, ty int, opts decoder.D
 
 func (r *sparseReader) Pyramids() []Pyramid {
 	l, _ := r.Level(0, 0)
-	return []Pyramid{{Levels: []Level{l}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{l}}}}}
 }
 
 func (r *sparseReader) Level(image, level int) (Level, error) {

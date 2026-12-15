@@ -27,8 +27,8 @@ func TestBIFStitchedTileEqualsReadRegion(t *testing.T) {
 	defer s.Close()
 
 	var lvl *wsireader.Level
-	for _, l := range s.Levels() {
-		if l.Overlapping {
+	for i := range s.Default().Levels {
+		if l := &s.Default().Levels[i]; l.Overlapping {
 			lvl = l
 			break
 		}

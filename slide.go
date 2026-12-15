@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"iter"
 	"sync"
@@ -45,9 +46,15 @@ type slideReader interface {
 // pre-v0.23 Tiler interface as the public return type of Open and
 // OpenFile.
 //
-// Concurrency contract: all accessor methods (Format, Pyramids, Levels,
-// Level, AssociatedImages, Metadata, ICCProfile) are safe to call concurrently.
-// Tile reads via *Level / *Pyramid methods are safe concurrently.
+// Navigation: s.Pyramids() / s.Pyramid(i) list the imaged areas; each
+// Pyramid holds Planes (one channel at one focal plane), and each Plane
+// holds Levels. s.Default() is the brightfield shortcut: pyramid 0,
+// channel 0, the nominal focal plane. Navigation is built once, at Open,
+// and is immutable afterward; it returns stable pointers.
+//
+// Concurrency contract: all accessor methods (Format, Pyramids, Pyramid,
+// Default, AssociatedImages, Metadata, ICCProfile) are safe to call
+// concurrently. Reads via *Level / *Plane methods are safe concurrently.
 // Close must not race with in-flight tile reads.
 type Slide struct {
 	r slideReader
@@ -81,64 +88,207 @@ type Slide struct {
 	// pixel format and freed by Close.
 	color slideColor
 
-	// v1.0: lazily-materialized navigation cache backing the
-	// receiver-method read API. Populated exactly once by
-	// ensurePyramids (sync.Once), then read-only — so navigation
-	// (Pyramids/Pyramid/Levels/Level and the *Pyramid/*Level methods)
-	// returns stable pointers into this slice across calls, satisfying
+	// Navigation cache backing the receiver-method read API. Built
+	// exactly once by ensureNav (sync.Once; Open calls it eagerly so an
+	// invalid structure fails Open), then read-only — so navigation
+	// (Pyramids/Pyramid/Default and the *Pyramid/*Plane/*Level methods)
+	// returns stable pointers into these slices across calls, satisfying
 	// both pointer-identity and the lock-free hot-path contract.
-	pyramidsOnce sync.Once
-	pyramids     []Pyramid
+	navOnce  sync.Once
+	navErr   error
+	pyramids []Pyramid
+	// planes is the flattened plane list (pyramid order, then plane
+	// order): planes[id] is the plane with internal image id id.
+	planes []*Plane
+	// defaultPlane is Default(): pyramid 0, channel 0, nominal Z.
+	defaultPlane *Plane
 
 	// Level.TileOrder results, keyed by levelKey. Measured lazily, once
 	// per level.
 	tileOrders sync.Map
 }
 
-// ensurePyramids materializes the navigation cache exactly once. After
-// the sync.Once fires, s.pyramids is immutable and every Level/Pyramid
-// carries its back-reference to s, so the receiver-method read API can
-// delegate. PyramidIndex / Index are normalized from loop indices when a
-// reader leaves them zero, guaranteeing l.PyramidIndex + l.Index are the
-// correct delegation coordinates.
-func (s *Slide) ensurePyramids() {
-	s.pyramidsOnce.Do(func() {
-		s.pyramids = s.r.Pyramids()
-		for pi := range s.pyramids {
-			p := &s.pyramids[pi]
-			p.slide = s
-			// Normalize the pyramid index from document order if the
-			// reader didn't set it (only pyramid 0 is ambiguous).
-			if p.Index == 0 {
-				p.Index = pi
+// newSlide wraps an opened format reader in a Slide and builds its
+// navigation. An invalid structure (see buildNavigation) closes the reader
+// and fails, so every Slide that Open returns has valid navigation.
+func newSlide(r slideReader, size int64, budget int64) (*Slide, error) {
+	s := &Slide{r: r, size: size, readBudget: budget}
+	if err := s.ensureNav(); err != nil {
+		r.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// ensureNav builds the navigation cache exactly once and returns the
+// build error, if any. After the sync.Once fires, the cache is immutable
+// and every Pyramid/Plane/Level carries its back-references to s, so the
+// receiver-method read API can delegate.
+func (s *Slide) ensureNav() error {
+	s.navOnce.Do(func() {
+		s.pyramids, s.planes, s.navErr = buildNavigation(s, s.r.Pyramids())
+		if s.navErr != nil {
+			s.pyramids, s.planes = nil, nil
+			return
+		}
+		// Validated: pyramid 0 exists and stores (0, NominalFocalPlane).
+		s.defaultPlane, _ = s.pyramids[0].nominalPlane()
+	})
+	return s.navErr
+}
+
+// planeByID returns the plane with internal image id id, or nil.
+func (s *Slide) planeByID(id int) *Plane {
+	if s.ensureNav() != nil || id < 0 || id >= len(s.planes) {
+		return nil
+	}
+	return s.planes[id]
+}
+
+// buildNavigation copies the reader's pyramids into the Slide's own
+// navigation (the reader's slices are never written to), fills the
+// defaults a reader may leave out, sets the back-references and the plane
+// ids, and checks the structure:
+//
+//   - there is at least one pyramid, and each has at least one plane;
+//   - each plane has levels, and its C and Z index the pyramid's Channels
+//     and FocalPlanes;
+//   - no two planes of a pyramid share (C, Z);
+//   - NominalFocalPlane indexes FocalPlanes, and channel 0 has a plane at
+//     it (so Default and Pyramid.RenderThumbnail always have a plane);
+//   - the planes of a pyramid share their level geometry: level count, and
+//     Size and TileSize per level.
+//
+// Defaults: no Channels → one brightfield channel ({Samples: 3,
+// BitsStored: 8, Component: -1}); no FocalPlanes → one at offset 0. A
+// plane id is its position in the flattened plane list (pyramid order,
+// then plane order), which is the image index the reader's (image, level)
+// methods take; with one plane per pyramid it equals the pyramid index.
+//
+// Errors wrap ErrUnsupportedFormat: a reader that reports such a structure
+// produced a slide wsireader can't navigate.
+func buildNavigation(s *Slide, src []Pyramid) ([]Pyramid, []*Plane, error) {
+	if len(src) == 0 {
+		return nil, nil, fmt.Errorf("%w: slide has no pyramids", ErrUnsupportedFormat)
+	}
+	pyrs := make([]Pyramid, len(src))
+	var planes []*Plane
+	for pi := range src {
+		p := &pyrs[pi]
+		*p = src[pi]
+		// Normalize the pyramid index from document order if the
+		// reader didn't set it (only pyramid 0 is ambiguous).
+		if p.Index == 0 {
+			p.Index = pi
+		}
+		p.Channels = cloneChannels(src[pi].Channels)
+		if len(p.Channels) == 0 {
+			p.Channels = []Channel{{Samples: 3, BitsStored: 8, Component: -1}}
+		}
+		p.FocalPlanes = append([]FocalPlane(nil), src[pi].FocalPlanes...)
+		if len(p.FocalPlanes) == 0 {
+			p.FocalPlanes = []FocalPlane{{OffsetMicrons: 0}}
+		}
+		if p.NominalFocalPlane < 0 || p.NominalFocalPlane >= len(p.FocalPlanes) {
+			return nil, nil, fmt.Errorf("%w: pyramid %d: nominal focal plane %d outside its focal planes (%d)",
+				ErrUnsupportedFormat, pi, p.NominalFocalPlane, len(p.FocalPlanes))
+		}
+		if len(src[pi].Planes) == 0 {
+			return nil, nil, fmt.Errorf("%w: pyramid %d has no planes", ErrUnsupportedFormat, pi)
+		}
+		p.Planes = make([]Plane, len(src[pi].Planes))
+		seen := make(map[[2]int]bool, len(p.Planes))
+		for qi := range p.Planes {
+			q := &p.Planes[qi]
+			*q = src[pi].Planes[qi]
+			if q.C < 0 || q.C >= len(p.Channels) || q.Z < 0 || q.Z >= len(p.FocalPlanes) {
+				return nil, nil, fmt.Errorf("%w: pyramid %d plane %d: (c=%d, z=%d) outside its channels (%d) or focal planes (%d)",
+					ErrUnsupportedFormat, pi, qi, q.C, q.Z, len(p.Channels), len(p.FocalPlanes))
 			}
-			for li := range p.Levels {
-				l := &p.Levels[li]
+			if seen[[2]int{q.C, q.Z}] {
+				return nil, nil, fmt.Errorf("%w: pyramid %d: two planes at (c=%d, z=%d)",
+					ErrUnsupportedFormat, pi, q.C, q.Z)
+			}
+			seen[[2]int{q.C, q.Z}] = true
+			if len(q.Levels) == 0 {
+				return nil, nil, fmt.Errorf("%w: pyramid %d plane (c=%d, z=%d) has no levels",
+					ErrUnsupportedFormat, pi, q.C, q.Z)
+			}
+			if err := sameGeometry(&p.Planes[0], q); err != nil {
+				return nil, nil, fmt.Errorf("%w: pyramid %d: planes (c=%d, z=%d) and (c=%d, z=%d) differ in level geometry: %v",
+					ErrUnsupportedFormat, pi, p.Planes[0].C, p.Planes[0].Z, q.C, q.Z, err)
+			}
+			q.Channel = p.Channels[q.C]
+			q.FocalPlane = p.FocalPlanes[q.Z]
+			q.slide = s
+			q.pyramid = p
+			q.id = len(planes)
+			planes = append(planes, q)
+			q.Levels = append([]Level(nil), src[pi].Planes[qi].Levels...)
+			for li := range q.Levels {
+				l := &q.Levels[li]
 				l.slide = s
-				// Normalize level index + pyramid index from loop
-				// position when the reader left them at the zero value.
+				l.plane = q
+				// Normalize the level index from loop position when the
+				// reader left it at the zero value.
 				if l.Index == 0 {
 					l.Index = li
 				}
-				l.PyramidIndex = p.Index
 			}
 		}
-	})
+		if !seen[[2]int{0, p.NominalFocalPlane}] {
+			return nil, nil, fmt.Errorf("%w: pyramid %d has no plane for channel 0 at the nominal focal plane %d",
+				ErrUnsupportedFormat, pi, p.NominalFocalPlane)
+		}
+	}
+	return pyrs, planes, nil
+}
+
+// sameGeometry reports how b's levels differ from a's (level count, or a
+// level's Size or TileSize), or nil when they match.
+func sameGeometry(a, b *Plane) error {
+	if len(a.Levels) != len(b.Levels) {
+		return fmt.Errorf("%d levels vs %d", len(a.Levels), len(b.Levels))
+	}
+	for i := range a.Levels {
+		la, lb := &a.Levels[i], &b.Levels[i]
+		if la.Size != lb.Size || la.TileSize != lb.TileSize {
+			return fmt.Errorf("level %d is %v (tile %v) vs %v (tile %v)", i, la.Size, la.TileSize, lb.Size, lb.TileSize)
+		}
+	}
+	return nil
+}
+
+// cloneChannels copies a reader's channel list, Properties maps included.
+func cloneChannels(src []Channel) []Channel {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]Channel, len(src))
+	for i, c := range src {
+		out[i] = c
+		if c.Color != nil {
+			col := *c.Color
+			out[i].Color = &col
+		}
+		if c.Properties != nil {
+			out[i].Properties = make(map[string]string, len(c.Properties))
+			for k, v := range c.Properties {
+				out[i].Properties[k] = v
+			}
+		}
+	}
+	return out
 }
 
 // Format returns the canonical format identifier.
 func (s *Slide) Format() Format { return s.r.Format() }
 
-// Pyramids returns the main pyramids carried by this file. Always
-// returns at least one Pyramid; multi-image OME-TIFF exposes multiple.
-// Index 0 is the legacy Levels() / Level(i) shortcut target.
-//
-// v1.0: returns []*Pyramid — stable pointers into the Slide's internal
-// navigation cache. The same *Pyramid is returned across calls (pointer
-// identity is preserved), and each *Pyramid / *Level carries the
-// receiver-method read API.
+// Pyramids returns the pyramids (imaged areas) carried by this file:
+// usually one; multi-image OME-TIFF exposes several. The pointers are
+// stable across calls (they point into the Slide's navigation cache).
 func (s *Slide) Pyramids() []*Pyramid {
-	s.ensurePyramids()
+	s.ensureNav()
 	out := make([]*Pyramid, len(s.pyramids))
 	for i := range s.pyramids {
 		out[i] = &s.pyramids[i]
@@ -146,49 +296,24 @@ func (s *Slide) Pyramids() []*Pyramid {
 	return out
 }
 
-// Pyramid returns the i-th pyramid, or nil if i is out of range.
-//
-// v1.0: returns a stable *Pyramid into the navigation cache.
-func (s *Slide) Pyramid(i int) *Pyramid {
-	s.ensurePyramids()
+// Pyramid returns the i-th pyramid, or an error wrapping
+// ErrPyramidOutOfRange if i is out of range. The pointer is stable across
+// calls.
+func (s *Slide) Pyramid(i int) (*Pyramid, error) {
+	s.ensureNav()
 	if i < 0 || i >= len(s.pyramids) {
-		return nil
+		return nil, fmt.Errorf("%w: %d (slide has %d)", ErrPyramidOutOfRange, i, len(s.pyramids))
 	}
-	return &s.pyramids[i]
+	return &s.pyramids[i], nil
 }
 
-// Levels is a shortcut for s.Pyramid(0).Levels(). Returns nil if the
-// slide carries no pyramids.
-//
-// v1.0: returns []*Level — stable pointers into the navigation cache.
-func (s *Slide) Levels() []*Level {
-	s.ensurePyramids()
-	if len(s.pyramids) == 0 {
-		return nil
-	}
-	levels := s.pyramids[0].Levels
-	out := make([]*Level, len(levels))
-	for i := range levels {
-		out[i] = &levels[i]
-	}
-	return out
-}
-
-// Level is a shortcut for s.Pyramid(0).Level(i). Returns
-// ErrLevelOutOfRange if i is out of range (or the slide carries no
-// pyramids).
-//
-// v1.0: returns a stable *Level into the navigation cache.
-func (s *Slide) Level(i int) (*Level, error) {
-	s.ensurePyramids()
-	if len(s.pyramids) == 0 {
-		return nil, ErrLevelOutOfRange
-	}
-	levels := s.pyramids[0].Levels
-	if i < 0 || i >= len(levels) {
-		return nil, ErrLevelOutOfRange
-	}
-	return &levels[i], nil
+// Default returns the slide's default plane: pyramid 0, channel 0, at the
+// nominal focal plane. For a brightfield slide it is the slide's only
+// plane, and reads through it are what a single-pyramid reader shows.
+// Every slide Open returns has one; the pointer is stable across calls.
+func (s *Slide) Default() *Plane {
+	s.ensureNav()
+	return s.defaultPlane
 }
 
 // AssociatedImages returns the auxiliary images (label, macro, thumbnail,

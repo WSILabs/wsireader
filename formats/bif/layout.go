@@ -125,14 +125,14 @@ func inventory(file *tiff.File) (levels, associated, unknown []classifiedIFD, er
 	// Stable sort by Level ascending. Stable so IFDs with the same
 	// parsed level (anomalous; shouldn't happen) preserve their
 	// IFD-index order for deterministic behavior.
-	sortLevelsByPyramidIndex(levels)
+	sortLevelsByLevel(levels)
 	return levels, associated, unknown, nil
 }
 
-// sortLevelsByPyramidIndex sorts levels in-place by Level ascending.
+// sortLevelsByLevel sorts levels in-place by Level ascending.
 // Insertion sort is fine — pyramid depth is bounded (≤ 10 in our
 // fixtures, ≤ 20 in any plausible BIF).
-func sortLevelsByPyramidIndex(levels []classifiedIFD) {
+func sortLevelsByLevel(levels []classifiedIFD) {
 	for i := 1; i < len(levels); i++ {
 		for j := i; j > 0 && levels[j-1].Level > levels[j].Level; j-- {
 			levels[j-1], levels[j] = levels[j], levels[j-1]

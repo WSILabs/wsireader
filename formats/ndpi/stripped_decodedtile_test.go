@@ -37,7 +37,7 @@ func TestNDPIFastPathPixelParity(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	stride := 11
 	mismatches := 0
 	for ty := 0; ty < l0.Grid.H-1 && mismatches < 5; ty += stride {
@@ -93,7 +93,7 @@ func TestNDPIFastPathConcurrent(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	type sample struct {
 		tx, ty int
 		want   []byte
@@ -166,7 +166,7 @@ func TestNDPIFastPathHonorsDst(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	dst := decoder.NewImageFormat(l0.TileSize.W, l0.TileSize.H, decoder.RGB8)
 
 	if err := l0.DecodedTileInto(0, 0, dst); err != nil {

@@ -222,9 +222,8 @@ func (l *compositeLevel) findRegion(px, py int) int {
 }
 
 // Tile returns the tile bytes at composite-space (x, y) for channel 0.
-// Convenience wrapper over TileAt for the 2D entry point.
 func (l *compositeLevel) Tile(x, y int) ([]byte, error) {
-	return l.TileAt(wsireader.TileCoord{X: x, Y: y})
+	return l.tileChannel(0, x, y)
 }
 
 // TileInto writes tile bytes at composite (x, y) channel 0 into dst.
@@ -232,30 +231,26 @@ func (l *compositeLevel) TileInto(x, y int, dst []byte) (int, error) {
 	return l.tileIntoChannel(0, x, y, dst)
 }
 
-// TileAt is the multi-dim entry point. Validates Z=T=0; routes by
-// channel index. SCN supports SizeC > 1 on fluorescence files.
-func (l *compositeLevel) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.T != 0 {
+// tileChannel returns the tile bytes at composite-space (x, y) for
+// channel c. SCN fluorescence files store SizeC > 1 channels; the public
+// API reads channel 0 (Tile) for now, and a channel outside [0, sizeC)
+// yields errChannelOutOfRange.
+func (l *compositeLevel) tileChannel(c, x, y int) ([]byte, error) {
+	if c < 0 || c >= l.sizeC {
 		return nil, &wsireader.TileError{
-			Level: l.index, X: coord.X, Y: coord.Y,
-			Err: wsireader.ErrDimensionUnavailable,
+			Level: l.index, X: x, Y: y,
+			Err: errChannelOutOfRange,
 		}
 	}
-	if coord.C < 0 || coord.C >= l.sizeC {
+	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
 		return nil, &wsireader.TileError{
-			Level: l.index, X: coord.X, Y: coord.Y,
-			Err: wsireader.ErrDimensionUnavailable,
-		}
-	}
-	if coord.X < 0 || coord.Y < 0 || coord.X >= l.grid.W || coord.Y >= l.grid.H {
-		return nil, &wsireader.TileError{
-			Level: l.index, X: coord.X, Y: coord.Y,
+			Level: l.index, X: x, Y: y,
 			Err: wsireader.ErrTileOutOfBounds,
 		}
 	}
 
-	px := coord.X * l.tileSize.W
-	py := coord.Y * l.tileSize.H
+	px := x * l.tileSize.W
+	py := y * l.tileSize.H
 
 	regionIdx := l.findRegion(px, py)
 	if regionIdx < 0 {
@@ -264,7 +259,7 @@ func (l *compositeLevel) TileAt(coord wsireader.TileCoord) ([]byte, error) {
 		// the copy is one allocation per gap-tile read.
 		bt, err := blankTile(l.tileSize.W, l.tileSize.H)
 		if err != nil {
-			return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: err}
+			return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
 		out := make([]byte, len(bt))
 		copy(out, bt)
@@ -274,16 +269,16 @@ func (l *compositeLevel) TileAt(coord wsireader.TileCoord) ([]byte, error) {
 	rb := l.regionBounds[regionIdx]
 	rx := (px - rb.OffsetX) / l.tileSize.W
 	ry := (py - rb.OffsetY) / l.tileSize.H
-	b, err := l.regions[regionIdx].Tile(coord.C, rx, ry)
+	b, err := l.regions[regionIdx].Tile(c, rx, ry)
 	if err != nil {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: err}
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	return b, nil
 }
 
 func (l *compositeLevel) tileIntoChannel(c, x, y int, dst []byte) (int, error) {
 	if c < 0 || c >= l.sizeC {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrDimensionUnavailable}
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: errChannelOutOfRange}
 	}
 	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}

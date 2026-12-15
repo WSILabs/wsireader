@@ -40,7 +40,7 @@ func formatReads(t *testing.T, s *wsireader.Slide, format *decoder.PixelFormat, 
 		opts = append(opts, wsireader.WithFormat(*format))
 	}
 	lvl := mustLevel(t, s, 0)
-	pyr := s.Pyramid(0)
+	plane := s.Default()
 	tile := lvl.TileSize
 	region := wsireader.Region{Origin: wsireader.Point{X: 100, Y: 50}, Size: wsireader.Size{W: 300, H: 200}}
 	whole := wsireader.Region{Size: lvl.Size}
@@ -54,8 +54,8 @@ func formatReads(t *testing.T, s *wsireader.Slide, format *decoder.PixelFormat, 
 		"DecodedTile":      func() (*decoder.Image, error) { return lvl.DecodedTile(1, 1, opts...) },
 		"ReadRegion":       func() (*decoder.Image, error) { return lvl.ReadRegion(region, opts...) },
 		"StitchedTile":     func() (*decoder.Image, error) { return lvl.StitchedTile(1, 1, opts...) },
-		"ReadRegionScaled": func() (*decoder.Image, error) { return pyr.ReadRegionScaled(whole, out, opts...) },
-		"RenderThumbnail":  func() (*decoder.Image, error) { return pyr.RenderThumbnail(wsireader.Size{W: 128}, opts...) },
+		"ReadRegionScaled": func() (*decoder.Image, error) { return plane.ReadRegionScaled(whole, out, opts...) },
+		"RenderThumbnail":  func() (*decoder.Image, error) { return plane.RenderThumbnail(wsireader.Size{W: 128}, opts...) },
 		"RenderMacro":      func() (*decoder.Image, error) { return s.RenderMacro(wsireader.Size{W: 200}, opts...) },
 		"DecodedTileInto": func() (*decoder.Image, error) {
 			dst := into(tile)
@@ -71,7 +71,7 @@ func formatReads(t *testing.T, s *wsireader.Slide, format *decoder.PixelFormat, 
 		},
 		"ReadRegionScaledInto": func() (*decoder.Image, error) {
 			dst := into(out)
-			return dst, pyr.ReadRegionScaledInto(whole, dst, opts...)
+			return dst, plane.ReadRegionScaledInto(whole, dst, opts...)
 		},
 	}
 	for i, a := range s.AssociatedImages() {

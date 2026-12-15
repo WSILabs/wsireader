@@ -11,9 +11,9 @@ import (
 )
 
 // imageReadRegionScaled is the logic-bearing scaled-region read, backing
-// (*Pyramid).ReadRegionScaled. It picks the best source pyramid level via
-// imageBestLevelForDownsample, reads at that level, then resamples to the
-// target.
+// (*Plane).ReadRegionScaled; image is the plane's internal image id. It
+// picks the best source level via imageBestLevelForDownsample, reads at
+// that level, then resamples to the target.
 //
 // src is at L0 (full-resolution) coordinates. out dimensions are the
 // desired final pixel size — any value, regardless of level resolutions.
@@ -120,7 +120,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 }
 
 // imageReadRegionScaledInto is the logic-bearing scaled-region-into-dst
-// read, backing (*Pyramid).ReadRegionScaledInto. dst.Width / dst.Height
+// read, backing (*Plane).ReadRegionScaledInto. dst.Width / dst.Height
 // define the output dimensions.
 func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Image, opts ...DecodeOption) error {
 	if dst == nil {

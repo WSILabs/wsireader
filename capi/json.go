@@ -120,11 +120,18 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 		t := md.AcquisitionDateTime.Format(time.RFC3339Nano)
 		doc.AcquisitionDateTime = &t
 	}
-	for _, l := range s.Levels() {
-		doc.Levels = append(doc.Levels, levelJSON(l))
+	// API 1.x JSON: the top-level levels are the default plane's (pyramid
+	// 0's nominal plane), and each pyramid lists its nominal plane's.
+	def := s.Default()
+	for i := range def.Levels {
+		doc.Levels = append(doc.Levels, levelJSON(&def.Levels[i]))
 	}
-	for _, p := range s.Pyramids() {
-		jp := jsonPyramid{Index: p.Index, Name: p.Name, Levels: []jsonPyramidLevel{}}
+	for _, pyr := range s.Pyramids() {
+		jp := jsonPyramid{Index: pyr.Index, Name: pyr.Name, Levels: []jsonPyramidLevel{}}
+		p, err := pyr.Plane(0, pyr.NominalFocalPlane)
+		if err != nil {
+			return nil, err
+		}
 		for i := range p.Levels {
 			l := &p.Levels[i]
 			sg := l.StitchedGrid()
@@ -135,7 +142,7 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 				TileOverlap:  [2]int{l.TileOverlap.X, l.TileOverlap.Y},
 				Compression:  l.Compression.String(),
 				MPP:          mppPtr(l.MPP),
-				FocalPlane:   l.FocalPlane,
+				FocalPlane:   p.FocalPlane.OffsetMicrons,
 			})
 		}
 		doc.Pyramids = append(doc.Pyramids, jp)

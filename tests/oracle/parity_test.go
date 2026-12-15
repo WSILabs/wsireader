@@ -85,7 +85,7 @@ func runParityOnSlide(t *testing.T, slide string) {
 		t.Fatalf("slide %s exposes zero Pyramids", filepath.Base(slide))
 	}
 	pyImage := images[len(images)-1]
-	for li, lvl := range pyImage.Levels {
+	for li, lvl := range pyImage.Planes[0].Levels {
 		// OME levels stored as JPEG strips (Leica-1/-2's small levels):
 		// Python opentile reads strip 0 only, so its tiles are one row
 		// over gray; wsireader assembles every strip and re-encodes (#60,

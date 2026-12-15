@@ -149,7 +149,7 @@ func TestBIFGeometry(t *testing.T) {
 			}
 			defer tiler.Close()
 
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) != len(fx.levels) {
 				t.Fatalf("level count: got %d, want %d", len(levels), len(fx.levels))
 			}

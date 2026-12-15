@@ -1,5 +1,5 @@
 // Package resample provides pure-Go pixel resamplers operating on
-// decoder.Image. Used by Pyramid.ScaledStrips and exposed as
+// decoder.Image. Used by Plane.ScaledStrips and exposed as
 // standalone primitives for ad-hoc callers.
 //
 // Kernels: Nearest (cheap, ugly for downsampling), Bilinear, Lanczos

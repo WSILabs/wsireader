@@ -39,11 +39,11 @@ type Metadata struct {
 	ScanWhitePoint        uint8
 	ScanWhitePointPresent bool
 
-	// ZLayers is `<iScan>/@Z-layers`. As of v0.7 multi-dim closeout,
-	// volumetric BIF slides expose every Z plane via the public
-	// Image.SizeZ() / Level.TileAt(coord{Z: ...}) API; this field is
-	// kept on the format-specific metadata for parity with the XMP
-	// attribute name. Should equal the level-0 IFD's IMAGE_DEPTH tag.
+	// ZLayers is `<iScan>/@Z-layers`, kept on the format-specific
+	// metadata for parity with the XMP attribute name. Should equal the
+	// level-0 IFD's IMAGE_DEPTH tag. The public API reads only the
+	// nominal plane (Z 0) for now; the other planes are read internally
+	// (levelImpl.tileAtZ).
 	ZLayers int
 
 	// ZSpacing is `<iScan>/@Z-spacing` in microns per focal plane

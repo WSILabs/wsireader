@@ -35,7 +35,7 @@ func TestBIFReadRegionStitchedSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	lvl, err := s.Level(0)
+	lvl, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,7 +41,7 @@ type ndpiWarmer interface {
 type tiler struct {
 	md         Metadata
 	images     []wsireader.Pyramid
-	levelImpls []ndpiLevel // parallel to images[0].Levels
+	levelImpls []ndpiLevel // parallel to images[0].Planes[0].Levels
 	associated []wsireader.AssociatedImage
 	icc        []byte
 	dirSpecs   []ndpiDirSpec // page→role mapping captured at Open; used by TIFFDirectories
@@ -95,10 +95,10 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if image != 0 || image >= len(t.images) {
 		return wsireader.Level{}, wsireader.ErrImageIndexOutOfRange
 	}
-	if level < 0 || level >= len(t.images[image].Levels) {
+	if level < 0 || level >= len(t.images[image].Planes[0].Levels) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *tiler) WarmLevel(image, level int) error {
@@ -184,32 +184,28 @@ func (t *tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 
 // levelAsValueType converts an ndpiLevel to its wsireader.Level metadata.
 // Called at Open time to build the value-type slice; after that, metadata
-// is read from t.images[0].Levels. l0Width is the base level's pixel width,
-// used to compute the Downsample ratio.
+// is read from t.images[0].Planes[0].Levels. l0Width is the base level's
+// pixel width, used to compute the Downsample ratio.
 func levelAsValueType(idx int, l ndpiLevel, l0Width int) wsireader.Level {
 	// Use a type switch to extract metadata fields from the concrete types.
 	type inspector interface {
 		Index() int
-		PyramidIndex() int
 		Size() wsireader.Size
 		TileSize() wsireader.Size
 		Grid() wsireader.Size
 		Compression() wsireader.Compression
 		MPP() wsireader.MPP
-		FocalPlane() float64
 	}
 	if ins, ok := l.(inspector); ok {
 		sz := ins.Size()
 		return wsireader.Level{
-			Index:        ins.Index(),
-			PyramidIndex: ins.PyramidIndex(),
-			Size:         sz,
-			TileSize:     ins.TileSize(),
-			Grid:         ins.Grid(),
-			Compression:  ins.Compression(),
-			MPP:          ins.MPP(),
-			FocalPlane:   ins.FocalPlane(),
-			Downsample:   float64(l0Width) / float64(sz.W),
+			Index:       ins.Index(),
+			Size:        sz,
+			TileSize:    ins.TileSize(),
+			Grid:        ins.Grid(),
+			Compression: ins.Compression(),
+			MPP:         ins.MPP(),
+			Downsample:  float64(l0Width) / float64(sz.W),
 		}
 	}
 	// Fallback — should not happen; concrete types always implement inspector.

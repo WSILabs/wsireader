@@ -22,10 +22,10 @@ type knownPixelReader struct {
 
 func (r *knownPixelReader) Format() Format { return Format("test") }
 func (r *knownPixelReader) Pyramids() []Pyramid {
-	return []Pyramid{{Levels: []Level{{
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{{
 		Index: 0, Size: r.levelSize, TileSize: r.tileSize,
 		Compression: CompressionJPEG,
-	}}}}
+	}}}}}}
 }
 func (r *knownPixelReader) Level(image, level int) (Level, error) {
 	if image != 0 || level != 0 {

@@ -10,7 +10,7 @@ import (
 )
 
 // TestLevelGeometry: a 4x3-tile pyramid IFD reports correct
-// Size / TileSize / Grid / Index / PyramidIndex.
+// Size / TileSize / Grid / Index.
 func TestLevelGeometry(t *testing.T) {
 	const tw, th, gridW, gridH = 64, 32, 4, 3
 	data := buildBIFLikeBigTIFF(t, []iFDSpec{
@@ -35,9 +35,6 @@ func TestLevelGeometry(t *testing.T) {
 	}
 	if got, want := lvl.Index, 0; got != want {
 		t.Errorf("Index: got %d, want %d", got, want)
-	}
-	if got, want := lvl.PyramidIndex, 0; got != want {
-		t.Errorf("PyramidIndex: got %d, want %d", got, want)
 	}
 	if got, want := lvl.Size, (wsireader.Size{W: tw * gridW, H: th * gridH}); got != want {
 		t.Errorf("Size: got %v, want %v", got, want)

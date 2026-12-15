@@ -47,7 +47,7 @@ func main() {
 		panic(err)
 	}
 	defer slide.Close()
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	w, h := l0.Size.W, l0.Size.H
 	fmt.Printf("slide=%s  L0=%dx%d  dziTile=%d  workers=%d  lookahead=%d\n",
 		*path, w, h, *dziTile, *workers, *lookahead)
@@ -83,7 +83,7 @@ func main() {
 		wsireader.WithStripWorkers(*workers),
 		wsireader.WithStripLookahead(*lookahead),
 	}
-	it := slide.Pyramid(0).ScaledStrips(
+	it := slide.Default().ScaledStrips(
 		wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: w, H: h}},
 		wsireader.Size{W: w, H: h},
 		*dziTile,

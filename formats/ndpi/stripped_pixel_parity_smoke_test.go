@@ -42,7 +42,7 @@ func TestNDPIDecodeBlitParityFoundational(t *testing.T) {
 	}
 	defer slide.Close()
 
-	lvls := slide.Levels()
+	lvls := slide.Default().Levels
 	if len(lvls) == 0 {
 		t.Fatal("no levels")
 	}

@@ -29,7 +29,7 @@ func main() {
 		panic(err)
 	}
 	defer slide.Close()
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	w, h := l0.Size.W, l0.Size.H
 	fmt.Printf("source L0: %dx%d  TileSize=%v Grid=%v\n", w, h, l0.TileSize, l0.Grid)
 

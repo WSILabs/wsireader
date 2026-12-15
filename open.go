@@ -139,7 +139,7 @@ func Open(r io.ReaderAt, size int64, opts ...Option) (*Slide, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Slide{r: rdr, size: size, readBudget: cfg.resolveMemoryBudget()}, nil
+	return newSlide(rdr, size, cfg.resolveMemoryBudget())
 }
 
 // OpenFile opens path for reading and delegates to [Open]. The
@@ -212,7 +212,7 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 		if !ok {
 			return nil, fmt.Errorf("wsireader: dicom hook returned unexpected type %T", result)
 		}
-		return &Slide{r: sr, size: 0, readBudget: cfg.resolveMemoryBudget()}, nil
+		return newSlide(sr, 0, cfg.resolveMemoryBudget())
 	}
 
 	// DICOM path-aware branch — must come before the single-file dispatch
@@ -227,7 +227,7 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 			if !ok {
 				return nil, fmt.Errorf("wsireader: dicom hook returned unexpected type %T", result)
 			}
-			return &Slide{r: sr, size: 0, readBudget: cfg.resolveMemoryBudget()}, nil
+			return newSlide(sr, 0, cfg.resolveMemoryBudget())
 		}
 		if !errors.Is(err, ErrUnsupportedFormat) {
 			return nil, err
@@ -245,7 +245,7 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 			if !ok {
 				return nil, fmt.Errorf("wsireader: dzi hook returned unexpected type %T", result)
 			}
-			return &Slide{r: sr, size: 0, readBudget: cfg.resolveMemoryBudget()}, nil
+			return newSlide(sr, 0, cfg.resolveMemoryBudget())
 		}
 		if !errors.Is(err, ErrUnsupportedFormat) {
 			return nil, err
@@ -264,7 +264,7 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 			if !ok {
 				return nil, fmt.Errorf("wsireader: mrxs hook returned unexpected type %T", result)
 			}
-			return &Slide{r: sr, size: 0, readBudget: cfg.resolveMemoryBudget()}, nil
+			return newSlide(sr, 0, cfg.resolveMemoryBudget())
 		}
 		if err != ErrUnsupportedFormat { //nolint:errorlint // identity: see above
 			return nil, err
@@ -307,7 +307,7 @@ func openFilePread(path string, opts []Option) (*Slide, error) {
 		return nil, fmt.Errorf("wsireader: %s: %w", path, err)
 	}
 	fc := &fileCloser{slideReader: rdr, f: f}
-	return &Slide{r: fc, size: info.Size(), readBudget: cfg.resolveMemoryBudget()}, nil
+	return newSlide(fc, info.Size(), cfg.resolveMemoryBudget())
 }
 
 // openMmap maps a file read-only; a variable so tests can make mapping fail.
@@ -336,7 +336,7 @@ func openFileMmap(path string, opts []Option) (*Slide, error) {
 		return nil, fmt.Errorf("wsireader: %s: %w", path, err)
 	}
 	mc := &mmapCloser{slideReader: rdr, m: m}
-	return &Slide{r: mc, size: m.Size(), readBudget: cfg.resolveMemoryBudget()}, nil
+	return newSlide(mc, m.Size(), cfg.resolveMemoryBudget())
 }
 
 // fileCloser wraps a slideReader and closes the underlying os.File on Close.

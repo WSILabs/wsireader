@@ -144,7 +144,7 @@ func TestSZIOverlapCompositeMatchesSource(t *testing.T) {
 	}
 	defer s.Close()
 
-	l0, _ := s.Level(0) // deepest level == full res == src dims
+	l0, _ := s.Default().Level(0) // deepest level == full res == src dims
 	if l0.Size.W != 70 || l0.Size.H != 50 || l0.OverlapMode != wsireader.OverlapBordered {
 		t.Fatalf("level0 = %+v (mode %v), want 70x50 bordered", l0.Size, l0.OverlapMode)
 	}

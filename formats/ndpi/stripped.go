@@ -132,22 +132,12 @@ func newStrippedImage(
 }
 
 func (l *strippedImage) Index() int                         { return l.index }
-func (l *strippedImage) PyramidIndex() int                  { return l.pyrIndex }
 func (l *strippedImage) Size() wsireader.Size               { return l.size }
 func (l *strippedImage) TileSize() wsireader.Size           { return l.tileSize }
 func (l *strippedImage) Grid() wsireader.Size               { return l.grid }
 func (l *strippedImage) Compression() wsireader.Compression { return l.compression }
 func (l *strippedImage) MPP() wsireader.MPP                 { return l.mpp }
-func (l *strippedImage) FocalPlane() float64                { return 0 }
 func (l *strippedImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
-
-// TileAt is the multi-dim entry point. NDPI is 2D-only.
-func (l *strippedImage) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
-}
 
 // warm pre-faults the page-cache pages backing every native strip
 // on this level. NDPI's stripped path packs the level's compressed

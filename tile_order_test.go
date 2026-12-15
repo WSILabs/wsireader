@@ -19,8 +19,8 @@ type orderReader struct {
 }
 
 func (r *orderReader) Pyramids() []Pyramid {
-	return []Pyramid{{Levels: []Level{{Index: 0, Size: Size{W: r.grid.W * 256, H: r.grid.H * 256},
-		TileSize: Size{W: 256, H: 256}, Grid: r.grid, Compression: CompressionJPEG}}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{{Index: 0, Size: Size{W: r.grid.W * 256, H: r.grid.H * 256},
+		TileSize: Size{W: 256, H: 256}, Grid: r.grid, Compression: CompressionJPEG}}}}}}
 }
 
 func (r *orderReader) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
@@ -47,7 +47,7 @@ func orderSlide(W, H int, s tileorder.OrderStrategy) (*Slide, *orderReader) {
 
 func level0(t *testing.T, s *Slide) *Level {
 	t.Helper()
-	l, err := s.Level(0)
+	l, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatal(err)
 	}

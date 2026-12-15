@@ -104,7 +104,7 @@ func (f *fakeSubtileReader) Level(image, level int) (Level, error) {
 
 func (f *fakeSubtileReader) Pyramids() []Pyramid {
 	lvl, _ := f.Level(0, 0)
-	return []Pyramid{{Levels: []Level{lvl}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{lvl}}}}}
 }
 
 // checkQuadrants asserts the center of each stored tile's footprint in img

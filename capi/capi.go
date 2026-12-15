@@ -312,11 +312,25 @@ func emit(e *entry, src *decoder.Image, d decodeOpts, img *C.wr_image) C.int {
 	return statusOK
 }
 
-// level resolves (pyramid, level).
-func level(s *wsireader.Slide, pyramid, lvl C.int32_t) (*wsireader.Level, C.int) {
-	p := s.Pyramid(int(pyramid))
-	if p == nil {
+// plane resolves a C API 1.x pyramid index to that pyramid's plane of
+// channel 0 at the nominal focal plane: the plane every 1.x read means.
+func plane(s *wsireader.Slide, pyramid C.int32_t) (*wsireader.Plane, C.int) {
+	pyr, err := s.Pyramid(int(pyramid))
+	if err != nil {
 		return nil, fail(errRange, "wsireader: pyramid index out of range")
+	}
+	p, err := pyr.Plane(0, pyr.NominalFocalPlane)
+	if err != nil {
+		return nil, failErr(err)
+	}
+	return p, statusOK
+}
+
+// level resolves (pyramid, level) on the pyramid's nominal plane.
+func level(s *wsireader.Slide, pyramid, lvl C.int32_t) (*wsireader.Level, C.int) {
+	p, st := plane(s, pyramid)
+	if st != statusOK {
+		return nil, st
 	}
 	l, err := p.Level(int(lvl))
 	if err != nil {
@@ -539,9 +553,9 @@ func wr_pyramid_info_get(h C.wr_slide, pyramid C.int32_t, out *C.wr_pyramid_info
 		return st
 	}
 	defer e.release()
-	p := e.slide.Pyramid(int(pyramid))
-	if p == nil {
-		return fail(errRange, "wsireader: pyramid index out of range")
+	p, st := plane(e.slide, pyramid)
+	if st != statusOK {
+		return st
 	}
 	v := C.wr_pyramid_info{level_count: C.int32_t(len(p.Levels))}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
@@ -573,7 +587,7 @@ func wr_level_info_get(h C.wr_slide, pyramid, lvl C.int32_t, out *C.wr_level_inf
 		compression: C.int32_t(compressionCode(l.Compression)),
 		downsample:  C.double(l.Downsample),
 		mpp_x:       C.double(l.MPP.X), mpp_y: C.double(l.MPP.Y),
-		focal_plane:    C.double(l.FocalPlane),
+		focal_plane:    C.double(l.Plane().FocalPlane.OffsetMicrons),
 		tile_max_bytes: C.uint64_t(max(l.TileMaxSize(), 0)),
 	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
@@ -810,9 +824,9 @@ func wr_read_region_scaled(h C.wr_slide, pyramid C.int32_t, x, y, w, ht C.int64_
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
-	p := e.slide.Pyramid(int(pyramid))
-	if p == nil {
-		return fail(errRange, "wsireader: pyramid index out of range")
+	p, st := plane(e.slide, pyramid)
+	if st != statusOK {
+		return st
 	}
 	if img.data == nil {
 		return query(img, int(outW), int(outH), d.format)

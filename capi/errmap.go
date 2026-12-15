@@ -32,6 +32,8 @@ var errorCodes = []struct {
 }{
 	{wsireader.ErrLevelOutOfRange, errRange},
 	{wsireader.ErrImageIndexOutOfRange, errRange},
+	{wsireader.ErrPyramidOutOfRange, errRange},
+	{wsireader.ErrPlaneOutOfRange, errRange},
 	{wsireader.ErrTileOutOfBounds, errRange},
 	{wsireader.ErrRegionEmpty, errRange},
 	{wsireader.ErrDICOMSeriesNotFound, errRange},
@@ -44,7 +46,6 @@ var errorCodes = []struct {
 	{wsireader.ErrCorruptTile, errCorrupt},
 	{decoder.ErrCorruptInput, errCorrupt},
 	{wsireader.ErrBadJPEGBitstream, errCorrupt},
-	{wsireader.ErrDimensionUnavailable, errUnsupported},
 	{decoder.ErrUnsupportedScale, errUnsupported},
 	{decoder.ErrUnsupportedPixelFormat, errUnsupported},
 	{wsireader.ErrTileSizeRequired, errUnsupported},

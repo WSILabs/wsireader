@@ -132,7 +132,7 @@ func OpenBacking(path string, b wsireader.Backing) (_ *Tiler, err error) {
 			Downsample:  float64(t.levelsWidth0(values, w)) / float64(w),
 		})
 	}
-	t.pyramid = wsireader.Pyramid{Index: 0, Levels: values}
+	t.pyramid = wsireader.Pyramid{Index: 0, Planes: []wsireader.Plane{{Levels: values}}}
 	t.assoc = t.buildAssociated()
 	t.md = c.metadata()
 	return t, nil
@@ -159,7 +159,7 @@ func (t *Tiler) Level(image, level int) (wsireader.Level, error) {
 	if _, err := t.level(image, level); err != nil {
 		return wsireader.Level{}, err
 	}
-	return t.pyramid.Levels[level], nil
+	return t.pyramid.Planes[0].Levels[level], nil
 }
 
 func (t *Tiler) level(image, level int) (*tilerLevel, error) {
@@ -199,7 +199,7 @@ func (t *Tiler) item(image, level, tx, ty int) (indexItem, error) {
 	if err != nil {
 		return indexItem{}, err
 	}
-	g := t.pyramid.Levels[level].Grid
+	g := t.pyramid.Planes[0].Levels[level].Grid
 	if tx < 0 || ty < 0 || tx >= g.W || ty >= g.H {
 		return indexItem{}, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
 	}
@@ -344,7 +344,7 @@ func (t *Tiler) StitchedSize(level int) (w, h int, ok bool) {
 	if level < 0 || level >= len(t.levels) {
 		return 0, 0, false
 	}
-	l := t.pyramid.Levels[level].Size
+	l := t.pyramid.Planes[0].Levels[level].Size
 	return l.W, l.H, true
 }
 

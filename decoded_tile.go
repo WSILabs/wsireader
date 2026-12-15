@@ -21,7 +21,7 @@ type decodedTiler interface {
 }
 
 // imageDecodedTile is the logic-bearing decoded-tile read, backing
-// (*Level).DecodedTile via its (PyramidIndex, Index) coordinates. The
+// (*Level).DecodedTile via its (plane image id, Index) coordinates. The
 // output pixel format defaults to RGB8; override via
 // WithFormat. JPEG sources support IDCT-time scaling via WithScale.
 //

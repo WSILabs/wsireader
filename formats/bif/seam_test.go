@@ -31,7 +31,7 @@ func TestStitchedLevelsNoWhiteSeams(t *testing.T) {
 			}
 			defer s.Close()
 			checked := 0
-			for _, l := range s.Levels() {
+			for _, l := range s.Default().Levels {
 				if !l.Overlapping || l.Size.W*l.Size.H > maxPixels {
 					continue
 				}

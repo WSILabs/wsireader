@@ -37,13 +37,13 @@ func TestOMEAccessors(t *testing.T) {
 	if got := tiler.Format(); got != wsireader.FormatOMETIFF {
 		t.Errorf("Format: got %q, want %q", got, wsireader.FormatOMETIFF)
 	}
-	if got := tiler.Levels(); len(got) == 0 {
+	if got := tiler.Default().Levels; len(got) == 0 {
 		t.Error("Levels: empty slice")
 	}
-	if _, err := tiler.Level(0); err != nil {
+	if _, err := tiler.Default().Level(0); err != nil {
 		t.Errorf("Level(0): %v", err)
 	}
-	if _, err := tiler.Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+	if _, err := tiler.Default().Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 		t.Errorf("Level(-1): want ErrLevelOutOfRange, got %v", err)
 	}
 	_ = tiler.Metadata()
@@ -59,13 +59,13 @@ func TestOMEAccessors(t *testing.T) {
 		t.Errorf("Image.Index: got %d, want 0", img.Index)
 	}
 	_ = img.Name // may be empty for main pyramid
-	if got := img.Levels; len(got) == 0 {
+	if got := img.Planes[0].Levels; len(got) == 0 {
 		t.Error("Image.Levels: empty slice")
 	}
-	if _, err := tiler.Level(0); err != nil {
+	if _, err := tiler.Default().Level(0); err != nil {
 		t.Errorf("Level(0): %v", err)
 	}
-	if _, err := tiler.Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+	if _, err := tiler.Default().Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 		t.Errorf("Level(-1): want ErrLevelOutOfRange, got %v", err)
 	}
 

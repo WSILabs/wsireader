@@ -32,7 +32,7 @@ func TestReducedDPSeamPixelContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	l1, err := s.Level(1)
+	l1, err := s.Default().Level(1)
 	if err != nil {
 		t.Fatal(err)
 	}

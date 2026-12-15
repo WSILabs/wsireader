@@ -351,41 +351,6 @@ func isErrTileOutOfBounds(err error) bool {
 	return te.Err == wsireader.ErrTileOutOfBounds
 }
 
-func TestTileAtDimensionCheck(t *testing.T) {
-	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
-		Index:      0,
-		PyramidIdx: 0,
-		TileSize:   wsireader.Size{W: 128, H: 128},
-	})
-
-	// Non-zero Z should always fail
-	_, err := img.TileAt(wsireader.TileCoord{X: 0, Y: 0, Z: 1})
-	if err == nil || !isErrDimensionUnavailable(err) {
-		t.Errorf("TileAt with Z!=0: expected ErrDimensionUnavailable, got %v", err)
-	}
-
-	// Non-zero C should always fail
-	_, err = img.TileAt(wsireader.TileCoord{X: 0, Y: 0, C: 1})
-	if err == nil || !isErrDimensionUnavailable(err) {
-		t.Errorf("TileAt with C!=0: expected ErrDimensionUnavailable, got %v", err)
-	}
-
-	// Non-zero T should always fail
-	_, err = img.TileAt(wsireader.TileCoord{X: 0, Y: 0, T: 1})
-	if err == nil || !isErrDimensionUnavailable(err) {
-		t.Errorf("TileAt with T!=0: expected ErrDimensionUnavailable, got %v", err)
-	}
-}
-
-func isErrDimensionUnavailable(err error) bool {
-	te, ok := err.(*wsireader.TileError)
-	if !ok {
-		return false
-	}
-	return te.Err == wsireader.ErrDimensionUnavailable
-}
-
 func TestTileIntoBufferTooSmall(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
 	img, _ := New(page, reader, Options{
@@ -533,8 +498,8 @@ func TestAccessors(t *testing.T) {
 	if img.Index() != 3 {
 		t.Errorf("Index: got %d, want 3", img.Index())
 	}
-	if img.PyramidIndex() != 2 {
-		t.Errorf("PyramidIndex: got %d, want 2", img.PyramidIndex())
+	if img.pyrIndex != 2 {
+		t.Errorf("pyrIndex: got %d, want 2", img.pyrIndex)
 	}
 	if img.Compression() != wsireader.CompressionJPEG {
 		t.Errorf("Compression: got %v, want CompressionJPEG", img.Compression())
@@ -542,9 +507,6 @@ func TestAccessors(t *testing.T) {
 	mpp := img.MPP()
 	if mpp.X != 0.5 || mpp.Y != 0.5 {
 		t.Errorf("MPP: got {%v, %v}, want {0.5, 0.5}", mpp.X, mpp.Y)
-	}
-	if img.FocalPlane() != 0 {
-		t.Errorf("FocalPlane: got %v, want 0", img.FocalPlane())
 	}
 }
 
@@ -835,7 +797,6 @@ func TestIntegrationWithOMETIFF(t *testing.T) {
 			}
 			// Exercise the accessor methods
 			_ = img.Index()
-			_ = img.PyramidIndex()
 			_ = img.Grid()
 			_ = img.Compression()
 			_ = img.TileSize()

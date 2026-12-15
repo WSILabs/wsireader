@@ -28,7 +28,7 @@ func TestOMETIFFTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	lvl0, lerr := s.Level(0)
+	lvl0, lerr := s.Default().Level(0)
 	if lerr != nil {
 		t.Fatalf("Level(0): %v", lerr)
 	}
@@ -59,7 +59,7 @@ func TestOMETIFFTagsMultiImage(t *testing.T) {
 	}
 	// Tags must be retrievable for a NON-ZERO image index.
 	last := len(imgs) - 1
-	lvl0, lerr := imgs[last].Level(0)
+	lvl0, lerr := imgs[last].Planes[0].Level(0)
 	if lerr != nil {
 		t.Fatalf("Pyramid(%d).Level(0): %v", last, lerr)
 	}

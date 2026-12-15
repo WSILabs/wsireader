@@ -121,7 +121,7 @@ func TestExtensionlessFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tl.Close()
-	if n := len(tl.Pyramids()[0].Levels); n != 5 {
+	if n := len(tl.Pyramids()[0].Planes[0].Levels); n != 5 {
 		t.Errorf("%d levels, want 5", n)
 	}
 }

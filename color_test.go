@@ -40,9 +40,9 @@ func openWithProfile(t *testing.T) *wsireader.Slide {
 
 // srgbReads runs every WithSRGB read path once and returns their errors.
 func srgbReads(s *wsireader.Slide) map[string]error {
-	levels := s.Levels()
+	levels := s.Default().Levels
 	lvl := levels[len(levels)-1]
-	p := s.Pyramid(0)
+	p := s.Default()
 	r := wsireader.Region{Size: wsireader.Size{W: 16, H: 16}}
 	tile := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.RGB8)
 	region := decoder.NewImageFormat(16, 16, decoder.RGB8)
@@ -90,7 +90,7 @@ func TestWithSRGBProfileNotApplied(t *testing.T) {
 				t.Error("ToSRGB reported a conversion it couldn't apply")
 			}
 			// Without WithSRGB the slide reads normally.
-			levels := s.Levels()
+			levels := s.Default().Levels
 			_, err := levels[len(levels)-1].DecodedTile(0, 0)
 			testutil.SkipIfNoDecode(t, err)
 			if err != nil {
@@ -120,7 +120,7 @@ func TestWithSRGBNoProfile(t *testing.T) {
 			if err := s.CheckSRGB(); err != nil {
 				t.Fatalf("CheckSRGB() = %v, want nil", err)
 			}
-			levels := s.Levels()
+			levels := s.Default().Levels
 			lvl := levels[len(levels)-1]
 			plain, err := lvl.DecodedTile(0, 0)
 			testutil.SkipIfNoDecode(t, err)
@@ -160,7 +160,7 @@ func TestWithSRGB(t *testing.T) {
 			t.Errorf("%s + WithSRGB: %v", name, err)
 		}
 	}
-	levels := s.Levels()
+	levels := s.Default().Levels
 	lvl := levels[len(levels)-1]
 	r := wsireader.Region{Size: lvl.Size}
 

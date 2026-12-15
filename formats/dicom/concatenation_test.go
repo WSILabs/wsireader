@@ -42,7 +42,7 @@ func TestConcatenationLevels(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tl.Close()
-	if n := len(tl.Pyramids()[0].Levels); n != 10 {
+	if n := len(tl.Pyramids()[0].Planes[0].Levels); n != 10 {
 		t.Fatalf("%d levels, want 10", n)
 	}
 	l0, _ := tl.Level(0, 0)
@@ -72,7 +72,7 @@ func TestConcatenationRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	l0, l1 := s.Levels()[0], s.Levels()[1]
+	l0, l1 := &s.Default().Levels[0], &s.Default().Levels[1]
 	const ts = 512
 
 	for part := 0; part < 2; part++ {

@@ -22,7 +22,6 @@ import (
 //   - Level count and per-level dimensions match the T3 gate findings.
 //   - ImageRawTile(0, 0, 0, 0) returns a JPEG bytestream (SOI marker FFD8).
 //   - Out-of-bounds (col, row) returns ErrTileOutOfBounds.
-//   - Non-zero Z/C/T via TileAt returns ErrDimensionUnavailable.
 //   - ImageTileReader streams the same bytes ImageRawTile returns.
 func TestCervixEndToEnd(t *testing.T) {
 	dir := os.Getenv("WSIREADER_TESTDIR")
@@ -59,7 +58,7 @@ func TestCervixEndToEnd(t *testing.T) {
 	if len(imgs) != 1 {
 		t.Fatalf("Pyramids count = %d, want 1", len(imgs))
 	}
-	levels := imgs[0].Levels
+	levels := imgs[0].Planes[0].Levels
 	if len(levels) != 9 {
 		t.Errorf("level count = %d, want 9", len(levels))
 	}
@@ -103,15 +102,15 @@ func TestCervixEndToEnd(t *testing.T) {
 		t.Errorf("L0 tile: missing JPEG SOI marker; first 4 bytes = % x", a[:min(4, len(a))])
 	}
 
-	// TileAt with Z/C/T non-zero → ErrDimensionUnavailable via levelImpl.
+	// The level's own Tile returns the same bytes.
 	lvl0 := tiler.levelImpls[0]
 
-	b, err := lvl0.TileAt(wsireader.TileCoord{X: 0, Y: 0})
+	b, err := lvl0.Tile(0, 0)
 	if err != nil {
-		t.Fatalf("L0 TileAt: %v", err)
+		t.Fatalf("L0 Tile: %v", err)
 	}
 	if !bytes.Equal(a, b) {
-		t.Errorf("ImageRawTile and TileAt({X:0,Y:0}) bytes differ (lengths %d/%d)", len(a), len(b))
+		t.Errorf("ImageRawTile and levelImpl.Tile(0,0) bytes differ (lengths %d/%d)", len(a), len(b))
 	}
 
 	// Out-of-bounds.
@@ -122,18 +121,6 @@ func TestCervixEndToEnd(t *testing.T) {
 	_, err = tiler.ImageRawTile(0, 0, 496, 0)
 	if !errors.Is(err, wsireader.ErrTileOutOfBounds) {
 		t.Errorf("ImageRawTile(0,0,496,0): got %v, want ErrTileOutOfBounds", err)
-	}
-
-	// Non-zero Z/C/T → ErrDimensionUnavailable (2D-only format).
-	for _, coord := range []wsireader.TileCoord{
-		{X: 0, Y: 0, Z: 1},
-		{X: 0, Y: 0, C: 1},
-		{X: 0, Y: 0, T: 1},
-	} {
-		_, err := lvl0.TileAt(coord)
-		if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-			t.Errorf("TileAt(%+v): got %v, want ErrDimensionUnavailable", coord, err)
-		}
 	}
 
 	// ImageTileReader returns same bytes.

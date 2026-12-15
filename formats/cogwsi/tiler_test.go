@@ -59,9 +59,9 @@ func TestTiler_CMU1SmallRegion_FullPyramid(t *testing.T) {
 	}
 	defer tlr.Close()
 
-	levels := tlr.Levels()
+	levels := tlr.Default().Levels
 	if len(levels) == 0 {
-		t.Fatal("Levels(): empty")
+		t.Fatal("Default().Levels: empty")
 	}
 	for i, lvl := range levels {
 		b, err := lvl.Tile(0, 0)
@@ -220,22 +220,22 @@ func TestTiler_Level(t *testing.T) {
 	defer tlr.Close()
 
 	// Test valid level index
-	lvl, err := tlr.Level(0)
+	lvl, err := tlr.Default().Level(0)
 	if err != nil {
 		t.Fatalf("Level(0): %v", err)
 	}
 
-	// Verify it matches Levels()[0]
-	levels := tlr.Levels()
+	// Verify it matches Default().Levels[0]
+	levels := tlr.Default().Levels
 	if len(levels) == 0 {
-		t.Fatal("Levels(): empty")
+		t.Fatal("Default().Levels: empty")
 	}
-	if lvl != levels[0] {
-		t.Error("Level(0) does not match Levels()[0]")
+	if lvl != &levels[0] {
+		t.Error("Level(0) does not match Default().Levels[0]")
 	}
 
 	// Test out-of-range index
-	_, err = tlr.Level(99)
+	_, err = tlr.Default().Level(99)
 	if err == nil {
 		t.Fatal("Level(99): want error, got nil")
 	}
@@ -259,7 +259,7 @@ func TestTiler_WarmLevel(t *testing.T) {
 	defer tlr.Close()
 
 	// Warm() on an in-range level should succeed.
-	lvl0, err := tlr.Level(0)
+	lvl0, err := tlr.Default().Level(0)
 	if err != nil {
 		t.Fatalf("Level(0): %v", err)
 	}
@@ -268,7 +268,7 @@ func TestTiler_WarmLevel(t *testing.T) {
 	}
 
 	// An out-of-range level index should fail at Level(99).
-	if _, err := tlr.Level(99); err == nil {
+	if _, err := tlr.Default().Level(99); err == nil {
 		t.Fatal("Level(99): want error, got nil")
 	}
 }
@@ -297,8 +297,8 @@ func TestTiler_UnwrapTiler(t *testing.T) {
 	if len(images) == 0 {
 		t.Error("slide.Pyramids(): empty")
 	}
-	levels := slide.Levels()
+	levels := slide.Default().Levels
 	if len(levels) == 0 {
-		t.Error("slide.Levels(): empty")
+		t.Error("slide.Default().Levels: empty")
 	}
 }

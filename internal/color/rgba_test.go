@@ -96,7 +96,7 @@ func TestSlideToSRGBRGBA(t *testing.T) {
 		}
 		func() {
 			defer s.Close()
-			lv := s.Levels()[len(s.Levels())-1]
+			lv := &s.Default().Levels[len(s.Default().Levels)-1]
 			rgb, err := lv.DecodedTile(0, 0, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Logf("%s: %v", rel, err)

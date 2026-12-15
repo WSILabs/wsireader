@@ -146,21 +146,21 @@ func TestCompositeLevel_Leica2_MultiRegion_DispatchesCorrectly(t *testing.T) {
 	}
 }
 
-func TestCompositeLevel_Fluorescence_PerChannelTileAt(t *testing.T) {
+func TestCompositeLevel_Fluorescence_PerChannelTile(t *testing.T) {
 	cl := helperBuildCompositeLevel(t, "Leica-Fluorescence-1.scn", 0)
 	if cl.sizeC != 3 {
 		t.Fatalf("sizeC = %d, want 3", cl.sizeC)
 	}
 	tiles := make([][]byte, 3)
 	for c := 0; c < 3; c++ {
-		b, err := cl.TileAt(wsireader.TileCoord{C: c, X: 0, Y: 0})
+		b, err := cl.tileChannel(c, 0, 0)
 		if err != nil {
-			t.Fatalf("TileAt(C=%d,0,0): %v", c, err)
+			t.Fatalf("tileChannel(C=%d,0,0): %v", c, err)
 		}
 		tiles[c] = b
 	}
 	if bytes.Equal(tiles[0], tiles[1]) || bytes.Equal(tiles[0], tiles[2]) {
-		t.Error("TileAt returned identical bytes across channels (should differ)")
+		t.Error("tileChannel returned identical bytes across channels (should differ)")
 	}
 }
 
@@ -179,15 +179,12 @@ func TestCompositeLevel_OOBReturnsErrTileOutOfBounds(t *testing.T) {
 	}
 }
 
-func TestCompositeLevel_TileAt_RejectsNonZeroZT(t *testing.T) {
+func TestCompositeLevel_TileChannel_RejectsChannelOutOfRange(t *testing.T) {
 	cl := helperBuildCompositeLevel(t, "Leica-1.scn", 0)
-	for _, coord := range []wsireader.TileCoord{
-		{Z: 1},
-		{T: 1},
-	} {
-		_, err := cl.TileAt(coord)
-		if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-			t.Errorf("TileAt(%+v): got %v, want ErrDimensionUnavailable", coord, err)
+	for _, c := range []int{-1, cl.sizeC} {
+		_, err := cl.tileChannel(c, 0, 0)
+		if !errors.Is(err, errChannelOutOfRange) {
+			t.Errorf("tileChannel(c=%d): got %v, want errChannelOutOfRange", c, err)
 		}
 	}
 }

@@ -33,7 +33,7 @@ func TestStitchedDisplayTileCustomSize(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l, err := s.Level(1) // an overlapping reduced level
+			l, err := s.Default().Level(1) // an overlapping reduced level
 			if err != nil {
 				t.Fatal(err)
 			}

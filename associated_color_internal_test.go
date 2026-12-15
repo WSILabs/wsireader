@@ -114,7 +114,7 @@ func (r *profiledReader) ICCProfile() []byte { return r.icc }
 // decoded-tile path rather than the codec-scaling strip path.
 func (r *profiledReader) Pyramids() []Pyramid {
 	l, _ := r.Level(0, 0)
-	return []Pyramid{{Levels: []Level{l}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{l}}}}}
 }
 func (r *profiledReader) Level(image, level int) (Level, error) {
 	l, err := r.knownPixelReader.Level(image, level)

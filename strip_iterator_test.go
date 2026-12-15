@@ -84,7 +84,7 @@ func TestScaledStripsContextCancel(t *testing.T) {
 }
 
 // newTestSlideForStrips constructs a minimal *Slide backed by a fake
-// reader. Returns a slide whose Levels()[0] reports the given
+// reader. Returns a slide whose Default().Levels[0] reports the given
 // dimensions; tile reads return synthetic gray bytes.
 func newTestSlideForStrips() *Slide {
 	return &Slide{r: &stripsTestReader{}}
@@ -95,13 +95,13 @@ type stripsTestReader struct{}
 func (r *stripsTestReader) Format() Format { return "test" }
 func (r *stripsTestReader) Pyramids() []Pyramid {
 	return []Pyramid{
-		{Index: 0, Levels: []Level{
+		{Index: 0, Planes: []Plane{{Levels: []Level{
 			{Index: 0, Size: Size{W: 1000, H: 1000}, TileSize: Size{W: 256, H: 256}, Grid: Size{W: 4, H: 4}, Compression: CompressionJPEG, Downsample: 1.0},
-		}},
+		}}}},
 	}
 }
 func (r *stripsTestReader) Level(image, level int) (Level, error) {
-	return r.Pyramids()[image].Levels[level], nil
+	return r.Pyramids()[image].Planes[0].Levels[level], nil
 }
 func (r *stripsTestReader) AssociatedImages() []AssociatedImage { return nil }
 func (r *stripsTestReader) Metadata() Metadata                  { return Metadata{} }

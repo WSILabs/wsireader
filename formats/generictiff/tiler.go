@@ -112,7 +112,7 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.tiledLevels) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *tiler) WarmLevel(image, level int) error {

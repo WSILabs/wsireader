@@ -8,7 +8,7 @@ import (
 )
 
 // DecodeOption configures a Level.DecodedTile / DecodedTileInto /
-// ReadRegion or Pyramid.ReadRegionScaled call. See WithFormat, WithScale,
+// ReadRegion or Plane.ReadRegionScaled call. See WithFormat, WithScale,
 // WithResampleKernel.
 type DecodeOption func(*decodeConfig)
 

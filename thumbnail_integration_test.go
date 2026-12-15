@@ -29,7 +29,7 @@ func TestRenderThumbnailIntegration(t *testing.T) {
 	}
 	defer s.Close()
 
-	l0 := s.Pyramid(0).Levels[0].Size
+	l0 := s.Default().Levels[0].Size
 	aspect := float64(l0.W) / float64(l0.H)
 
 	notAllWhite := func(t *testing.T, img *decoder.Image) {

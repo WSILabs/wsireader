@@ -28,7 +28,7 @@ func TestNDPISmokeAllLevels(t *testing.T) {
 	}
 	defer tiler.Close()
 
-	for i, lvl := range tiler.Levels() {
+	for i, lvl := range tiler.Default().Levels {
 		grid := lvl.Grid
 		// Sample four positions: (0,0), interior, right edge row, bottom edge col.
 		positions := [][2]int{
@@ -72,7 +72,7 @@ func BenchmarkNDPITileAllLevels(b *testing.B) {
 	}
 	defer tiler.Close()
 
-	for i, lvl := range tiler.Levels() {
+	for i, lvl := range tiler.Default().Levels {
 		grid := lvl.Grid
 		// Deterministic interior tile (avoid edge-case overhead in the headline
 		// number; edge tiles are exercised by the smoke test).

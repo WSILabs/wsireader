@@ -25,7 +25,7 @@ func TestGenericTIFFTags(t *testing.T) {
 	}
 	defer s.Close()
 
-	lvl0, lerr := s.Level(0)
+	lvl0, lerr := s.Default().Level(0)
 	if lerr != nil {
 		t.Fatalf("Level(0): %v", lerr)
 	}

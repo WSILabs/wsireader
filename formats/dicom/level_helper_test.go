@@ -11,7 +11,7 @@ import (
 // read API (reads moved off *Slide onto *Level / *Pyramid).
 func mustLevel(t *testing.T, s *wsireader.Slide, i int) *wsireader.Level {
 	t.Helper()
-	l, err := s.Level(i)
+	l, err := s.Default().Level(i)
 	if err != nil {
 		t.Fatalf("Level(%d): %v", i, err)
 	}

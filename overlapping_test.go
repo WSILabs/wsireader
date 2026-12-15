@@ -28,7 +28,7 @@ func TestLevelOverlappingContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		levels := s.Levels()
+		levels := s.Default().Levels
 		l0 := levels[0]
 		if !l0.Overlapping {
 			t.Errorf("stitched BIF L0: Overlapping=false, want true")
@@ -63,7 +63,7 @@ func TestLevelOverlappingContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		for _, l := range s.Levels() {
+		for _, l := range s.Default().Levels {
 			if l.Overlapping {
 				t.Errorf("SVS level %d: Overlapping=true, want false", l.Index)
 			}

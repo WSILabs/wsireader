@@ -223,7 +223,7 @@ func TestGenericGeometry(t *testing.T) {
 			if got := tiler.Format(); got != wsireader.FormatGenericTIFF {
 				t.Errorf("Format = %v, want %v", got, wsireader.FormatGenericTIFF)
 			}
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) != len(fx.levels) {
 				t.Fatalf("level count = %d, want %d", len(levels), len(fx.levels))
 			}
@@ -322,8 +322,8 @@ func TestGenericOpenFileBackingsByteIdentical(t *testing.T) {
 			}
 			defer preadTiler.Close()
 
-			mmapLevels := mmapTiler.Levels()
-			preadLevels := preadTiler.Levels()
+			mmapLevels := mmapTiler.Default().Levels
+			preadLevels := preadTiler.Default().Levels
 			if len(mmapLevels) != len(preadLevels) {
 				t.Fatalf("level count differs: mmap=%d pread=%d", len(mmapLevels), len(preadLevels))
 			}

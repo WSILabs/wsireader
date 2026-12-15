@@ -28,7 +28,7 @@ func cmu1(t *testing.T) string {
 
 func assembleStrips(t *testing.T, s *wsireader.Slide, l0 wsireader.Region, out wsireader.Size, scale int) *decoder.Image {
 	t.Helper()
-	it := s.Pyramid(0).ScaledStrips(l0, out, 64, wsireader.WithStripIDCTScale(scale))
+	it := s.Default().ScaledStrips(l0, out, 64, wsireader.WithStripIDCTScale(scale))
 	defer it.Close()
 	full := decoder.NewImage(out.W, out.H)
 	y := 0
@@ -110,7 +110,7 @@ func TestStripCodecScaleJP2K(t *testing.T) {
 	out := wsireader.Size{W: 1024, H: 1024}
 
 	// (a) auto codec scale engages.
-	it := s.Pyramid(0).ScaledStrips(l0, out, 64)
+	it := s.Default().ScaledStrips(l0, out, 64)
 	got := it.IDCTScaleForTest()
 	it.Close()
 	if got <= 1 {
@@ -134,7 +134,7 @@ func TestReadRegionScaledCodecScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	got, err := s.Pyramid(0).ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 2048, H: 2048}}, wsireader.Size{W: 1024, H: 1024})
+	got, err := s.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 2048, H: 2048}}, wsireader.Size{W: 1024, H: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}

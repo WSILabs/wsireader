@@ -66,7 +66,7 @@ func TestMultiZBIFOpens(t *testing.T) {
 	}
 }
 
-// TestMultiZTileAtReadsCorrectPlane: TileAt({Z: k}) reads bytes
+// TestMultiZTileAtReadsCorrectPlane: tileAtZ(k, …) reads bytes
 // from the correct Z-plane region of the TileOffsets array. Each
 // plane in the synthetic fixture has a distinguishable fill byte
 // (Z=0 → 0x10, Z=1 → 0x11, Z=2 → 0x12), so reading any tile from
@@ -99,20 +99,20 @@ func TestMultiZTileAtReadsCorrectPlane(t *testing.T) {
 	for z := 0; z < depth; z++ {
 		for r := 0; r < gridH; r++ {
 			for c := 0; c < gridW; c++ {
-				bytes_, err := lvl.TileAt(wsireader.TileCoord{X: c, Y: r, Z: z})
+				bytes_, err := lvl.tileAtZ(z, c, r)
 				if err != nil {
-					t.Errorf("TileAt(c=%d, r=%d, z=%d): %v", c, r, z, err)
+					t.Errorf("tileAtZ(c=%d, r=%d, z=%d): %v", c, r, z, err)
 					continue
 				}
 				wantByte := byte(baseFill + z)
 				if len(bytes_) == 0 {
-					t.Errorf("TileAt(c=%d, r=%d, z=%d): empty bytes", c, r, z)
+					t.Errorf("tileAtZ(c=%d, r=%d, z=%d): empty bytes", c, r, z)
 					continue
 				}
 				// All bytes in the tile should be the per-plane fill value.
 				for i, b := range bytes_ {
 					if b != wantByte {
-						t.Errorf("TileAt(c=%d, r=%d, z=%d): byte[%d]=0x%02X, want 0x%02X", c, r, z, i, b, wantByte)
+						t.Errorf("tileAtZ(c=%d, r=%d, z=%d): byte[%d]=0x%02X, want 0x%02X", c, r, z, i, b, wantByte)
 						break
 					}
 				}
@@ -122,9 +122,7 @@ func TestMultiZTileAtReadsCorrectPlane(t *testing.T) {
 }
 
 // TestMultiZTileAtBoundsCheck: out-of-range Z on a multi-Z fixture
-// returns ErrTileOutOfBounds (the axis exists; index is past size).
-// Distinct from imageDepth==1 + Z != 0, which returns
-// ErrDimensionUnavailable (the axis effectively doesn't exist).
+// returns ErrTileOutOfBounds.
 func TestMultiZTileAtBoundsCheck(t *testing.T) {
 	const tw, th = 32, 32
 	xmp := []byte(`<iScan ScannerModel="VENTANA DP 200" ScanRes="0.25" Z-layers="3" Z-spacing="1"/>`)
@@ -142,38 +140,24 @@ func TestMultiZTileAtBoundsCheck(t *testing.T) {
 	lvl := tiler.levelImpls[0]
 
 	// Z=3 (out of [0, 3)) → ErrTileOutOfBounds.
-	_, err := lvl.TileAt(wsireader.TileCoord{X: 0, Y: 0, Z: 3})
+	_, err := lvl.tileAtZ(3, 0, 0)
 	if err == nil {
-		t.Fatal("TileAt(Z=3) on imageDepth=3: got nil err, want ErrTileOutOfBounds")
+		t.Fatal("tileAtZ(Z=3) on imageDepth=3: got nil err, want ErrTileOutOfBounds")
 	}
 	if !errors.Is(err, wsireader.ErrTileOutOfBounds) {
-		t.Errorf("TileAt(Z=3): got %v, want errors.Is(ErrTileOutOfBounds)", err)
+		t.Errorf("tileAtZ(Z=3): got %v, want errors.Is(ErrTileOutOfBounds)", err)
 	}
 
 	// Z=-1 → ErrTileOutOfBounds.
-	_, err = lvl.TileAt(wsireader.TileCoord{X: 0, Y: 0, Z: -1})
+	_, err = lvl.tileAtZ(-1, 0, 0)
 	if !errors.Is(err, wsireader.ErrTileOutOfBounds) {
-		t.Errorf("TileAt(Z=-1): got %v, want errors.Is(ErrTileOutOfBounds)", err)
-	}
-
-	// C=1 → ErrDimensionUnavailable (BIF has no C axis even on
-	// multi-Z slides).
-	_, err = lvl.TileAt(wsireader.TileCoord{X: 0, Y: 0, C: 1})
-	if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-		t.Errorf("TileAt(C=1): got %v, want errors.Is(ErrDimensionUnavailable)", err)
-	}
-
-	// T=1 → ErrDimensionUnavailable (no T axis).
-	_, err = lvl.TileAt(wsireader.TileCoord{X: 0, Y: 0, T: 1})
-	if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-		t.Errorf("TileAt(T=1): got %v, want errors.Is(ErrDimensionUnavailable)", err)
+		t.Errorf("tileAtZ(Z=-1): got %v, want errors.Is(ErrTileOutOfBounds)", err)
 	}
 }
 
 // TestSingleZBIFCompatibility: a fixture without IMAGE_DEPTH (or
 // with imageDepth=1) reports SizeZ()==1 and any non-zero Z returns
-// ErrDimensionUnavailable (axis effectively absent), matching the
-// 2D-format compatibility contract.
+// ErrTileOutOfBounds.
 func TestSingleZBIFCompatibility(t *testing.T) {
 	const tw, th = 32, 32
 	data := buildBIFLikeBigTIFF(t, []iFDSpec{
@@ -191,9 +175,9 @@ func TestSingleZBIFCompatibility(t *testing.T) {
 		t.Errorf("SizeZ: got %d, want 1 (no IMAGE_DEPTH)", got)
 	}
 	lvl := tiler.levelImpls[0]
-	_, err := lvl.TileAt(wsireader.TileCoord{X: 0, Y: 0, Z: 1})
-	if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-		t.Errorf("TileAt(Z=1) on SizeZ=1: got %v, want ErrDimensionUnavailable", err)
+	_, err := lvl.tileAtZ(1, 0, 0)
+	if !errors.Is(err, wsireader.ErrTileOutOfBounds) {
+		t.Errorf("tileAtZ(Z=1) on SizeZ=1: got %v, want ErrTileOutOfBounds", err)
 	}
 }
 

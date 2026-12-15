@@ -102,7 +102,7 @@ func (f *fakeStitchReader) Level(image, level int) (Level, error) {
 }
 func (f *fakeStitchReader) Pyramids() []Pyramid {
 	lvl, _ := f.Level(0, 0)
-	return []Pyramid{{Levels: []Level{lvl}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{lvl}}}}}
 }
 func (f *fakeStitchReader) AssociatedImages() []AssociatedImage { return nil }
 func (f *fakeStitchReader) Metadata() Metadata                  { return Metadata{} }

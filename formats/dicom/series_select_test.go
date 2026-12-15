@@ -373,7 +373,7 @@ func TestRawTileOutOfBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	l := s.Levels()[0]
+	l := &s.Default().Levels[0]
 	for _, p := range [][2]int{{l.Grid.W, 0}, {0, l.Grid.H}, {-1, 0}} {
 		if _, err := l.Tile(p[0], p[1]); !errors.Is(err, wsireader.ErrTileOutOfBounds) {
 			t.Errorf("Tile(%d,%d): err = %v, want ErrTileOutOfBounds", p[0], p[1], err)

@@ -13,7 +13,7 @@ import (
 // openIFE is the real construction entry point. It parses every metadata
 // block once, builds the level slice (native-first, inverted from
 // the file's coarsest-first storage), and returns a format.Reader that
-// fields Tile / TileAt requests via direct ReadAt to the cached
+// fields Tile requests via direct ReadAt to the cached
 // per-tile (offset, size) entries.
 func openIFE(r io.ReaderAt, size int64, _ *format.Config) (format.Reader, error) {
 	hdr, err := readFileHeader(r, size)
@@ -90,16 +90,15 @@ func openIFE(r io.ReaderAt, size int64, _ *format.Config) (format.Reader, error)
 		impl := &levelImpl{apiIndex: i, maxTileSize: int(maxSize)}
 		levelImpls[i] = impl
 		valueLevels[i] = wsireader.Level{
-			Index:        i,
-			PyramidIndex: i,
-			Size:         sizes[i],
-			TileSize:     wsireader.Size{W: TileSidePixels, H: TileSidePixels},
-			Grid:         wsireader.Size{W: int(ext.XTiles), H: int(ext.YTiles)},
-			Compression:  compression,
-			Downsample:   downs[i],
+			Index:       i,
+			Size:        sizes[i],
+			TileSize:    wsireader.Size{W: TileSidePixels, H: TileSidePixels},
+			Grid:        wsireader.Size{W: int(ext.XTiles), H: int(ext.YTiles)},
+			Compression: compression,
+			Downsample:  downs[i],
 		}
 	}
-	images := []wsireader.Pyramid{{Name: "", Index: 0, Levels: valueLevels}}
+	images := []wsireader.Pyramid{{Name: "", Index: 0, Planes: []wsireader.Plane{{Levels: valueLevels}}}}
 	t := &tiler{
 		hdr:              hdr,
 		tt:               tt,
@@ -123,9 +122,9 @@ func openIFE(r io.ReaderAt, size int64, _ *format.Config) (format.Reader, error)
 }
 
 // tiler is the IFE implementation of format.Reader. All fields are
-// populated at Open time and immutable thereafter; Tile / TileAt
-// reads via the parent r are concurrency-safe (io.ReaderAt's
-// contract; *os.File satisfies it).
+// populated at Open time and immutable thereafter; Tile reads via the
+// parent r are concurrency-safe (io.ReaderAt's contract; *os.File
+// satisfies it).
 type tiler struct {
 	hdr              FileHeader
 	tt               TileTable
@@ -135,7 +134,7 @@ type tiler struct {
 	layerCumulative  []uint64      // prefix sum of x_tiles*y_tiles in FILE order
 	tileOffsets      []TileEntry
 	r                io.ReaderAt
-	levelImpls       []*levelImpl        // parallel to images[0].Levels; tile-read logic
+	levelImpls       []*levelImpl        // parallel to images[0].Planes[0].Levels; tile-read logic
 	images           []wsireader.Pyramid // value-type pyramid/level metadata
 
 	md         Metadata
@@ -153,7 +152,7 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.levelImpls) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *tiler) AssociatedImages() []wsireader.AssociatedImage {
@@ -391,18 +390,6 @@ func (l *levelImpl) TileInto(col, row int, dst []byte) (int, error) {
 		}
 	}
 	return int(entry.Size), nil
-}
-
-func (l *levelImpl) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{
-			Level: l.apiIndex,
-			X:     coord.X,
-			Y:     coord.Y,
-			Err:   wsireader.ErrDimensionUnavailable,
-		}
-	}
-	return l.Tile(coord.X, coord.Y)
 }
 
 func (l *levelImpl) TileReader(col, row int) (io.ReadCloser, error) {

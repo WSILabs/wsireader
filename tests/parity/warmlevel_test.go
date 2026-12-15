@@ -48,7 +48,7 @@ func TestWarmLevelBoundaries(t *testing.T) {
 			}
 			defer tiler.Close()
 
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if err := mustLevel(t, tiler, 0).Warm(); err != nil {
 				t.Errorf("WarmLevel(0): %v", err)
 			}
@@ -57,11 +57,11 @@ func TestWarmLevelBoundaries(t *testing.T) {
 				t.Errorf("WarmLevel(last): %v", err)
 			}
 
-			// Out-of-range level indices now surface via Slide.Level.
-			if _, err := tiler.Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+			// Out-of-range level indices surface via Plane.Level.
+			if _, err := tiler.Default().Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 				t.Errorf("Level(-1): got %v, want ErrLevelOutOfRange", err)
 			}
-			if _, err := tiler.Level(len(levels)); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+			if _, err := tiler.Default().Level(len(levels)); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 				t.Errorf("Level(N): got %v, want ErrLevelOutOfRange", err)
 			}
 		})

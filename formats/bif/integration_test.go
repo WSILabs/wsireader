@@ -70,13 +70,13 @@ func TestBIFAccessors(t *testing.T) {
 			if got := tiler.Format(); got != wsireader.FormatBIF {
 				t.Errorf("Format: got %q, want %q", got, wsireader.FormatBIF)
 			}
-			if got := len(tiler.Levels()); got == 0 {
+			if got := len(tiler.Default().Levels); got == 0 {
 				t.Fatal("Levels: empty slice")
 			}
-			if _, err := tiler.Level(0); err != nil {
+			if _, err := tiler.Default().Level(0); err != nil {
 				t.Errorf("Level(0): %v", err)
 			}
-			if _, err := tiler.Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+			if _, err := tiler.Default().Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 				t.Errorf("Level(-1): want ErrLevelOutOfRange, got %v", err)
 			}
 
@@ -89,7 +89,7 @@ func TestBIFAccessors(t *testing.T) {
 			if img.Index != 0 {
 				t.Errorf("Image.Index: got %d, want 0", img.Index)
 			}
-			if len(img.Levels) == 0 {
+			if len(img.Planes[0].Levels) == 0 {
 				t.Fatal("Image.Levels: empty")
 			}
 
@@ -103,7 +103,7 @@ func TestBIFAccessors(t *testing.T) {
 				t.Fatalf("jpeg.Decode: %v", err)
 			}
 			db := decoded.Bounds()
-			ts := img.Levels[0].TileSize
+			ts := img.Planes[0].Levels[0].TileSize
 			if db.Dx() != ts.W || db.Dy() != ts.H {
 				t.Errorf("decoded tile dims: got %dx%d, want %dx%d", db.Dx(), db.Dy(), ts.W, ts.H)
 			}

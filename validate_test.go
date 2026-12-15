@@ -137,16 +137,21 @@ func TestValidateUnopenableBytes(t *testing.T) {
 	}
 }
 
+// onePlanePyramid wraps levels in a one-plane Pyramid at index 0.
+func onePlanePyramid(levels []Level) *Pyramid {
+	return &Pyramid{Planes: []Plane{{Levels: levels}}}
+}
+
 func TestEngineGridMismatchFromLevels(t *testing.T) {
 	lvls := []Level{{
-		Index: 0, PyramidIndex: 0,
+		Index:    0,
 		Size:     Size{W: 1024, H: 1024},
 		TileSize: Size{W: 256, H: 256},
 		Grid:     Size{W: 2, H: 2}, // wrong: should be 4x4
 		MPP:      MPP{X: 0.25, Y: 0.25},
 	}}
 	p := newProbe(0)
-	checkLevelGeometry(p, 0, lvls, false)
+	checkPyramidGeometry(p, onePlanePyramid(lvls), false)
 	got := p.findings()
 	if len(got) != 1 || got[0].Code != CheckTileGridMismatch {
 		t.Fatalf("findings = %+v, want one CheckTileGridMismatch", got)
@@ -163,7 +168,7 @@ func TestEngineMPPSlideLevelSuppresses(t *testing.T) {
 		// Level.MPP intentionally zero.
 	}}
 	p := newProbe(0)
-	checkLevelGeometry(p, 0, lvls, true /* slide has MPP */)
+	checkPyramidGeometry(p, onePlanePyramid(lvls), true /* slide has MPP */)
 	for _, f := range p.findings() {
 		if f.Code == CheckMissingMetadata {
 			t.Fatalf("missing-metadata flagged despite slide-level MPP: %+v", f)
@@ -180,7 +185,7 @@ func TestEngineMPPMissingEverywhere(t *testing.T) {
 		{Index: 1, Size: Size{W: 256, H: 256}, TileSize: Size{W: 256, H: 256}, Grid: Size{W: 1, H: 1}},
 	}
 	p := newProbe(0)
-	checkLevelGeometry(p, 0, lvls, false /* no slide MPP */)
+	checkPyramidGeometry(p, onePlanePyramid(lvls), false /* no slide MPP */)
 	var mm []Finding
 	for _, f := range p.findings() {
 		if f.Code == CheckMissingMetadata {
@@ -201,7 +206,7 @@ func TestEngineInconsistentPyramid(t *testing.T) {
 		{Index: 1, Size: Size{W: 1024, H: 1024}, TileSize: Size{W: 256, H: 256}, Grid: Size{W: 4, H: 4}},
 	}
 	p := newProbe(0)
-	checkLevelGeometry(p, 0, lvls, true)
+	checkPyramidGeometry(p, onePlanePyramid(lvls), true)
 	found := false
 	for _, f := range p.findings() {
 		if f.Code == CheckInconsistentPyramid {

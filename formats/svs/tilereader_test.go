@@ -28,7 +28,7 @@ func TestSVSTileReaderMatchesTile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tiler.Close()
-	for i, lvl := range tiler.Levels() {
+	for i, lvl := range tiler.Default().Levels {
 		direct, err := lvl.Tile(0, 0)
 		if err != nil {
 			t.Errorf("RawTile(0,0) level %d: %v", i, err)
@@ -70,7 +70,7 @@ func TestSVSTilesIterRowMajor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tiler.Close()
-	lvl, err := tiler.Level(0)
+	lvl, err := tiler.Default().Level(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestSpliceReconstitutionInvariant(t *testing.T) {
 	}
 	defer tiler.Close()
 
-	for li, lvl := range tiler.Levels() {
+	for li, lvl := range tiler.Default().Levels {
 		prefix := lvl.TilePrefix()
 		if len(prefix) == 0 {
 			t.Errorf("L%d: TilePrefix is empty (SVS pyramid levels always have shared JPEGTables)", li)

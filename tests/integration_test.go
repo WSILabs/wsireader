@@ -176,7 +176,7 @@ func TestOverlapModeInvariant(t *testing.T) {
 				t.Fatalf("OpenFile: %v", err)
 			}
 			defer s.Close()
-			for _, l := range s.Levels() {
+			for _, l := range s.Default().Levels {
 				if l.Overlapping != (l.OverlapMode != wsireader.OverlapNone) {
 					t.Errorf("level %d: Overlapping=%v but OverlapMode=%v — invariant Overlapping==(OverlapMode!=OverlapNone) violated",
 						l.Index, l.Overlapping, l.OverlapMode)
@@ -250,10 +250,10 @@ func checkSlideAgainstFixture(t *testing.T, slide, fixturePath string) {
 			if img.Name != fixImg.Name {
 				t.Errorf("image %d Name: got %q, want %q", ii, img.Name, fixImg.Name)
 			}
-			checkLevels(t, img.Levels, fixImg.Levels, fixImg.TileSHA256, fixImg.SampledTileSHA256, fmt.Sprintf("image %d ", ii), tiler, ii)
+			checkLevels(t, img.Planes[0].Levels, fixImg.Levels, fixImg.TileSHA256, fixImg.SampledTileSHA256, fmt.Sprintf("image %d ", ii), tiler, ii)
 		}
 	} else {
-		levels := tiler.Pyramids()[0].Levels
+		levels := tiler.Pyramids()[0].Planes[0].Levels
 		if len(levels) != len(fix.Levels) {
 			t.Fatalf("level count: got %d, want %d", len(levels), len(fix.Levels))
 		}
@@ -329,14 +329,15 @@ func checkLevels(
 		if lvl.Index != i {
 			t.Errorf("%slevel %d: Index=%d, want %d", labelPrefix, i, lvl.Index, i)
 		}
-		if lvl.PyramidIndex != exp.PyramidIdx {
-			t.Errorf("%slevel %d: PyramidIndex=%d, want %d", labelPrefix, i, lvl.PyramidIndex, exp.PyramidIdx)
+		// The fixture's pyramid_index is the index of the pyramid the
+		// level belongs to.
+		if pl := lvl.Plane(); pl == nil {
+			t.Errorf("%slevel %d: Plane() is nil", labelPrefix, i)
+		} else if got := pl.Pyramid().Index; got != exp.PyramidIdx {
+			t.Errorf("%slevel %d: pyramid index=%d, want %d", labelPrefix, i, got, exp.PyramidIdx)
 		}
 		if mpp := lvl.MPP; mpp.X < 0 || mpp.Y < 0 {
 			t.Errorf("%slevel %d: MPP negative %v", labelPrefix, i, mpp)
-		}
-		if fp := lvl.FocalPlane; fp < 0 {
-			t.Errorf("%slevel %d: FocalPlane negative %v", labelPrefix, i, fp)
 		}
 		if lvl.Size.W != exp.Size[0] || lvl.Size.H != exp.Size[1] {
 			t.Errorf("%slevel %d size: got %v, want %v", labelPrefix, i, lvl.Size, exp.Size)

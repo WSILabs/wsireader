@@ -41,9 +41,9 @@ const (
 // scale is chosen automatically (see ReadRegionScaled). MacroSize reports the
 // canvas size without rendering.
 func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
-	p := s.Pyramid(0)
+	p := s.Default()
 	if p == nil {
-		return nil, ErrImageIndexOutOfRange
+		return nil, ErrPyramidOutOfRange
 	}
 	if err := s.checkRead(opts); err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 	// WithSRGB converts only the tissue, which comes from the pyramid, before
 	// compositing: the synthetic white background is not described by the
 	// slide's profile and stays exactly 255.
-	tissue, err := s.imageReadRegionScaled(p.Index, Region{Origin: Point{X: 0, Y: 0}, Size: l0.Size}, Size{W: tw, H: th}, opts...)
+	tissue, err := s.imageReadRegionScaled(p.id, Region{Origin: Point{X: 0, Y: 0}, Size: l0.Size}, Size{W: tw, H: th}, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -102,8 +102,8 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 // magnification, or bounds constraining neither axis. Decode-time errors (e.g.
 // no registered decoder) are not detected.
 func (s *Slide) MacroSize(bounds Size) (Size, error) {
-	if s.Pyramid(0) == nil {
-		return Size{}, ErrImageIndexOutOfRange
+	if s.Default() == nil {
+		return Size{}, ErrPyramidOutOfRange
 	}
 	canvas, _, _, err := s.macroGeometry(bounds)
 	return canvas, err
@@ -111,9 +111,9 @@ func (s *Slide) MacroSize(bounds Size) (Size, error) {
 
 // macroGeometry resolves the macro canvas size and the effective MPP, with the
 // same checks (in the same order) for RenderMacro and MacroSize. The caller has
-// already checked that pyramid 0 exists.
+// already checked that the default plane exists.
 func (s *Slide) macroGeometry(bounds Size) (canvas Size, mppX, mppY float64, err error) {
-	if _, err = s.Pyramid(0).Level(0); err != nil {
+	if _, err = s.Default().Level(0); err != nil {
 		return Size{}, 0, 0, err
 	}
 	if mppX, mppY, err = effectiveMPP(s.Metadata()); err != nil {

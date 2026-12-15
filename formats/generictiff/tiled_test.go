@@ -185,23 +185,6 @@ func TestTiledImage_CMU1_OOBAndCorruptErrors(t *testing.T) {
 	}
 }
 
-func TestTiledImage_CMU1_TileAtRejectsNonZeroDims(t *testing.T) {
-	levels, cleanup := openCMU1Generic(t)
-	defer cleanup()
-
-	l0 := levels[0]
-	for _, coord := range []wsireader.TileCoord{
-		{X: 0, Y: 0, Z: 1},
-		{X: 0, Y: 0, C: 1},
-		{X: 0, Y: 0, T: 1},
-	} {
-		_, err := l0.TileAt(coord)
-		if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-			t.Errorf("TileAt(%+v): got %v, want ErrDimensionUnavailable", coord, err)
-		}
-	}
-}
-
 func TestTiledImage_CMU1_TileReader(t *testing.T) {
 	levels, cleanup := openCMU1Generic(t)
 	defer cleanup()

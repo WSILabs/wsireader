@@ -184,13 +184,11 @@ func newTiledImage(
 }
 
 func (l *tiledImage) Index() int                         { return l.index }
-func (l *tiledImage) PyramidIndex() int                  { return l.pyrIndex }
 func (l *tiledImage) Size() wsireader.Size               { return l.size }
 func (l *tiledImage) TileSize() wsireader.Size           { return l.tileSize }
 func (l *tiledImage) Grid() wsireader.Size               { return l.grid }
 func (l *tiledImage) Compression() wsireader.Compression { return l.compression }
 func (l *tiledImage) MPP() wsireader.MPP                 { return l.mpp }
-func (l *tiledImage) FocalPlane() float64                { return 0 }
 func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
 
 // Tile returns the tile at (x, y) as a standalone valid JPEG. Drives
@@ -206,14 +204,6 @@ func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Poin
 // NativeTiledTiffImage.get_tile splices them again unconditionally.
 // JPEG decoders accept duplicate tables; later definitions override
 // earlier ones.
-
-// TileAt is the multi-dim entry point. Philips is 2D-only.
-func (l *tiledImage) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
-}
 
 func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
 

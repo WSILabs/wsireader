@@ -67,7 +67,7 @@ func timeWSIReaderRegion(path string) float64 {
 		return 0
 	}
 	defer s.Close()
-	base := s.Levels()[0]
+	base := &s.Default().Levels[0]
 	tw, th := base.TileSize.W, base.TileSize.H
 	coords := interiorCoords(base.Grid.W, base.Grid.H)
 	n := 0
@@ -92,7 +92,7 @@ func timeWSIReaderDecoded(path string) float64 {
 		return 0
 	}
 	defer s.Close()
-	base := s.Levels()[0]
+	base := &s.Default().Levels[0]
 	tw, th := base.TileSize.W, base.TileSize.H
 	coords := interiorCoords(base.Grid.W, base.Grid.H)
 	n := 0
@@ -113,7 +113,7 @@ func timeWSIReaderTile(path string) float64 {
 		return 0
 	}
 	defer s.Close()
-	base := s.Levels()[0]
+	base := &s.Default().Levels[0]
 	tw, th := base.TileSize.W, base.TileSize.H
 	coords := interiorCoords(base.Grid.W, base.Grid.H)
 	n := 0

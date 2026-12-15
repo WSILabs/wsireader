@@ -17,6 +17,14 @@ var (
 	ErrImageIndexOutOfRange   = errors.New("wsireader: image index out of range")
 	ErrInvalidTIFF            = errors.New("wsireader: invalid TIFF structure")
 
+	// ErrPyramidOutOfRange is returned by Slide.Pyramid when the index is
+	// past the slide's pyramids.
+	ErrPyramidOutOfRange = errors.New("wsireader: pyramid index out of range")
+
+	// ErrPlaneOutOfRange is returned by Pyramid.Plane when the pyramid
+	// stores no plane at the requested (channel, focal plane).
+	ErrPlaneOutOfRange = errors.New("wsireader: no plane at that channel and focal plane")
+
 	// ErrTooManyIFDs is returned when a TIFF IFD chain exceeds the safety cap
 	// (1024 IFDs) before terminating. Either the file is corrupt, presents a
 	// cycle, or is malicious. Re-exports internal/tiff.ErrTooManyIFDs so
@@ -48,18 +56,6 @@ var (
 	// NDPI tile size to 512 rather than erroring. Predefined so exporting
 	// it later is not a breaking change.
 	ErrTileSizeRequired = errors.New("wsireader: tile size not representable for this format")
-
-	// ErrDimensionUnavailable is returned (wrapped in TileError) when a
-	// caller asks for a non-zero Z, C, or T axis on a TileCoord but the
-	// underlying Image's SizeZ/SizeC/SizeT is 1 (the format / slide
-	// doesn't carry that dimension at all). Distinct from
-	// ErrTileOutOfBounds: that error means "this axis exists but the
-	// requested index is past its size"; this means "the axis itself
-	// doesn't exist on this slide / format / milestone."
-	//
-	// Added in v0.7 alongside Level.TileAt and the multi-dim Image
-	// dimension accessors.
-	ErrDimensionUnavailable = errors.New("wsireader: dimension not supported on this format/image")
 
 	// ErrSparseTile is returned (wrapped in TileError) when a tile
 	// position falls within the level's grid but the underlying file
@@ -106,7 +102,7 @@ var (
 	// Added in v0.24 alongside the DecodedTile family.
 	ErrCodecNotRegistered = errors.New("wsireader: codec not registered for this slide's tile compression")
 
-	// ErrRegionEmpty is returned by Level.ReadRegion / Pyramid.ReadRegionScaled
+	// ErrRegionEmpty is returned by Level.ReadRegion / Plane.ReadRegionScaled
 	// when the requested rectangle has no in-bounds pixels.
 	//
 	// Added in v0.25 alongside the ReadRegion family.

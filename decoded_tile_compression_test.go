@@ -30,7 +30,7 @@ func TestDecodedTileTiledNonSelfDescribing(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l, err := s.Level(0)
+			l, err := s.Default().Level(0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestDecodedTilePredictor(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
-		l, err := s.Level(0)
+		l, err := s.Default().Level(0)
 		if err != nil {
 			t.Fatal(err)
 		}

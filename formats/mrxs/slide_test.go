@@ -75,7 +75,7 @@ func TestSlideReads(t *testing.T) {
 	for _, name := range []string{"CMU-1", "CMU-1-Saved-1_2", "CMU-1-Saved-1_16", "Mirax2.2-1"} {
 		t.Run(name, func(t *testing.T) {
 			s, tr := openSample(t, name)
-			levels := s.Levels()
+			levels := s.Default().Levels
 			if len(levels) != len(tr.levels) {
 				t.Fatalf("%d levels", len(levels))
 			}
@@ -111,7 +111,7 @@ func TestSlideReads(t *testing.T) {
 			reg := tissueRegions(t, tr.c, tr.levels[0].layout(), 0, 300, 1, rng)
 			if len(reg) == 1 {
 				src := wsireader.Region{Origin: wsireader.Point{X: max(reg[0][0], 0), Y: max(reg[0][1], 0)}, Size: wsireader.Size{W: 300, H: 300}}
-				it := s.Pyramid(0).ScaledStrips(src, src.Size, 64)
+				it := s.Default().ScaledStrips(src, src.Size, 64)
 				defer it.Close()
 				row := 0
 				for {
@@ -152,7 +152,7 @@ func toRGB(img *decoder.Image) *decoder.Image {
 
 func TestSlideTilesAndMetadata(t *testing.T) {
 	s, tr := openSample(t, "CMU-1-Saved-1_2") // in the public corpus (wsi-fixtures v10)
-	lv := s.Levels()[0]
+	lv := &s.Default().Levels[0]
 	if !lv.Overlapping || lv.OverlapMode != wsireader.OverlapStitched {
 		t.Errorf("level 0 overlap %v/%v", lv.Overlapping, lv.OverlapMode)
 	}
@@ -217,7 +217,7 @@ func TestConcurrentReads(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		lv := s.Levels()[0]
+		lv := &s.Default().Levels[0]
 		var wg sync.WaitGroup
 		for g := 0; g < 16; g++ {
 			wg.Add(1)
@@ -234,10 +234,10 @@ func TestConcurrentReads(t *testing.T) {
 		s, tr := openSample(t, "CMU-1-Saved-1_2")
 		regions := tissueRegions(t, tr.c, tr.levels[0].layout(), 0, 256, 16, rand.New(rand.NewSource(3)))
 		// Decode once here: goroutines can't skip.
-		_, err := s.Levels()[0].ReadRegion(wsireader.Region{Origin: wsireader.Point{X: regions[0][0], Y: regions[0][1]}, Size: wsireader.Size{W: 8, H: 8}})
+		_, err := s.Default().Levels[0].ReadRegion(wsireader.Region{Origin: wsireader.Point{X: regions[0][0], Y: regions[0][1]}, Size: wsireader.Size{W: 8, H: 8}})
 		testutil.SkipIfNoDecode(t, err)
 		for n := 0; n < 3; n++ {
-			lv := s.Levels()[n]
+			lv := &s.Default().Levels[n]
 			var wg sync.WaitGroup
 			for _, r := range regions {
 				wg.Add(1)

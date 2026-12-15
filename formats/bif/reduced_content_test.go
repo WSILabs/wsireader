@@ -42,11 +42,11 @@ func TestReducedContentMatchesDownsampledL0(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			lr, err := s.Level(fx.level)
+			lr, err := s.Default().Level(fx.level)
 			if err != nil {
 				t.Fatal(err)
 			}
-			l0, err := s.Level(0)
+			l0, err := s.Default().Level(0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,8 +105,8 @@ func TestReducedDeepLevelRegistration(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l0, _ := s.Level(0)
-			li, err := s.Level(level)
+			l0, _ := s.Default().Level(0)
+			li, err := s.Default().Level(level)
 			if err != nil {
 				t.Fatal(err)
 			}

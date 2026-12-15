@@ -138,7 +138,7 @@ func TestSZIGeometry(t *testing.T) {
 			if got := tiler.Format(); got != wsireader.FormatSZI {
 				t.Errorf("Format = %v, want %v", got, wsireader.FormatSZI)
 			}
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) != len(fx.levels) {
 				t.Fatalf("level count = %d, want %d", len(levels), len(fx.levels))
 			}

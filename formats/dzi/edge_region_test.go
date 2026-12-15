@@ -42,7 +42,7 @@ func TestDZIOverlap0EdgeRegionReadRegion(t *testing.T) {
 	}
 	defer s.Close()
 
-	l0, err := s.Level(0)
+	l0, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatalf("Level(0): %v", err)
 	}

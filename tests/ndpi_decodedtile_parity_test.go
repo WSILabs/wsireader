@@ -42,7 +42,7 @@ func TestNDPIDecodedTilePathParity(t *testing.T) {
 			}
 			defer slide.Close()
 
-			for lvlIdx, lvl := range slide.Levels() {
+			for lvlIdx, lvl := range slide.Default().Levels {
 				// Sample 4 interior positions per level. Cap at
 				// grid-2 on both axes to stay safely interior
 				// (last row/col may be edge tiles).

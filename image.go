@@ -40,19 +40,15 @@ func (m OverlapMode) String() string {
 	}
 }
 
-// Level is one resolution tier of a Pyramid. Its exported fields are
+// Level is one resolution tier of a Plane. Its exported fields are
 // inspection-only metadata (read at Open time); tile and region reads are
 // methods on *Level (l.Tile, l.DecodedTile, l.ReadRegion, l.Tiles, ...).
-// Obtain a *Level via s.Level(i), s.Levels(), or p.Level(i).
+// Obtain a *Level from a plane: p.Level(i) or &p.Levels[i], for example
+// s.Default().Level(0). Level.Plane leads back to the plane.
 type Level struct {
 	// Index is the 0-based index of this level within the parent
-	// Pyramid's Levels slice.
+	// Plane's Levels slice.
 	Index int
-
-	// PyramidIndex is the pyramid-group index for multi-image formats.
-	// Single-image formats always have PyramidIndex = 0. OME-TIFF
-	// multi-image files preserve the per-image series identifier here.
-	PyramidIndex int
 
 	// Size is the pixel dimensions of this level (Width × Height).
 	Size Size
@@ -115,28 +111,31 @@ type Level struct {
 	// Changed from SizeMm (millimeters) to MPP (microns) in v1.0.
 	MPP MPP
 
-	// FocalPlane is the z-position in microns for multi-focal-plane
-	// sources. Zero value for 2D slides.
-	FocalPlane float64
-
 	// Downsample is the resolution factor from L0. 1.0 at level 0,
 	// 2.0 at half-resolution, 4.0 at quarter, etc. Computed at Open
 	// time from the level's Size relative to the image's L0 Size.
 	//
-	// Used by p.BestLevelForDownsample and p.ReadRegionScaled
+	// Used by the Plane's BestLevelForDownsample and ReadRegionScaled
 	// to translate L0 coords into level coords.
 	//
 	// Added in v0.25 alongside the ReadRegion family.
 	Downsample float64
 
-	// slide is the unexported back-reference to the owning Slide,
-	// populated lazily by (*Slide).ensurePyramids. It backs the
-	// receiver-method read API (Tile/DecodedTile/ReadRegion/…) so a
-	// *Level obtained via navigation can delegate to the Slide's
-	// Image* read methods. Nil on a zero-value Level constructed
-	// outside a Slide (those carry metadata only).
+	// slide and plane are the unexported back-references to the owning
+	// Slide and Plane, set when the Slide builds its navigation. They back
+	// the receiver-method read API (Tile/DecodedTile/ReadRegion/…): a
+	// *Level obtained via navigation reads through the Slide with its
+	// plane's internal image id. Nil on a Level constructed outside a
+	// Slide (a reader's Pyramids() value, a struct literal): those carry
+	// metadata only.
 	slide *Slide
+	plane *Plane
 }
+
+// Plane returns the plane this level belongs to, or nil for a Level that
+// didn't come from a Slide's navigation (a zero value, a struct literal, or
+// a reader's own Pyramids() value).
+func (l *Level) Plane() *Plane { return l.plane }
 
 // AssociatedType is the type of an associated image (label, overview,
 // thumbnail, etc.). The underlying value is the lowercase string
@@ -222,30 +221,6 @@ const (
 	AssociatedMacro       AssociatedType = "macro"       // Iris IFE only (distinct from overview)
 	AssociatedGeneric     AssociatedType = "associated"  // generic-TIFF heuristic fallback
 )
-
-// Pyramid identifies one multi-resolution image within a slide.
-// Single-image formats carry a single Pyramid. OME-TIFF can carry multiple.
-type Pyramid struct {
-	// Name identifies this pyramid. For OME-TIFF, the <Image Name="...">
-	// attribute. Empty for single-image formats.
-	Name string
-
-	// Index is the 0-based document-order index of this Pyramid within
-	// the parent Slide. Obtain a *Pyramid via s.Pyramid(i) or s.Pyramids().
-	Index int
-
-	// Levels is the pyramid for this image, finest-to-coarsest. Level 0
-	// is the full-resolution base; subsequent indices are progressively
-	// downsampled.
-	Levels []Level
-
-	// slide is the unexported back-reference to the owning Slide,
-	// populated lazily by (*Slide).ensurePyramids. It backs the
-	// cross-level receiver-method read API (ReadRegionScaled /
-	// ScaledStrips / BestLevelForDownsample). Nil on a zero-value
-	// Pyramid constructed outside a Slide.
-	slide *Slide
-}
 
 // TileResult carries the yield from RangeTiles.
 type TileResult struct {

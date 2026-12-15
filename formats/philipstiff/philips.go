@@ -147,16 +147,14 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 		tiledLevels = append(tiledLevels, lvl)
 		valueLevels = append(valueLevels, wsireader.Level{
-			Index:        lvl.index,
-			PyramidIndex: lvl.pyrIndex,
-			Size:         lvl.size,
-			TileSize:     lvl.tileSize,
-			Grid:         lvl.grid,
-			Compression:  lvl.compression,
-			Predictor:    lvl.predictor,
-			MPP:          lvl.mpp,
-			FocalPlane:   0,
-			Downsample:   float64(baseSize.W) / float64(lvl.size.W),
+			Index:       lvl.index,
+			Size:        lvl.size,
+			TileSize:    lvl.tileSize,
+			Grid:        lvl.grid,
+			Compression: lvl.compression,
+			Predictor:   lvl.predictor,
+			MPP:         lvl.mpp,
+			Downsample:  float64(baseSize.W) / float64(lvl.size.W),
 		})
 		dirSpecs = append(dirSpecs, philipsDirSpec{pageIdx: pageIdx, typ: wsireader.DirLevel, level: k})
 		seenPages[pageIdx] = true
@@ -196,7 +194,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	images := []wsireader.Pyramid{{
 		Name:   "",
 		Index:  0,
-		Levels: valueLevels,
+		Planes: []wsireader.Plane{{Levels: valueLevels}},
 	}}
 	return &tiler{
 		md:          md,
@@ -270,7 +268,7 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.tiledLevels) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *tiler) WarmLevel(image, level int) error {
