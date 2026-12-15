@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.79.0] — 2026-12-14
+
 ### Added
 
 - **Tile order in the file** (#66, requested by wsitools).

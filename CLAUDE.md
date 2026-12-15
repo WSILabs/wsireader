@@ -219,6 +219,17 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   OME files were never on the Windows dev machine (it was set up from
   wsi-fixtures + openscope samples), so their tests skipped unnoticed and
   nothing ran this path.
+- **v0.79.0 (2026-12-14):** **tile order in the file** (#66, for wsitools).
+  New public `tileorder` package (moved from wsitools `internal/tiff/tileorder`;
+  adds `ColumnMajor` and `InOrder`), `Level.TilesInFileOrder` (stored tiles
+  sorted by source, offset) and `Level.TileOrder` (the strategy the stored
+  tiles follow exactly, or nil; measured, cached per level). The issue
+  assumed some formats have a fixed order; Leica-4 DICOM (bottom row first)
+  disproved it, so it is always measured. Measured: Aperio L0 and MRXS quick
+  saves column-major, Aperio L≥1 row-major; Philips, legacy BIF (bottom-up,
+  shuffled), DP 200 BIF (serpentine vertical swaths, not a fixed order) and
+  Iris follow none. Per format in `docs/formats/` "Tile order in the file".
+  The declared-order marker (tag 65088) waits on wsitools.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
