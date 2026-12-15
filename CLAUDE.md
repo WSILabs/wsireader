@@ -229,7 +229,14 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   saves column-major, Aperio L≥1 row-major; Philips, legacy BIF (bottom-up,
   shuffled), DP 200 BIF (serpentine vertical swaths, not a fixed order) and
   Iris follow none. Per format in `docs/formats/` "Tile order in the file".
-  The declared-order marker (tag 65088) waits on wsitools.
+  The declared-order marker (tag 65088) waits on wsitools (later dropped: wsitools reads the order rather than trust a tag).
+- **v0.80.0 (2026-12-15):** **COG-WSI v0.2: any `BLOCK_ORDER`** (wsitools#86).
+  The spec now lets a level's tiles be stored row-major, column-major,
+  Hilbert or Morton, with `BLOCK_ORDER` naming the order. The reader
+  accepts any value (the key must still be present) and finds tiles through
+  `TileOffsets`; `Level.TileOrder` still measures the real order. Vendored
+  spec updated to v0.2 (new §4.3 defines each order). wsitools had been
+  writing Hilbert/Morton COG-WSI files that claimed `ROW_MAJOR`.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

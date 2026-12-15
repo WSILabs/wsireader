@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.80.0] — 2026-12-15
+
 ### Changed
 
 - **COG-WSI v0.2: any `BLOCK_ORDER`** (wsitools#86). The COG-WSI spec now
