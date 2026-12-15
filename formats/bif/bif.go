@@ -131,17 +131,15 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			overlapMode = wsireader.OverlapStitched
 		}
 		valueLevels = append(valueLevels, wsireader.Level{
-			Index:        l.index,
-			PyramidIndex: l.pyrIndex,
-			Size:         l.size,
-			TileSize:     l.tileSize,
-			Grid:         l.grid,
-			Compression:  l.compression,
-			MPP:          l.mpp,
-			TileOverlap:  l.tileOverlap,
-			OverlapMode:  overlapMode,
-			Overlapping:  overlapMode != wsireader.OverlapNone,
-			FocalPlane:   0,
+			Index:       l.index,
+			Size:        l.size,
+			TileSize:    l.tileSize,
+			Grid:        l.grid,
+			Compression: l.compression,
+			MPP:         l.mpp,
+			TileOverlap: l.tileOverlap,
+			OverlapMode: overlapMode,
+			Overlapping: overlapMode != wsireader.OverlapNone,
 			// l0Width is the level-0 STITCHED width (the compacted hull, opentile-go#60);
 			// lower levels report their own IFD extent (pre-stitched, no joints
 			// → naive layout → size = IFD ImageWidth×ImageLength). So the ratio
@@ -189,7 +187,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	images := []wsireader.Pyramid{{
 		Name:   "",
 		Index:  0,
-		Levels: valueLevels,
+		Planes: []wsireader.Plane{{Levels: valueLevels}},
 	}}
 	return &Tiler{
 		file:          file,
@@ -229,7 +227,7 @@ type Tiler struct {
 	associatedIFD []classifiedIFD // label / probability / thumbnail IFDs
 
 	// levelImpls are the internal per-level tile-read helpers.
-	// Parallel to images[0].Levels; images carries value-type metadata,
+	// Parallel to images[0].Planes[0].Levels; images carries value-type metadata,
 	// levelImpls carries the tile-read logic.
 	levelImpls []*levelImpl
 
@@ -396,7 +394,7 @@ func (t *Tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.levelImpls) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *Tiler) WarmLevel(image, level int) error {

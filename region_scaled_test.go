@@ -33,8 +33,8 @@ func openScaledSample(t *testing.T) *wsireader.Slide {
 
 func TestReadRegionScaledOutDims(t *testing.T) {
 	slide := openScaledSample(t)
-	lvl := slide.Levels()[0]
-	img, err := slide.Pyramid(0).ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 256, H: 256})
+	lvl := &slide.Default().Levels[0]
+	img, err := slide.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 256, H: 256})
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("ReadRegionScaled: %v", err)
@@ -46,14 +46,14 @@ func TestReadRegionScaledOutDims(t *testing.T) {
 
 func TestReadRegionScaledKernelChoice(t *testing.T) {
 	slide := openScaledSample(t)
-	lvl := slide.Levels()[0]
-	lanczos, err := slide.Pyramid(0).ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 128, H: 128},
+	lvl := &slide.Default().Levels[0]
+	lanczos, err := slide.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 128, H: 128},
 		wsireader.WithResampleKernel(resample.Lanczos))
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("Lanczos: %v", err)
 	}
-	box, err := slide.Pyramid(0).ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 128, H: 128},
+	box, err := slide.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 128, H: 128},
 		wsireader.WithResampleKernel(resample.Box))
 	if err != nil {
 		t.Fatalf("Box: %v", err)
@@ -65,8 +65,8 @@ func TestReadRegionScaledKernelChoice(t *testing.T) {
 
 func TestReadRegionScaledTinyOutput(t *testing.T) {
 	slide := openScaledSample(t)
-	lvl := slide.Levels()[0]
-	img, err := slide.Pyramid(0).ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 10, H: 10})
+	lvl := &slide.Default().Levels[0]
+	img, err := slide.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: lvl.Size}, wsireader.Size{W: 10, H: 10})
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("ReadRegionScaled tiny: %v", err)

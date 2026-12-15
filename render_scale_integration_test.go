@@ -82,7 +82,7 @@ func TestRenderIgnoresScale(t *testing.T) {
 // dimensions across the bounds conventions on a real (non-square) slide.
 func TestRenderSizesMatchFixture(t *testing.T) {
 	s := openRel(t, "svs/CMU-1-Small-Region.svs")
-	l0 := s.Pyramid(0).Levels[0].Size
+	l0 := s.Default().Levels[0].Size
 	for _, b := range []wsireader.Size{
 		{W: 256, H: 256}, {W: 256}, {H: 256}, {W: 100, H: 400},
 		{W: l0.W * 2, H: l0.H * 2}, // larger than L0: thumbnail is L0's extent
@@ -118,7 +118,7 @@ func TestReadRegionScaleUnsupported(t *testing.T) {
 		"svs/CMU-1-Small-Region.svs", "ndpi/CMU-1.ndpi"} {
 		t.Run(rel, func(t *testing.T) {
 			s := openRel(t, rel)
-			for _, l := range s.Levels() {
+			for _, l := range s.Default().Levels {
 				r := wsireader.Region{Size: wsireader.Size{W: 256, H: 256}}
 				for _, sc := range []int{2, 4, 8} {
 					_, err := l.ReadRegion(r, wsireader.WithScale(sc))
@@ -126,12 +126,12 @@ func TestReadRegionScaleUnsupported(t *testing.T) {
 						t.Errorf("L%d ReadRegion WithScale(%d) err = %v, want ErrUnsupportedScale", l.Index, sc, err)
 					}
 				}
-				dst := decoder.NewImageFormat(64, 64, decoder.PixelFormatRGB)
+				dst := decoder.NewImageFormat(64, 64, decoder.RGB8)
 				if err := l.ReadRegionInto(wsireader.Point{}, dst, wsireader.WithScale(2)); !errors.Is(err, decoder.ErrUnsupportedScale) {
 					t.Errorf("L%d ReadRegionInto WithScale(2) err = %v, want ErrUnsupportedScale", l.Index, err)
 				}
 			}
-			l := s.Levels()[len(s.Levels())-1]
+			l := &s.Default().Levels[len(s.Default().Levels)-1]
 			_, err := l.ReadRegion(wsireader.Region{Size: wsireader.Size{W: 64, H: 64}})
 			testutil.SkipIfNoDecode(t, err)
 			if err != nil {

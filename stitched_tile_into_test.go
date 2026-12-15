@@ -22,7 +22,7 @@ func TestStitchedTileIntoEqualsStitchedTile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StitchedTile(%d,%d): %v", vx, vy, err)
 			}
-			dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.PixelFormatRGB)
+			dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.RGB8)
 			if err := s.imageStitchedTileInto(0, 0, vx, vy, dst); err != nil {
 				t.Fatalf("StitchedTileInto(%d,%d): %v", vx, vy, err)
 			}
@@ -39,7 +39,7 @@ func TestStitchedTileIntoReuseBuffer(t *testing.T) {
 	f := newFakeStitchReader()
 	s := &Slide{r: f, readBudget: 64 << 20}
 	lvl, _ := f.Level(0, 0)
-	dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, decoder.RGB8)
 
 	for _, c := range [][2]int{{0, 0}, {2, 1}, {1, 0}} {
 		if err := s.imageStitchedTileInto(0, 0, c[0], c[1], dst); err != nil {
@@ -61,11 +61,11 @@ func TestStitchedTileIntoReuseBuffer(t *testing.T) {
 func TestStitchedTileIntoCustomDisplaySize(t *testing.T) {
 	s := &Slide{r: newFakeStitchReader(), readBudget: 64 << 20}
 	const disp = 50 // != the fake's TileSize (100×100)
-	dst := decoder.NewImageFormat(disp, disp, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(disp, disp, decoder.RGB8)
 	if err := s.imageStitchedTileInto(0, 0, 1, 1, dst); err != nil {
 		t.Fatalf("custom display size: %v", err)
 	}
-	region := decoder.NewImageFormat(disp, disp, decoder.PixelFormatRGB)
+	region := decoder.NewImageFormat(disp, disp, decoder.RGB8)
 	if err := s.imageReadRegionInto(0, 0, Point{X: 1 * disp, Y: 1 * disp}, region); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestStitchedTileIntoNilDst(t *testing.T) {
 // produce the same pixels as DecodedTile.
 func TestStitchedTileIntoDelegatesWithoutLayout(t *testing.T) {
 	s := &Slide{r: &noLayout{newFakeStitchReader()}, readBudget: 64 << 20}
-	dst := decoder.NewImageFormat(100, 100, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(100, 100, decoder.RGB8)
 	if err := s.imageStitchedTileInto(0, 0, 1, 1, dst); err != nil {
 		t.Fatal(err)
 	}

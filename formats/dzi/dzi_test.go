@@ -95,7 +95,7 @@ func TestOpenBareDZIFromFilePath(t *testing.T) {
 	if s.Format() != wsireader.FormatDZI {
 		t.Fatalf("Format = %q, want dzi", s.Format())
 	}
-	l0, err := s.Level(0)
+	l0, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestBareDZIMissingTile(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer s.Close()
-	l0, _ := s.Level(0)
+	l0, _ := s.Default().Level(0)
 	if _, err := l0.Tile(0, 0); err == nil {
 		t.Fatal("Tile(0,0) want missing-file error (no _files tree)")
 	}

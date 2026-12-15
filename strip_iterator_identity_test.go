@@ -19,10 +19,10 @@ import (
 func TestScaledStripsIdentityIsExact(t *testing.T) {
 	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
 	defer s.Close()
-	l0 := s.Levels()[0]
+	l0 := &s.Default().Levels[0]
 	region := wsireader.Region{Origin: wsireader.Point{X: 37, Y: 101}, Size: wsireader.Size{W: l0.Size.W - 100, H: l0.Size.H - 200}}
 	for _, k := range []resample.Kernel{resample.Nearest, resample.Bilinear, resample.Lanczos, resample.Box} {
-		it := s.Pyramid(0).ScaledStrips(region, region.Size, 200, wsireader.WithStripKernel(k))
+		it := s.Default().ScaledStrips(region, region.Size, 200, wsireader.WithStripKernel(k))
 		y := 0
 		for {
 			img, err := it.Next()
@@ -36,7 +36,7 @@ func TestScaledStripsIdentityIsExact(t *testing.T) {
 			ref, err := l0.ReadRegion(wsireader.Region{
 				Origin: wsireader.Point{X: region.Origin.X, Y: region.Origin.Y + y},
 				Size:   wsireader.Size{W: img.Width, H: img.Height},
-			}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,10 +61,10 @@ func TestScaledStripsIdentityIsExact(t *testing.T) {
 func TestScaledStripsNextAfterCancel(t *testing.T) {
 	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
 	defer s.Close()
-	l0 := s.Levels()[0]
+	l0 := &s.Default().Levels[0]
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	it := s.Pyramid(0).ScaledStrips(wsireader.Region{Size: l0.Size}, l0.Size, 64, wsireader.WithStripContext(ctx))
+	it := s.Default().ScaledStrips(wsireader.Region{Size: l0.Size}, l0.Size, 64, wsireader.WithStripContext(ctx))
 	defer it.Close()
 	if _, err := it.Next(); err != nil {
 		testutil.SkipIfNoDecode(t, err)

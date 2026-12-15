@@ -3,7 +3,9 @@
 `capi/` builds **libwsireader**, a C library over wsireader for every non-Go
 consumer: the Python binding (`python/`) and native desktop apps. The public
 header is [`wsireader.h`](wsireader.h). The design and its conventions are in
-[`docs/superpowers/specs/2026-11-23-capi-design.md`](../docs/superpowers/specs/2026-11-23-capi-design.md).
+[`docs/superpowers/specs/2026-11-23-capi-design.md`](../docs/superpowers/specs/2026-11-23-capi-design.md);
+API 2.0's model is in
+[`docs/superpowers/specs/2026-12-14-planes-design.md`](../docs/superpowers/specs/2026-12-14-planes-design.md).
 
 This is a separate Go module, so its cgo dependency never reaches users of
 the Go library. It always builds against the working tree (`replace ../`).
@@ -12,7 +14,7 @@ ICC → sRGB (`WR_DECODE_SRGB`) is the Go library's own color management
 A slide whose profile can't be applied fails `WR_DECODE_SRGB` calls with
 `WR_ERR_UNSUPPORTED`; `wr_srgb_check` reports that once per slide.
 The slide's profile describes the pyramid (tiles, regions, `wr_thumbnail`, the
-tissue of `wr_macro`). Since API 1.2 associated images follow their own profile
+tissue of `wr_macro`). Associated images follow their own profile
 instead: `wr_associated_info.color_source` says whether an image has one
 (`WR_COLOR_SOURCE_OWN`, e.g. a DICOM label), was built from the pyramid and so
 takes the slide's (`WR_COLOR_SOURCE_SLIDE`, an Aperio SVS thumbnail, since
@@ -26,50 +28,133 @@ under `WR_DECODE_SRGB`); `wr_associated_icc_profile` and
 |---|---|
 | `wsireader.h` | public header, hand-written (Go's generated one isn't MSVC-compatible) |
 | `libwsireader.def` | Windows export list for an MSVC import library, generated from the header |
-| `capi.go` | `//export` functions, handle table, buffer conventions |
-| `json.go`, `enums.go`, `errmap.go`, `version.go` | metadata/TIFF-tag/DICOM-series JSON, frozen enum codes, Go error → status code mapping, version and codec probes |
-| `internal.h` | frozen API 1.0 struct layouts and the struct-growth rules |
+| `capi.go` | `//export` functions, buffer conventions |
+| `handles.go` | the handle table behind `wr_slide`, `wr_plane` and `wr_level` |
+| `json.go`, `enums.go`, `errmap.go`, `version.go` | metadata/TIFF-tag/DICOM-series JSON, frozen enum codes and pixel formats, Go error → status code mapping, version and codec probes |
+| `internal.h` | frozen API 2.0 struct layouts and the struct-growth rules |
 | `errors.c` | per-thread last error |
-| `header_test.go`, `json_test.go` | header ↔ `//export` sync, frozen constant values, `.def` freshness; JSON schemas |
+| `header_test.go`, `handles_test.go`, `json_test.go`, `pixels_test.go` | header ↔ `//export` sync, frozen constants and struct layouts, `.def` freshness; handle semantics (same handle on repeat, invalid after close, close drains calls); JSON schemas; pixel formats |
 | `test/smoke.c`, `test/threads.c`, `test/dlopen.c` | C tests against a built library and a real slide (`smoke <slide> [dicom-folder]`); run-time loading (`dlopen`) |
 
-## DICOM series (API 1.2)
+## API 2.0: pyramids, planes and levels
+
+A slide holds **pyramids** (imaged areas: most slides one, multi-image
+OME-TIFF several). A pyramid holds **planes**, one per channel (`c`) and focal
+plane (`z`), which share one level geometry; a plane holds **levels**
+(resolutions). Reads go through `wr_plane` and `wr_level` handles:
+
+```c
+wr_slide s;
+if (wr_open("CMU-1.svs", NULL, &s) != WR_OK) { /* wr_last_error */ }
+
+wr_plane pl;  wr_default_plane(s, &pl);        /* pyramid 0, channel 0, nominal z */
+wr_level lv;  wr_level_get(pl, 0, &lv);        /* full resolution */
+
+wr_decode_opts o = {sizeof o};                 /* samples = bits = 0: native (RGB, 3 x 8) */
+wr_pixels px = {sizeof px};                    /* data == NULL: size query */
+wr_read_region(lv, 1000, 1000, 512, 512, &o, &px);
+px.capacity = (size_t)px.stride * (px.height - 1) + (size_t)px.width * px.samples * px.bits / 8;
+px.data = malloc(px.capacity);
+wr_read_region(lv, 1000, 1000, 512, 512, &o, &px);
+
+wr_read_region_scaled(pl, 0, 0, w0, h0, 512, 384, &o, &px); /* level-0 coordinates */
+wr_close(s);                                   /* pl and lv become invalid */
+```
+
+- **Navigation.** `wr_pyramid_info_get(s, pyramid, ...)` gives `level_count`,
+  `channel_count`, `focal_plane_count`, `nominal_focal_plane` and the level-0
+  `width`/`height`. `wr_channel_info_get(s, pyramid, c, ...)` gives a
+  channel's `name` (UTF-8, at most 63 bytes, cut at a character boundary;
+  `wr_metadata_json` has it in full), `samples`, `bits_stored`, `has_color` +
+  `color_rgb`, and `component`. `wr_focal_plane_info_get(s, pyramid, z, ...)`
+  gives `offset_microns`. `wr_plane_get(s, pyramid, c, z, &pl)`
+  (`WR_ERR_RANGE` when the pyramid stores no such plane) and
+  `wr_default_plane(s, &pl)` return plane handles; `wr_plane_info_get` gives
+  the plane's `pyramid`, `c`, `z`, native `samples`/`bits` and `level_count`;
+  `wr_level_get(pl, level, &lv)` returns a level handle and
+  `wr_level_info_get(lv, ...)` describes it. Today every reader reports one
+  RGB plane per pyramid: channel 0 at focal plane 0.
+- **Handles.** Plane and level handles belong to their slide: there is no
+  function to free them; they stay valid until `wr_close` of the slide, which
+  waits for calls in flight through them, and any use after that returns
+  `WR_ERR_HANDLE`. Asking for the same plane or level again returns the same
+  handle, so repeated lookups cost nothing. Handle values are never reused,
+  and a handle of one kind passed where another is expected is
+  `WR_ERR_HANDLE`.
+- **Per-level calls take a `wr_level`:** `wr_tile_raw`, `wr_tile_location_get`,
+  `wr_tile_prefix`, `wr_tile_decoded`, `wr_tile_stitched`, `wr_read_region`,
+  `wr_tiff_tags_json`. `wr_read_region_scaled` takes a `wr_plane`. Slide-level
+  calls (`wr_thumbnail`, `wr_macro`, metadata, ICC, sources, associated images,
+  DICOM listing) keep their `wr_slide`.
+- **Pixels.** The output struct is `wr_pixels`; its format is `samples` ×
+  `bits` (bits per sample; 16-bit samples are little-endian), and it takes
+  `stride * (height - 1) + width * samples * bits / 8` bytes.
+  `wr_decode_opts.samples`/`bits` ask for a format: both 0 (the default) is
+  the source's native format (`wr_plane_info`; RGB for `wr_macro` and
+  associated images), setting only one is `WR_ERR_ARG`, and a format the
+  source can't produce is `WR_ERR_UNSUPPORTED`, for a size query too. Every
+  plane today is RGB, 3 × 8, and can also be read as RGBA, 4 × 8 (alpha
+  0xFF).
+- **Metadata JSON** (`wr_metadata_json`, `"api_version": [2, 0]`): each
+  `pyramids[]` entry gains `channels` (`name`, `samples`, `bits_stored`,
+  `color` as `[r, g, b]` or `null`, `component`, `properties`),
+  `focal_planes` (`offset_microns`) and `nominal_focal_plane`. Its `levels`
+  are those of its plane of channel 0 at the nominal focal plane (every plane
+  of a pyramid shares them), and no longer carry `focal_plane`. The top-level
+  `levels` are the default plane's.
+- **Structs.** `struct_size` versioning continues, but 2.0 reset the
+  minimum sizes to the 2.0 layouts: a 1.x caller's structs are refused with
+  `WR_ERR_ARG`. Check `wr_api_version`'s major before using the library.
+
+### Porting from API 1.x
+
+| API 1.x | API 2.0 |
+|---|---|
+| `wr_*(s, pyramid, level, ...)` per-level calls | `wr_*(lv, ...)`, with `wr_plane_get(s, pyramid, 0, nominal_focal_plane, &pl)` (or `wr_default_plane`) and `wr_level_get(pl, level, &lv)` |
+| `wr_read_region_scaled(s, pyramid, ...)` | `wr_read_region_scaled(pl, ...)` |
+| `wr_level_info_get(s, pyramid, level, &li)` | `wr_level_info_get(lv, &li)`; `li.focal_plane` is gone (`wr_focal_plane_info_get`) |
+| `wr_pyramid_info.level_count` | unchanged, plus channel/focal-plane counts, nominal plane, level-0 size |
+| `wr_image` | `wr_pixels` |
+| `pixel_format` = `WR_PIXEL_RGB8` / `WR_PIXEL_RGBA8` | `samples, bits` = `3, 8` / `4, 8` (`0, 0` = native) |
+| bytes per pixel 3 or 4 | `samples * bits / 8` |
+| metadata JSON `pyramids[].levels[].focal_plane` | `pyramids[].focal_planes[]`, `nominal_focal_plane` |
+
+## DICOM series
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [1, 2], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 0], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To
 open one, set `wr_open_opts.dicom_series_uid`; NULL or `""` keeps the default.
 A non-DICOM path gives `WR_ERR_FORMAT`, a series that isn't there (or a `.dcm`
-of another series) `WR_ERR_RANGE`. Libraries before API 1.2 ignore the field,
-so check `wr_api_version` first. An opened DICOM slide's `wr_metadata_json`
+of another series) `WR_ERR_RANGE`. An opened DICOM slide's `wr_metadata_json`
 `properties` include `dicom.series_count`. Schema and rules:
 [`docs/formats/dicom.md`](../docs/formats/dicom.md#listing-and-choosing-a-series).
 
-## BMP tiles (API 1.5)
+## BMP tiles
 
-`WR_COMPRESSION_BMP` (12) is a level or associated image stored as an
-uncompressed Windows bitmap: MIRAX slides written with `IMAGE_FORMAT = BMP24`
-(#40). `wr_tile_raw` returns the BMP file; decoded reads work in every build.
-A library before API 1.5 refuses such a slide at open.
+`WR_COMPRESSION_BMP` (12, since API 1.5) is a level or associated image stored
+as an uncompressed Windows bitmap: MIRAX slides written with `IMAGE_FORMAT =
+BMP24` (#40). `wr_tile_raw` returns the BMP file; decoded reads work in every
+build.
 
-## Tile locations (API 1.4)
+## Tile locations
 
 For serving stored tiles straight from object storage with one range read.
-`wr_tile_location_get(s, pyramid, level, x, y, &loc)` fills a
-`wr_tile_location` with `source`, `offset` and `length`: the tile's stored
-bytes are `length` bytes at `offset` of file `wr_source_path(s, source, ...)`
-(`wr_source_count` gives the number of files). Paths are relative to the path
-given to `wr_open` (its folder, when that is a file), with forward slashes.
+`wr_tile_location_get(lv, x, y, &loc)` fills a `wr_tile_location` with
+`source`, `offset` and `length`: the tile's stored bytes are `length` bytes at
+`offset` of file `wr_source_path(s, source, ...)` (`wr_source_count` gives the
+number of files). Paths are relative to the path given to `wr_open` (its
+folder, when that is a file), with forward slashes.
 
-When `wr_tile_prefix` returns bytes (shared JPEG tables: SVS JPEG, generic
-TIFF, legacy BIF, Philips), splice them in before the body's first SOS marker
-(`FF DA`) to get exactly `wr_tile_raw`; otherwise the bytes are the tile.
-Tiles wsireader builds (every NDPI level, blank fills, one-frame OME-TIFF
-levels) and bare DZI give `WR_ERR_NOT_STORED` (new code, -12); empty cells
-`WR_ERR_SPARSE`. Libraries before API 1.4 don't export these functions.
+When `wr_tile_prefix(lv, ...)` returns bytes (shared JPEG tables: SVS JPEG,
+generic TIFF, legacy BIF, Philips), splice them in before the body's first SOS
+marker (`FF DA`) to get exactly `wr_tile_raw`; otherwise the bytes are the
+tile. Tiles wsireader builds (every NDPI level, blank fills, one-frame
+OME-TIFF levels) and bare DZI give `WR_ERR_NOT_STORED` (-12); empty cells
+`WR_ERR_SPARSE`.
 
 ## Dev build
 
@@ -125,5 +210,12 @@ To attach archives to an existing release, run the workflow by hand with
 1. Edit `wsireader.h` and the matching `//export` function. Append to structs;
    never reorder or remove fields, and never renumber constants.
 2. Bump `WR_API_VERSION_MINOR` (additive) in both `wsireader.h` and `version.go`.
+   A field appended to a struct must start past its frozen layout's size
+   (`internal.h`). A new struct gets a frozen copy (`wr__<name>_v2_<minor>`),
+   a `WR__SAME_PREFIX` assertion and a minimum `struct_size` in `capi.go`;
+   `header_test.go` checks all three.
 3. Run `go test -run TestDefFile -update .` to regenerate `libwsireader.def`,
    then `go test .`.
+
+A breaking change bumps `WR_API_VERSION_MAJOR` and may reset the frozen
+layouts, as 2.0 did.

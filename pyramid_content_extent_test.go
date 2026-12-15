@@ -39,7 +39,7 @@ func TestBIFVentanaContentExtent(t *testing.T) {
 	defer s.Close()
 	wantW := []int{23432, 11716, 5858, 2929, 1464, 732, 366, 183}
 	wantH := []int{21504, 10752, 5376, 2688, 1344, 672, 336, 168}
-	levels := s.Levels()
+	levels := s.Default().Levels
 	if len(levels) != len(wantW) {
 		t.Fatalf("level count %d, want %d", len(levels), len(wantW))
 	}
@@ -69,7 +69,7 @@ func TestBIFVentanaContentExtent(t *testing.T) {
 func TestBIFVentanaStitchedTileClipsOverscan(t *testing.T) {
 	s := openFixture(t, "bif", "Ventana-1.bif")
 	defer s.Close()
-	l1, err := s.Level(1)
+	l1, err := s.Default().Level(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestBIFVentanaStitchedTileClipsOverscan(t *testing.T) {
 func TestIFECervixRatiosConsistent(t *testing.T) {
 	s := openFixture(t, "ife", "cervix_2x_jpeg.iris")
 	defer s.Close()
-	levels := s.Levels()
+	levels := s.Default().Levels
 	for i := 1; i < len(levels); i++ {
 		rw := float64(levels[i-1].Size.W) / float64(levels[i].Size.W)
 		rh := float64(levels[i-1].Size.H) / float64(levels[i].Size.H)
@@ -122,7 +122,7 @@ func TestBIFLegacyReducedStitched(t *testing.T) {
 	// Overlapping=true. Since v0.59 (opentile-go#68) the L0 hull also includes the
 	// cross-axis per-column/per-row drift, so the hull is 105936 (was 105818);
 	// L1 = 105936>>1 = 52968.
-	levels := s.Levels()
+	levels := s.Default().Levels
 	if levels[0].Size.W != 105936 {
 		t.Errorf("OS-1 L0 Size.W = %d, want 105936 (stitched hull w/ cross-axis drift)", levels[0].Size.W)
 	}

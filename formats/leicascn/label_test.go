@@ -58,7 +58,7 @@ func TestLabel(t *testing.T) {
 			}
 
 			// A downscaled decode is the bottom third of the downscaled photo.
-			half, err := l.Decode(decoder.DecodeOptions{Scale: 2, Format: decoder.PixelFormatRGBA})
+			half, err := l.Decode(decoder.DecodeOptions{Scale: 2, Format: decoder.RGBA8})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestOverviewDecodeIsSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []int{1, 2} {
-		img, err := a.Decode(decoder.DecodeOptions{Scale: s, Format: decoder.PixelFormatRGB})
+		img, err := a.Decode(decoder.DecodeOptions{Scale: s, Format: decoder.RGB8})
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
 			t.Fatal(err)

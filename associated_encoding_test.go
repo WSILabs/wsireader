@@ -152,7 +152,7 @@ func TestAssociatedEncodingRoundtrip(t *testing.T) {
 				w, h := a.Size().W, a.Size().H
 				recon := reconstructFromEncoding(t, src, w, h)
 
-				ref, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+				ref, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGBA8})
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Fatalf("%s %q Decode: %v", rel, a.Type(), err)
@@ -230,7 +230,7 @@ func TestAssociatedBytesStandalone(t *testing.T) {
 					continue
 				}
 				checked++
-				ref, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+				ref, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGBA8})
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Fatalf("%q Decode: %v", a.Type(), err)

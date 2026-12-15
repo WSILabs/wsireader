@@ -31,8 +31,7 @@ import (
 type Options struct {
 	// Index is the level index returned by Image.Index().
 	Index int
-	// PyramidIdx is the pyramid index (log2 of size reduction)
-	// returned by Image.PyramidIndex().
+	// PyramidIdx is the pyramid index (log2 of size reduction).
 	PyramidIdx int
 	// MPP is the microns-per-pixel returned by Image.MPP().
 	MPP wsireader.MPP
@@ -126,23 +125,12 @@ func New(p *tiff.Page, r io.ReaderAt, opts Options) (*Image, error) {
 
 // wsireader.Level accessors.
 func (l *Image) Index() int                         { return l.index }
-func (l *Image) PyramidIndex() int                  { return l.pyrIndex }
 func (l *Image) Size() wsireader.Size               { return l.size }
 func (l *Image) TileSize() wsireader.Size           { return l.tileSize }
 func (l *Image) Grid() wsireader.Size               { return l.grid }
 func (l *Image) Compression() wsireader.Compression { return l.compression }
 func (l *Image) MPP() wsireader.MPP                 { return l.mpp }
-func (l *Image) FocalPlane() float64                { return 0 }
 func (l *Image) TileOverlap() wsireader.Point       { return wsireader.Point{} }
-
-// TileAt is the multi-dim entry point. NDPI/OME OneFrame levels
-// are 2D-only; non-zero Z/C/T yields ErrDimensionUnavailable.
-func (l *Image) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
-}
 
 // TileMaxSize returns a generous upper bound for compressed tile
 // output. OneFrame's libjpeg-turbo crop output size depends on

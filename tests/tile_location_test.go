@@ -63,7 +63,7 @@ func TestTileLocationRoundTrip(t *testing.T) {
 				}
 			}()
 			located := 0
-			for _, lv := range s.Levels() {
+			for _, lv := range s.Default().Levels {
 				for _, c := range sampleTiles(lv.Grid) {
 					loc, err := lv.TileLocation(c[0], c[1])
 					switch {
@@ -141,7 +141,7 @@ func TestTileLocationEdges(t *testing.T) {
 	if got := s.Sources(); len(got) != 1 || got[0] != "CMU-1-Small-Region.svs" {
 		t.Errorf("Sources = %q, want [CMU-1-Small-Region.svs]", got)
 	}
-	lv := s.Levels()[0]
+	lv := &s.Default().Levels[0]
 	if _, err := lv.TileLocation(lv.Grid.W, 0); !errors.Is(err, wsireader.ErrTileOutOfBounds) {
 		t.Errorf("past the grid: %v", err)
 	}

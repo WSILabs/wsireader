@@ -122,7 +122,7 @@ type scnDirSpec struct {
 // tiler is the Leica SCN implementation of format.Reader.
 type tiler struct {
 	md         Metadata
-	levelImpls []*compositeLevel   // parallel to images[0].Levels; tile-read logic
+	levelImpls []*compositeLevel   // parallel to images[0].Planes[0].Levels; tile-read logic
 	images     []wsireader.Pyramid // value-type pyramid/level metadata
 	associated []wsireader.AssociatedImage
 	icc        []byte
@@ -178,7 +178,7 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.levelImpls) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.images[image].Levels[level], nil
+	return t.images[image].Planes[0].Levels[level], nil
 }
 
 func (t *tiler) WarmLevel(image, level int) error {

@@ -32,7 +32,7 @@ func TestReducedDPSeamPixelContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	l1, err := s.Level(1)
+	l1, err := s.Default().Level(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func bandCompare(a, b *decoder.Image, band int) (mad, vari float64) {
 }
 
 func bpp(im *decoder.Image) int {
-	if im.Format == decoder.PixelFormatRGBA {
+	if im.Format == decoder.RGBA8 {
 		return 4
 	}
 	return 3

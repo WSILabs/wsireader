@@ -54,7 +54,7 @@ func BenchmarkTileBandwidth_PatternsAB(b *testing.B) {
 			}
 			defer tiler.Close()
 
-			lvl := tiler.Levels()[0]
+			lvl := &tiler.Default().Levels[0]
 			prefix := lvl.TilePrefix()
 			bodyBuf := make([]byte, lvl.TileBodyMaxSize())
 

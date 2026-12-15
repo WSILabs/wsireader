@@ -8,60 +8,64 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 )
 
-// This file holds the v1.0 receiver-method read API on *Level. Each
-// method delegates to the owning Slide's Image* read method using the
-// level's own (PyramidIndex, Index) coordinates, which ensurePyramids
-// guarantees are populated. A *Level obtained via navigation (Slide.Level,
-// Slide.Levels, Pyramid.Level, Pyramid.Levels) carries its back-reference;
-// calling these on a zero-value Level (slide == nil) panics, by design —
-// a metadata-only Level cannot read pixels.
+// This file holds the receiver-method read API on *Level. Each method
+// delegates to the owning Slide's image* read method (or the format
+// reader's Image* method) with the coordinates (image, level) = (the
+// plane's internal image id, l.Index), which the Slide sets when it builds
+// its navigation. A *Level obtained via navigation (Plane.Level,
+// Plane.Levels) carries its back-references; calling these on a zero-value
+// Level (slide == nil) panics, by design — a metadata-only Level cannot
+// read pixels.
+
+// image is the level's internal image id: its plane's.
+func (l *Level) image() int { return l.plane.id }
 
 // Tile returns the compressed tile bytes at tile coordinates (tx, ty).
 func (l *Level) Tile(tx, ty int) ([]byte, error) {
-	return l.slide.r.ImageRawTile(l.PyramidIndex, l.Index, tx, ty)
+	return l.slide.r.ImageRawTile(l.image(), l.Index, tx, ty)
 }
 
 // TileInto fills dst with the compressed tile bytes at (tx, ty) and
 // returns the byte count written.
 func (l *Level) TileInto(tx, ty int, dst []byte) (int, error) {
-	return l.slide.r.ImageRawTileInto(l.PyramidIndex, l.Index, tx, ty, dst)
+	return l.slide.r.ImageRawTileInto(l.image(), l.Index, tx, ty, dst)
 }
 
 // TileReader returns a streaming reader for the compressed tile at
 // (tx, ty).
 func (l *Level) TileReader(tx, ty int) (io.ReadCloser, error) {
-	return l.slide.r.ImageTileReader(l.PyramidIndex, l.Index, tx, ty)
+	return l.slide.r.ImageTileReader(l.image(), l.Index, tx, ty)
 }
 
 // TileMaxSize returns the upper bound on compressed tile byte size at
 // this level — for sizing buffers passed to TileInto.
 func (l *Level) TileMaxSize() int {
-	return l.slide.r.ImageTileMaxSize(l.PyramidIndex, l.Index)
+	return l.slide.r.ImageTileMaxSize(l.image(), l.Index)
 }
 
 // TilePrefix returns the shared codec prefix (e.g. JPEG tables) for this
 // level, or nil if the codec has no prefix.
 func (l *Level) TilePrefix() []byte {
-	return l.slide.r.ImageTilePrefix(l.PyramidIndex, l.Index)
+	return l.slide.r.ImageTilePrefix(l.image(), l.Index)
 }
 
 // TileBodyInto fills dst with the tile body bytes (no prefix) at (tx, ty).
 func (l *Level) TileBodyInto(tx, ty int, dst []byte) (int, error) {
-	return l.slide.r.ImageTileBodyInto(l.PyramidIndex, l.Index, tx, ty, dst)
+	return l.slide.r.ImageTileBodyInto(l.image(), l.Index, tx, ty, dst)
 }
 
 // TileBodyMaxSize returns the upper bound on tile-body (no prefix) byte
 // size at this level.
 func (l *Level) TileBodyMaxSize() int {
-	return l.slide.r.ImageTileBodyMaxSize(l.PyramidIndex, l.Index)
+	return l.slide.r.ImageTileBodyMaxSize(l.image(), l.Index)
 }
 
 // DecodedTile returns the decoded pixels for the tile at (tx, ty).
 func (l *Level) DecodedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := l.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
-	img, err := l.slide.imageDecodedTile(l.PyramidIndex, l.Index, tx, ty, opts...)
+	img, err := l.slide.imageDecodedTile(l.image(), l.Index, tx, ty, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(img, opts)
 	}
@@ -71,11 +75,13 @@ func (l *Level) DecodedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, e
 // DecodedTileInto decodes the tile at (tx, ty) into the caller-provided
 // dst.
 func (l *Level) DecodedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	resetColorManaged(dst)
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := prepareInto(dst); err != nil {
 		return err
 	}
-	err := l.slide.imageDecodedTileInto(l.PyramidIndex, l.Index, tx, ty, dst, opts...)
+	if err := l.slide.checkRead(opts); err != nil {
+		return err
+	}
+	err := l.slide.imageDecodedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}
@@ -84,13 +90,13 @@ func (l *Level) DecodedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOp
 
 // ReadRegion returns the decoded pixels for rectangle r at this level's
 // own resolution. WithScale > 1 is unsupported and returns
-// decoder.ErrUnsupportedScale, as with StitchedTile; use the Pyramid's
+// decoder.ErrUnsupportedScale, as with StitchedTile; use the Plane's
 // ReadRegionScaled for scaled reads.
 func (l *Level) ReadRegion(r Region, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := l.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
-	img, err := l.slide.imageReadRegion(l.PyramidIndex, l.Index, r, opts...)
+	img, err := l.slide.imageReadRegion(l.image(), l.Index, r, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(img, opts)
 	}
@@ -101,11 +107,13 @@ func (l *Level) ReadRegion(r Region, opts ...DecodeOption) (*decoder.Image, erro
 // at this level's resolution; the region size is taken from dst. Scale
 // handling is as for ReadRegion.
 func (l *Level) ReadRegionInto(origin Point, dst *decoder.Image, opts ...DecodeOption) error {
-	resetColorManaged(dst)
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := prepareInto(dst); err != nil {
 		return err
 	}
-	err := l.slide.imageReadRegionInto(l.PyramidIndex, l.Index, origin, dst, opts...)
+	if err := l.slide.checkRead(opts); err != nil {
+		return err
+	}
+	err := l.slide.imageReadRegionInto(l.image(), l.Index, origin, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}
@@ -115,18 +123,18 @@ func (l *Level) ReadRegionInto(origin Point, dst *decoder.Image, opts ...DecodeO
 // Tiles returns a row-major range-over-function iterator over all tiles
 // at this level.
 func (l *Level) Tiles(ctx context.Context) iter.Seq2[Point, TileResult] {
-	return l.slide.r.ImageRangeTiles(ctx, l.PyramidIndex, l.Index)
+	return l.slide.r.ImageRangeTiles(ctx, l.image(), l.Index)
 }
 
 // Warm pre-warms the page cache for this level. Hint-only.
 func (l *Level) Warm() error {
-	return l.slide.r.WarmLevel(l.PyramidIndex, l.Index)
+	return l.slide.r.WarmLevel(l.image(), l.Index)
 }
 
 // TIFFTags returns the parsed TIFF tags of this level's backing IFD.
 // ok=false for non-TIFF formats.
 func (l *Level) TIFFTags() (TIFFTags, bool) {
-	return l.slide.imageLevelTIFFTags(l.PyramidIndex, l.Index)
+	return l.slide.imageLevelTIFFTags(l.image(), l.Index)
 }
 
 // StitchedTile returns a clean, non-overlapping display tile from the canonical
@@ -138,12 +146,12 @@ func (l *Level) TIFFTags() (TIFFTags, bool) {
 // Use this (with StitchedGrid) for display/rendering. Use Tile / DecodedTile +
 // Grid only when you want the raw stored (possibly overlapping) tiles, e.g. for
 // faithful transcoding. Scale > 1 is unsupported on overlapping levels (use the
-// Pyramid's ReadRegionScaled / ScaledStrips); it returns ErrUnsupportedScale.
+// Plane's ReadRegionScaled / ScaledStrips); it returns ErrUnsupportedScale.
 func (l *Level) StitchedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := l.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
-	img, err := l.slide.imageStitchedTile(l.PyramidIndex, l.Index, tx, ty, opts...)
+	img, err := l.slide.imageStitchedTile(l.image(), l.Index, tx, ty, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(img, opts)
 	}
@@ -165,11 +173,13 @@ func (l *Level) StitchedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, 
 // level's TileSize (retiling other formats to a custom size is not in scope —
 // they store square tiles; use ReadRegion for an arbitrary rectangle).
 func (l *Level) StitchedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	resetColorManaged(dst)
-	if err := l.slide.checkSRGB(opts); err != nil {
+	if err := prepareInto(dst); err != nil {
 		return err
 	}
-	err := l.slide.imageStitchedTileInto(l.PyramidIndex, l.Index, tx, ty, dst, opts...)
+	if err := l.slide.checkRead(opts); err != nil {
+		return err
+	}
+	err := l.slide.imageStitchedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}

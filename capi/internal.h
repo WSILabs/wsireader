@@ -9,23 +9,27 @@ void wr__set_error(int code, const char* msg, size_t n);
 int wr__error_code(void);
 const char* wr__error_msg(size_t* n);
 
-/* ---- frozen API 1.0 struct layouts ----
+/* ---- frozen API 2.0 struct layouts ----
  *
- * The smallest struct_size the library accepts is a struct's API 1.0
- * sizeof. These are frozen copies of the 1.0 layouts. NEVER edit them:
- * append new fields to the public struct in wsireader.h instead.
+ * The smallest struct_size the library accepts is a struct's API 2.0
+ * sizeof (API 2.0 reset the 1.x minimums: its layouts differ). These are
+ * frozen copies of the 2.0 layouts. NEVER edit them: append new fields to
+ * the public struct in wsireader.h instead (header_test.go checks that each
+ * frozen copy is a prefix of its public struct).
  *
  * Rules for a field appended in a later minor version:
  *  - It must start at or after the previous version's sizeof, never in
  *    that version's tail padding: an older caller's struct_size covers its
  *    padding bytes, which hold garbage. Add a _Static_assert below, e.g.
- *      _Static_assert(offsetof(wr_open_opts, new_field) >= sizeof(wr__open_opts_v1_0), "...");
+ *      _Static_assert(offsetof(wr_open_opts, new_field) >= sizeof(wr__open_opts_v2_0), "...");
  *  - Input fields: the library reads the caller's struct through a zeroed
  *    copy of its prefix (readIn in capi.go), so a field an older caller
  *    doesn't have reads as 0. 0 must therefore mean "default".
  *  - Output fields: writeOut copies only the prefix the caller has room for.
- *    wr_image is written field by field: write a new output field only when
+ *    wr_pixels is written field by field: write a new output field only when
  *    struct_size >= offsetof(field) + sizeof(field).
+ *  - A struct added after 2.0 is frozen at the version that added it
+ *    (wr__<name>_v2_<minor>).
  */
 typedef struct {
     uint32_t struct_size;
@@ -34,7 +38,8 @@ typedef struct {
     int32_t  backing;
     int32_t  corrupt_tile_policy;
     int32_t  ndpi_no_synthesized_label;
-} wr__open_opts_v1_0;
+    const char* dicom_series_uid;
+} wr__open_opts_v2_0;
 
 typedef struct {
     uint32_t struct_size;
@@ -44,12 +49,38 @@ typedef struct {
     double   magnification;
     double   mpp_x, mpp_y;
     uint64_t icc_size;
-} wr__slide_info_v1_0;
+} wr__slide_info_v2_0;
 
 typedef struct {
     uint32_t struct_size;
     int32_t  level_count;
-} wr__pyramid_info_v1_0;
+    int32_t  channel_count;
+    int32_t  focal_plane_count;
+    int32_t  nominal_focal_plane;
+    int32_t  width, height;
+} wr__pyramid_info_v2_0;
+
+typedef struct {
+    uint32_t struct_size;
+    char     name[64];
+    int32_t  samples;
+    int32_t  bits_stored;
+    int32_t  has_color;
+    uint8_t  color_rgb[3];
+    int32_t  component;
+} wr__channel_info_v2_0;
+
+typedef struct {
+    uint32_t struct_size;
+    double   offset_microns;
+} wr__focal_plane_info_v2_0;
+
+typedef struct {
+    uint32_t struct_size;
+    int32_t  pyramid, c, z;
+    int32_t  samples, bits;
+    int32_t  level_count;
+} wr__plane_info_v2_0;
 
 typedef struct {
     uint32_t struct_size;
@@ -62,24 +93,26 @@ typedef struct {
     int32_t  compression;
     double   downsample;
     double   mpp_x, mpp_y;
-    double   focal_plane;
     uint64_t tile_max_bytes;
-} wr__level_info_v1_0;
+} wr__level_info_v2_0;
 
 typedef struct {
     uint32_t struct_size;
     char     type[32];
     int32_t  width, height;
     int32_t  compression;
-} wr__associated_info_v1_0;
+    int32_t  color_source;
+    uint64_t icc_size;
+} wr__associated_info_v2_0;
 
 typedef struct {
     uint32_t struct_size;
-    int32_t  pixel_format;
+    int32_t  samples;
+    int32_t  bits;
     uint32_t flags;
     int32_t  scale;
     int32_t  kernel;
-} wr__decode_opts_v1_0;
+} wr__decode_opts_v2_0;
 
 typedef struct {
     uint32_t struct_size;
@@ -87,38 +120,32 @@ typedef struct {
     size_t   capacity;
     int32_t  stride;
     int32_t  width, height;
-    int32_t  pixel_format;
+    int32_t  samples, bits;
     int32_t  color_managed;
-} wr__image_v1_0;
+} wr__pixels_v2_0;
 
-/* Structs added after 1.0 are frozen at the version that added them. */
 typedef struct {
     uint32_t struct_size;
     int32_t  source;
     int64_t  offset;
     int64_t  length;
-} wr__tile_location_v1_4;
+} wr__tile_location_v2_0;
 
-/* Fields appended in API 1.2. */
-_Static_assert(offsetof(wr_associated_info, color_source) >= sizeof(wr__associated_info_v1_0),
-               "wr_associated_info.color_source must follow the API 1.0 layout");
-
-/* The public structs only ever grow: each keeps its 1.0 layout as a prefix. */
-#define WR__SAME_PREFIX(pub, v1, last) \
-    _Static_assert(sizeof(pub) >= sizeof(v1) && \
-                   offsetof(pub, last) == offsetof(v1, last), \
-                   #pub " must keep its API 1.0 layout as a prefix")
-WR__SAME_PREFIX(wr_open_opts, wr__open_opts_v1_0, ndpi_no_synthesized_label);
-WR__SAME_PREFIX(wr_slide_info, wr__slide_info_v1_0, icc_size);
-WR__SAME_PREFIX(wr_pyramid_info, wr__pyramid_info_v1_0, level_count);
-WR__SAME_PREFIX(wr_level_info, wr__level_info_v1_0, tile_max_bytes);
-WR__SAME_PREFIX(wr_associated_info, wr__associated_info_v1_0, compression);
-WR__SAME_PREFIX(wr_decode_opts, wr__decode_opts_v1_0, kernel);
-WR__SAME_PREFIX(wr_image, wr__image_v1_0, color_managed);
-WR__SAME_PREFIX(wr_tile_location, wr__tile_location_v1_4, length);
-
-/* API 1.2 fields start past the 1.0 size (never in its tail padding). */
-_Static_assert(offsetof(wr_open_opts, dicom_series_uid) >= sizeof(wr__open_opts_v1_0),
-               "wr_open_opts.dicom_series_uid must not overlap the API 1.0 layout");
+/* The public structs only ever grow: each keeps its 2.0 layout as a prefix. */
+#define WR__SAME_PREFIX(pub, frozen, last) \
+    _Static_assert(sizeof(pub) >= sizeof(frozen) && \
+                   offsetof(pub, last) == offsetof(frozen, last), \
+                   #pub " must keep its API 2.0 layout as a prefix")
+WR__SAME_PREFIX(wr_open_opts, wr__open_opts_v2_0, dicom_series_uid);
+WR__SAME_PREFIX(wr_slide_info, wr__slide_info_v2_0, icc_size);
+WR__SAME_PREFIX(wr_pyramid_info, wr__pyramid_info_v2_0, height);
+WR__SAME_PREFIX(wr_channel_info, wr__channel_info_v2_0, component);
+WR__SAME_PREFIX(wr_focal_plane_info, wr__focal_plane_info_v2_0, offset_microns);
+WR__SAME_PREFIX(wr_plane_info, wr__plane_info_v2_0, level_count);
+WR__SAME_PREFIX(wr_level_info, wr__level_info_v2_0, tile_max_bytes);
+WR__SAME_PREFIX(wr_associated_info, wr__associated_info_v2_0, icc_size);
+WR__SAME_PREFIX(wr_decode_opts, wr__decode_opts_v2_0, kernel);
+WR__SAME_PREFIX(wr_pixels, wr__pixels_v2_0, color_managed);
+WR__SAME_PREFIX(wr_tile_location, wr__tile_location_v2_0, length);
 
 #endif

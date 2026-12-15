@@ -32,7 +32,7 @@ func TestOpenLeica4Directory(t *testing.T) {
 	if s.Format() != wsireader.FormatDICOM {
 		t.Fatalf("Format = %v", s.Format())
 	}
-	levels := s.Levels()
+	levels := s.Default().Levels
 	if len(levels) != 3 {
 		t.Fatalf("levels = %d, want 3", len(levels))
 	}
@@ -58,7 +58,7 @@ func TestOpenSingleDcmExpandsToSeries(t *testing.T) {
 		t.Fatalf("OpenFile(.dcm): %v", err)
 	}
 	defer s.Close()
-	if len(s.Levels()) != 3 {
-		t.Errorf("sibling-scan levels = %d, want 3", len(s.Levels()))
+	if len(s.Default().Levels) != 3 {
+		t.Errorf("sibling-scan levels = %d, want 3", len(s.Default().Levels))
 	}
 }

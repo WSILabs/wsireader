@@ -16,20 +16,20 @@ import (
 func TestLevelReadMethods(t *testing.T) {
 	s := openSampleSlide(t)
 
-	lvl, err := s.Level(0)
+	lvl, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatalf("Level(0): %v", err)
 	}
 
-	// Level.Tile via two navigation paths (Slide.Level vs
-	// Slide.Pyramid(0).Level(0)) must return identical bytes.
+	// Level.Tile via two navigation paths (Slide.Default vs
+	// Slide.Pyramid(0).Plane(0, nominal)) must return identical bytes.
 	got, err := lvl.Tile(0, 0)
 	if err != nil {
 		t.Fatalf("Level.Tile(0,0): %v", err)
 	}
 	want, err := mustImageLevel(t, s, 0, 0).Tile(0, 0)
 	if err != nil {
-		t.Fatalf("Pyramid(0).Level(0).Tile: %v", err)
+		t.Fatalf("Pyramid(0) nominal plane Level(0).Tile: %v", err)
 	}
 	if !bytes.Equal(got, want) {
 		t.Errorf("Level.Tile bytes differ across navigation paths: %d vs %d bytes", len(got), len(want))

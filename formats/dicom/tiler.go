@@ -82,7 +82,7 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 		}
 		t.levels = append(t.levels, eng)
 	}
-	t.img = wsireader.Pyramid{Name: "", Index: 0, Levels: t.buildLevels()}
+	t.img = wsireader.Pyramid{Name: "", Index: 0, Planes: []wsireader.Plane{{Levels: t.buildLevels()}}}
 	t.meta, t.dmeta = buildMetadata(l0, s)  // Task 8
 	t.associated = buildAssociated(s, open) // Task 7
 	t.icc = s.levels[0].inst.ICCProfile
@@ -94,14 +94,13 @@ func (t *Tiler) buildLevels() []wsireader.Level {
 	out := make([]wsireader.Level, len(t.levels))
 	for i, e := range t.levels {
 		out[i] = wsireader.Level{
-			Index:        i,
-			PyramidIndex: 0,
-			Size:         wsireader.Size{W: e.info.inst.TotalCols, H: e.info.inst.TotalRows},
-			TileSize:     wsireader.Size{W: e.info.inst.TileCols, H: e.info.inst.TileRows},
-			Grid:         e.grid,
-			TileOverlap:  wsireader.Point{},
-			Compression:  compressionForSyntax(e.info.inst.TransferSyntax),
-			Downsample:   e.info.downsample,
+			Index:       i,
+			Size:        wsireader.Size{W: e.info.inst.TotalCols, H: e.info.inst.TotalRows},
+			TileSize:    wsireader.Size{W: e.info.inst.TileCols, H: e.info.inst.TileRows},
+			Grid:        e.grid,
+			TileOverlap: wsireader.Point{},
+			Compression: compressionForSyntax(e.info.inst.TransferSyntax),
+			Downsample:  e.info.downsample,
 		}
 	}
 	return out
@@ -138,7 +137,7 @@ func (t *Tiler) Level(imageIdx, level int) (wsireader.Level, error) {
 	if err := t.checkLevel(imageIdx, level); err != nil {
 		return wsireader.Level{}, err
 	}
-	return t.img.Levels[level], nil
+	return t.img.Planes[0].Levels[level], nil
 }
 
 // checkLevel wraps the wsireader sentinels, so callers (and the C API's

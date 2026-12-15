@@ -45,8 +45,8 @@ func TestDecodeBasic(t *testing.T) {
 	if got.Width != 16 || got.Height != 16 {
 		t.Errorf("dimensions: got %dx%d want 16x16", got.Width, got.Height)
 	}
-	if got.Format != decoder.PixelFormatRGB {
-		t.Errorf("format: got %d want RGB", got.Format)
+	if got.Format != decoder.RGB8 {
+		t.Errorf("format: got %v want RGB", got.Format)
 	}
 	if got.Stride != 16*3 {
 		t.Errorf("stride: got %d want %d", got.Stride, 16*3)

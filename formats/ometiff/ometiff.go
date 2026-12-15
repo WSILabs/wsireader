@@ -117,7 +117,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		images = append(images, wsireader.Pyramid{
 			Index:  k,
 			Name:   md.Images[omeIdx].Name,
-			Levels: valueLevels,
+			Planes: []wsireader.Plane{{Levels: valueLevels}},
 		})
 		allEngines = append(allEngines, engines)
 		// Capture per-(image k, level li) dirSpecs. k is the pyramid index

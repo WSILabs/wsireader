@@ -82,11 +82,11 @@ func BenchmarkTile(b *testing.B) {
 			}
 			defer tiler.Close()
 
-			lvl, err := tiler.Level(0)
+			lvl, err := tiler.Default().Level(0)
 			if err != nil {
 				b.Fatalf("Level(0): %v", err)
 			}
-			grid := lvl.Grid()
+			grid := lvl.Grid
 			if grid.W == 0 || grid.H == 0 {
 				b.Skipf("%s level 0 has empty grid", fx.name)
 			}

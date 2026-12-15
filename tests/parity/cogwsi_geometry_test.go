@@ -262,7 +262,7 @@ func TestCOGWSIGeometry(t *testing.T) {
 			if got := tiler.Format(); got != wsireader.FormatCOGWSI {
 				t.Errorf("Format = %v, want %v", got, wsireader.FormatCOGWSI)
 			}
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) != len(fx.levels) {
 				t.Fatalf("level count = %d, want %d", len(levels), len(fx.levels))
 			}

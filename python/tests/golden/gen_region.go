@@ -23,7 +23,7 @@ func main() {
 		panic(err)
 	}
 	defer s.Close()
-	lv, err := s.Level(0)
+	lv, err := s.Default().Level(0)
 	if err != nil {
 		panic(err)
 	}
@@ -32,7 +32,7 @@ func main() {
 		panic(err)
 	}
 	bands := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bands = 4
 	}
 	row := img.Width * bands

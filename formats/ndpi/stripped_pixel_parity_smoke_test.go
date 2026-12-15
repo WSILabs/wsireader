@@ -42,7 +42,7 @@ func TestNDPIDecodeBlitParityFoundational(t *testing.T) {
 	}
 	defer slide.Close()
 
-	lvls := slide.Levels()
+	lvls := slide.Default().Levels
 	if len(lvls) == 0 {
 		t.Fatal("no levels")
 	}
@@ -74,7 +74,7 @@ func TestNDPIDecodeBlitParityFoundational(t *testing.T) {
 			t.Fatalf("RawTile(%d,%d): %v", c.tx, c.ty, err)
 		}
 		imgA, err := dec.Decode(compressed, decoder.DecodeOptions{
-			Format: decoder.PixelFormatRGB,
+			Format: decoder.RGB8,
 		})
 		if err != nil {
 			t.Fatalf("decode small tile (%d,%d): %v", c.tx, c.ty, err)

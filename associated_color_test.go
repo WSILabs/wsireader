@@ -27,7 +27,7 @@ func TestDecodeAssociatedSlideProfileNotApplied(t *testing.T) {
 			if err := s.CheckAssociatedSRGB(a); err != nil {
 				t.Errorf("CheckAssociatedSRGB = %v", err)
 			}
-			plain, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+			plain, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 			testutil.SkipIfNoDecode(t, err)
 			if err != nil {
 				t.Fatal(err)
@@ -141,7 +141,7 @@ func TestSVSThumbnailSlideColor(t *testing.T) {
 				if src != wsireader.ColorSourceSlide || !bytes.Equal(icc, slideICC) {
 					t.Fatalf("thumbnail: AssociatedColor = %v, %d bytes; want slide, the slide's %d", src, len(icc), len(slideICC))
 				}
-				plain, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+				plain, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Fatal(err)

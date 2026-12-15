@@ -272,9 +272,9 @@ func (s *Slide) Validate(opts ...ValidateOption) *Report {
 	// Metadata.MPP (not per-level Level.MPP), so treat it as the source of
 	// truth for the missing-metadata check (opentile-go#55).
 	slideHasMPP := !s.r.Metadata().MPP.IsZero()
-	s.ensurePyramids()
+	s.ensureNav()
 	for pi := range s.pyramids {
-		checkLevelGeometry(p, s.pyramids[pi].Index, s.pyramids[pi].Levels, slideHasMPP)
+		checkPyramidGeometry(p, &s.pyramids[pi], slideHasMPP)
 	}
 	// Layer 2: per-reader hook, if the reader implements Validator.
 	if v, ok := validatorOf(s); ok {
@@ -283,19 +283,34 @@ func (s *Slide) Validate(opts ...ValidateOption) *Report {
 	return &Report{Format: s.r.Format(), Findings: p.findings()}
 }
 
-// checkLevelGeometry runs the format-agnostic Tier-1 checks for one pyramid's
-// levels: grid math, monotone downsampling, and MPP presence.
-// checkLevelGeometry runs the per-pyramid structural checks. slideHasMPP is
-// true when the slide carries an MPP at the slide level (Metadata.MPP); MPP is
-// fundamentally a slide property, so the missing-metadata check is evaluated
-// once per pyramid against the slide-level MPP OR any per-level MPP, not per
-// level — several readers populate only the slide-level Metadata.MPP and leave
-// Level.MPP zero, which must not be reported as missing (opentile-go#55).
-func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level, slideHasMPP bool) {
+// checkPyramidGeometry runs the format-agnostic Tier-1 checks for one
+// pyramid: grid math and monotone downsampling on every plane's levels, and
+// MPP presence once for the pyramid. Findings carry the pyramid's index.
+// slideHasMPP is true when the slide carries an MPP at the slide level
+// (Metadata.MPP); MPP is fundamentally a slide property, so the
+// missing-metadata check is evaluated once per pyramid against the
+// slide-level MPP OR any per-level MPP, not per level — several readers
+// populate only the slide-level Metadata.MPP and leave Level.MPP zero, which
+// must not be reported as missing (opentile-go#55).
+func checkPyramidGeometry(p *ValidationProbe, pyr *Pyramid, slideHasMPP bool) {
 	pyramidHasMPP := slideHasMPP
+	for qi := range pyr.Planes {
+		if checkLevelGeometry(p, pyr.Index, pyr.Planes[qi].Levels) {
+			pyramidHasMPP = true
+		}
+	}
+	if !pyramidHasMPP {
+		p.Flag(CheckMissingMetadata, pyr.Index, -1,
+			"no MPP (microns-per-pixel) metadata at the slide or any level")
+	}
+}
+
+// checkLevelGeometry runs the grid and downsampling checks for one plane's
+// levels and reports whether any level carries an MPP.
+func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level) (hasMPP bool) {
 	for _, l := range levels {
 		if !l.MPP.IsZero() {
-			pyramidHasMPP = true
+			hasMPP = true
 		}
 		if l.Size.W <= 0 || l.Size.H <= 0 ||
 			l.TileSize.W <= 0 || l.TileSize.H <= 0 {
@@ -319,10 +334,6 @@ func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level, slideHa
 					l.Index, l.Grid.W, l.Grid.H, wantW, wantH))
 		}
 	}
-	if !pyramidHasMPP {
-		p.Flag(CheckMissingMetadata, pyramid, -1,
-			"no MPP (microns-per-pixel) metadata at the slide or any level")
-	}
 	for i := 1; i < len(levels); i++ {
 		if levels[i].Size.W > levels[i-1].Size.W ||
 			levels[i].Size.H > levels[i-1].Size.H {
@@ -332,6 +343,7 @@ func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level, slideHa
 					levels[i-1].Index, levels[i-1].Size.W, levels[i-1].Size.H))
 		}
 	}
+	return hasMPP
 }
 
 func ceilDiv(a, b int) int {

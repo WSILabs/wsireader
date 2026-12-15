@@ -40,7 +40,7 @@ func TestDecodeRGBMCTNotMisreadAsYCbCr(t *testing.T) {
 	d := f.New()
 	defer d.Close()
 
-	img, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	img, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.RGB8})
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}

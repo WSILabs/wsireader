@@ -30,21 +30,21 @@ func TestDecodedTileTiledNonSelfDescribing(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l, err := s.Level(0)
+			l, err := s.Default().Level(0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// A mid-grid tile (the crop's corner tiles are blank background).
 			tx, ty := l.Grid.W/2, l.Grid.H/2
 
-			img, err := l.DecodedTile(tx, ty, wsireader.WithFormat(decoder.PixelFormatRGB))
+			img, err := l.DecodedTile(tx, ty, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Fatalf("DecodedTile(%d,%d) on %s tiled level: %v", tx, ty, tc.comp, err)
 			}
 			if img.Width != l.TileSize.W || img.Height != l.TileSize.H {
 				t.Fatalf("decoded %dx%d, want tile %dx%d", img.Width, img.Height, l.TileSize.W, l.TileSize.H)
 			}
-			if img.Format != decoder.PixelFormatRGB {
+			if img.Format != decoder.RGB8 {
 				t.Fatalf("format %v, want RGB", img.Format)
 			}
 			mn, mx := byte(255), byte(0)
@@ -77,7 +77,7 @@ func TestDecodedTilePredictor(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
-		l, err := s.Level(0)
+		l, err := s.Default().Level(0)
 		if err != nil {
 			t.Fatal(err)
 		}

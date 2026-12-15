@@ -3,10 +3,7 @@ package resample
 import "github.com/wsilabs/wsireader/decoder"
 
 func nearestInto(src, dst *decoder.Image, done func() error) error {
-	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := src.Format.BytesPerPixel() // RGB8 or RGBA8, checked by imageInto
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err

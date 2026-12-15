@@ -53,7 +53,7 @@ func TestTileOrderMeasured(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l, err := s.Level(c.level)
+			l, err := s.Default().Level(c.level)
 			if err != nil {
 				t.Fatal(err)
 			}

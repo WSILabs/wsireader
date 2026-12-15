@@ -13,8 +13,11 @@ import (
 // public *wsireader.Slide type wraps a Reader and delegates all
 // method calls. Internal to wsireader.
 //
-// In v0.24, Level and Pyramid are value-type structs; tile reads happen
-// at the Reader level with (image, level) addressing.
+// Level, Plane and Pyramid are value-type structs; tile reads happen at
+// the Reader level with (image, level) addressing. Pyramids returns every
+// pyramid with its Planes, each holding its Levels; image is a plane's
+// position in the flattened plane list (pyramid order, then plane order),
+// so with one plane per pyramid it is the pyramid index.
 type Reader interface {
 	Format() wsireader.Format
 	Pyramids() []wsireader.Pyramid

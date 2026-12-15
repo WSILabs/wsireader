@@ -37,7 +37,7 @@ func TestNDPIFastPathPixelParity(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	stride := 11
 	mismatches := 0
 	for ty := 0; ty < l0.Grid.H-1 && mismatches < 5; ty += stride {
@@ -93,7 +93,7 @@ func TestNDPIFastPathConcurrent(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
+	l0 := &slide.Default().Levels[0]
 	type sample struct {
 		tx, ty int
 		want   []byte
@@ -145,7 +145,7 @@ func decodeJPEG(b []byte) (*decoder.Image, error) {
 	}
 	d := fac.New()
 	defer d.Close()
-	return d.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	return d.Decode(b, decoder.DecodeOptions{Format: decoder.RGB8})
 }
 
 // TestNDPIFastPathHonorsDst confirms that a pre-allocated dst is
@@ -166,8 +166,8 @@ func TestNDPIFastPathHonorsDst(t *testing.T) {
 	}
 	defer slide.Close()
 
-	l0 := slide.Levels()[0]
-	dst := decoder.NewImageFormat(l0.TileSize.W, l0.TileSize.H, decoder.PixelFormatRGB)
+	l0 := &slide.Default().Levels[0]
+	dst := decoder.NewImageFormat(l0.TileSize.W, l0.TileSize.H, decoder.RGB8)
 
 	if err := l0.DecodedTileInto(0, 0, dst); err != nil {
 		t.Fatalf("DecodedTileInto: %v", err)
@@ -208,7 +208,7 @@ func TestNDPIFastPathDstWrongSizeFallsBackToAlloc(t *testing.T) {
 
 	// Wrong size: 100×100 instead of TileSize.W × TileSize.H. The
 	// fast path's defensive check should bypass the Dst and allocate.
-	wrongDst := decoder.NewImageFormat(100, 100, decoder.PixelFormatRGB)
+	wrongDst := decoder.NewImageFormat(100, 100, decoder.RGB8)
 	for i := range wrongDst.Pix {
 		wrongDst.Pix[i] = 0x55 // sentinel
 	}

@@ -40,7 +40,7 @@ func TestDICOMJP2KDecode(t *testing.T) {
 	}
 	defer s.Close()
 
-	lvls := s.Levels()
+	lvls := s.Default().Levels
 	if len(lvls) == 0 {
 		t.Fatal("no levels")
 	}
@@ -90,7 +90,7 @@ func TestDICOMJP2KColorParity(t *testing.T) {
 			t.Fatalf("open %s: %v", name, err)
 		}
 		t.Cleanup(func() { s.Close() })
-		for _, lv := range s.Levels() {
+		for _, lv := range s.Default().Levels {
 			if lv.Size.W == w && lv.Size.H == h {
 				img, err := lv.DecodedTile(0, 0)
 				testutil.SkipIfNoDecode(t, err)

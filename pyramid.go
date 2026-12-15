@@ -1,0 +1,189 @@
+package wsireader
+
+import (
+	"fmt"
+
+	"github.com/wsilabs/wsireader/decoder"
+)
+
+// RGB is an 8-bit display color.
+type RGB struct{ R, G, B uint8 }
+
+// Channel describes one channel of a Pyramid: the three RGB samples of a
+// brightfield slide, or one fluorescence channel.
+type Channel struct {
+	// Name is the channel's name from the file ("DAPI", "CD45"); "" when
+	// the file has none (every brightfield slide).
+	Name string
+
+	// Color is the display color the file gives the channel; nil when the
+	// file gives none.
+	Color *RGB
+
+	// Samples is the number of samples per pixel: 3 for brightfield RGB,
+	// 1 for a fluorescence channel.
+	Samples int
+
+	// BitsStored is the number of significant bits per sample (8 for
+	// brightfield; OME SignificantBits, DICOM BitsStored).
+	BitsStored int
+
+	// Component is -1, or the component of a shared stored image that
+	// holds this channel (MIRAX stores several channels in one image).
+	Component int
+
+	// Properties carries vendor passthrough (excitation and emission
+	// wavelengths, exposure, filter, …). Nil when the file has none.
+	Properties map[string]string
+}
+
+// FocalPlane describes one focal plane (Z) of a Pyramid.
+type FocalPlane struct {
+	// OffsetMicrons is the plane's distance from the nominal focal plane
+	// in microns. Each plane carries its own offset: Z spacing isn't
+	// necessarily uniform, and Z 0 isn't necessarily the nominal plane.
+	OffsetMicrons float64
+}
+
+// Pyramid is one multi-resolution representation of an imaged area, in
+// DICOM's sense (PS3.3 C.7.11.1): it holds every channel and focal plane
+// of that area as Planes, which share one level geometry. Most slides
+// carry one Pyramid; multi-image OME-TIFF carries several.
+//
+// A Pyramid is navigation and metadata: pixels are read from its Planes
+// (Pyramid.Plane, Slide.Default) and their Levels. Obtain a *Pyramid via
+// s.Pyramid(i) or s.Pyramids().
+//
+// Format readers build Pyramid values with Name, Index and Planes (each
+// Plane's C, Z and Levels); they may leave Channels and FocalPlanes empty,
+// and the Slide fills in one brightfield channel ({Samples: 3,
+// BitsStored: 8, Component: -1}) and one focal plane at offset 0.
+type Pyramid struct {
+	// Name identifies this pyramid. For OME-TIFF, the <Image Name="...">
+	// attribute. Empty for single-image formats.
+	Name string
+
+	// Index is the 0-based document-order index of this Pyramid within
+	// the parent Slide.
+	Index int
+
+	// Channels lists the pyramid's channels, indexed by Plane.C. One
+	// RGB channel for brightfield.
+	Channels []Channel
+
+	// FocalPlanes lists the pyramid's focal planes, indexed by Plane.Z.
+	// One plane at offset 0 for a slide without Z.
+	FocalPlanes []FocalPlane
+
+	// NominalFocalPlane is the index into FocalPlanes of the nominal
+	// (in-focus) plane: 0 for a slide without Z.
+	NominalFocalPlane int
+
+	// Planes lists every stored plane of the pyramid. Every plane has the
+	// same level count, and its levels the same Size and TileSize, as
+	// every other plane of the pyramid. Use Plane(c, z) to find one.
+	Planes []Plane
+}
+
+// Plane returns the plane of channel c at focal plane z, or an error
+// wrapping ErrPlaneOutOfRange when the pyramid stores no such plane. The
+// brightfield plane is Plane(0, p.NominalFocalPlane); s.Default() is that
+// plane of pyramid 0.
+func (p *Pyramid) Plane(c, z int) (*Plane, error) {
+	for i := range p.Planes {
+		if p.Planes[i].C == c && p.Planes[i].Z == z {
+			return &p.Planes[i], nil
+		}
+	}
+	return nil, fmt.Errorf("%w: pyramid %d has no plane (c=%d, z=%d)", ErrPlaneOutOfRange, p.Index, c, z)
+}
+
+// LevelCount returns the number of levels, which every plane of the
+// pyramid shares.
+func (p *Pyramid) LevelCount() int {
+	if len(p.Planes) == 0 {
+		return 0
+	}
+	return len(p.Planes[0].Levels)
+}
+
+// Size returns the level-0 size, which every plane of the pyramid shares.
+// The zero Size when the pyramid has no planes or levels.
+func (p *Pyramid) Size() Size {
+	if len(p.Planes) == 0 || len(p.Planes[0].Levels) == 0 {
+		return Size{}
+	}
+	return p.Planes[0].Levels[0].Size
+}
+
+// nominalPlane is the plane Pyramid.RenderThumbnail / ThumbnailSize render:
+// channel 0 at the nominal focal plane.
+func (p *Pyramid) nominalPlane() (*Plane, error) {
+	return p.Plane(0, p.NominalFocalPlane)
+}
+
+// Plane is one stored image of a Pyramid: one channel (C) at one focal
+// plane (Z), as a multi-resolution stack of Levels. Planes read pixels;
+// a brightfield slide's only plane is s.Default().
+//
+// Obtain a *Plane via s.Default() or pyr.Plane(c, z). Format readers build
+// Plane values with C, Z and Levels; the Slide fills in Channel and
+// FocalPlane from the pyramid's lists.
+type Plane struct {
+	// C is the plane's channel: an index into the pyramid's Channels.
+	C int
+
+	// Z is the plane's focal plane: an index into the pyramid's
+	// FocalPlanes.
+	Z int
+
+	// Channel is the pyramid's Channels[C].
+	Channel Channel
+
+	// FocalPlane is the pyramid's FocalPlanes[Z].
+	FocalPlane FocalPlane
+
+	// Levels is the plane's pyramid of resolutions, finest-to-coarsest.
+	// Level 0 is the full-resolution base; subsequent indices are
+	// progressively downsampled.
+	Levels []Level
+
+	// slide and pyramid are the unexported back-references, set when the
+	// Slide builds its navigation; id is the plane's internal image id,
+	// its position in the slide's flattened plane list (pyramid order,
+	// then plane order), which the format reader's (image, level) read
+	// methods take. Nil / 0 on a Plane constructed outside a Slide.
+	slide   *Slide
+	pyramid *Pyramid
+	id      int
+}
+
+// Pyramid returns the pyramid this plane belongs to, or nil for a Plane
+// that didn't come from a Slide's navigation.
+func (p *Plane) Pyramid() *Pyramid { return p.pyramid }
+
+// Level returns the i-th level of this plane, or ErrLevelOutOfRange if i
+// is out of range.
+func (p *Plane) Level(i int) (*Level, error) {
+	if i < 0 || i >= len(p.Levels) {
+		return nil, ErrLevelOutOfRange
+	}
+	return &p.Levels[i], nil
+}
+
+// Format returns the plane's native pixel format, what a read without
+// WithFormat returns: from the channel's samples per pixel and stored
+// bits. decoder.RGB8 for every brightfield plane.
+func (p *Plane) Format() decoder.PixelFormat {
+	return nativeFormat(p.Channel)
+}
+
+// nativeFormat derives a channel's pixel format: Samples samples of 8 bits
+// (BitsStored ≤ 8) or 16 bits (more).
+func nativeFormat(ch Channel) decoder.PixelFormat {
+	bits := uint8(8)
+	if ch.BitsStored > 8 {
+		bits = 16
+	}
+	return decoder.PixelFormat{Samples: uint8(ch.Samples), Bits: bits}
+}

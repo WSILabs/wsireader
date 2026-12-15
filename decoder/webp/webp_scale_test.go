@@ -35,7 +35,7 @@ func mean(pix []byte) float64 {
 // (proving it downscales the actual content, not garbage) (opentile-go#11).
 func TestWebPScaleDims(t *testing.T) {
 	src := sampleTile(t)
-	full, err := (&factory{}).New().Decode(src, decoder.DecodeOptions{Scale: 1, Format: decoder.PixelFormatRGB})
+	full, err := (&factory{}).New().Decode(src, decoder.DecodeOptions{Scale: 1, Format: decoder.RGB8})
 	if err != nil {
 		t.Fatalf("scale 1: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestWebPScaleDims(t *testing.T) {
 	for _, tc := range []struct{ scale, dim int }{
 		{1, 240}, {2, 120}, {4, 60}, {8, 30},
 	} {
-		img, err := (&factory{}).New().Decode(src, decoder.DecodeOptions{Scale: tc.scale, Format: decoder.PixelFormatRGB})
+		img, err := (&factory{}).New().Decode(src, decoder.DecodeOptions{Scale: tc.scale, Format: decoder.RGB8})
 		if err != nil {
 			t.Fatalf("scale %d: %v", tc.scale, err)
 		}
@@ -71,7 +71,7 @@ func TestWebPScaleDims(t *testing.T) {
 
 // TestWebPScaleRGBA: scaling works for the RGBA output format too.
 func TestWebPScaleRGBA(t *testing.T) {
-	img, err := (&factory{}).New().Decode(sampleTile(t), decoder.DecodeOptions{Scale: 4, Format: decoder.PixelFormatRGBA})
+	img, err := (&factory{}).New().Decode(sampleTile(t), decoder.DecodeOptions{Scale: 4, Format: decoder.RGBA8})
 	if err != nil {
 		t.Fatal(err)
 	}

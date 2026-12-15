@@ -29,6 +29,15 @@ func (d *noneDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (*de
 	if opts.Dst == nil {
 		return nil, fmt.Errorf("decoder/none: Dst is required (uncompressed bytes carry no dimensions): %w", decoder.ErrDestinationSize)
 	}
+	// The stored samples are copied verbatim; the format only has to be
+	// one an RGB8 source can produce.
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/none: %w", err)
+	}
+	if opts.Dst.Format.IsZero() {
+		opts.Dst.Format = format
+	}
 	expect := opts.Dst.Stride * opts.Dst.Height
 	if len(compressed) != expect {
 		return nil, fmt.Errorf("decoder/none: src length %d != Dst.Stride*Height %d: %w", len(compressed), expect, decoder.ErrDestinationSize)

@@ -3,10 +3,7 @@ package resample
 import "github.com/wsilabs/wsireader/decoder"
 
 func bilinearInto(src, dst *decoder.Image, done func() error) error {
-	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := src.Format.BytesPerPixel() // RGB8 or RGBA8, checked by imageInto
 	sx := float64(src.Width) / float64(dst.Width)
 	sy := float64(src.Height) / float64(dst.Height)
 	for dy := 0; dy < dst.Height; dy++ {

@@ -46,7 +46,7 @@ func TestTileEqualsTileInto(t *testing.T) {
 			defer tiler.Close()
 
 			rng := rand.New(rand.NewSource(0))
-			for li, lvl := range tiler.Levels() {
+			for li, lvl := range tiler.Default().Levels {
 				grid := lvl.Grid
 				if grid.W == 0 || grid.H == 0 {
 					continue

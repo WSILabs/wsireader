@@ -34,10 +34,10 @@ func openSampleSlide(t *testing.T) *wsireader.Slide {
 
 func TestReadRegionFullTile(t *testing.T) {
 	slide := openSampleSlide(t)
-	if len(slide.Levels()) == 0 {
+	if len(slide.Default().Levels) == 0 {
 		t.Fatalf("no levels")
 	}
-	lvl := slide.Levels()[0]
+	lvl := &slide.Default().Levels[0]
 	tileW := lvl.TileSize.W
 	tileH := lvl.TileSize.H
 	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: tileW, H: tileH}})
@@ -64,7 +64,7 @@ func TestReadRegionFullTile(t *testing.T) {
 
 func TestReadRegionAcrossTileBoundary(t *testing.T) {
 	slide := openSampleSlide(t)
-	lvl := slide.Levels()[0]
+	lvl := &slide.Default().Levels[0]
 	tileW := lvl.TileSize.W
 	if tileW < 4 || lvl.Size.W < tileW*2 {
 		t.Skip("slide too small for boundary test")
@@ -107,7 +107,7 @@ func TestReadRegionAcrossTileBoundary(t *testing.T) {
 
 func TestReadRegionOutOfBoundsRightEdge(t *testing.T) {
 	slide := openSampleSlide(t)
-	lvl := slide.Levels()[0]
+	lvl := &slide.Default().Levels[0]
 	x := lvl.Size.W - 64
 	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: x, Y: 0}, Size: wsireader.Size{W: 192, H: 64}})
 	testutil.SkipIfNoDecode(t, err)
@@ -147,7 +147,7 @@ func TestReadRegionOutOfBoundsNegative(t *testing.T) {
 
 func TestReadRegionEntirelyOutOfBounds(t *testing.T) {
 	slide := openSampleSlide(t)
-	lvl := slide.Levels()[0]
+	lvl := &slide.Default().Levels[0]
 	_, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: lvl.Size.W + 100, Y: 0}, Size: wsireader.Size{W: 64, H: 64}})
 	if !errors.Is(err, wsireader.ErrRegionEmpty) {
 		t.Errorf("got %v, want ErrRegionEmpty", err)
@@ -156,12 +156,12 @@ func TestReadRegionEntirelyOutOfBounds(t *testing.T) {
 
 func TestReadRegionWithRGBA(t *testing.T) {
 	slide := openSampleSlide(t)
-	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 64, H: 64}}, wsireader.WithFormat(decoder.PixelFormatRGBA))
+	img, err := mustLevel(t, slide, 0).ReadRegion(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 64, H: 64}}, wsireader.WithFormat(decoder.RGBA8))
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatalf("ReadRegion: %v", err)
 	}
-	if img.Format != decoder.PixelFormatRGBA {
+	if img.Format != decoder.RGBA8 {
 		t.Errorf("format: got %v, want RGBA", img.Format)
 	}
 	for i := 3; i < len(img.Pix); i += 4 {
@@ -217,10 +217,10 @@ func TestReadRegionAllFormats(t *testing.T) {
 				t.Fatalf("OpenFile %s: %v", rel, err)
 			}
 			defer slide.Close()
-			if len(slide.Levels()) == 0 {
+			if len(slide.Default().Levels) == 0 {
 				t.Skipf("no levels in %s", rel)
 			}
-			lvl := slide.Levels()[0]
+			lvl := &slide.Default().Levels[0]
 			w := 64
 			if lvl.Size.W < w {
 				w = lvl.Size.W

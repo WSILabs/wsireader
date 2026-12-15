@@ -41,8 +41,8 @@ func TestIDCStrayInstanceLeftOut(t *testing.T) {
 	}
 	tl := r.(*Tiler)
 	defer tl.Close()
-	if n := len(tl.img.Levels); n != 1 || tl.img.Levels[0].Size != (wsireader.Size{W: 2040, H: 1536}) {
-		t.Fatalf("levels = %+v, want only the 2040×1536 level", tl.img.Levels)
+	if n := len(tl.img.Planes[0].Levels); n != 1 || tl.img.Planes[0].Levels[0].Size != (wsireader.Size{W: 2040, H: 1536}) {
+		t.Fatalf("levels = %+v, want only the 2040×1536 level", tl.img.Planes[0].Levels)
 	}
 	rep, err := wsireader.ValidateFile(d)
 	if err != nil {

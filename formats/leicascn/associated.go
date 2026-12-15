@@ -77,10 +77,7 @@ func cropTopLeft(img *decoder.Image, w, h int) *decoder.Image {
 		return img
 	}
 	w, h = min(w, img.Width), min(h, img.Height)
-	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := img.Format.BytesPerPixel()
 	out := decoder.NewImageFormat(w, h, img.Format)
 	for y := 0; y < h; y++ {
 		copy(out.Pix[y*out.Stride:y*out.Stride+w*bpp], img.Pix[y*img.Stride:])

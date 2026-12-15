@@ -186,7 +186,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	images := []wsireader.Pyramid{{
 		Name:   "",
 		Index:  0,
-		Levels: levelToValueSlice(levelImpls),
+		Planes: []wsireader.Plane{{Levels: levelToValueSlice(levelImpls)}},
 	}}
 	return &tiler{md: md, images: images, levelImpls: levelImpls, associated: associated, dirSpecs: dirSpecs, file: file}, nil
 }

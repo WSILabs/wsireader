@@ -44,11 +44,16 @@ type Params struct {
 
 // Decode decompresses the strips, reverses Predictor=2 if present, and
 // interprets the samples into RGB(A) pixels honoring opts.Format
-// (PixelFormatRGB default, or PixelFormatRGBA). opts.Scale != 1 returns
+// (RGB8 for the zero value, or RGBA8; anything else fails with
+// decoder.ErrUnsupportedPixelFormat). opts.Scale != 1 returns
 // decoder.ErrUnsupportedScale — strip formats decode at native resolution.
 func Decode(p Params, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
+	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("tiffstrip: %w", err)
 	}
 	if p.Width <= 0 || p.Height <= 0 {
 		return nil, fmt.Errorf("tiffstrip: invalid dimensions %dx%d", p.Width, p.Height)
@@ -68,7 +73,7 @@ func Decode(p Params, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if p.Predictor == 2 {
 		unapplyHorizontalPredictor(raster, p.Width, p.Height, samples)
 	}
-	return toImage(raster, p.Width, p.Height, samples, p.Photometric, opts.Format), nil
+	return toImage(raster, p.Width, p.Height, samples, p.Photometric, format), nil
 }
 
 // decompress reads every strip, clips each to its row count, and concatenates
@@ -148,10 +153,7 @@ func unapplyHorizontalPredictor(raster []byte, w, h, samples int) {
 // (samples=1) replicates to R=G=B, honoring WhiteIsZero (photometric 0).
 func toImage(raster []byte, w, h, samples, photometric int, format decoder.PixelFormat) *decoder.Image {
 	img := decoder.NewImageFormat(w, h, format)
-	dstBpp := 3
-	if format == decoder.PixelFormatRGBA {
-		dstBpp = 4
-	}
+	dstBpp := img.Format.BytesPerPixel() // RGB8 or RGBA8
 	srcRow := w * samples
 	whiteIsZero := samples == 1 && photometric == 0
 	for y := 0; y < h; y++ {

@@ -39,7 +39,8 @@ var strategies = []tileorder.OrderStrategy{
 	tileorder.RowMajor, tileorder.ColumnMajor, tileorder.HilbertCurve, tileorder.Morton,
 }
 
-type levelKey struct{ pyramid, level int }
+// levelKey keys a level: its plane's internal image id and its index.
+type levelKey struct{ image, level int }
 
 // TilesInFileOrder lists the level's stored tiles sorted by where their
 // bytes live: by source (Slide.Sources index), then offset. Reading tiles
@@ -92,7 +93,7 @@ func (l *Level) TilesInFileOrder(ctx context.Context) ([]StoredTile, error) {
 // Tiles that share a location (see TilesInFileOrder) may be in either
 // order. Errors are TilesInFileOrder's.
 func (l *Level) TileOrder(ctx context.Context) (TileOrder, error) {
-	key := levelKey{l.PyramidIndex, l.Index}
+	key := levelKey{l.image(), l.Index}
 	if v, ok := l.slide.tileOrders.Load(key); ok {
 		return v.(TileOrder), nil
 	}

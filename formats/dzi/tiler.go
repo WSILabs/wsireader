@@ -90,19 +90,18 @@ func (t *Tiler) buildLevels() {
 			overlap:      t.manifest.Overlap,
 		}
 		valueLevels[i] = wsireader.Level{
-			Index:        i,
-			PyramidIndex: i,
-			Size:         wsireader.Size{W: w, H: h},
-			TileSize:     wsireader.Size{W: t.manifest.TileSize, H: t.manifest.TileSize},
-			Grid:         wsireader.Size{W: cols, H: rows},
-			Compression:  comp,
-			Downsample:   float64(l0W) / float64(w),
-			OverlapMode:  mode,
-			Overlapping:  t.manifest.Overlap > 0,
-			TileOverlap:  tov,
+			Index:       i,
+			Size:        wsireader.Size{W: w, H: h},
+			TileSize:    wsireader.Size{W: t.manifest.TileSize, H: t.manifest.TileSize},
+			Grid:        wsireader.Size{W: cols, H: rows},
+			Compression: comp,
+			Downsample:  float64(l0W) / float64(w),
+			OverlapMode: mode,
+			Overlapping: t.manifest.Overlap > 0,
+			TileOverlap: tov,
 		}
 	}
-	t.dziImage = wsireader.Pyramid{Name: "", Index: 0, Levels: valueLevels}
+	t.dziImage = wsireader.Pyramid{Name: "", Index: 0, Planes: []wsireader.Plane{{Levels: valueLevels}}}
 	t.levelEngines = engines
 }
 
@@ -128,7 +127,7 @@ func (t *Tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.levelEngines) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.dziImage.Levels[level], nil
+	return t.dziImage.Planes[0].Levels[level], nil
 }
 
 // AssociatedImages returns nil — a bare DZI has no associated images.

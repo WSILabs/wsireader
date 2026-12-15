@@ -32,7 +32,7 @@ func TestLevels_CMU1Geometry(t *testing.T) {
 	tlr := openCMU1(t)
 	defer tlr.Close()
 
-	levels := tlr.Levels()
+	levels := tlr.Default().Levels
 	// Image is 2220×2967; max(W,H) = 2967 → MaxLevel =
 	// ceil(log2(2967)) = 12. So 13 total levels (0..12).
 	if len(levels) != 13 {
@@ -75,7 +75,7 @@ func TestImages_CMU1SingleImage(t *testing.T) {
 	if got := images[0].Index; got != 0 {
 		t.Errorf("Pyramid.Index = %d, want 0", got)
 	}
-	if got := len(images[0].Levels); got != 13 {
+	if got := len(images[0].Planes[0].Levels); got != 13 {
 		t.Errorf("Pyramid.Levels: got %d, want 13", got)
 	}
 }
@@ -188,7 +188,7 @@ func TestTiles_IteratesGrid(t *testing.T) {
 	defer tlr.Close()
 
 	// Use a small (low-res) level so the iteration is cheap.
-	levels := tlr.Levels()
+	levels := tlr.Default().Levels
 	lastIdx := len(levels) - 1
 	last := levels[lastIdx]
 	count := 0
@@ -208,10 +208,10 @@ func TestWarmLevel_OutOfRange(t *testing.T) {
 	tlr := openCMU1(t)
 	defer tlr.Close()
 
-	if _, err := tlr.Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+	if _, err := tlr.Default().Level(-1); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 		t.Errorf("Level(-1): got %v, want ErrLevelOutOfRange", err)
 	}
-	if _, err := tlr.Level(99); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
+	if _, err := tlr.Default().Level(99); !errors.Is(err, wsireader.ErrLevelOutOfRange) {
 		t.Errorf("Level(99): got %v, want ErrLevelOutOfRange", err)
 	}
 	// In-range warm — currently a no-op stub for v0.16 but must

@@ -71,19 +71,19 @@ func TestDecodeNative(t *testing.T) {
 		c.edit(&in)
 		err := nativeDecodable(in)
 		if !c.valid {
-			if !errors.Is(err, decoder.ErrUnsupportedFormat) {
-				t.Errorf("%s: nativeDecodable = %v, want ErrUnsupportedFormat", c.name, err)
+			if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
+				t.Errorf("%s: nativeDecodable = %v, want ErrUnsupportedPixelFormat", c.name, err)
 			}
 			continue
 		}
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		img, err := decodeNative(c.raw, in, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+		img, err := decodeNative(c.raw, in, decoder.DecodeOptions{Format: decoder.RGB8})
 		if err != nil || !bytes.Equal(img.Pix, c.want) {
 			t.Errorf("%s: RGB = %v, %v; want %v", c.name, img.Pix, err, c.want)
 		}
-		rgba, err := decodeNative(c.raw, in, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+		rgba, err := decodeNative(c.raw, in, decoder.DecodeOptions{Format: decoder.RGBA8})
 		if err != nil || rgba.Pix[3] != 0xFF || rgba.Pix[4] != c.want[3] {
 			t.Errorf("%s: RGBA = %v, %v", c.name, rgba.Pix, err)
 		}
@@ -118,7 +118,7 @@ func TestTilerNativeSeries(t *testing.T) {
 	if raw, err := tl.ImageRawTile(0, 0, 1, 0); err != nil || !bytes.Equal(raw, []byte{9, 9, 9, 9}) {
 		t.Errorf("raw tile (1,0) = %v, %v", raw, err)
 	}
-	img, err := tl.ImageDecodedTile(0, 0, 1, 0, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	img, err := tl.ImageDecodedTile(0, 0, 1, 0, decoder.DecodeOptions{Format: decoder.RGB8})
 	if err != nil || !bytes.Equal(img.Pix, bytes.Repeat([]byte{9}, 12)) {
 		t.Errorf("decoded tile (1,0) = %v, %v", img, err)
 	}

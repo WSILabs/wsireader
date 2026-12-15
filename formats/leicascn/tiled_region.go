@@ -183,7 +183,7 @@ func (r *tiledRegion) bodyMaxSize() int {
 // tiles. Returns io.ErrShortBuffer if dst is too small.
 func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 	if c < 0 || c >= len(r.perChannel) {
-		return 0, wsireader.ErrDimensionUnavailable
+		return 0, errChannelOutOfRange
 	}
 	idx, err := r.indexOf(x, y)
 	if err != nil {
@@ -220,7 +220,7 @@ func (r *tiledRegion) indexOf(x, y int) (int, error) {
 // Splice JPEGTables on the fly if present.
 func (r *tiledRegion) Tile(c, x, y int) ([]byte, error) {
 	if c < 0 || c >= len(r.perChannel) {
-		return nil, wsireader.ErrDimensionUnavailable
+		return nil, errChannelOutOfRange
 	}
 	idx, err := r.indexOf(x, y)
 	if err != nil {
@@ -249,7 +249,7 @@ func (r *tiledRegion) Tile(c, x, y int) ([]byte, error) {
 // single ReadAt. Returns io.ErrShortBuffer if dst is too small.
 func (r *tiledRegion) TileInto(c, x, y int, dst []byte) (int, error) {
 	if c < 0 || c >= len(r.perChannel) {
-		return 0, wsireader.ErrDimensionUnavailable
+		return 0, errChannelOutOfRange
 	}
 	idx, err := r.indexOf(x, y)
 	if err != nil {

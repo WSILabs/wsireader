@@ -11,7 +11,7 @@ import "github.com/wsilabs/wsireader/decoder"
 // helper). Pure-Go memcpy per row.
 func blitInto(src *decoder.Image, srcX, srcY, srcW, srcH int, dst *decoder.Image, dstX, dstY int) {
 	bpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
+	if src.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	rowBytes := srcW * bpp

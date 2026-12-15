@@ -210,7 +210,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		outY1 = it.outSize.Y
 	}
 	stripH := outY1 - outY0
-	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, decoder.PixelFormatRGB)
+	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, decoder.RGB8)
 	fillWhite(stripImg)
 
 	// Compute source-level region covering this strip, in EFFECTIVE
@@ -256,7 +256,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	// resample to output.
 	intermediateW := cx1 - cx0
 	intermediateH := cy1 - cy0
-	intermediate := decoder.NewImageFormat(intermediateW, intermediateH, decoder.PixelFormatRGB)
+	intermediate := decoder.NewImageFormat(intermediateW, intermediateH, decoder.RGB8)
 	fillWhite(intermediate)
 
 	tileW := it.effTileW
@@ -385,7 +385,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	if err := it.cancelCtx.Err(); err != nil {
 		return nil, err
 	}
-	scratch := decoder.NewImageFormat(it.outSize.X, stripH, decoder.PixelFormatRGB)
+	scratch := decoder.NewImageFormat(it.outSize.X, stripH, decoder.RGB8)
 	fillWhite(scratch)
 	if intermediate.Width > 0 && intermediate.Height > 0 {
 		if err := resampleImageIntoUsing(it.cancelCtx, intermediate, scratch, it.cfg.kernel); err != nil {

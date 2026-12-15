@@ -33,14 +33,14 @@ func TestViaCodecPNG(t *testing.T) {
 	data := makePNG(t, 8, 6, color.RGBA{R: 10, G: 20, B: 30, A: 255})
 
 	t.Run("RGB", func(t *testing.T) {
-		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.RGB8})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if img.Width != 8 || img.Height != 6 {
 			t.Fatalf("dims %dx%d, want 8x6", img.Width, img.Height)
 		}
-		if img.Format != decoder.PixelFormatRGB {
+		if img.Format != decoder.RGB8 {
 			t.Errorf("format = %v, want RGB", img.Format)
 		}
 		if img.Pix[0] != 10 || img.Pix[1] != 20 || img.Pix[2] != 30 {
@@ -49,11 +49,11 @@ func TestViaCodecPNG(t *testing.T) {
 	})
 
 	t.Run("RGBA keeps alpha", func(t *testing.T) {
-		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.RGBA8})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if img.Format != decoder.PixelFormatRGBA || img.Pix[3] != 255 {
+		if img.Format != decoder.RGBA8 || img.Pix[3] != 255 {
 			t.Errorf("format=%v alpha=%d, want RGBA / 255", img.Format, img.Pix[3])
 		}
 	})

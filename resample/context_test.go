@@ -11,16 +11,16 @@ import (
 // ImageIntoContext stops on a done context, for every kernel, and matches
 // ImageInto when the context stays live.
 func TestImageIntoContext(t *testing.T) {
-	src := decoder.NewImageFormat(300, 200, decoder.PixelFormatRGB)
+	src := decoder.NewImageFormat(300, 200, decoder.RGB8)
 	for i := range src.Pix {
 		src.Pix[i] = byte(i * 7)
 	}
 	for _, k := range []Kernel{Nearest, Bilinear, Lanczos, Box} {
-		want := decoder.NewImageFormat(150, 100, decoder.PixelFormatRGB)
+		want := decoder.NewImageFormat(150, 100, decoder.RGB8)
 		if err := ImageInto(src, want, k); err != nil {
 			t.Fatal(err)
 		}
-		got := decoder.NewImageFormat(150, 100, decoder.PixelFormatRGB)
+		got := decoder.NewImageFormat(150, 100, decoder.RGB8)
 		if err := ImageIntoContext(context.Background(), src, got, k); err != nil {
 			t.Fatal(err)
 		}
@@ -29,7 +29,7 @@ func TestImageIntoContext(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if err := ImageIntoContext(ctx, src, decoder.NewImageFormat(150, 100, decoder.PixelFormatRGB), k); !errors.Is(err, context.Canceled) {
+		if err := ImageIntoContext(ctx, src, decoder.NewImageFormat(150, 100, decoder.RGB8), k); !errors.Is(err, context.Canceled) {
 			t.Errorf("kernel %d: cancelled context: err = %v, want context.Canceled", k, err)
 		}
 	}

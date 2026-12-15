@@ -27,7 +27,7 @@ func lanczosWeight(x float64) float64 {
 // with cached, pre-normalized weights and no transcendental in the hot
 // loops. Output matches the original non-separable convolution to within
 // 1 LSB per channel (TestLanczosSeparableEquivalence). Handles both
-// PixelFormatRGB (3 bpp) and PixelFormatRGBA (4 bpp) via src/dst.Stride.
+// RGB8 (3 bpp) and RGBA8 (4 bpp) via src/dst.Stride.
 func lanczosInto(src, dst *decoder.Image, done func() error) error {
 	return lanczosSeparableInto(src, dst, done)
 }

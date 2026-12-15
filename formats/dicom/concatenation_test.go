@@ -42,7 +42,7 @@ func TestConcatenationLevels(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tl.Close()
-	if n := len(tl.Pyramids()[0].Levels); n != 10 {
+	if n := len(tl.Pyramids()[0].Planes[0].Levels); n != 10 {
 		t.Fatalf("%d levels, want 10", n)
 	}
 	l0, _ := tl.Level(0, 0)
@@ -72,7 +72,7 @@ func TestConcatenationRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	l0, l1 := s.Levels()[0], s.Levels()[1]
+	l0, l1 := &s.Default().Levels[0], &s.Default().Levels[1]
 	const ts = 512
 
 	for part := 0; part < 2; part++ {
@@ -84,7 +84,7 @@ func TestConcatenationRegistration(t *testing.T) {
 			if !dicom.HasTile(tl, 1, tx/2, ty/2) || !dicom.HasTile(tl, 1, tx/2+1, ty/2) {
 				continue
 			}
-			a, err := l0.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts, Y: ty * ts}, Size: wsireader.Size{W: ts, H: ts}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			a, err := l0.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts, Y: ty * ts}, Size: wsireader.Size{W: ts, H: ts}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)
@@ -93,12 +93,12 @@ func TestConcatenationRegistration(t *testing.T) {
 				continue // background: matches anything
 			}
 			half := downsample2(a)
-			b, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts / 2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			b, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx * ts / 2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)
 			}
-			shifted, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx*ts/2 + ts/2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.PixelFormatRGB))
+			shifted, err := l1.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: tx*ts/2 + ts/2, Y: ty * ts / 2}, Size: wsireader.Size{W: ts / 2, H: ts / 2}}, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				testutil.SkipIfNoDecode(t, err)
 				t.Fatal(err)

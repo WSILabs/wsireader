@@ -143,7 +143,6 @@ func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImag
 }
 
 func (l *tiledImage) Index() int                         { return l.index }
-func (l *tiledImage) PyramidIndex() int                  { return l.pyrIndex }
 func (l *tiledImage) Size() wsireader.Size               { return l.size }
 func (l *tiledImage) TileSize() wsireader.Size           { return l.tileSize }
 func (l *tiledImage) Grid() wsireader.Size               { return l.grid }
@@ -154,7 +153,6 @@ func (l *tiledImage) Compression() wsireader.Compression { return l.compression 
 // source TIFF carries XResolution / YResolution / ResolutionUnit
 // tags; per-level MPP isn't a distinct concept in generic TIFFs.
 func (l *tiledImage) MPP() wsireader.MPP           { return wsireader.MPP{} }
-func (l *tiledImage) FocalPlane() float64          { return 0 }
 func (l *tiledImage) TileOverlap() wsireader.Point { return wsireader.Point{} }
 
 func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
@@ -271,15 +269,6 @@ func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	return n, nil
-}
-
-// TileAt is the multi-dim entry point. Generic-TIFF is 2D-only;
-// non-zero Z/C/T yields ErrDimensionUnavailable.
-func (l *tiledImage) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
 }
 
 // TileReader returns an io.ReadCloser over the tile bytes. For the

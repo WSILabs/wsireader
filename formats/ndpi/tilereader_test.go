@@ -33,7 +33,7 @@ func TestNDPITileReaderMatchesTile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tiler.Close()
-	for i, lvl := range tiler.Levels() {
+	for i, lvl := range tiler.Default().Levels {
 		direct, err := lvl.Tile(0, 0)
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
@@ -78,7 +78,7 @@ func TestNDPITilesIterRowMajor(t *testing.T) {
 	}
 	defer tiler.Close()
 	const levelIdx = 3
-	lvl, err := tiler.Level(levelIdx)
+	lvl, err := tiler.Default().Level(levelIdx)
 	if err != nil {
 		t.Fatal(err)
 	}

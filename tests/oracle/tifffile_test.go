@@ -113,7 +113,7 @@ func runTifffileBIFParityOnSlide(t *testing.T, slide string) {
 		}
 	}()
 
-	for li, lvl := range tiler.Levels() {
+	for li, lvl := range tiler.Default().Levels {
 		positions := samplePositions(lvl.Grid, false)
 		for _, pos := range positions {
 			our, err := lvl.Tile(pos.X, pos.Y)
@@ -156,7 +156,7 @@ func runTifffileParityOnSlide(t *testing.T, slide string) {
 	}()
 
 	for ii, img := range tiler.Pyramids() {
-		for li, lvl := range img.Levels {
+		for li, lvl := range img.Planes[0].Levels {
 			// Only tiled levels — OneFrame uses a transformed pipeline
 			// with no straight-byte tifffile reference. Detect via
 			// TileSize() vs Grid() consistency: tiled pages have

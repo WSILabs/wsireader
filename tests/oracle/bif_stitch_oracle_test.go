@@ -81,7 +81,7 @@ func TestBIFStitchPixelOracle(t *testing.T) {
 	}
 	defer s.Close()
 
-	lvl, err := s.Pyramid(0).Level(0)
+	lvl, err := s.Default().Level(0)
 	if err != nil {
 		t.Fatalf("Level(0): %v", err)
 	}

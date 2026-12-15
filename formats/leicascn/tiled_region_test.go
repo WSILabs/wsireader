@@ -118,10 +118,10 @@ func TestTiledRegion_Fluorescence_PerChannelDispatch(t *testing.T) {
 	}
 }
 
-func TestTiledRegion_ChannelOOBReturnsErrDimensionUnavailable(t *testing.T) {
+func TestTiledRegion_ChannelOOBReturnsErrChannelOutOfRange(t *testing.T) {
 	tr := helperBuildRegionLevel0(t, "Leica-Fluorescence-1.scn")
 	_, err := tr.Tile(3, 0, 0) // SizeC=3 → valid range [0..2]
-	if !errors.Is(err, wsireader.ErrDimensionUnavailable) {
-		t.Errorf("got %v, want ErrDimensionUnavailable", err)
+	if !errors.Is(err, errChannelOutOfRange) {
+		t.Errorf("got %v, want errChannelOutOfRange", err)
 	}
 }

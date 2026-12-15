@@ -78,7 +78,7 @@ func (l *Level) TileLocation(tx, ty int) (TileLocation, error) {
 		}
 		return TileLocation{}, &TileError{Level: l.Index, X: tx, Y: ty, Err: ErrTileNotStored}
 	}
-	src, off, n, err := loc.ImageTileLocation(l.PyramidIndex, l.Index, tx, ty)
+	src, off, n, err := loc.ImageTileLocation(l.image(), l.Index, tx, ty)
 	if err != nil {
 		return TileLocation{}, err
 	}

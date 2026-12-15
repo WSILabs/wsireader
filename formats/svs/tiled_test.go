@@ -118,11 +118,11 @@ func TestSvsTilerOpenAndLevel(t *testing.T) {
 	defer tiler.Close()
 
 	imgs := tiler.Pyramids()
-	if len(imgs) != 1 || len(imgs[0].Levels) != 1 {
+	if len(imgs) != 1 || len(imgs[0].Planes[0].Levels) != 1 {
 		t.Fatalf("images/levels: got %d images, %d levels; want 1 image, 1 level",
 			len(imgs), func() int {
 				if len(imgs) > 0 {
-					return len(imgs[0].Levels)
+					return len(imgs[0].Planes[0].Levels)
 				}
 				return 0
 			}())
@@ -447,16 +447,16 @@ func TestSvsTilerSkipsNonTiledPages(t *testing.T) {
 	}
 	defer tiler.Close()
 	imgs := tiler.Pyramids()
-	if len(imgs) != 1 || len(imgs[0].Levels) != 1 {
+	if len(imgs) != 1 || len(imgs[0].Planes[0].Levels) != 1 {
 		t.Fatalf("images/levels: got %d images with %d levels; want 1 image, 1 level (non-tiled page should be skipped)",
 			len(imgs), func() int {
 				if len(imgs) > 0 {
-					return len(imgs[0].Levels)
+					return len(imgs[0].Planes[0].Levels)
 				}
 				return 0
 			}())
 	}
-	lvl := imgs[0].Levels[0]
+	lvl := imgs[0].Planes[0].Levels[0]
 	if lvl.Index != 0 {
 		t.Errorf("level Index: got %d, want 0 (contiguous level indexing)", lvl.Index)
 	}

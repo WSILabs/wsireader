@@ -45,14 +45,14 @@ func TestLegacyClassicTIFFBIF(t *testing.T) {
 				t.Fatalf("format = %s, want bif (legacy classic-TIFF iScan must route to the BIF reader)", s.Format())
 			}
 
-			p := s.Pyramid(0)
+			p := s.Default()
 			if len(p.Levels) < 2 {
 				t.Fatalf("levels = %d, want a multi-level pyramid", len(p.Levels))
 			}
 
 			// Read every tile of the smallest level; none must error.
 			li := len(p.Levels) - 1
-			lv, err := s.Level(li)
+			lv, err := s.Default().Level(li)
 			if err != nil {
 				t.Fatalf("Level(%d): %v", li, err)
 			}
@@ -66,12 +66,12 @@ func TestLegacyClassicTIFFBIF(t *testing.T) {
 			}
 
 			// A mid-grid base tile decodes to the level's tile size with content.
-			base, err := s.Level(0)
+			base, err := s.Default().Level(0)
 			if err != nil {
 				t.Fatalf("Level(0): %v", err)
 			}
 			bg := p.Levels[0].Grid
-			img, err := base.DecodedTile(bg.W/2, bg.H/2, wsireader.WithFormat(decoder.PixelFormatRGB))
+			img, err := base.DecodedTile(bg.W/2, bg.H/2, wsireader.WithFormat(decoder.RGB8))
 			if err != nil {
 				t.Fatalf("L0 DecodedTile: %v", err)
 			}
@@ -81,7 +81,7 @@ func TestLegacyClassicTIFFBIF(t *testing.T) {
 
 			// Associated images (label/overview) are present and decode.
 			for _, a := range s.AssociatedImages() {
-				if _, err := a.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB}); err != nil {
+				if _, err := a.Decode(decoder.DecodeOptions{Format: decoder.RGB8}); err != nil {
 					t.Errorf("associated %q Decode: %v", a.Type(), err)
 				}
 			}

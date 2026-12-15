@@ -134,7 +134,7 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 	dec := fac.New()
 	defer dec.Close()
 
-	out := decoder.NewImageFormat(l.size.W, l.size.H, decoder.PixelFormatRGB)
+	out := decoder.NewImageFormat(l.size.W, l.size.H, decoder.RGB8)
 	var buf []byte
 	for s := range offs {
 		plane, row0 := s/perPlane, (s%perPlane)*int(rps)
@@ -146,7 +146,7 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 		if err := tiff.ReadAtFull(l.reader, b, int64(offs[s])); err != nil {
 			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
 		}
-		img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+		img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.RGB8})
 		if err != nil {
 			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
 		}
@@ -176,7 +176,7 @@ func (l *stripImage) crop(x, y int) (*decoder.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := decoder.NewImageFormat(l.tileSize.W, l.tileSize.H, decoder.PixelFormatRGB)
+	t := decoder.NewImageFormat(l.tileSize.W, l.tileSize.H, decoder.RGB8)
 	for i := range t.Pix {
 		t.Pix[i] = 0xFF
 	}
@@ -198,6 +198,10 @@ func (l *stripImage) decodedTile(x, y int, opts decoder.DecodeOptions) (*decoder
 	if !l.inGrid(x, y) {
 		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("ome: strip level: %w", err)
+	}
 	t, err := l.crop(x, y)
 	if err != nil {
 		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
@@ -213,10 +217,10 @@ func (l *stripImage) decodedTile(x, y int, opts decoder.DecodeOptions) (*decoder
 	default:
 		return nil, decoder.ErrUnsupportedScale
 	}
-	if opts.Format != decoder.PixelFormatRGBA {
+	if format != decoder.RGBA8 {
 		return t, nil
 	}
-	o := decoder.NewImageFormat(t.Width, t.Height, decoder.PixelFormatRGBA)
+	o := decoder.NewImageFormat(t.Width, t.Height, decoder.RGBA8)
 	for r := 0; r < t.Height; r++ {
 		s, d := t.Pix[r*t.Stride:], o.Pix[r*o.Stride:]
 		for c := 0; c < t.Width; c++ {

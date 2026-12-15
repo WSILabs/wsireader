@@ -21,6 +21,10 @@ var errBMP = errors.New("assocdecode: bmp")
 // bottom-up). Other variants (palettes, bitfields, RLE) fail rather than
 // being guessed at. opts.Scale 1/2/4/8 downscales like the PNG path.
 func decodeBMP(data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errBMP, err)
+	}
 	if len(data) < 14+40 || data[0] != 'B' || data[1] != 'M' {
 		return nil, fmt.Errorf("%w: not a bitmap (%d bytes)", errBMP, len(data))
 	}
@@ -50,11 +54,8 @@ func decodeBMP(data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) 
 	if pixOff < 14+int64(hdr) || pixOff+stride*h > int64(len(data)) {
 		return nil, fmt.Errorf("%w: %d×%d pixels at offset %d need %d bytes, have %d", errBMP, w, h, pixOff, pixOff+stride*h, len(data))
 	}
-	out := decoder.NewImageFormat(int(w), int(h), opts.Format)
-	bppOut := 3
-	if out.Format == decoder.PixelFormatRGBA {
-		bppOut = 4
-	}
+	out := decoder.NewImageFormat(int(w), int(h), format)
+	bppOut := out.Format.BytesPerPixel() // RGB8 or RGBA8
 	in := int(bpp / 8)
 	for y := 0; y < int(h); y++ {
 		sy := int64(y)

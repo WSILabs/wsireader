@@ -173,13 +173,11 @@ func newTiledImage(
 }
 
 func (l *tiledImage) Index() int                         { return l.index }
-func (l *tiledImage) PyramidIndex() int                  { return l.pyrIndex }
 func (l *tiledImage) Size() wsireader.Size               { return l.size }
 func (l *tiledImage) TileSize() wsireader.Size           { return l.tileSize }
 func (l *tiledImage) Grid() wsireader.Size               { return l.grid }
 func (l *tiledImage) Compression() wsireader.Compression { return l.compression }
 func (l *tiledImage) MPP() wsireader.MPP                 { return l.mpp }
-func (l *tiledImage) FocalPlane() float64                { return 0 }
 func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
 
 // indexOf computes the row-major tile index for (x, y) and validates the
@@ -197,24 +195,6 @@ func (l *tiledImage) indexOf(x, y int) (int, error) {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
 	}
 	return idx, nil
-}
-
-// Tile returns the tile at (x, y) as a standalone valid JPEG (for
-// JPEG-compressed pages) or the raw JP2K codestream (for JP2K pages).
-//
-// For JPEG pages, the per-tile TIFF payload is an abbreviated scan without
-// DQT/DHT tables — usable only alongside the page-level JPEGTables tag.
-// Tile() splices tables[2:-2] and an Adobe APP14 RGB colorspace marker
-// before SOS so the returned bytes decode as a self-contained JPEG. The
-// output matches Python opentile's SvsTiledImage.get_tile byte-for-byte.
-// TileAt is the multi-dim entry point. SVS is 2D-only, so any
-// non-zero Z, C, or T yields ErrDimensionUnavailable; otherwise
-// delegates to Tile(x, y).
-func (l *tiledImage) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
 }
 
 func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
@@ -277,6 +257,15 @@ func (l *tiledImage) warm() error {
 	return nil
 }
 
+// Tile returns the tile at (x, y) as a standalone valid JPEG (for
+// JPEG-compressed pages) or the raw JP2K codestream (for JP2K pages).
+//
+// For JPEG pages, the per-tile TIFF payload is an abbreviated scan without
+// DQT/DHT tables — usable only alongside the page-level JPEGTables tag.
+// Tile() splices tables[2:-2] and an Adobe APP14 RGB colorspace marker
+// before SOS so the returned bytes decode as a self-contained JPEG. The
+// output matches Python opentile's SvsTiledImage.get_tile byte-for-byte.
+//
 // Tile keeps the v0.8-and-earlier fast path: read tile bytes, splice
 // JPEGTables if needed, return the result. Allocates only the
 // final output (one alloc on no-splice; one read scratch + one

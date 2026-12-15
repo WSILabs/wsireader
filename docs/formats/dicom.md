@@ -36,7 +36,7 @@ associated image.
 | HTJ2K levels (`.201` / `.202` / `.203`) | ✅ | openjph decode. `github.com/WSILabs/dicom` recognizes the HTJ2K transfer syntaxes directly, so the cold-path parse is a plain `ParseFile`. (Upstream `suyashkumar/dicom` v1.1.0 didn't know them and SIGSEGV'd on the nil byte order, so `internal/dicom` used to substitute a `.91` proxy UID in the meta header; that workaround was retired when we moved to the fork.) Color verified within 5 LSB vs the original JPEG (ojph_compress + pydicom lossless transcode). Subject to the `nohtj2k` build tag |
 | Uncompressed associated images | ✅ | `decoder/none` raw passthrough; Leica GT450 label |
 | JPEG associated images | ✅ | label / overview / thumbnail per `ImageType` tokens |
-| `Levels()` / `Metadata()` / tile reads via `Level.Tile` / `Level.DecodedTile` / `Level.ReadRegion` / `Pyramid.ScaledStrips` | ✅ | Standard wsireader interfaces |
+| Navigation (`Default()`, `Pyramid` → `Plane` → `Level`) / `Metadata()` / tile reads via `Level.Tile` / `Level.DecodedTile` / `Level.ReadRegion` / `Plane.ScaledStrips` | ✅ | Standard wsireader interfaces |
 | Verified scanners | Leica GT450, 3DHISTECH, Grundium | Cross-scanner byte-identical frame extraction confirmed |
 | `wsireader.FormatDICOM` enum | ✅ | Format string `"dicom"` |
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |

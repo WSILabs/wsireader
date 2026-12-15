@@ -119,6 +119,10 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	if scale != 1 && scale != 2 && scale != 4 && scale != 8 {
 		return nil, fmt.Errorf("decoder/jpeg: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpeg: %w", err)
+	}
 
 	// Read JPEG header to get full-resolution dimensions.
 	var srcW, srcH, subsamp, colorspace C.int
@@ -143,26 +147,23 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		return nil, fmt.Errorf("decoder/jpeg: invalid dimensions %dx%d: %w", outW, outH, decoder.ErrCorruptInput)
 	}
 
-	var pixelFormat C.int
-	bpp := 3
-	switch opts.Format {
-	case decoder.PixelFormatRGBA:
-		pixelFormat = C.TJPF_RGBA
-		bpp = 4
-	default:
-		pixelFormat = C.TJPF_RGB
-		bpp = 3
+	pixelFormat, bpp := C.int(C.TJPF_RGB), 3
+	if format == decoder.RGBA8 {
+		pixelFormat, bpp = C.TJPF_RGBA, 4
 	}
 
 	var dst *decoder.Image
 	if opts.Dst == nil {
-		dst = decoder.NewImageFormat(outW, outH, opts.Format)
+		dst = decoder.NewImageFormat(outW, outH, format)
 	} else {
 		if opts.Dst.Width != outW || opts.Dst.Height != outH {
 			return nil, fmt.Errorf("decoder/jpeg: dst %dx%d != decoded %dx%d: %w",
 				opts.Dst.Width, opts.Dst.Height, outW, outH, decoder.ErrDestinationSize)
 		}
 		dst = opts.Dst
+		if dst.Format.IsZero() {
+			dst.Format = format
+		}
 	}
 
 	stride := outW * bpp

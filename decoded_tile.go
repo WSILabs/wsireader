@@ -21,8 +21,8 @@ type decodedTiler interface {
 }
 
 // imageDecodedTile is the logic-bearing decoded-tile read, backing
-// (*Level).DecodedTile via its (PyramidIndex, Index) coordinates. The
-// output pixel format defaults to PixelFormatRGB; override via
+// (*Level).DecodedTile via its (plane image id, Index) coordinates. The
+// output pixel format defaults to RGB8; override via
 // WithFormat. JPEG sources support IDCT-time scaling via WithScale.
 //
 // Requires that a decoder for the level's Compression is registered.
@@ -196,11 +196,11 @@ func copyImageInto(src, dst *decoder.Image) error {
 			src.Width, src.Height, dst.Width, dst.Height)
 	}
 	srcBpp := 3
-	if src.Format == decoder.PixelFormatRGBA {
+	if src.Format == decoder.RGBA8 {
 		srcBpp = 4
 	}
 	dstBpp := 3
-	if dst.Format == decoder.PixelFormatRGBA {
+	if dst.Format == decoder.RGBA8 {
 		dstBpp = 4
 	}
 	if srcBpp == dstBpp && src.Stride == dst.Stride {

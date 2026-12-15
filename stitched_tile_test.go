@@ -13,7 +13,7 @@ import (
 
 // fillTile makes a tileW x tileH RGB image whose every pixel is (r,g,0).
 func fillTile(w, h int, r, g byte) *decoder.Image {
-	img := decoder.NewImageFormat(w, h, decoder.PixelFormatRGB)
+	img := decoder.NewImageFormat(w, h, decoder.RGB8)
 	for i := 0; i+2 < len(img.Pix); i += 3 {
 		img.Pix[i] = r
 		img.Pix[i+1] = g
@@ -31,7 +31,7 @@ func TestLevelStitchedGrid(t *testing.T) {
 func TestCompositeStitchedLoopBlitsIntersectingTiles(t *testing.T) {
 	// One tile at origin (0,0), 100x100; dst covers stitched rect [0,0,100,100).
 	rl := &fakeLayoutReader{originX: 0}
-	dst := decoder.NewImageFormat(100, 100, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(100, 100, decoder.RGB8)
 	fillWhite(dst)
 	err := compositeStitchedLoop(rl, 0, 0, 0, 0, 0, 100, 100, 100, 100, dst,
 		func(col, row int) (*decoder.Image, error) { return fillTile(100, 100, 42, 7), nil })
@@ -102,7 +102,7 @@ func (f *fakeStitchReader) Level(image, level int) (Level, error) {
 }
 func (f *fakeStitchReader) Pyramids() []Pyramid {
 	lvl, _ := f.Level(0, 0)
-	return []Pyramid{{Levels: []Level{lvl}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{lvl}}}}}
 }
 func (f *fakeStitchReader) AssociatedImages() []AssociatedImage { return nil }
 func (f *fakeStitchReader) Metadata() Metadata                  { return Metadata{} }

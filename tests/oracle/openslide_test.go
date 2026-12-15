@@ -93,7 +93,7 @@ func runOpenslideParityOnBIF(t *testing.T, slide string) {
 		}
 	}()
 
-	for li, lvl := range tiler.Levels() {
+	for li, lvl := range tiler.Default().Levels {
 		if ov := lvl.TileOverlap; ov.X != 0 || ov.Y != 0 {
 			t.Logf("level %d: skipping (TileOverlap=%v; openslide composes neighbors)", li, ov)
 			continue

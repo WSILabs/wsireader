@@ -181,13 +181,12 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 		levelImpls[li] = cmpl
 		valueLevels[li] = wsireader.Level{
-			Index:        li,
-			PyramidIndex: li,
-			Size:         cmpl.size,
-			TileSize:     cmpl.tileSize,
-			Grid:         cmpl.grid,
-			Compression:  cmpl.compression,
-			Downsample:   float64(l0Width) / float64(cmpl.size.W),
+			Index:       li,
+			Size:        cmpl.size,
+			TileSize:    cmpl.tileSize,
+			Grid:        cmpl.grid,
+			Compression: cmpl.compression,
+			Downsample:  float64(l0Width) / float64(cmpl.size.W),
 		}
 	}
 
@@ -199,7 +198,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 	}
 
-	images := []wsireader.Pyramid{{Name: "", Index: 0, Levels: valueLevels}}
+	images := []wsireader.Pyramid{{Name: "", Index: 0, Planes: []wsireader.Plane{{Levels: valueLevels}}}}
 
 	sizeC := 1
 	if len(composite) > 0 {

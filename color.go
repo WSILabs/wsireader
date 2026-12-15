@@ -42,7 +42,7 @@ var rgbScratch = sync.Pool{New: func() any { b := make([]byte, 3*rgbaChunk); ret
 // are packed to RGB in chunks, converted and written back with alpha
 // untouched, as lcms2's own RGBA transform with cmsFLAGS_COPY_ALPHA does.
 func (t *srgbTransform) convert(img *decoder.Image) {
-	if img.Format != decoder.PixelFormatRGBA {
+	if img.Format != decoder.RGBA8 {
 		t.apply(img.Pix, img.Width, img.Height, img.Stride)
 		return
 	}
@@ -86,12 +86,13 @@ type slideColor struct {
 	byProfile map[string]*profileColor
 }
 
-// checkFormat accepts the pixel formats a transform converts.
+// checkFormat accepts the pixel formats a transform converts: RGB8 and
+// RGBA8, and the zero (native) format, which is RGB8 for every plane today.
 func checkFormat(f decoder.PixelFormat) error {
-	if f == decoder.PixelFormatRGB || f == decoder.PixelFormatRGBA {
+	if f = decoder.Resolve(f, decoder.RGB8); f == decoder.RGB8 || f == decoder.RGBA8 {
 		return nil
 	}
-	return fmt.Errorf("%w: pixel format %d is not RGB", ErrICCProfileUnusable, f)
+	return fmt.Errorf("%w: pixel format %v is not RGB", ErrICCProfileUnusable, f)
 }
 
 // profileColorFor returns the cache entry for profile (non-empty),
@@ -176,7 +177,7 @@ func (s *Slide) closeColor() {
 }
 
 // CheckSRGB reports whether [WithSRGB] reads of this slide's pyramid
-// pixels (Level, Pyramid and render reads) will succeed; for an associated
+// pixels (Level, Plane and render reads) will succeed; for an associated
 // image see [Slide.CheckAssociatedSRGB]. It returns nil when the slide has an ICC profile lcms2 can use, and also
 // when it has no profile: untagged pixels are taken as sRGB and returned as
 // decoded. Otherwise it returns the error those reads would:
@@ -185,7 +186,7 @@ func (s *Slide) closeColor() {
 // can't use the profile. The answer is fixed for the life of the Slide, so
 // a caller can check once at open instead of handling it on every read.
 func (s *Slide) CheckSRGB() error {
-	_, err := s.srgbTransformFor(decoder.PixelFormatRGB)
+	_, err := s.srgbTransformFor(decoder.RGB8)
 	return err
 }
 
@@ -197,9 +198,9 @@ func (s *Slide) CheckSRGB() error {
 // true.
 //
 // The slide's profile describes pixels that come from the pyramid, so use
-// ToSRGB only for those: ScaledStrips strips, or Level/Pyramid reads made
+// ToSRGB only for those: ScaledStrips strips, or Level/Plane reads made
 // without [WithSRGB]. The [WithSRGB] decode option does this for the Level,
-// Pyramid and render reads. Associated images (labels, overviews, stored
+// Plane and render reads. Associated images (labels, overviews, stored
 // thumbnails) are not described by the slide's profile: decode them with
 // [Slide.DecodeAssociated], which applies the image's own profile if it
 // has one. Safe for concurrent use; the transform is built once per
@@ -221,7 +222,7 @@ func (s *Slide) ToSRGB(img *decoder.Image) bool {
 }
 
 // WithSRGB converts decoded pixels from the slide's ICC profile to sRGB.
-// It is honored by the Level, Pyramid and RenderThumbnail/RenderMacro
+// It is honored by the Level, Plane and RenderThumbnail/RenderMacro
 // reads, whose pixels come from the pyramid, and by
 // [Slide.DecodeAssociated], which applies an associated image's own
 // profile instead (see [Slide.AssociatedColor]). The returned image's
@@ -238,14 +239,6 @@ func WithSRGB() DecodeOption {
 	return func(c *decodeConfig) { c.srgb = true }
 }
 
-// checkSRGB fails a read before decoding when WithSRGB can't be honored.
-func (s *Slide) checkSRGB(opts []DecodeOption) error {
-	if !newDecodeConfig(opts).srgb {
-		return nil
-	}
-	return s.CheckSRGB()
-}
-
 // finishSRGB applies WithSRGB to a public read's result.
 func (s *Slide) finishSRGB(img *decoder.Image, opts []DecodeOption) error {
 	if img == nil || img.ColorManaged || !newDecodeConfig(opts).srgb {
@@ -257,11 +250,4 @@ func (s *Slide) finishSRGB(img *decoder.Image, opts []DecodeOption) error {
 		img.ColorManaged = true
 	}
 	return err
-}
-
-// resetColorManaged clears a reused Into destination's flag before a read.
-func resetColorManaged(dst *decoder.Image) {
-	if dst != nil {
-		dst.ColorManaged = false
-	}
 }

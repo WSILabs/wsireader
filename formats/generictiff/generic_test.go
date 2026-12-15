@@ -102,16 +102,16 @@ func TestFactoryOpen_CMU1(t *testing.T) {
 		t.Errorf("Format() = %v, want %v", got, wsireader.FormatGenericTIFF)
 	}
 	imgs := tlr.Pyramids()
-	if len(imgs) == 0 || len(imgs[0].Levels) != 9 {
+	if len(imgs) == 0 || len(imgs[0].Planes[0].Levels) != 9 {
 		t.Errorf("len(Pyramids[0].Levels) = %d, want 9", func() int {
 			if len(imgs) > 0 {
-				return len(imgs[0].Levels)
+				return len(imgs[0].Planes[0].Levels)
 			}
 			return 0
 		}())
 	}
-	if len(imgs) > 0 && len(imgs[0].Levels) > 0 {
-		l0 := imgs[0].Levels[0]
+	if len(imgs) > 0 && len(imgs[0].Planes[0].Levels) > 0 {
+		l0 := imgs[0].Planes[0].Levels[0]
 		if l0.Size.W != 46000 || l0.Size.H != 32914 {
 			t.Errorf("L0 size = %v, want 46000×32914", l0.Size)
 		}
@@ -423,7 +423,7 @@ func TestFactoryOpen_COGWSI_WSITagShortCircuit(t *testing.T) {
 			if len(imgs) == 0 {
 				t.Fatalf("Pyramids() returned empty slice")
 			}
-			levels := imgs[0].Levels
+			levels := imgs[0].Planes[0].Levels
 			if len(levels) != tc.wantLevels {
 				t.Fatalf("levels = %d, want %d", len(levels), tc.wantLevels)
 			}

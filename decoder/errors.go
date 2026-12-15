@@ -17,9 +17,13 @@ var (
 	// 4, 8; other decoders accept only 1.
 	ErrUnsupportedScale = errors.New("decoder: scale factor not supported by this codec")
 
-	// ErrUnsupportedFormat is returned by Decode when DecodeOptions.Format
-	// is not producible by the decoder.
-	ErrUnsupportedFormat = errors.New("decoder: pixel format not supported by this codec")
+	// ErrUnsupportedPixelFormat is returned when a decode or read is asked
+	// for a PixelFormat it can't produce (DecodeOptions.Format,
+	// wsireader.WithFormat, an Into destination's Format), or when stored
+	// pixels have a layout wsireader can't decode yet (e.g. >8-bit DICOM
+	// native frames). Every codec and reader today produces RGB8 and RGBA8
+	// only.
+	ErrUnsupportedPixelFormat = errors.New("decoder: unsupported pixel format")
 
 	// ErrDestinationSize is returned by Decode when DecodeOptions.Dst
 	// is non-nil but its dimensions don't match the decoded size.

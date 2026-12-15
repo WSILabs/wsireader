@@ -41,6 +41,16 @@ int main(int argc, char** argv) {
         fprintf(stderr, "FAIL: api version %d.%d\n", major, minor);
         return 1;
     }
+#if WR_API_VERSION_MAJOR >= 2
+    /* API 2.0 navigation: plane and level handles. (Guarded so this file,
+     * which CI takes from the workflow's revision, still builds against an
+     * older release's 1.x header.) */
+    if (!dlsym(h, "wr_plane_get") || !dlsym(h, "wr_default_plane") || !dlsym(h, "wr_level_get")) {
+        const char* e = dlerror();
+        fprintf(stderr, "FAIL: API %d library without the 2.0 navigation: %s\n", major, e ? e : "?");
+        return 1;
+    }
+#endif
     /* A failing call sets the per-thread error. */
     wr_slide s = 0;
     int rc = open("/nonexistent/slide.svs", NULL, &s);

@@ -43,11 +43,6 @@ type level struct {
 // resolution).
 func (l *level) Index() int { return l.wsireaderIdx }
 
-// PyramidIndex returns the position of this level within its
-// parent Image's pyramid. Always equal to Index() for SZI
-// (single-image format).
-func (l *level) PyramidIndex() int { return l.pyrIndex }
-
 // Size returns the level's pixel dimensions.
 func (l *level) Size() wsireader.Size { return wsireader.Size{W: l.width, H: l.height} }
 
@@ -73,9 +68,6 @@ func (l *level) Compression() wsireader.Compression { return l.compression }
 // Tiler.Metadata level (via scan-properties.xml), not per-level.
 // T4 may revisit if scan-properties exposes a per-level MPP scale.
 func (l *level) MPP() wsireader.MPP { return wsireader.MPP{} }
-
-// FocalPlane returns 0 — SZI is single-Z brightfield.
-func (l *level) FocalPlane() float64 { return 0 }
 
 // TileMaxSize returns a conservative upper bound on tile bytes
 // produced by Tile / TileInto. Real on-disk JPEG / PNG tiles are
@@ -142,20 +134,6 @@ func (l *level) TileInto(x, y int, dst []byte) (int, error) {
 		return n, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
 	return n, nil
-}
-
-// TileAt is the multi-dim entry point. SZI is 2D-only; non-zero
-// Z/C/T yields ErrDimensionUnavailable.
-func (l *level) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{
-			Level: l.wsireaderIdx,
-			X:     coord.X,
-			Y:     coord.Y,
-			Err:   wsireader.ErrDimensionUnavailable,
-		}
-	}
-	return l.Tile(coord.X, coord.Y)
 }
 
 // TileReader returns a streaming reader for tile (x, y). The

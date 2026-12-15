@@ -25,7 +25,7 @@ func (r *sparseReader) ImageDecodedTile(image, level, tx, ty int, opts decoder.D
 
 func (r *sparseReader) Pyramids() []Pyramid {
 	l, _ := r.Level(0, 0)
-	return []Pyramid{{Levels: []Level{l}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{l}}}}}
 }
 
 func (r *sparseReader) Level(image, level int) (Level, error) {
@@ -47,7 +47,7 @@ func newSparseSlide(fail map[Point]error) *Slide {
 func checkCells(t *testing.T, img *decoder.Image, x0, y0 int, empty map[Point]bool) {
 	t.Helper()
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	for y := 0; y < img.Height; y++ {
@@ -73,7 +73,7 @@ func TestReadRegionSparseCellIsWhite(t *testing.T) {
 	empty := map[Point]bool{{X: 1, Y: 0}: true}
 	s := newSparseSlide(map[Point]error{{X: 1, Y: 0}: ErrSparseTile})
 	defer s.Close()
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		t.Run(fmt.Sprint(f), func(t *testing.T) {
 			dst := decoder.NewImageFormat(400, 300, f)
 			for i := range dst.Pix {

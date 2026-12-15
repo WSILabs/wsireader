@@ -17,7 +17,6 @@ import "C"
 
 import (
 	"fmt"
-	"sync"
 	"unsafe"
 
 	"github.com/wsilabs/wsireader"
@@ -43,57 +42,68 @@ func fail(code int, msg string) C.int {
 
 func failErr(err error) C.int { return fail(codeOf(err), err.Error()) }
 
-// ---- handle table ----
+// ---- handles (the table is in handles.go) ----
 
-// entry is one open slide. inflight counts calls currently using it, so
-// wr_close can wait for them before closing the slide.
-type entry struct {
-	slide    *wsireader.Slide
-	inflight sync.WaitGroup
-}
-
-var (
-	tableMu    sync.RWMutex
-	table      = map[uint64]*entry{}
-	nextHandle uint64
-)
-
-// acquire resolves h and pins it until release; the caller must defer
-// e.release() when ok.
+// acquire resolves slide handle h and pins it until release; the caller
+// must defer e.release() when ok.
 func acquire(h C.wr_slide) (e *entry, status C.int) {
-	tableMu.RLock()
-	e = table[uint64(h)]
-	if e != nil {
-		e.inflight.Add(1) // under the read lock: happens-before wr_close's Wait
-	}
-	tableMu.RUnlock()
-	if e == nil {
+	r, ok := handles.acquire(uint64(h), kindSlide)
+	if !ok {
 		return nil, fail(errHandle, "wsireader: unknown or closed slide handle")
 	}
-	return e, statusOK
+	return r.e, statusOK
 }
 
-func (e *entry) release() { e.inflight.Done() }
+// acquirePlane resolves plane handle h and pins its slide until release.
+func acquirePlane(h C.wr_plane) (e *entry, p *wsireader.Plane, status C.int) {
+	r, ok := handles.acquire(uint64(h), kindPlane)
+	if !ok {
+		return nil, nil, fail(errHandle, "wsireader: unknown or closed plane handle")
+	}
+	return r.e, r.plane, statusOK
+}
+
+// acquireLevel resolves level handle h and pins its slide until release.
+func acquireLevel(h C.wr_level) (e *entry, l *wsireader.Level, status C.int) {
+	r, ok := handles.acquire(uint64(h), kindLevel)
+	if !ok {
+		return nil, nil, fail(errHandle, "wsireader: unknown or closed level handle")
+	}
+	return r.e, r.level, statusOK
+}
+
+// childHandle returns the plane or level handle for p / l of e's slide (the
+// same one each time), failing with WR_ERR_HANDLE once wr_close has started.
+func childHandle(e *entry, k handleKind, p *wsireader.Plane, l *wsireader.Level) (uint64, C.int) {
+	h, ok := handles.child(e, k, p, l)
+	if !ok {
+		return 0, fail(errHandle, "wsireader: slide handle closed")
+	}
+	return h, statusOK
+}
 
 // ---- struct / buffer helpers ----
 
-// Smallest struct_size accepted for each struct: its API 1.0 sizeof, from
-// the frozen layouts in internal.h. A caller built against an older header
-// passes a smaller struct than this library's; it is accepted down to the
-// 1.0 size (design §7).
+// Smallest struct_size accepted for each struct: its API 2.0 sizeof, from
+// the frozen layouts in internal.h. A caller built against an older 2.x
+// header passes a smaller struct than this library's; it is accepted down to
+// the 2.0 size (design §7). API 2.0 reset these minimums: 1.x layouts differ.
 const (
-	minOpenOpts       = uintptr(C.sizeof_wr__open_opts_v1_0)
-	minSlideInfo      = uintptr(C.sizeof_wr__slide_info_v1_0)
-	minPyramidInfo    = uintptr(C.sizeof_wr__pyramid_info_v1_0)
-	minLevelInfo      = uintptr(C.sizeof_wr__level_info_v1_0)
-	minAssociatedInfo = uintptr(C.sizeof_wr__associated_info_v1_0)
-	minDecodeOpts     = uintptr(C.sizeof_wr__decode_opts_v1_0)
-	minImage          = uintptr(C.sizeof_wr__image_v1_0)
-	minTileLocation   = uintptr(C.sizeof_wr__tile_location_v1_4) // added in 1.4
+	minOpenOpts       = uintptr(C.sizeof_wr__open_opts_v2_0)
+	minSlideInfo      = uintptr(C.sizeof_wr__slide_info_v2_0)
+	minPyramidInfo    = uintptr(C.sizeof_wr__pyramid_info_v2_0)
+	minChannelInfo    = uintptr(C.sizeof_wr__channel_info_v2_0)
+	minFocalPlaneInfo = uintptr(C.sizeof_wr__focal_plane_info_v2_0)
+	minPlaneInfo      = uintptr(C.sizeof_wr__plane_info_v2_0)
+	minLevelInfo      = uintptr(C.sizeof_wr__level_info_v2_0)
+	minAssociatedInfo = uintptr(C.sizeof_wr__associated_info_v2_0)
+	minDecodeOpts     = uintptr(C.sizeof_wr__decode_opts_v2_0)
+	minPixels         = uintptr(C.sizeof_wr__pixels_v2_0)
+	minTileLocation   = uintptr(C.sizeof_wr__tile_location_v2_0)
 )
 
 // checkStruct validates a caller struct's leading struct_size: at least the
-// struct's API 1.0 size (minSize). Larger is fine (an older library than the
+// struct's API 2.0 size (minSize). Larger is fine (an older library than the
 // caller's header) and so is smaller than this library's sizeof (a newer
 // library than the caller's header).
 func checkStruct(p unsafe.Pointer, minSize uintptr, name string) C.int {
@@ -101,7 +111,7 @@ func checkStruct(p unsafe.Pointer, minSize uintptr, name string) C.int {
 		return fail(errArg, "wsireader: "+name+" is NULL")
 	}
 	if uintptr(*(*C.uint32_t)(p)) < minSize {
-		return fail(errArg, "wsireader: "+name+".struct_size is smaller than its API 1.0 size")
+		return fail(errArg, "wsireader: "+name+".struct_size is smaller than its API 2.0 size")
 	}
 	return statusOK
 }
@@ -161,17 +171,17 @@ func cbool(b bool) C.int32_t {
 	return 0
 }
 
-// ---- decode options & images ----
+// ---- decode options & pixels ----
 
 type decodeOpts struct {
-	format decoder.PixelFormat
+	format decoder.PixelFormat // as asked; the zero value = the source's native format
 	srgb   bool
 	scale  int
 	kernel int32
 }
 
 func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
-	var d decodeOpts
+	d := decodeOpts{scale: 1} // native format
 	if p == nil {
 		return d, statusOK
 	}
@@ -181,14 +191,11 @@ func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
 	var local C.wr_decode_opts
 	readIn(unsafe.Pointer(&local), unsafe.Pointer(p), unsafe.Sizeof(local))
 	p = &local
-	switch p.pixel_format {
-	case pixelRGB8:
-		d.format = decoder.PixelFormatRGB
-	case pixelRGBA8:
-		d.format = decoder.PixelFormatRGBA
-	default:
-		return d, fail(errArg, "wsireader: unknown wr_decode_opts.pixel_format")
+	f, ok := pixelFormat(int32(p.samples), int32(p.bits))
+	if !ok {
+		return d, fail(errArg, "wsireader: wr_decode_opts.samples and bits must both be 0 (native) or both set")
 	}
+	d.format = f
 	if uint32(p.flags)&^knownFlags != 0 {
 		return d, fail(errArg, "wsireader: unknown wr_decode_opts.flags bits")
 	}
@@ -208,8 +215,20 @@ func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
 	return d, statusOK
 }
 
-func (d decodeOpts) options() []wsireader.DecodeOption {
-	opts := []wsireader.DecodeOption{wsireader.WithFormat(d.format)}
+// resolve is the pixel format the call returns for a source whose native
+// format is native (resolveFormat), failing with WR_ERR_UNSUPPORTED for one
+// the source can't produce.
+func (d decodeOpts) resolve(native decoder.PixelFormat) (decoder.PixelFormat, C.int) {
+	f, err := resolveFormat(d.format, native)
+	if err != nil {
+		return f, failErr(err)
+	}
+	return f, statusOK
+}
+
+// options are the wsireader options for a read in format f (resolved).
+func (d decodeOpts) options(f decoder.PixelFormat) []wsireader.DecodeOption {
+	opts := []wsireader.DecodeOption{wsireader.WithFormat(f)}
 	if d.scale > 1 {
 		opts = append(opts, wsireader.WithScale(d.scale))
 	}
@@ -219,34 +238,34 @@ func (d decodeOpts) options() []wsireader.DecodeOption {
 	return opts
 }
 
-// checkImage validates an wr_image before any decode work.
-func checkImage(img *C.wr_image) C.int {
-	// Every wr_image field the library reads or writes is in the 1.0 layout,
-	// which checkStruct guarantees the caller has (see internal.h before
-	// adding one).
-	if st := checkStruct(unsafe.Pointer(img), minImage, "wr_image"); st != statusOK {
+// checkPixels validates a wr_pixels before any decode work.
+func checkPixels(px *C.wr_pixels) C.int {
+	// Every wr_pixels field the library reads or writes is in the 2.0
+	// layout, which checkStruct guarantees the caller has (see internal.h
+	// before adding one).
+	if st := checkStruct(unsafe.Pointer(px), minPixels, "wr_pixels"); st != statusOK {
 		return st
 	}
-	if img.stride < 0 {
-		return fail(errArg, "wsireader: wr_image.stride is negative")
+	if px.stride < 0 {
+		return fail(errArg, "wsireader: wr_pixels.stride is negative")
 	}
 	return statusOK
 }
 
-// describe fills the output geometry of img for a w x h image in format f
+// describe fills the output geometry of px for a w x h image in format f
 // and returns the number of bytes required.
-func describe(img *C.wr_image, w, h int, f decoder.PixelFormat) (need int, st C.int) {
-	row := w * bytesPerPixel(f)
-	stride := int(img.stride)
+func describe(px *C.wr_pixels, w, h int, f decoder.PixelFormat) (need int, st C.int) {
+	row := w * f.BytesPerPixel()
+	stride := int(px.stride)
 	if stride == 0 {
 		stride = row
 	} else if stride < row {
-		return 0, fail(errArg, "wsireader: wr_image.stride is smaller than width * bytes per pixel")
+		return 0, fail(errArg, "wsireader: wr_pixels.stride is smaller than width * samples * bits / 8")
 	}
-	img.width, img.height = C.int32_t(w), C.int32_t(h)
-	img.stride = C.int32_t(stride)
-	img.pixel_format = C.int32_t(pixelCode(f))
-	img.color_managed = 0
+	px.width, px.height = C.int32_t(w), C.int32_t(h)
+	px.stride = C.int32_t(stride)
+	px.samples, px.bits = C.int32_t(f.Samples), C.int32_t(f.Bits)
+	px.color_managed = 0
 	if h > 0 {
 		need = stride*(h-1) + row
 	}
@@ -255,8 +274,8 @@ func describe(img *C.wr_image, w, h int, f decoder.PixelFormat) (need int, st C.
 
 // query answers a data == NULL size query without decoding, when the
 // output geometry is known up front.
-func query(img *C.wr_image, w, h int, f decoder.PixelFormat) C.int {
-	_, st := describe(img, w, h, f)
+func query(px *C.wr_pixels, w, h int, f decoder.PixelFormat) C.int {
+	_, st := describe(px, w, h, f)
 	return st
 }
 
@@ -274,55 +293,61 @@ func checkSRGB(e *entry, d decodeOpts) C.int {
 	return statusOK
 }
 
-// emit copies a decoded image into the caller's wr_image (honoring its
+// emit copies a decoded image into the caller's wr_pixels (honoring its
 // stride) and, for WR_DECODE_SRGB, converts the copy to sRGB with the
 // slide's transform (wsireader.Slide.ToSRGB) when it has a profile;
 // checkSRGB has already rejected a profile that can't be applied. A src
 // already converted (an associated image, converted with its own profile
 // by wsireader.Slide.DecodeAssociated) is copied as is and reported
 // color-managed.
-func emit(e *entry, src *decoder.Image, d decodeOpts, img *C.wr_image) C.int {
-	need, st := describe(img, src.Width, src.Height, src.Format)
+func emit(e *entry, src *decoder.Image, d decodeOpts, px *C.wr_pixels) C.int {
+	need, st := describe(px, src.Width, src.Height, src.Format)
 	if st != statusOK {
 		return st
 	}
-	if img.data == nil {
+	if px.data == nil {
 		return statusOK
 	}
-	if int(img.capacity) < need {
-		return fail(errBuffer, "wsireader: wr_image.capacity is too small")
+	if int(px.capacity) < need {
+		return fail(errBuffer, "wsireader: wr_pixels.capacity is too small")
 	}
 	if need == 0 {
 		return statusOK
 	}
-	row := src.Width * bytesPerPixel(src.Format)
-	stride := int(img.stride)
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(img.data)), need)
+	row := src.Width * src.Format.BytesPerPixel()
+	stride := int(px.stride)
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(px.data)), need)
 	for y := 0; y < src.Height; y++ {
 		copy(dst[y*stride:y*stride+row], src.Pix[y*src.Stride:y*src.Stride+row])
 	}
 	if src.ColorManaged {
-		img.color_managed = 1
+		px.color_managed = 1
 	} else if d.srgb {
 		view := decoder.Image{Width: src.Width, Height: src.Height, Stride: stride, Format: src.Format, Pix: dst}
 		if e.slide.ToSRGB(&view) {
-			img.color_managed = 1
+			px.color_managed = 1
 		}
 	}
 	return statusOK
 }
 
-// level resolves (pyramid, level).
-func level(s *wsireader.Slide, pyramid, lvl C.int32_t) (*wsireader.Level, C.int) {
-	p := s.Pyramid(int(pyramid))
-	if p == nil {
-		return nil, fail(errRange, "wsireader: pyramid index out of range")
-	}
-	l, err := p.Level(int(lvl))
+// pyramid resolves a pyramid index of s.
+func pyramid(s *wsireader.Slide, i C.int32_t) (*wsireader.Pyramid, C.int) {
+	p, err := s.Pyramid(int(i))
 	if err != nil {
-		return nil, failErr(err)
+		return nil, failErr(err) // ErrPyramidOutOfRange: WR_ERR_RANGE
 	}
-	return l, statusOK
+	return p, statusOK
+}
+
+// pyramidIndex is p's index in s.Pyramids(), what wr_pyramid_info_get takes.
+func pyramidIndex(s *wsireader.Slide, p *wsireader.Pyramid) int {
+	for i, q := range s.Pyramids() {
+		if q == p {
+			return i
+		}
+	}
+	return p.Index
 }
 
 func associated(s *wsireader.Slide, index C.int32_t) (wsireader.AssociatedImage, C.int) {
@@ -436,7 +461,7 @@ func wr_open(path *C.char, opts *C.wr_open_opts, out *C.wr_slide) C.int {
 		if opts.ndpi_no_synthesized_label != 0 {
 			options = append(options, wsireader.WithNDPISynthesizedLabel(false))
 		}
-		// API 1.2; readIn leaves it NULL for an older caller's struct.
+		// NULL or "" keeps the default series.
 		if opts.dicom_series_uid != nil {
 			if uid := C.GoString(opts.dicom_series_uid); uid != "" {
 				options = append(options, wsireader.WithDICOMSeriesUID(uid))
@@ -459,25 +484,19 @@ func wr_open(path *C.char, opts *C.wr_open_opts, out *C.wr_slide) C.int {
 	if err != nil {
 		return failErr(err)
 	}
-	tableMu.Lock()
-	nextHandle++
-	h := nextHandle
-	table[h] = &entry{slide: s}
-	tableMu.Unlock()
-	*out = C.wr_slide(h)
+	*out = C.wr_slide(handles.addSlide(s))
 	return statusOK
 }
 
+// wr_close removes the slide handle and its plane and level handles, waits
+// for calls in flight on any of them, then closes the slide.
+//
 //export wr_close
 func wr_close(h C.wr_slide) C.int {
-	tableMu.Lock()
-	e := table[uint64(h)]
-	delete(table, uint64(h))
-	tableMu.Unlock()
-	if e == nil {
+	e, ok := handles.remove(uint64(h))
+	if !ok {
 		return fail(errHandle, "wsireader: unknown or closed slide handle")
 	}
-	e.inflight.Wait()
 	if err := e.slide.Close(); err != nil {
 		return failErr(err)
 	}
@@ -502,7 +521,7 @@ func wr_dicom_list_series(path *C.char, dst *C.char, capacity C.size_t, outLen *
 	return writeBytes(unsafe.Pointer(dst), capacity, outLen, b, true)
 }
 
-// ---- metadata ----
+// ---- slide metadata ----
 
 //export wr_slide_info_get
 func wr_slide_info_get(h C.wr_slide, out *C.wr_slide_info) C.int {
@@ -524,57 +543,6 @@ func wr_slide_info_get(h C.wr_slide, out *C.wr_slide_info) C.int {
 		mpp_x:            C.double(md.MPP.X),
 		mpp_y:            C.double(md.MPP.Y),
 		icc_size:         C.uint64_t(len(s.ICCProfile())),
-	}
-	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
-	return statusOK
-}
-
-//export wr_pyramid_info_get
-func wr_pyramid_info_get(h C.wr_slide, pyramid C.int32_t, out *C.wr_pyramid_info) C.int {
-	if st := checkStruct(unsafe.Pointer(out), minPyramidInfo, "wr_pyramid_info"); st != statusOK {
-		return st
-	}
-	e, st := acquire(h)
-	if st != statusOK {
-		return st
-	}
-	defer e.release()
-	p := e.slide.Pyramid(int(pyramid))
-	if p == nil {
-		return fail(errRange, "wsireader: pyramid index out of range")
-	}
-	v := C.wr_pyramid_info{level_count: C.int32_t(len(p.Levels))}
-	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
-	return statusOK
-}
-
-//export wr_level_info_get
-func wr_level_info_get(h C.wr_slide, pyramid, lvl C.int32_t, out *C.wr_level_info) C.int {
-	if st := checkStruct(unsafe.Pointer(out), minLevelInfo, "wr_level_info"); st != statusOK {
-		return st
-	}
-	e, st := acquire(h)
-	if st != statusOK {
-		return st
-	}
-	defer e.release()
-	l, st := level(e.slide, pyramid, lvl)
-	if st != statusOK {
-		return st
-	}
-	sg := l.StitchedGrid()
-	v := C.wr_level_info{
-		width: C.int32_t(l.Size.W), height: C.int32_t(l.Size.H),
-		tile_w: C.int32_t(l.TileSize.W), tile_h: C.int32_t(l.TileSize.H),
-		grid_w: C.int32_t(l.Grid.W), grid_h: C.int32_t(l.Grid.H),
-		stitched_grid_w: C.int32_t(sg.W), stitched_grid_h: C.int32_t(sg.H),
-		overlap_mode:   C.int32_t(overlapCode(l.OverlapMode)),
-		tile_overlap_x: C.int32_t(l.TileOverlap.X), tile_overlap_y: C.int32_t(l.TileOverlap.Y),
-		compression: C.int32_t(compressionCode(l.Compression)),
-		downsample:  C.double(l.Downsample),
-		mpp_x:       C.double(l.MPP.X), mpp_y: C.double(l.MPP.Y),
-		focal_plane:    C.double(l.FocalPlane),
-		tile_max_bytes: C.uint64_t(max(l.TileMaxSize(), 0)),
 	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
 	return statusOK
@@ -617,17 +585,215 @@ func wr_srgb_check(h C.wr_slide) C.int {
 	return statusOK
 }
 
-//export wr_tiff_tags_json
-func wr_tiff_tags_json(h C.wr_slide, pyramid, lvl C.int32_t, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
+// ---- navigation ----
+
+//export wr_pyramid_info_get
+func wr_pyramid_info_get(h C.wr_slide, index C.int32_t, out *C.wr_pyramid_info) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minPyramidInfo, "wr_pyramid_info"); st != statusOK {
+		return st
+	}
 	e, st := acquire(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
-	l, st := level(e.slide, pyramid, lvl)
+	p, st := pyramid(e.slide, index)
 	if st != statusOK {
 		return st
 	}
+	sz := p.Size()
+	v := C.wr_pyramid_info{
+		level_count:         C.int32_t(p.LevelCount()),
+		channel_count:       C.int32_t(len(p.Channels)),
+		focal_plane_count:   C.int32_t(len(p.FocalPlanes)),
+		nominal_focal_plane: C.int32_t(p.NominalFocalPlane),
+		width:               C.int32_t(sz.W),
+		height:              C.int32_t(sz.H),
+	}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_channel_info_get
+func wr_channel_info_get(h C.wr_slide, index, c C.int32_t, out *C.wr_channel_info) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minChannelInfo, "wr_channel_info"); st != statusOK {
+		return st
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	if c < 0 || int(c) >= len(p.Channels) {
+		return fail(errRange, fmt.Sprintf("wsireader: channel %d of %d", c, len(p.Channels)))
+	}
+	ch := p.Channels[c]
+	v := C.wr_channel_info{
+		samples:     C.int32_t(ch.Samples),
+		bits_stored: C.int32_t(ch.BitsStored),
+		component:   C.int32_t(ch.Component),
+	}
+	name := truncateUTF8(ch.Name, len(v.name)-1) // the rest of v.name stays NUL
+	for i := 0; i < len(name); i++ {
+		v.name[i] = C.char(name[i])
+	}
+	if ch.Color != nil {
+		v.has_color = 1
+		v.color_rgb = [3]C.uint8_t{C.uint8_t(ch.Color.R), C.uint8_t(ch.Color.G), C.uint8_t(ch.Color.B)}
+	}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_focal_plane_info_get
+func wr_focal_plane_info_get(h C.wr_slide, index, z C.int32_t, out *C.wr_focal_plane_info) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minFocalPlaneInfo, "wr_focal_plane_info"); st != statusOK {
+		return st
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	if z < 0 || int(z) >= len(p.FocalPlanes) {
+		return fail(errRange, fmt.Sprintf("wsireader: focal plane %d of %d", z, len(p.FocalPlanes)))
+	}
+	v := C.wr_focal_plane_info{offset_microns: C.double(p.FocalPlanes[z].OffsetMicrons)}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_plane_get
+func wr_plane_get(h C.wr_slide, index, c, z C.int32_t, out *C.wr_plane) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_plane_get: out is NULL")
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	pl, err := p.Plane(int(c), int(z))
+	if err != nil {
+		return failErr(err) // ErrPlaneOutOfRange: WR_ERR_RANGE
+	}
+	ph, st := childHandle(e, kindPlane, pl, nil)
+	if st != statusOK {
+		return st
+	}
+	*out = C.wr_plane(ph)
+	return statusOK
+}
+
+//export wr_default_plane
+func wr_default_plane(h C.wr_slide, out *C.wr_plane) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_default_plane: out is NULL")
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	ph, st := childHandle(e, kindPlane, e.slide.Default(), nil)
+	if st != statusOK {
+		return st
+	}
+	*out = C.wr_plane(ph)
+	return statusOK
+}
+
+//export wr_plane_info_get
+func wr_plane_info_get(h C.wr_plane, out *C.wr_plane_info) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minPlaneInfo, "wr_plane_info"); st != statusOK {
+		return st
+	}
+	e, p, st := acquirePlane(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	f := p.Format()
+	v := C.wr_plane_info{
+		pyramid:     C.int32_t(pyramidIndex(e.slide, p.Pyramid())),
+		c:           C.int32_t(p.C),
+		z:           C.int32_t(p.Z),
+		samples:     C.int32_t(f.Samples),
+		bits:        C.int32_t(f.Bits),
+		level_count: C.int32_t(len(p.Levels)),
+	}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_level_get
+func wr_level_get(h C.wr_plane, index C.int32_t, out *C.wr_level) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_level_get: out is NULL")
+	}
+	e, p, st := acquirePlane(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	l, err := p.Level(int(index))
+	if err != nil {
+		return failErr(err) // ErrLevelOutOfRange: WR_ERR_RANGE
+	}
+	lh, st := childHandle(e, kindLevel, p, l)
+	if st != statusOK {
+		return st
+	}
+	*out = C.wr_level(lh)
+	return statusOK
+}
+
+//export wr_level_info_get
+func wr_level_info_get(h C.wr_level, out *C.wr_level_info) C.int {
+	if st := checkStruct(unsafe.Pointer(out), minLevelInfo, "wr_level_info"); st != statusOK {
+		return st
+	}
+	e, l, st := acquireLevel(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	sg := l.StitchedGrid()
+	v := C.wr_level_info{
+		width: C.int32_t(l.Size.W), height: C.int32_t(l.Size.H),
+		tile_w: C.int32_t(l.TileSize.W), tile_h: C.int32_t(l.TileSize.H),
+		grid_w: C.int32_t(l.Grid.W), grid_h: C.int32_t(l.Grid.H),
+		stitched_grid_w: C.int32_t(sg.W), stitched_grid_h: C.int32_t(sg.H),
+		overlap_mode:   C.int32_t(overlapCode(l.OverlapMode)),
+		tile_overlap_x: C.int32_t(l.TileOverlap.X), tile_overlap_y: C.int32_t(l.TileOverlap.Y),
+		compression: C.int32_t(compressionCode(l.Compression)),
+		downsample:  C.double(l.Downsample),
+		mpp_x:       C.double(l.MPP.X), mpp_y: C.double(l.MPP.Y),
+		tile_max_bytes: C.uint64_t(max(l.TileMaxSize(), 0)),
+	}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_tiff_tags_json
+func wr_tiff_tags_json(h C.wr_level, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
+	e, l, st := acquireLevel(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
 	tags, ok := l.TIFFTags()
 	if !ok {
 		return fail(errUnsupported, "wsireader: this level has no TIFF tags")
@@ -642,19 +808,15 @@ func wr_tiff_tags_json(h C.wr_slide, pyramid, lvl C.int32_t, dst *C.char, capaci
 // ---- tiles & regions ----
 
 //export wr_tile_raw
-func wr_tile_raw(h C.wr_slide, pyramid, lvl, x, y C.int32_t, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
+func wr_tile_raw(h C.wr_level, x, y C.int32_t, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
 	if outLen == nil {
 		return fail(errArg, "wsireader: out_len is NULL")
 	}
-	e, st := acquire(h)
+	e, l, st := acquireLevel(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
-	l, st := level(e.slide, pyramid, lvl)
-	if st != statusOK {
-		return st
-	}
 	b, err := l.Tile(int(x), int(y))
 	if err != nil {
 		return failErr(err)
@@ -663,19 +825,15 @@ func wr_tile_raw(h C.wr_slide, pyramid, lvl, x, y C.int32_t, dst *C.uint8_t, cap
 }
 
 //export wr_tile_location_get
-func wr_tile_location_get(h C.wr_slide, pyramid, lvl, x, y C.int32_t, out *C.wr_tile_location) C.int {
+func wr_tile_location_get(h C.wr_level, x, y C.int32_t, out *C.wr_tile_location) C.int {
 	if st := checkStruct(unsafe.Pointer(out), minTileLocation, "wr_tile_location"); st != statusOK {
 		return st
 	}
-	e, st := acquire(h)
+	e, l, st := acquireLevel(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
-	l, st := level(e.slide, pyramid, lvl)
-	if st != statusOK {
-		return st
-	}
 	loc, err := l.TileLocation(int(x), int(y))
 	if err != nil {
 		return failErr(err)
@@ -690,16 +848,12 @@ func wr_tile_location_get(h C.wr_slide, pyramid, lvl, x, y C.int32_t, out *C.wr_
 }
 
 //export wr_tile_prefix
-func wr_tile_prefix(h C.wr_slide, pyramid, lvl C.int32_t, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
-	e, st := acquire(h)
+func wr_tile_prefix(h C.wr_level, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
+	e, l, st := acquireLevel(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
-	l, st := level(e.slide, pyramid, lvl)
-	if st != statusOK {
-		return st
-	}
 	return writeBytes(unsafe.Pointer(dst), capacity, outLen, l.TilePrefix(), false)
 }
 
@@ -732,97 +886,97 @@ func wr_source_path(h C.wr_slide, index C.int32_t, dst *C.char, capacity C.size_
 }
 
 //export wr_tile_decoded
-func wr_tile_decoded(h C.wr_slide, pyramid, lvl, x, y C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
-	return levelImage(h, pyramid, lvl, opts, img, nil, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
+func wr_tile_decoded(h C.wr_level, x, y C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
+	return levelPixels(h, opts, px, nil, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
 		return l.DecodedTile(int(x), int(y), o...)
 	})
 }
 
 //export wr_tile_stitched
-func wr_tile_stitched(h C.wr_slide, pyramid, lvl, x, y C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
-	return levelImage(h, pyramid, lvl, opts, img, nil, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
+func wr_tile_stitched(h C.wr_level, x, y C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
+	return levelPixels(h, opts, px, nil, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
 		return l.StitchedTile(int(x), int(y), o...)
 	})
 }
 
 //export wr_read_region
-func wr_read_region(h C.wr_slide, pyramid, lvl C.int32_t, x, y C.int64_t, w, ht C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
+func wr_read_region(h C.wr_level, x, y C.int64_t, w, ht C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
 	if w <= 0 || ht <= 0 {
 		return fail(errArg, "wsireader: wr_read_region: w and h must be positive")
 	}
 	size := &wsireader.Size{W: int(w), H: int(ht)}
-	return levelImage(h, pyramid, lvl, opts, img, size, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
+	return levelPixels(h, opts, px, size, func(l *wsireader.Level, o []wsireader.DecodeOption) (*decoder.Image, error) {
 		return l.ReadRegion(wsireader.Region{Origin: wsireader.Point{X: int(x), Y: int(y)}, Size: *size}, o...)
 	})
 }
 
-// levelImage is the shared body of the level-scoped pixel calls. known,
+// levelPixels is the shared body of the level-scoped pixel calls. known,
 // when non-nil, is the output size at scale 1, letting a size query skip
 // the decode.
-func levelImage(h C.wr_slide, pyramid, lvl C.int32_t, opts *C.wr_decode_opts, img *C.wr_image,
+func levelPixels(h C.wr_level, opts *C.wr_decode_opts, px *C.wr_pixels,
 	known *wsireader.Size, read func(*wsireader.Level, []wsireader.DecodeOption) (*decoder.Image, error)) C.int {
-	if st := checkImage(img); st != statusOK {
+	if st := checkPixels(px); st != statusOK {
 		return st
 	}
 	d, st := parseDecodeOpts(opts)
 	if st != statusOK {
 		return st
 	}
-	e, st := acquire(h)
+	e, l, st := acquireLevel(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
-	if st := checkSRGB(e, d); st != statusOK {
-		return st
-	}
-	l, st := level(e.slide, pyramid, lvl)
+	f, st := d.resolve(l.Plane().Format())
 	if st != statusOK {
 		return st
 	}
-	if img.data == nil && known != nil && d.scale == 1 {
-		return query(img, known.W, known.H, d.format)
+	if st := checkSRGB(e, d); st != statusOK {
+		return st
 	}
-	src, err := read(l, d.options())
+	if px.data == nil && known != nil && d.scale == 1 {
+		return query(px, known.W, known.H, f)
+	}
+	src, err := read(l, d.options(f))
 	if err != nil {
 		return failErr(err)
 	}
-	return emit(e, src, d, img)
+	return emit(e, src, d, px)
 }
 
 //export wr_read_region_scaled
-func wr_read_region_scaled(h C.wr_slide, pyramid C.int32_t, x, y, w, ht C.int64_t, outW, outH C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
+func wr_read_region_scaled(h C.wr_plane, x, y, w, ht C.int64_t, outW, outH C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
 	if w <= 0 || ht <= 0 || outW <= 0 || outH <= 0 {
 		return fail(errArg, "wsireader: wr_read_region_scaled: sizes must be positive")
 	}
-	if st := checkImage(img); st != statusOK {
+	if st := checkPixels(px); st != statusOK {
 		return st
 	}
 	d, st := parseDecodeOpts(opts)
 	if st != statusOK {
 		return st
 	}
-	e, st := acquire(h)
+	e, p, st := acquirePlane(h)
 	if st != statusOK {
 		return st
 	}
 	defer e.release()
+	f, st := d.resolve(p.Format())
+	if st != statusOK {
+		return st
+	}
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
-	p := e.slide.Pyramid(int(pyramid))
-	if p == nil {
-		return fail(errRange, "wsireader: pyramid index out of range")
-	}
-	if img.data == nil {
-		return query(img, int(outW), int(outH), d.format)
+	if px.data == nil {
+		return query(px, int(outW), int(outH), f)
 	}
 	src := wsireader.Region{Origin: wsireader.Point{X: int(x), Y: int(y)}, Size: wsireader.Size{W: int(w), H: int(ht)}}
-	out, err := p.ReadRegionScaled(src, wsireader.Size{W: int(outW), H: int(outH)}, d.options()...)
+	out, err := p.ReadRegionScaled(src, wsireader.Size{W: int(outW), H: int(outH)}, d.options(f)...)
 	if err != nil {
 		return failErr(err)
 	}
-	return emit(e, out, d, img)
+	return emit(e, out, d, px)
 }
 
 // ---- rendered & associated images ----
@@ -836,15 +990,17 @@ func checkFitBounds(maxW, maxH C.int32_t, fn string) C.int {
 	return statusOK
 }
 
-// slideImage is the shared body of the slide-scoped pixel calls. size reports
-// the output size without rendering, so a size query (data == NULL) answers
-// from it instead of running render (opentile-go#146); it fails exactly where render's
-// sizing would. The output size does not depend on wr_decode_opts.scale,
-// which these calls ignore.
-func slideImage(h C.wr_slide, opts *C.wr_decode_opts, img *C.wr_image,
+// slidePixels is the shared body of the slide-scoped pixel calls. native
+// is the source's native format (what samples = bits = 0 asks for). size
+// reports the output size without rendering, so a size query (data ==
+// NULL) answers from it instead of running render (opentile-go#146); it
+// fails exactly where render's sizing would. The output size does not
+// depend on wr_decode_opts.scale, which these calls ignore.
+func slidePixels(h C.wr_slide, opts *C.wr_decode_opts, px *C.wr_pixels,
+	native func(*wsireader.Slide) decoder.PixelFormat,
 	size func(*wsireader.Slide) (wsireader.Size, error),
-	render func(*wsireader.Slide, decodeOpts) (*decoder.Image, error)) C.int {
-	if st := checkImage(img); st != statusOK {
+	render func(*wsireader.Slide, decodeOpts, decoder.PixelFormat) (*decoder.Image, error)) C.int {
+	if st := checkPixels(px); st != statusOK {
 		return st
 	}
 	d, st := parseDecodeOpts(opts)
@@ -856,49 +1012,57 @@ func slideImage(h C.wr_slide, opts *C.wr_decode_opts, img *C.wr_image,
 		return st
 	}
 	defer e.release()
+	f, st := d.resolve(native(e.slide))
+	if st != statusOK {
+		return st
+	}
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
-	if img.data == nil {
+	if px.data == nil {
 		sz, err := size(e.slide)
 		if err != nil {
 			return failErr(err)
 		}
-		return query(img, sz.W, sz.H, d.format)
+		return query(px, sz.W, sz.H, f)
 	}
-	out, err := render(e.slide, d)
+	out, err := render(e.slide, d, f)
 	if err != nil {
 		return failErr(err)
 	}
-	return emit(e, out, d, img)
+	return emit(e, out, d, px)
 }
 
+// rgb8 is the native format of macros and associated images.
+func rgb8(*wsireader.Slide) decoder.PixelFormat { return decoder.RGB8 }
+
 //export wr_thumbnail
-func wr_thumbnail(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
+func wr_thumbnail(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
 	if st := checkFitBounds(maxW, maxH, "wr_thumbnail"); st != statusOK {
 		return st
 	}
 	bounds := wsireader.Size{W: int(maxW), H: int(maxH)}
-	return slideImage(h, opts, img,
+	return slidePixels(h, opts, px,
+		func(s *wsireader.Slide) decoder.PixelFormat { return s.Default().Format() },
 		func(s *wsireader.Slide) (wsireader.Size, error) { return s.ThumbnailSize(bounds) },
-		func(s *wsireader.Slide, d decodeOpts) (*decoder.Image, error) {
-			return s.RenderThumbnail(bounds, d.options()...)
+		func(s *wsireader.Slide, d decodeOpts, f decoder.PixelFormat) (*decoder.Image, error) {
+			return s.RenderThumbnail(bounds, d.options(f)...)
 		})
 }
 
 //export wr_macro
-func wr_macro(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
+func wr_macro(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
 	if st := checkFitBounds(maxW, maxH, "wr_macro"); st != statusOK {
 		return st
 	}
 	bounds := wsireader.Size{W: int(maxW), H: int(maxH)}
-	return slideImage(h, opts, img,
+	return slidePixels(h, opts, px, rgb8,
 		func(s *wsireader.Slide) (wsireader.Size, error) { return s.MacroSize(bounds) },
-		func(s *wsireader.Slide, d decodeOpts) (*decoder.Image, error) {
+		func(s *wsireader.Slide, d decodeOpts, f decoder.PixelFormat) (*decoder.Image, error) {
 			// The core converts only the tissue under WithSRGB, leaving the
 			// white background at 255 (opentile-go#147); emit then sees ColorManaged and
 			// doesn't convert the whole canvas again.
-			o := d.options()
+			o := d.options(f)
 			if d.srgb {
 				o = append(o, wsireader.WithSRGB())
 			}
@@ -940,8 +1104,8 @@ func wr_associated_info_get(h C.wr_slide, index C.int32_t, out *C.wr_associated_
 }
 
 //export wr_associated_decode
-func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts, img *C.wr_image) C.int {
-	if st := checkImage(img); st != statusOK {
+func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
+	if st := checkPixels(px); st != statusOK {
 		return st
 	}
 	d, st := parseDecodeOpts(opts)
@@ -957,6 +1121,10 @@ func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts,
 	if st != statusOK {
 		return st
 	}
+	f, st := d.resolve(decoder.RGB8)
+	if st != statusOK {
+		return st
+	}
 	// WR_DECODE_SRGB follows the profile that describes the image, its own
 	// or the slide's (wsireader.Slide.DecodeAssociated): fail up front,
 	// before a size query, only when that one can't be applied.
@@ -965,11 +1133,11 @@ func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts,
 			return failErr(err)
 		}
 	}
-	if img.data == nil && d.scale == 1 {
+	if px.data == nil && d.scale == 1 {
 		sz := a.Size()
-		return query(img, sz.W, sz.H, d.format)
+		return query(px, sz.W, sz.H, f)
 	}
-	do := d.options()
+	do := d.options(f)
 	if d.srgb {
 		do = append(do, wsireader.WithSRGB())
 	}
@@ -980,7 +1148,7 @@ func wr_associated_decode(h C.wr_slide, index C.int32_t, opts *C.wr_decode_opts,
 	// emit must not convert again: out is already sRGB when it had a
 	// profile, and must stay unconverted when it hadn't.
 	d.srgb = false
-	return emit(e, out, d, img)
+	return emit(e, out, d, px)
 }
 
 //export wr_associated_raw

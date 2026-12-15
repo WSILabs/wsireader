@@ -62,7 +62,7 @@ func TestOpenFileBackingFallback(t *testing.T) {
 	p := crossFixture(t, "svs/CMU-1-Small-Region.svs") // t.Skip if missing
 	tile := func(s *wsireader.Slide) []byte {
 		t.Helper()
-		b, err := s.Levels()[0].Tile(0, 0)
+		b, err := s.Default().Levels[0].Tile(0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

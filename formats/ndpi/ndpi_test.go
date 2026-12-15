@@ -190,11 +190,11 @@ func TestNdpiOpenClassifiesPages(t *testing.T) {
 		t.Errorf("Format: got %q, want %q", tiler.Format(), wsireader.FormatNDPI)
 	}
 	imgs := tiler.Pyramids()
-	if len(imgs) != 1 || len(imgs[0].Levels) != 1 {
+	if len(imgs) != 1 || len(imgs[0].Planes[0].Levels) != 1 {
 		t.Errorf("images/levels: got %d images, want 1; levels[0]=%d, want 1",
 			len(imgs), func() int {
 				if len(imgs) > 0 {
-					return len(imgs[0].Levels)
+					return len(imgs[0].Planes[0].Levels)
 				}
 				return 0
 			}())

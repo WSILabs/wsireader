@@ -128,7 +128,7 @@ func generateFixture(slide string) error {
 			if !useSampled {
 				imgFix.TileSHA256 = make(map[string]string)
 			}
-			if err := generateImageFixture(&imgFix, img.Levels, tiler, useSampled, ii); err != nil {
+			if err := generateImageFixture(&imgFix, img.Planes[0].Levels, tiler, useSampled, ii); err != nil {
 				return err
 			}
 			f.Images = append(f.Images, imgFix)
@@ -144,7 +144,7 @@ func generateFixture(slide string) error {
 		if !useSampled {
 			imgFix.TileSHA256 = make(map[string]string)
 		}
-		if err := generateImageFixture(&imgFix, tiler.Pyramids()[0].Levels, tiler, useSampled, 0); err != nil {
+		if err := generateImageFixture(&imgFix, tiler.Pyramids()[0].Planes[0].Levels, tiler, useSampled, 0); err != nil {
 			return err
 		}
 		f.Levels = imgFix.Levels
@@ -199,7 +199,7 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 			Grid:        [2]int{lvl.Grid.W, lvl.Grid.H},
 			Compression: lvl.Compression.String(),
 			MPPUm:       lvl.MPP.X,
-			PyramidIdx:  lvl.PyramidIndex,
+			PyramidIdx:  lvl.Plane().Pyramid().Index,
 		})
 		if useSampled {
 			positions := tests.SamplePositions(lvl.Grid, lvl.Size, lvl.TileSize)

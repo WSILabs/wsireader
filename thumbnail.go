@@ -7,17 +7,17 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 )
 
-// RenderThumbnail renders the whole slide (this pyramid) downscaled to fit
-// bounds, preserving aspect ratio, as a freshly-resampled image. A zero (or
-// negative) value on either axis of bounds is unconstrained — the output size
-// is derived from the other axis and the slide's aspect ratio:
+// RenderThumbnail renders the whole plane downscaled to fit bounds,
+// preserving aspect ratio, as a freshly-resampled image. A zero (or negative)
+// value on either axis of bounds is unconstrained — the output size is
+// derived from the other axis and the plane's aspect ratio:
 //
 //	bounds {W:256, H:256} → largest image fitting inside 256×256 (fit-box)
 //	bounds {W:256, H:0}   → width 256, height from aspect (fit-width)
 //	bounds {W:0,   H:256} → height 256, width from aspect (fit-height)
 //
 // It never upscales beyond level 0 (if bounds exceeds L0 the output is L0's
-// extent). The thumbnail is RENDERED from the image pyramid (best-level-sourced
+// extent). The thumbnail is RENDERED from the plane's levels (best-level-sourced
 // and Lanczos-resampled via ReadRegionScaled, so memory stays bounded for large
 // slides) — it is NOT the embedded AssociatedThumbnail / AssociatedOverview;
 // use AssociatedImages() for those. For BIF the render is correctly stitched.
@@ -28,8 +28,8 @@ import (
 // WithScale is ignored: the output size is fixed by bounds and the codec-domain
 // scale is chosen automatically (see ReadRegionScaled). ThumbnailSize reports
 // the output size without rendering.
-func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := p.slide.checkSRGB(opts); err != nil {
+func (p *Plane) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
+	if err := p.slide.checkRead(opts); err != nil {
 		return nil, err
 	}
 	out, err := p.ThumbnailSize(bounds)
@@ -37,31 +37,19 @@ func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.I
 		return nil, err
 	}
 	src := Region{Origin: Point{X: 0, Y: 0}, Size: p.Levels[0].Size}
-	img, err := p.slide.imageReadRegionScaled(p.Index, src, out, opts...)
+	img, err := p.slide.imageReadRegionScaled(p.id, src, out, opts...)
 	if err == nil {
 		err = p.slide.finishSRGB(img, opts)
 	}
 	return img, err
 }
 
-// RenderThumbnail renders the whole slide downscaled to fit bounds, using the
-// first pyramid. See (*Pyramid).RenderThumbnail for the sizing convention and
-// semantics. For multi-pyramid files (e.g. some OME-TIFF), use
-// s.Pyramid(i).RenderThumbnail to choose a specific pyramid.
-func (s *Slide) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
-	p := s.Pyramid(0)
-	if p == nil {
-		return nil, ErrImageIndexOutOfRange
-	}
-	return p.RenderThumbnail(bounds, opts...)
-}
-
 // ThumbnailSize returns the size RenderThumbnail(bounds) would produce for this
-// pyramid, without decoding anything. It fails exactly where RenderThumbnail's
+// plane, without decoding anything. It fails exactly where RenderThumbnail's
 // sizing fails (bounds constraining neither axis, level 0 unavailable or
 // degenerate); decode-time errors (e.g. no registered decoder) are not
 // detected.
-func (p *Pyramid) ThumbnailSize(bounds Size) (Size, error) {
+func (p *Plane) ThumbnailSize(bounds Size) (Size, error) {
 	l0, err := p.Level(0)
 	if err != nil {
 		return Size{}, err
@@ -69,12 +57,47 @@ func (p *Pyramid) ThumbnailSize(bounds Size) (Size, error) {
 	return thumbnailTargetSize(l0.Size, bounds)
 }
 
-// ThumbnailSize returns the size RenderThumbnail(bounds) would produce, using
-// the first pyramid, without decoding anything. See (*Pyramid).ThumbnailSize.
-func (s *Slide) ThumbnailSize(bounds Size) (Size, error) {
-	p := s.Pyramid(0)
+// RenderThumbnail renders the pyramid downscaled to fit bounds: its plane
+// of channel 0 at the nominal focal plane (for brightfield, the pyramid's
+// only plane). See (*Plane).RenderThumbnail for the sizing convention and
+// semantics.
+func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
+	pl, err := p.nominalPlane()
+	if err != nil {
+		return nil, err
+	}
+	return pl.RenderThumbnail(bounds, opts...)
+}
+
+// ThumbnailSize returns the size RenderThumbnail(bounds) would produce for
+// this pyramid, without decoding anything. See (*Plane).ThumbnailSize.
+func (p *Pyramid) ThumbnailSize(bounds Size) (Size, error) {
+	pl, err := p.nominalPlane()
+	if err != nil {
+		return Size{}, err
+	}
+	return pl.ThumbnailSize(bounds)
+}
+
+// RenderThumbnail renders the whole slide downscaled to fit bounds, from
+// s.Default() (pyramid 0, channel 0, nominal focal plane). See
+// (*Plane).RenderThumbnail for the sizing convention and semantics. For
+// multi-pyramid files (e.g. some OME-TIFF), use s.Pyramid(i) and its
+// RenderThumbnail to choose a specific pyramid.
+func (s *Slide) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
+	p := s.Default()
 	if p == nil {
-		return Size{}, ErrImageIndexOutOfRange
+		return nil, ErrPyramidOutOfRange
+	}
+	return p.RenderThumbnail(bounds, opts...)
+}
+
+// ThumbnailSize returns the size RenderThumbnail(bounds) would produce, from
+// s.Default(), without decoding anything. See (*Plane).ThumbnailSize.
+func (s *Slide) ThumbnailSize(bounds Size) (Size, error) {
+	p := s.Default()
+	if p == nil {
+		return Size{}, ErrPyramidOutOfRange
 	}
 	return p.ThumbnailSize(bounds)
 }

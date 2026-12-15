@@ -35,12 +35,9 @@ var slideCandidates2D = []struct {
 	{"bif", "OS-1.bif"},
 }
 
-// TestMultiDimCompat2D pins the v0.24 Images()/Levels field API:
-// every existing 2D fixture reports at least one Image with at least
-// one Level, and level 0 (0,0) is readable via ImageRawTile.
-//
-// This replaces the v0.7 SizeZ/SizeC/SizeT/TileAt contract which was
-// removed when Image became a value-type struct in v0.24.
+// TestMultiDimCompat2D pins the Pyramid → Plane → Level navigation on
+// 2D fixtures: every fixture reports at least one Pyramid whose plane has
+// at least one Level, and level 0 (0,0) is readable via ImageRawTile.
 func TestMultiDimCompat2D(t *testing.T) {
 	dir := os.Getenv("WSIREADER_TESTDIR")
 	if dir == "" {
@@ -63,13 +60,13 @@ func TestMultiDimCompat2D(t *testing.T) {
 				t.Fatal("Pyramids: empty slice")
 			}
 			for ii, img := range imgs {
-				if len(img.Levels) == 0 {
+				if len(img.Planes[0].Levels) == 0 {
 					t.Errorf("image %d has no levels", ii)
 					continue
 				}
 				// Exercise level 0 tile (0,0) for each image — confirms
 				// the ImageRawTile dispatch through the full stack.
-				lvl0, lerr := img.Level(0)
+				lvl0, lerr := img.Planes[0].Level(0)
 				if lerr != nil {
 					t.Errorf("image %d Level(0): %v", ii, lerr)
 					continue

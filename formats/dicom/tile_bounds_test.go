@@ -17,7 +17,7 @@ func TestDICOMTileOutOfBounds(t *testing.T) {
 	}
 	defer s.Close()
 
-	lvls := s.Levels()
+	lvls := s.Default().Levels
 	if len(lvls) == 0 {
 		t.Fatal("no levels")
 	}

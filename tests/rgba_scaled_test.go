@@ -34,17 +34,17 @@ func TestRGBAScaledMatchesRGB(t *testing.T) {
 			}
 			defer s.Close()
 			for _, bounds := range []wsireader.Size{{W: 64, H: 64}, {W: 300, H: 300}} {
-				rgb, err := s.RenderThumbnail(bounds, wsireader.WithFormat(decoder.PixelFormatRGB))
+				rgb, err := s.RenderThumbnail(bounds, wsireader.WithFormat(decoder.RGB8))
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Fatal(err)
 				}
-				rgba, err := s.RenderThumbnail(bounds, wsireader.WithFormat(decoder.PixelFormatRGBA))
+				rgba, err := s.RenderThumbnail(bounds, wsireader.WithFormat(decoder.RGBA8))
 				if err != nil {
 					t.Fatal(err)
 				}
-				if rgba.Format != decoder.PixelFormatRGBA || rgba.Width != rgb.Width || rgba.Height != rgb.Height {
-					t.Fatalf("%v: RGBA is %dx%d format %d, RGB %dx%d", bounds, rgba.Width, rgba.Height, rgba.Format, rgb.Width, rgb.Height)
+				if rgba.Format != decoder.RGBA8 || rgba.Width != rgb.Width || rgba.Height != rgb.Height {
+					t.Fatalf("%v: RGBA is %dx%d format %v, RGB %dx%d", bounds, rgba.Width, rgba.Height, rgba.Format, rgb.Width, rgb.Height)
 				}
 				for y := 0; y < rgb.Height; y++ {
 					for x := 0; x < rgb.Width; x++ {

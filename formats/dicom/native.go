@@ -16,7 +16,7 @@ import (
 // to the pooled codec path.
 //
 // Decoded: 8-bit RGB (either planar configuration) and 8-bit MONOCHROME2,
-// expanded to gray RGB. Refused with decoder.ErrUnsupportedFormat, raw tiles
+// expanded to gray RGB. Refused with decoder.ErrUnsupportedPixelFormat, raw tiles
 // still readable: more than 8 bits (mapping to 8-bit output needs a
 // windowing choice, part of the undesigned >8-bit API), MONOCHROME1 and YBR
 // photometrics (not seen in any sample).
@@ -46,33 +46,36 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 // RGB(A), or nil.
 func nativeDecodable(in idicom.Instance) error {
 	if b := in.BitsAllocated; b != 0 && b != 8 {
-		return fmt.Errorf("dicom: %d-bit native frames (%d bits stored) can't be decoded to 8-bit pixels yet: %w", b, in.BitsStored, decoder.ErrUnsupportedFormat)
+		return fmt.Errorf("dicom: %d-bit native frames (%d bits stored) can't be decoded to 8-bit pixels yet: %w", b, in.BitsStored, decoder.ErrUnsupportedPixelFormat)
 	}
 	switch {
 	case in.SamplesPerPixel == 1 && in.Photometric == "MONOCHROME2":
 	case in.SamplesPerPixel == 3 && in.Photometric == "RGB":
 	default:
-		return fmt.Errorf("dicom: native %s frames with %d samples per pixel aren't supported: %w", in.Photometric, in.SamplesPerPixel, decoder.ErrUnsupportedFormat)
+		return fmt.Errorf("dicom: native %s frames with %d samples per pixel aren't supported: %w", in.Photometric, in.SamplesPerPixel, decoder.ErrUnsupportedPixelFormat)
 	}
 	return nil
 }
 
-// decodeNative converts one native frame to opts.Format (RGB or RGBA),
-// into opts.Dst when it is given and the right size.
+// decodeNative converts one native frame to opts.Format (RGB8 for the zero
+// value, or RGBA8), into opts.Dst when it is given, the right size and in
+// that format (a zero Dst format counts as RGB8 and is filled in).
 func decodeNative(raw []byte, in idicom.Instance, opts decoder.DecodeOptions) (*decoder.Image, error) {
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("dicom: native frames: %w", err)
+	}
 	w, h := in.TileCols, in.TileRows
 	spp := in.SamplesPerPixel
 	if len(raw) != w*h*spp {
 		return nil, fmt.Errorf("dicom: native frame is %d bytes, want %d×%d×%d: %w", len(raw), w, h, spp, decoder.ErrCorruptInput)
 	}
 	dst := opts.Dst
-	if dst == nil || dst.Width != w || dst.Height != h || dst.Format != opts.Format {
-		dst = decoder.NewImageFormat(w, h, opts.Format)
+	if dst == nil || dst.Width != w || dst.Height != h || decoder.Resolve(dst.Format, decoder.RGB8) != format {
+		dst = decoder.NewImageFormat(w, h, format)
 	}
-	bpp := 3
-	if dst.Format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	dst.Format = format
+	bpp := format.BytesPerPixel()
 	plane := w * h
 	for y := 0; y < h; y++ {
 		row := dst.Pix[y*dst.Stride:]

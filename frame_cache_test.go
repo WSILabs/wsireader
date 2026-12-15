@@ -9,7 +9,7 @@ import (
 )
 
 func frame(w, h int, fill byte) *decoder.Image {
-	img := decoder.NewImageFormat(w, h, decoder.PixelFormatRGB)
+	img := decoder.NewImageFormat(w, h, decoder.RGB8)
 	for i := range img.Pix {
 		img.Pix[i] = fill
 	}
@@ -18,7 +18,7 @@ func frame(w, h int, fill byte) *decoder.Image {
 
 func TestDecodedFrameCacheLoadsOnceThenHits(t *testing.T) {
 	c := newDecodedFrameCache(64 << 20)
-	key := frameCacheKey{image: 0, level: 0, col: 1, row: 2, format: decoder.PixelFormatRGB}
+	key := frameCacheKey{image: 0, level: 0, col: 1, row: 2, format: decoder.RGB8}
 	var loads int
 	load := func() (*decoder.Image, error) { loads++; return frame(4, 4, 9), nil }
 
@@ -42,7 +42,7 @@ func TestDecodedFrameCacheBytesBound(t *testing.T) {
 	// Each 100x100 RGB frame is 30000 bytes; budget holds ~3.
 	c := newDecodedFrameCache(100 << 10) // 102400 bytes
 	for i := 0; i < 10; i++ {
-		k := frameCacheKey{col: i, format: decoder.PixelFormatRGB}
+		k := frameCacheKey{col: i, format: decoder.RGB8}
 		if _, err := c.getOrLoad(k, func() (*decoder.Image, error) { return frame(100, 100, byte(i)), nil }); err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +54,7 @@ func TestDecodedFrameCacheBytesBound(t *testing.T) {
 
 func TestDecodedFrameCacheErrorNotCached(t *testing.T) {
 	c := newDecodedFrameCache(64 << 20)
-	key := frameCacheKey{col: 5, format: decoder.PixelFormatRGB}
+	key := frameCacheKey{col: 5, format: decoder.RGB8}
 	boom := errors.New("boom")
 	if _, err := c.getOrLoad(key, func() (*decoder.Image, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
@@ -70,7 +70,7 @@ func TestDecodedFrameCacheErrorNotCached(t *testing.T) {
 
 func TestDecodedFrameCacheConcurrentSameKeyLoadsOnce(t *testing.T) {
 	c := newDecodedFrameCache(64 << 20)
-	key := frameCacheKey{col: 7, format: decoder.PixelFormatRGB}
+	key := frameCacheKey{col: 7, format: decoder.RGB8}
 	release := make(chan struct{})
 	var mu sync.Mutex
 	loads := 0
@@ -100,7 +100,7 @@ func TestDecodedFrameCacheDoesNotEvictInflight(t *testing.T) {
 	c := newDecodedFrameCache(60 << 10) // ~2 frames of 100x100 (30000 ea)
 	hold := make(chan struct{})
 	started := make(chan struct{})
-	inflightKey := frameCacheKey{col: 99, format: decoder.PixelFormatRGB}
+	inflightKey := frameCacheKey{col: 99, format: decoder.RGB8}
 
 	go func() {
 		_, _ = c.getOrLoad(inflightKey, func() (*decoder.Image, error) {
@@ -113,7 +113,7 @@ func TestDecodedFrameCacheDoesNotEvictInflight(t *testing.T) {
 
 	// Flood with completed frames to blow the byte budget while inflightKey is held.
 	for i := 0; i < 6; i++ {
-		k := frameCacheKey{col: i, format: decoder.PixelFormatRGB}
+		k := frameCacheKey{col: i, format: decoder.RGB8}
 		_, _ = c.getOrLoad(k, func() (*decoder.Image, error) { return frame(100, 100, byte(i)), nil })
 	}
 	if !c.presentForTest(inflightKey) {

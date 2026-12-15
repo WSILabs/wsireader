@@ -14,7 +14,7 @@ type bestLevelTestReader struct {
 func (r *bestLevelTestReader) Format() Format      { return "test" }
 func (r *bestLevelTestReader) Pyramids() []Pyramid { return r.images }
 func (r *bestLevelTestReader) Level(image, level int) (Level, error) {
-	return r.images[image].Levels[level], nil
+	return r.images[image].Planes[0].Levels[level], nil
 }
 func (r *bestLevelTestReader) AssociatedImages() []AssociatedImage         { return nil }
 func (r *bestLevelTestReader) Metadata() Metadata                          { return Metadata{} }
@@ -39,12 +39,12 @@ func (r *bestLevelTestReader) Close() error { return nil }
 func TestBestLevelForDownsample(t *testing.T) {
 	slide := &Slide{r: &bestLevelTestReader{
 		images: []Pyramid{
-			{Index: 0, Levels: []Level{
+			{Index: 0, Planes: []Plane{{Levels: []Level{
 				{Index: 0, Downsample: 1},
 				{Index: 1, Downsample: 4},
 				{Index: 2, Downsample: 16},
 				{Index: 3, Downsample: 64},
-			}},
+			}}}},
 		},
 	}}
 
@@ -73,8 +73,8 @@ func TestBestLevelForDownsample(t *testing.T) {
 func TestImageBestLevelForDownsample(t *testing.T) {
 	slide := &Slide{r: &bestLevelTestReader{
 		images: []Pyramid{
-			{Index: 0, Levels: []Level{{Index: 0, Downsample: 1}, {Index: 1, Downsample: 8}}},
-			{Index: 1, Levels: []Level{{Index: 0, Downsample: 2}, {Index: 1, Downsample: 16}}},
+			{Index: 0, Planes: []Plane{{Levels: []Level{{Index: 0, Downsample: 1}, {Index: 1, Downsample: 8}}}}},
+			{Index: 1, Planes: []Plane{{Levels: []Level{{Index: 0, Downsample: 2}, {Index: 1, Downsample: 16}}}}},
 		},
 	}}
 

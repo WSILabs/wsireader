@@ -51,7 +51,7 @@ func TestTileBodyReconstitutionInvariant_AllFormats(t *testing.T) {
 			}
 			defer tiler.Close()
 
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) == 0 {
 				t.Skip("no levels")
 			}

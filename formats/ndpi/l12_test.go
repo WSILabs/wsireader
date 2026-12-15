@@ -41,7 +41,7 @@ func TestL12OOBFillIsWhite(t *testing.T) {
 		t.Fatalf("OpenFile: %v", err)
 	}
 	defer tiler.Close()
-	lvl5, err := tiler.Level(5)
+	lvl5, err := tiler.Default().Level(5)
 	if err != nil {
 		t.Fatalf("Level(5): %v", err)
 	}

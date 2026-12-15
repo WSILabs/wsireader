@@ -33,7 +33,7 @@ func TestStitchedDisplayTileCustomSize(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			l, err := s.Level(1) // an overlapping reduced level
+			l, err := s.Default().Level(1) // an overlapping reduced level
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +54,7 @@ func TestStitchedDisplayTileCustomSize(t *testing.T) {
 			// A few interior display tiles must equal ReadRegion of the same rect.
 			for _, c := range [][2]int{{grid.W / 3, grid.H / 3}, {grid.W / 2, grid.H / 2}} {
 				tx, ty := c[0], c[1]
-				dst := decoder.NewImageFormat(disp.W, disp.H, decoder.PixelFormatRGB)
+				dst := decoder.NewImageFormat(disp.W, disp.H, decoder.RGB8)
 				err := l.StitchedTileInto(tx, ty, dst)
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
@@ -63,7 +63,7 @@ func TestStitchedDisplayTileCustomSize(t *testing.T) {
 				region, err := l.ReadRegion(wsireader.Region{
 					Origin: wsireader.Point{X: tx * disp.W, Y: ty * disp.H},
 					Size:   disp,
-				}, wsireader.WithFormat(decoder.PixelFormatRGB))
+				}, wsireader.WithFormat(decoder.RGB8))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -80,7 +80,7 @@ func exactMAD(a, b *decoder.Image) float64 {
 		return 1e9
 	}
 	bpp := 3
-	if a.Format == decoder.PixelFormatRGBA {
+	if a.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	var sum, n float64

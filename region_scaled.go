@@ -11,9 +11,9 @@ import (
 )
 
 // imageReadRegionScaled is the logic-bearing scaled-region read, backing
-// (*Pyramid).ReadRegionScaled. It picks the best source pyramid level via
-// imageBestLevelForDownsample, reads at that level, then resamples to the
-// target.
+// (*Plane).ReadRegionScaled; image is the plane's internal image id. It
+// picks the best source level via imageBestLevelForDownsample, reads at
+// that level, then resamples to the target.
 //
 // src is at L0 (full-resolution) coordinates. out dimensions are the
 // desired final pixel size — any value, regardless of level resolutions.
@@ -69,7 +69,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// Other cases fall through.
 	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
 	outSize := imagelib.Pt(outW, outH)
-	if (cfg.format == decoder.PixelFormatRGB || cfg.format == decoder.PixelFormatRGBA) &&
+	if (cfg.format == decoder.RGB8 || cfg.format == decoder.RGBA8) &&
 		scaleCapable(lvl.Compression) && autoIDCTScale(lvl, l0Rect, outSize) > 1 {
 		sc := newStripConfig([]StripOption{WithStripKernel(cfg.kernel)})
 		it := newStripIterator(s, image, l0Rect, outSize, outH, sc)
@@ -81,7 +81,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 			}
 			return nil, err
 		}
-		if cfg.format == decoder.PixelFormatRGBA {
+		if cfg.format == decoder.RGBA8 {
 			return rgbToRGBA(strip), nil
 		}
 		return strip, nil
@@ -120,7 +120,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 }
 
 // imageReadRegionScaledInto is the logic-bearing scaled-region-into-dst
-// read, backing (*Pyramid).ReadRegionScaledInto. dst.Width / dst.Height
+// read, backing (*Plane).ReadRegionScaledInto. dst.Width / dst.Height
 // define the output dimensions.
 func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Image, opts ...DecodeOption) error {
 	if dst == nil {
@@ -146,7 +146,7 @@ func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Im
 
 // rgbToRGBA returns an RGB image as RGBA with opaque alpha.
 func rgbToRGBA(src *decoder.Image) *decoder.Image {
-	dst := decoder.NewImageFormat(src.Width, src.Height, decoder.PixelFormatRGBA)
+	dst := decoder.NewImageFormat(src.Width, src.Height, decoder.RGBA8)
 	for y := 0; y < src.Height; y++ {
 		s := src.Pix[y*src.Stride : y*src.Stride+3*src.Width]
 		d := dst.Pix[y*dst.Stride : y*dst.Stride+4*src.Width]

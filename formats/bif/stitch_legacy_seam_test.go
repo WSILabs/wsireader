@@ -173,7 +173,7 @@ func TestLegacyCrossAxisYDrift(t *testing.T) {
 				if err != nil {
 					return nil, false
 				}
-				img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+				img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.RGB8})
 				if err != nil {
 					return nil, false
 				}
@@ -287,7 +287,7 @@ func TestLegacySeamContinuity(t *testing.T) {
 				if err != nil {
 					return nil, false
 				}
-				img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+				img, err := dec.Decode(b, decoder.DecodeOptions{Format: decoder.RGB8})
 				if err != nil {
 					return nil, false
 				}

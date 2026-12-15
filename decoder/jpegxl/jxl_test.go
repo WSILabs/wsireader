@@ -43,7 +43,7 @@ func TestDecodeSampleTile(t *testing.T) {
 	if img.Width != 240 || img.Height != 240 {
 		t.Errorf("dims = %dx%d, want 240x240", img.Width, img.Height)
 	}
-	if img.Format != decoder.PixelFormatRGB {
+	if img.Format != decoder.RGB8 {
 		t.Errorf("format = %v, want RGB", img.Format)
 	}
 	if !hasVariation(img) {
@@ -51,16 +51,16 @@ func TestDecodeSampleTile(t *testing.T) {
 	}
 
 	// RGBA path.
-	rgba, err := d.Decode(b, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+	rgba, err := d.Decode(b, decoder.DecodeOptions{Format: decoder.RGBA8})
 	if err != nil {
 		t.Fatalf("Decode(RGBA): %v", err)
 	}
-	if rgba.Width != 240 || rgba.Height != 240 || rgba.Format != decoder.PixelFormatRGBA {
+	if rgba.Width != 240 || rgba.Height != 240 || rgba.Format != decoder.RGBA8 {
 		t.Errorf("RGBA decode = %dx%d fmt=%v, want 240x240 RGBA", rgba.Width, rgba.Height, rgba.Format)
 	}
 
 	// Decode-into a caller-provided destination of the right size.
-	dst := decoder.NewImageFormat(240, 240, decoder.PixelFormatRGB)
+	dst := decoder.NewImageFormat(240, 240, decoder.RGB8)
 	if _, err := d.Decode(b, decoder.DecodeOptions{Dst: dst}); err != nil {
 		t.Fatalf("Decode(Dst): %v", err)
 	}
@@ -70,7 +70,7 @@ func TestDecodeSampleTile(t *testing.T) {
 // cheap proof that a real (non-flat) image was decoded. Stride-aware.
 func hasVariation(img *decoder.Image) bool {
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	r0, g0, b0 := img.Pix[0], img.Pix[1], img.Pix[2]

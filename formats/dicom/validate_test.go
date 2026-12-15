@@ -47,7 +47,7 @@ func TestValidateZeroFilledBasicOffsetTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		l := s.Levels()[0]
+		l := &s.Default().Levels[0]
 		var tiles [][]byte
 		for y := 0; y < l.Grid.H; y++ {
 			for x := 0; x < l.Grid.W; x++ {

@@ -66,7 +66,7 @@ func TestDecodeLZWPredictor2_RGB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if img.Width != w || img.Height != h || img.Format != decoder.PixelFormatRGB {
+	if img.Width != w || img.Height != h || img.Format != decoder.RGB8 {
 		t.Fatalf("img = %dx%d fmt=%v", img.Width, img.Height, img.Format)
 	}
 	for y := 0; y < h; y++ {
@@ -99,11 +99,11 @@ func TestDecodeLZWPredictor2_MultiStrip(t *testing.T) {
 	}
 	p := Params{Width: w, Height: h, Samples: 3, Photometric: 2, Predictor: 2,
 		Compression: CompLZW, RowsPerStrip: rps, Strips: strips}
-	img, err := Decode(p, decoder.DecodeOptions{Format: decoder.PixelFormatRGBA})
+	img, err := Decode(p, decoder.DecodeOptions{Format: decoder.RGBA8})
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if img.Format != decoder.PixelFormatRGBA {
+	if img.Format != decoder.RGBA8 {
 		t.Fatalf("format = %v", img.Format)
 	}
 	for y := 0; y < h; y++ {

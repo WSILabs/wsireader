@@ -53,7 +53,7 @@ func TestBIFTilePlacementSpatial(t *testing.T) {
 
 	// L4 is the smallest multi-tile level (2×2) — single-tile top levels hide
 	// ordering bugs, which is how opentile-go#57 went unnoticed.
-	lvl, err := s.Pyramid(0).Level(4)
+	lvl, err := s.Default().Level(4)
 	if err != nil {
 		t.Fatalf("Level(4): %v", err)
 	}

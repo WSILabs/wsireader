@@ -152,13 +152,11 @@ func newTiledImage(
 }
 
 func (l *tiledImage) Index() int                         { return l.index }
-func (l *tiledImage) PyramidIndex() int                  { return l.pyrIndex }
 func (l *tiledImage) Size() wsireader.Size               { return l.size }
 func (l *tiledImage) TileSize() wsireader.Size           { return l.tileSize }
 func (l *tiledImage) Grid() wsireader.Size               { return l.grid }
 func (l *tiledImage) Compression() wsireader.Compression { return l.compression }
 func (l *tiledImage) MPP() wsireader.MPP                 { return l.mpp }
-func (l *tiledImage) FocalPlane() float64                { return 0 }
 func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
 
 // Tile returns the JPEG bytes for tile (x, y). Out-of-bounds → wrapped
@@ -170,18 +168,6 @@ func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Poin
 // the tables tag. Both Leica fixtures do not (verified in T5), so
 // most OME tile reads fall through with the raw bytes; the splice
 // path remains for correctness on OME files that DO carry tables.
-
-// TileAt is the multi-dim entry point. v0.7 OME is 2D-only on the
-// read path even when <Pixels SizeZ/SizeC/SizeT> > 1 — multi-Z
-// TileAt is deferred to a future format-package milestone (per
-// L19 in deferred.md). v0.7's path: surface SizeZ/C/T honestly
-// via Image accessors but error loudly here on non-zero coords.
-func (l *tiledImage) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.Z != 0 || coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	return l.Tile(coord.X, coord.Y)
-}
 
 func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
 

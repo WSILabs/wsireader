@@ -51,8 +51,8 @@ func TestDZIOverlapParityVsZero(t *testing.T) {
 		{Origin: wsireader.Point{X: 45600, Y: 32500}, Size: wsireader.Size{W: 400, H: 414}},
 	}
 	for li := 0; li < 3; li++ {
-		l0, e0 := s0.Level(li)
-		l1, e1 := s1.Level(li)
+		l0, e0 := s0.Default().Level(li)
+		l1, e1 := s1.Default().Level(li)
 		if e0 != nil || e1 != nil {
 			continue
 		}
@@ -96,10 +96,10 @@ func scaleRegion(r wsireader.Region, level int) wsireader.Region {
 
 func regionMAD(a, b *decoder.Image) float64 {
 	bppA, bppB := 3, 3
-	if a.Format == decoder.PixelFormatRGBA {
+	if a.Format == decoder.RGBA8 {
 		bppA = 4
 	}
-	if b.Format == decoder.PixelFormatRGBA {
+	if b.Format == decoder.RGBA8 {
 		bppB = 4
 	}
 	w, h := a.Width, a.Height
@@ -157,14 +157,14 @@ func TestDZIOverlapScaledStripsParityVsZero(t *testing.T) {
 	}
 	defer s1.Close()
 
-	pyr0 := s0.Pyramid(0)
-	pyr1 := s1.Pyramid(0)
+	plane0 := s0.Default()
+	plane1 := s1.Default()
 
-	l0_0, err := pyr0.Level(0)
+	l0_0, err := plane0.Level(0)
 	if err != nil {
 		t.Fatalf("Level(0) on overlap=0: %v", err)
 	}
-	l0_1, err := pyr1.Level(0)
+	l0_1, err := plane1.Level(0)
 	if err != nil {
 		t.Fatalf("Level(0) on overlap=1: %v", err)
 	}
@@ -186,11 +186,11 @@ func TestDZIOverlapScaledStripsParityVsZero(t *testing.T) {
 	out := wsireader.Size{W: outW, H: outH}
 	stripH := 64
 
-	img0, err := assembleScaledStrips(t, pyr0, src0, out, stripH)
+	img0, err := assembleScaledStrips(t, plane0, src0, out, stripH)
 	if err != nil {
 		t.Fatalf("assembleScaledStrips overlap=0: %v", err)
 	}
-	img1, err := assembleScaledStrips(t, pyr1, src1, out, stripH)
+	img1, err := assembleScaledStrips(t, plane1, src1, out, stripH)
 	if err != nil {
 		t.Fatalf("assembleScaledStrips overlap=1: %v", err)
 	}
@@ -205,9 +205,9 @@ func TestDZIOverlapScaledStripsParityVsZero(t *testing.T) {
 
 // assembleScaledStrips runs ScaledStrips and concatenates all strips top-to-bottom
 // into a single *decoder.Image. It returns an error if the iterator fails.
-func assembleScaledStrips(t *testing.T, pyr *wsireader.Pyramid, src wsireader.Region, out wsireader.Size, stripHeight int) (*decoder.Image, error) {
+func assembleScaledStrips(t *testing.T, plane *wsireader.Plane, src wsireader.Region, out wsireader.Size, stripHeight int) (*decoder.Image, error) {
 	t.Helper()
-	it := pyr.ScaledStrips(src, out, stripHeight)
+	it := plane.ScaledStrips(src, out, stripHeight)
 	defer it.Close()
 
 	var rows []*decoder.Image
@@ -230,7 +230,7 @@ func assembleScaledStrips(t *testing.T, pyr *wsireader.Pyramid, src wsireader.Re
 	// Allocate output image and blit strips top-to-bottom.
 	w := rows[0].Width
 	bpp := 3
-	if rows[0].Format == decoder.PixelFormatRGBA {
+	if rows[0].Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	stride := w * bpp
@@ -255,19 +255,19 @@ func assembleScaledStrips(t *testing.T, pyr *wsireader.Pyramid, src wsireader.Re
 // It asserts the iterator yields at least one strip without error, engaging the
 // subtile layout compositor path. This is a no-error smoke, not a pixel gate.
 //
-// ScaledStrips signature: (p *Pyramid) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator
+// ScaledStrips signature: (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator
 // StripIterator: Next() (*decoder.Image, error) returns io.EOF when exhausted; Close() error.
 func scaledStripsSmoke(t *testing.T, s *wsireader.Slide) {
 	t.Helper()
-	pyr := s.Pyramid(0)
-	l0, err := pyr.Level(0)
+	plane := s.Default()
+	l0, err := plane.Level(0)
 	if err != nil {
 		t.Fatalf("scaledStripsSmoke: Level(0): %v", err)
 	}
 	// Use a modest output size so the test finishes quickly.
 	out := wsireader.Size{W: 256, H: 256}
 	src := wsireader.Region{Origin: wsireader.Point{}, Size: l0.Size}
-	it := pyr.ScaledStrips(src, out, 64)
+	it := plane.ScaledStrips(src, out, 64)
 	defer it.Close()
 
 	stripCount := 0

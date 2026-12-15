@@ -75,7 +75,7 @@ type levelImpl struct {
 
 	reader io.ReaderAt // for SectionReader-based streaming
 
-	// maxTileSize is the cached upper bound for Tile/TileInto/TileAt
+	// maxTileSize is the cached upper bound for Tile/TileInto/tileAtZ
 	// output: max(counts) + JPEGTables splice overhead (when applicable),
 	// or len(blank tile) for tile-grid-empty fixtures whichever is larger.
 	maxTileSize int
@@ -307,13 +307,11 @@ func weightedAverageOverlap(ei *bifxml.EncodeInfo) wsireader.Point {
 }
 
 func (l *levelImpl) Index() int                         { return l.index }
-func (l *levelImpl) PyramidIndex() int                  { return l.pyrIndex }
 func (l *levelImpl) Size() wsireader.Size               { return l.size }
 func (l *levelImpl) TileSize() wsireader.Size           { return l.tileSize }
 func (l *levelImpl) Grid() wsireader.Size               { return l.grid }
 func (l *levelImpl) Compression() wsireader.Compression { return l.compression }
 func (l *levelImpl) MPP() wsireader.MPP                 { return l.mpp }
-func (l *levelImpl) FocalPlane() float64                { return 0 }
 func (l *levelImpl) TileOverlap() wsireader.Point       { return l.tileOverlap }
 
 // TileOrigin returns the stitched-space top-left of the compositing unit
@@ -410,16 +408,9 @@ func (l *levelImpl) TilesIntersecting(x, y, w, h int) []TilePlacement {
 // §"Whole slide imaging process" is [Z=0 plane × M*N][Z=1 plane × M*N]...
 // — so the Z-stride is `cols*rows`.
 //
-// Error discrimination per design spec §11 Q1:
-//   - imageDepth == 1 and z != 0 → ErrDimensionUnavailable
-//     (Z axis effectively absent on this slide).
-//   - imageDepth > 1 and z out of [0, imageDepth) → ErrTileOutOfBounds
-//     (axis exists but the index is past its size).
-//   - any (col, row) out of grid → ErrTileOutOfBounds.
+// A z outside [0, imageDepth) (any z but 0 on a single-plane level) and
+// a (col, row) outside the grid both yield ErrTileOutOfBounds.
 func (l *levelImpl) indexOf(z, col, row int) (int, error) {
-	if z != 0 && l.imageDepth == 1 {
-		return 0, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: wsireader.ErrDimensionUnavailable}
-	}
 	if z < 0 || z >= l.imageDepth {
 		return 0, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: wsireader.ErrTileOutOfBounds}
 	}
@@ -484,7 +475,7 @@ func buildFrameIndex(ei *bifxml.EncodeInfo, cols, rows, depth int) map[[3]int]in
 
 // readTileAtIdx is the canonical tile read: empty-tile blank fill,
 // JPEGTables splice, or raw passthrough. Shared between Tile() and
-// TileAt() so both paths are byte-identical.
+// tileAtZ() so both paths are byte-identical.
 func (l *levelImpl) readTileAtIdx(idx, col, row int) ([]byte, error) {
 	if l.isEmpty(idx) {
 		b, err := blankTile(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
@@ -509,27 +500,22 @@ func (l *levelImpl) readTileAtIdx(idx, col, row int) ([]byte, error) {
 	return buf, nil
 }
 
-// TileAt is the multi-dim entry point for BIF. Supports Z-stacks
-// (IMAGE_DEPTH-driven multi-Z) but no fluorescence channels (C) or
-// time series (T) — those axes always 0, else ErrDimensionUnavailable.
-//
-// (col, row) is in image-space row-major; mapped to row-major
-// TILE_OFFSETS storage internally (see indexOf). Z is the storage-order
-// index 0..imageDepth-1; Z=0 is
-// always the nominal focus plane per BIF whitepaper §"Whole slide
-// imaging process".
-func (l *levelImpl) TileAt(coord wsireader.TileCoord) ([]byte, error) {
-	if coord.C != 0 || coord.T != 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: coord.X, Y: coord.Y, Err: wsireader.ErrDimensionUnavailable}
-	}
-	idx, err := l.indexOf(coord.Z, coord.X, coord.Y)
+// tileAtZ reads the tile at (col, row) of focal plane z of a volumetric
+// (IMAGE_DEPTH > 1) level. (col, row) is in image-space row-major; mapped
+// to row-major TILE_OFFSETS storage internally (see indexOf). z is the
+// storage-order index 0..imageDepth-1; z=0 is always the nominal focus
+// plane per BIF whitepaper §"Whole slide imaging process". Tile reads
+// z=0. Not yet reachable through the public API (planes beyond the
+// nominal one are a later step of #42).
+func (l *levelImpl) tileAtZ(z, col, row int) ([]byte, error) {
+	idx, err := l.indexOf(z, col, row)
 	if err != nil {
 		return nil, err
 	}
-	return l.readTileAtIdx(idx, coord.X, coord.Y)
+	return l.readTileAtIdx(idx, col, row)
 }
 
-// TileMaxSize is the cached upper bound for Tile / TileInto / TileAt
+// TileMaxSize is the cached upper bound for Tile / TileInto / tileAtZ
 // output bytes on this level (since v0.9).
 func (l *levelImpl) TileMaxSize() int { return l.maxTileSize }
 
@@ -628,7 +614,7 @@ func (l *levelImpl) warm() error {
 // a pooled buffer.
 //
 // See readTileAtIdx for the empty-tile / JPEGTables-splice / raw
-// passthrough behavior shared with TileAt.
+// passthrough behavior shared with tileAtZ.
 func (l *levelImpl) Tile(col, row int) ([]byte, error) {
 	idx, err := l.indexOf(0, col, row)
 	if err != nil {

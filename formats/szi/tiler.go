@@ -59,7 +59,7 @@ type Tiler struct {
 	sziImage wsireader.Pyramid
 
 	// levelEngines holds the per-level tile-read engines, parallel to
-	// sziImage.Levels. Used for (image, level, tx, ty) dispatch.
+	// sziImage.Planes[0].Levels. Used for (image, level, tx, ty) dispatch.
 	levelEngines []*level
 
 	// associated holds the optional associated_images/ entries
@@ -173,22 +173,21 @@ func (t *Tiler) buildLevels() error {
 		}
 		engines[i] = eng
 		valueLevels[i] = wsireader.Level{
-			Index:        i,
-			PyramidIndex: i,
-			Size:         wsireader.Size{W: w, H: h},
-			TileSize:     wsireader.Size{W: t.manifest.TileSize, H: t.manifest.TileSize},
-			Grid:         wsireader.Size{W: cols, H: rows},
-			Compression:  comp,
-			Downsample:   float64(l0W) / float64(w),
-			OverlapMode:  mode,
-			Overlapping:  t.manifest.Overlap > 0,
-			TileOverlap:  tov,
+			Index:       i,
+			Size:        wsireader.Size{W: w, H: h},
+			TileSize:    wsireader.Size{W: t.manifest.TileSize, H: t.manifest.TileSize},
+			Grid:        wsireader.Size{W: cols, H: rows},
+			Compression: comp,
+			Downsample:  float64(l0W) / float64(w),
+			OverlapMode: mode,
+			Overlapping: t.manifest.Overlap > 0,
+			TileOverlap: tov,
 		}
 	}
 	t.sziImage = wsireader.Pyramid{
 		Name:   "",
 		Index:  0,
-		Levels: valueLevels,
+		Planes: []wsireader.Plane{{Levels: valueLevels}},
 	}
 	t.levelEngines = engines
 	return nil
@@ -343,7 +342,7 @@ func (t *Tiler) Level(image, level int) (wsireader.Level, error) {
 	if level < 0 || level >= len(t.levelEngines) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
-	return t.sziImage.Levels[level], nil
+	return t.sziImage.Planes[0].Levels[level], nil
 }
 
 // AssociatedImages returns the optional associated_images/ entries

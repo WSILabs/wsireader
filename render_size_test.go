@@ -50,7 +50,11 @@ func TestThumbnailSizeMatchesRender(t *testing.T) {
 			if img.Width != sz.W || img.Height != sz.H {
 				t.Errorf("ThumbnailSize %v, RenderThumbnail %dx%d", sz, img.Width, img.Height)
 			}
-			psz, err := s.Pyramid(0).ThumbnailSize(c.bounds)
+			pyr, err := s.Pyramid(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			psz, err := pyr.ThumbnailSize(c.bounds)
 			if err != nil || psz != sz {
 				t.Errorf("Pyramid.ThumbnailSize = %v, %v; Slide.ThumbnailSize = %v", psz, err, sz)
 			}
@@ -72,7 +76,7 @@ func TestMacroSizeMatchesRender(t *testing.T) {
 	for _, c := range renderSizeBounds {
 		t.Run(c.name, func(t *testing.T) {
 			sz, sErr := s.MacroSize(c.bounds)
-			img, rErr := s.RenderMacro(c.bounds, WithFormat(decoder.PixelFormatRGBA))
+			img, rErr := s.RenderMacro(c.bounds, WithFormat(decoder.RGBA8))
 			if sameErr(t, sErr, rErr) {
 				return
 			}

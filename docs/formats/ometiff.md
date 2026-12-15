@@ -148,7 +148,7 @@ OneFrame levels of the dropped Leica-2 pyramids have no straight-byte Python ref
 
 | Deviation | Since | Opt-out | Reason |
 |---|---|---|---|
-| Multi-image pyramid exposure | v0.6 | Use `s.Levels()` instead of `s.Pyramids()` to see only the first | Upstream's base `Tiler.__init__` loop assumes one main pyramid per file and silently overwrites `_level_series_index` on each match. For Leica-2 (4 main pyramids), only the last is exposed — an upstream oversight, not intent. We expose all of them via `s.Pyramids()`; legacy `s.Levels()` callers see pyramid 0 and don't break |
+| Multi-image pyramid exposure | v0.6 | Use `s.Default()` instead of `s.Pyramids()` to see only the first | Upstream's base `Tiler.__init__` loop assumes one main pyramid per file and silently overwrites `_level_series_index` on each match. For Leica-2 (4 main pyramids), only the last is exposed — an upstream oversight, not intent. We expose all of them via `s.Pyramids()`; `s.Default()` is pyramid 0's plane |
 | Plane-0-only indexing on `PlanarConfiguration=2` | v0.6 | not opt-out-able | When OME pages use separate-plane storage (3 channels × grid entries in TileOffsets), Python opentile silently uses plane 0 only via flat `y*W + x` indexing. We mirror that for byte parity. The other planes are inaccessible through our public API |
 | First-strip-only on multi-strip OneFrame | v0.6 | not opt-out-able | OME planar OneFrame pages can carry `rowsperstrip × samplesperpixel` strips (Leica-1 L2 has 7206). Python opentile's `_read_frame(0)` consumes only strip 0 (plane 0 row 0) and lets libjpeg-turbo's `TJERR_WARNING` recover from the truncated scan data. Our cgo wrapper distinguishes warning from fatal via `tjGetErrorCode` and matches Python's behavior |
 
@@ -199,7 +199,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 ## Implementation references
 
 - Our package: `formats/ometiff/`
-- Public API: `s.Pyramids() []*Pyramid` + `s.Pyramid(i) *Pyramid` (the `Pyramid` type, added in v0.6); `s.Levels()` / `s.Level(i)` shortcut to the first pyramid.
+- Public API: `s.Pyramids() []*Pyramid` + `s.Pyramid(i) (*Pyramid, error)` (the `Pyramid` type, added in v0.6; since v0.81.0 a container of planes); `s.Default()` is pyramid 0's plane (channel 0, nominal focal plane).
 - Our metadata accessor: `ometiff.MetadataOf(wsireader.Tiler) (*OMEMetadata, bool)`.
 - Shared OneFrame machinery: `internal/oneframe/`.
 - Upstream Python: [`opentile/formats/ometiff/`](https://github.com/imi-bigpicture/opentile/tree/main/opentile/formats/ome).

@@ -28,13 +28,33 @@ type jsonPyramidLevel struct {
 	TileOverlap  [2]int      `json:"tile_overlap"`
 	Compression  string      `json:"compression"`
 	MPP          *[2]float64 `json:"mpp"`
-	FocalPlane   float64     `json:"focal_plane"`
 }
 
+// jsonChannel is one of a pyramid's channels (API 2.0).
+type jsonChannel struct {
+	Name       string            `json:"name"`
+	Samples    int               `json:"samples"`
+	BitsStored int               `json:"bits_stored"`
+	Color      *[3]int           `json:"color"` // [r, g, b], or null when the file gives none
+	Component  int               `json:"component"`
+	Properties map[string]string `json:"properties"`
+}
+
+// jsonFocalPlane is one of a pyramid's focal planes (API 2.0).
+type jsonFocalPlane struct {
+	OffsetMicrons float64 `json:"offset_microns"`
+}
+
+// jsonPyramid is one pyramid. Its levels are those of its plane of channel
+// 0 at the nominal focal plane; every plane of a pyramid shares that
+// geometry.
 type jsonPyramid struct {
-	Index  int                `json:"index"`
-	Name   string             `json:"name"`
-	Levels []jsonPyramidLevel `json:"levels"`
+	Index             int                `json:"index"`
+	Name              string             `json:"name"`
+	Channels          []jsonChannel      `json:"channels"`
+	FocalPlanes       []jsonFocalPlane   `json:"focal_planes"`
+	NominalFocalPlane int                `json:"nominal_focal_plane"`
+	Levels            []jsonPyramidLevel `json:"levels"`
 }
 
 type jsonScanner struct {
@@ -120,23 +140,16 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 		t := md.AcquisitionDateTime.Format(time.RFC3339Nano)
 		doc.AcquisitionDateTime = &t
 	}
-	for _, l := range s.Levels() {
-		doc.Levels = append(doc.Levels, levelJSON(l))
+	// The top-level levels are the default plane's (pyramid 0, channel 0,
+	// the nominal focal plane).
+	def := s.Default()
+	for i := range def.Levels {
+		doc.Levels = append(doc.Levels, levelJSON(&def.Levels[i]))
 	}
-	for _, p := range s.Pyramids() {
-		jp := jsonPyramid{Index: p.Index, Name: p.Name, Levels: []jsonPyramidLevel{}}
-		for i := range p.Levels {
-			l := &p.Levels[i]
-			sg := l.StitchedGrid()
-			jp.Levels = append(jp.Levels, jsonPyramidLevel{
-				jsonLevel:    levelJSON(l),
-				StitchedGrid: [2]int{sg.W, sg.H},
-				OverlapMode:  l.OverlapMode.String(),
-				TileOverlap:  [2]int{l.TileOverlap.X, l.TileOverlap.Y},
-				Compression:  l.Compression.String(),
-				MPP:          mppPtr(l.MPP),
-				FocalPlane:   l.FocalPlane,
-			})
+	for _, pyr := range s.Pyramids() {
+		jp, err := pyramidJSON(pyr)
+		if err != nil {
+			return nil, err
 		}
 		doc.Pyramids = append(doc.Pyramids, jp)
 	}
@@ -154,6 +167,55 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 		})
 	}
 	return json.Marshal(doc)
+}
+
+// pyramidJSON describes one pyramid: its channels, focal planes and the
+// levels of its plane (0, nominal focal plane).
+func pyramidJSON(pyr *wsireader.Pyramid) (jsonPyramid, error) {
+	jp := jsonPyramid{
+		Index:             pyr.Index,
+		Name:              pyr.Name,
+		Channels:          []jsonChannel{},
+		FocalPlanes:       []jsonFocalPlane{},
+		NominalFocalPlane: pyr.NominalFocalPlane,
+		Levels:            []jsonPyramidLevel{},
+	}
+	for _, ch := range pyr.Channels {
+		jc := jsonChannel{
+			Name:       ch.Name,
+			Samples:    ch.Samples,
+			BitsStored: ch.BitsStored,
+			Component:  ch.Component,
+			Properties: ch.Properties,
+		}
+		if ch.Color != nil {
+			jc.Color = &[3]int{int(ch.Color.R), int(ch.Color.G), int(ch.Color.B)}
+		}
+		if jc.Properties == nil {
+			jc.Properties = map[string]string{} // {} not null
+		}
+		jp.Channels = append(jp.Channels, jc)
+	}
+	for _, fp := range pyr.FocalPlanes {
+		jp.FocalPlanes = append(jp.FocalPlanes, jsonFocalPlane{OffsetMicrons: fp.OffsetMicrons})
+	}
+	p, err := pyr.Plane(0, pyr.NominalFocalPlane)
+	if err != nil {
+		return jsonPyramid{}, err
+	}
+	for i := range p.Levels {
+		l := &p.Levels[i]
+		sg := l.StitchedGrid()
+		jp.Levels = append(jp.Levels, jsonPyramidLevel{
+			jsonLevel:    levelJSON(l),
+			StitchedGrid: [2]int{sg.W, sg.H},
+			OverlapMode:  l.OverlapMode.String(),
+			TileOverlap:  [2]int{l.TileOverlap.X, l.TileOverlap.Y},
+			Compression:  l.Compression.String(),
+			MPP:          mppPtr(l.MPP),
+		})
+	}
+	return jp, nil
 }
 
 type jsonRational [2]uint32

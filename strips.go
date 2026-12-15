@@ -5,9 +5,9 @@ import (
 )
 
 // imageScaledStrips is the logic-bearing scaled-strip iterator, backing
-// (*Pyramid).ScaledStrips. It scopes the iteration to the given pyramid
-// index, returning horizontal strips of stripHeight rows scaled to
-// outSize.
+// (*Plane).ScaledStrips. It scopes the iteration to the given plane
+// (internal image id), returning horizontal strips of stripHeight rows
+// scaled to outSize.
 //
 // Out-of-bounds l0Rect: auto-clipped to slide bounds; entirely
 // out-of-bounds yields all-white strips.

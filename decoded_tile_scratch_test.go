@@ -18,7 +18,7 @@ func TestTileScratchPoolReuse(t *testing.T) {
 	const iterations = 32
 	seen := map[*decoder.Image]bool{}
 	for i := 0; i < iterations; i++ {
-		s := borrowTileScratch(256, 256, decoder.PixelFormatRGB)
+		s := borrowTileScratch(256, 256, decoder.RGB8)
 		seen[s] = true
 		returnTileScratch(s)
 	}
@@ -28,8 +28,8 @@ func TestTileScratchPoolReuse(t *testing.T) {
 }
 
 func TestTileScratchPoolSizeKeyed(t *testing.T) {
-	a := borrowTileScratch(256, 256, decoder.PixelFormatRGB)
-	c := borrowTileScratch(512, 512, decoder.PixelFormatRGB)
+	a := borrowTileScratch(256, 256, decoder.RGB8)
+	c := borrowTileScratch(512, 512, decoder.RGB8)
 	if a == c {
 		t.Fatal("different-sized scratches should not share buffers")
 	}
@@ -38,8 +38,8 @@ func TestTileScratchPoolSizeKeyed(t *testing.T) {
 }
 
 func TestTileScratchPoolFormatKeyed(t *testing.T) {
-	a := borrowTileScratch(256, 256, decoder.PixelFormatRGB)
-	c := borrowTileScratch(256, 256, decoder.PixelFormatRGBA)
+	a := borrowTileScratch(256, 256, decoder.RGB8)
+	c := borrowTileScratch(256, 256, decoder.RGBA8)
 	if a == c {
 		t.Fatal("different-format scratches should not share buffers")
 	}
@@ -54,7 +54,7 @@ func TestTileScratchPoolConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				s := borrowTileScratch(256, 256, decoder.PixelFormatRGB)
+				s := borrowTileScratch(256, 256, decoder.RGB8)
 				returnTileScratch(s)
 			}
 		}()

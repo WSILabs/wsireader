@@ -100,7 +100,7 @@ func (l *labelImage) IFDOffset() (int64, bool)             { return 0, false }
 
 // Bytes returns the label as tightly packed RGB (Compression() == None).
 func (l *labelImage) Bytes() ([]byte, error) {
-	img, err := l.Decode(decoder.DecodeOptions{Format: decoder.PixelFormatRGB})
+	img, err := l.Decode(decoder.DecodeOptions{Format: decoder.RGB8})
 	if err != nil {
 		return nil, err
 	}
@@ -112,18 +112,15 @@ func (l *labelImage) Bytes() ([]byte, error) {
 // crop is the bottom third of the scaled photo.
 func (l *labelImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	scale := max(opts.Scale, 1)
-	format := opts.Format
-	if format == 0 {
-		format = decoder.PixelFormatRGB
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("leicascn: label: %w", err)
 	}
 	fullW, fullH := ceilDiv(l.full.W, scale), ceilDiv(l.full.H, scale)
 	h := max(fullH/labelHeightDenom, 1)
 	y0 := fullH - h
 	out := decoder.NewImageFormat(fullW, h, format)
-	bpp := 3
-	if format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := format.BytesPerPixel()
 	across := ceilDiv(l.full.W, l.tile.W)
 	stw, sth := l.tile.W/scale, l.tile.H/scale // tile sizes divide by 2, 4, 8
 	for ty := y0 / sth; ty*sth < fullH; ty++ {

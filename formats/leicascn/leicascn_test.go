@@ -107,7 +107,7 @@ func TestFactory_Open_Leica1(t *testing.T) {
 		t.Errorf("Format() = %v, want %v", got, wsireader.FormatLeicaSCN)
 	}
 	// Leica-1 main scan has 5 pyramid levels.
-	if got := len(tlr.Pyramids()[0].Levels); got != 5 {
+	if got := len(tlr.Pyramids()[0].Planes[0].Levels); got != 5 {
 		t.Errorf("len(Levels) = %d, want 5", got)
 	}
 	// The overview, then the label synthesized from it (#8).
@@ -322,8 +322,8 @@ func TestCrossMetadata_AllFixtures(t *testing.T) {
 
 // TestFactory_Open_AllFixtures_ReadL0Corner does an end-to-end smoke
 // test on all 3 fixtures: opens, reads L0 (0, 0), confirms valid JPEG.
-// For fluorescence, also reads channel 1 via TileAt to verify multi-
-// channel dispatch works through the public API path.
+// For fluorescence, also reads channel 1 via the composite level's
+// tileChannel to verify multi-channel dispatch.
 func TestFactory_Open_AllFixtures_ReadL0Corner(t *testing.T) {
 	dir := os.Getenv("WSIREADER_TESTDIR")
 	if dir == "" {
@@ -350,7 +350,7 @@ func TestFactory_Open_AllFixtures_ReadL0Corner(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			defer tlr.Close()
-			if got := len(tlr.Pyramids()[0].Levels); got == 0 {
+			if got := len(tlr.Pyramids()[0].Planes[0].Levels); got == 0 {
 				t.Fatal("len(Pyramids()[0].Levels) == 0; want > 0")
 			}
 			b, err := tlr.ImageRawTile(0, 0, 0, 0)
@@ -365,9 +365,9 @@ func TestFactory_Open_AllFixtures_ReadL0Corner(t *testing.T) {
 			// distinct from channel 0.
 			if tlr.SizeC() == 3 {
 				c0, _ := tlr.ImageRawTile(0, 0, 0, 0)
-				c1, err := tlr.levelImpls[0].TileAt(wsireader.TileCoord{C: 1, X: 0, Y: 0})
+				c1, err := tlr.levelImpls[0].tileChannel(1, 0, 0)
 				if err != nil {
-					t.Errorf("TileAt(C=1): %v", err)
+					t.Errorf("tileChannel(C=1): %v", err)
 				}
 				if len(c0) > 0 && len(c1) > 0 && string(c0) == string(c1) {
 					t.Error("channel 0 and channel 1 returned identical bytes")

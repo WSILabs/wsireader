@@ -84,7 +84,7 @@ func (f *fakeSubtileReader) ImageDecodedTile(image, level, tx, ty int, opts deco
 	format := opts.Format
 	img := decoder.NewImageFormat(n, n, format)
 	bpp := 3
-	if format == decoder.PixelFormatRGBA {
+	if format == decoder.RGBA8 {
 		bpp = 4
 	}
 	c := fakeSubColor(tx, ty)
@@ -104,7 +104,7 @@ func (f *fakeSubtileReader) Level(image, level int) (Level, error) {
 
 func (f *fakeSubtileReader) Pyramids() []Pyramid {
 	lvl, _ := f.Level(0, 0)
-	return []Pyramid{{Levels: []Level{lvl}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{lvl}}}}}
 }
 
 // checkQuadrants asserts the center of each stored tile's footprint in img
@@ -113,7 +113,7 @@ func (f *fakeSubtileReader) Pyramids() []Pyramid {
 func checkQuadrants(t *testing.T, img *decoder.Image) {
 	t.Helper()
 	bpp := 3
-	if img.Format == decoder.PixelFormatRGBA {
+	if img.Format == decoder.RGBA8 {
 		bpp = 4
 	}
 	for row := 0; row < fakeSubTiles; row++ {
@@ -150,7 +150,7 @@ func TestSubtileReadsDecodeEachStoredTileOnce(t *testing.T) {
 			return s.imageReadRegion(0, 0, whole)
 		}},
 		{"ReadRegionScaled non-strip path (RGBA)", func(s *Slide) (*decoder.Image, error) {
-			return s.imageReadRegionScaled(0, whole, out, WithFormat(decoder.PixelFormatRGBA))
+			return s.imageReadRegionScaled(0, whole, out, WithFormat(decoder.RGBA8))
 		}},
 		{"ReadRegionScaled strip fast path (RGB)", func(s *Slide) (*decoder.Image, error) {
 			return s.imageReadRegionScaled(0, whole, out)
@@ -159,7 +159,7 @@ func TestSubtileReadsDecodeEachStoredTileOnce(t *testing.T) {
 			return s.imageReadRegionScaled(0, whole, out, WithScale(2))
 		}},
 		{"ReadRegionScaled WithScale(2) non-strip path (RGBA)", func(s *Slide) (*decoder.Image, error) {
-			return s.imageReadRegionScaled(0, whole, out, WithScale(2), WithFormat(decoder.PixelFormatRGBA))
+			return s.imageReadRegionScaled(0, whole, out, WithScale(2), WithFormat(decoder.RGBA8))
 		}},
 	}
 	for _, tc := range cases {

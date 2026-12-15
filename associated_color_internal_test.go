@@ -73,11 +73,7 @@ func (a *fakeAssoc) Size() Size               { return Size{W: 8, H: 4} }
 func (a *fakeAssoc) Compression() Compression { return CompressionNone }
 func (a *fakeAssoc) Bytes() ([]byte, error)   { return nil, nil }
 func (a *fakeAssoc) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
-	f := opts.Format
-	if f == 0 {
-		f = decoder.PixelFormatRGB
-	}
-	img := decoder.NewImageFormat(8, 4, f)
+	img := decoder.NewImageFormat(8, 4, decoder.Resolve(opts.Format, decoder.RGB8))
 	for i := range img.Pix {
 		img.Pix[i] = a.fill
 	}
@@ -118,7 +114,7 @@ func (r *profiledReader) ICCProfile() []byte { return r.icc }
 // decoded-tile path rather than the codec-scaling strip path.
 func (r *profiledReader) Pyramids() []Pyramid {
 	l, _ := r.Level(0, 0)
-	return []Pyramid{{Levels: []Level{l}}}
+	return []Pyramid{{Planes: []Plane{{Levels: []Level{l}}}}}
 }
 func (r *profiledReader) Level(image, level int) (Level, error) {
 	l, err := r.knownPixelReader.Level(image, level)
@@ -189,7 +185,7 @@ func TestDecodeAssociatedUnmanaged(t *testing.T) {
 	a := &fakeAssoc{fill: 0x80}
 	s := newProfiledSlide([]byte("slide-profile"), a)
 	defer s.Close()
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		plain, err := a.Decode(decoder.DecodeOptions{Format: f})
 		if err != nil {
 			t.Fatal(err)
@@ -251,7 +247,7 @@ func TestDecodeAssociatedOwnProfile(t *testing.T) {
 	a := &profiledAssoc{fakeAssoc: fakeAssoc{fill: 0x80}, icc: []byte("label-profile")}
 	s := newProfiledSlide([]byte("slide-profile"), a)
 	defer s.Close()
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		img, err := s.DecodeAssociated(a, WithFormat(f), WithSRGB())
 		if err != nil {
 			t.Fatal(err)
@@ -261,7 +257,7 @@ func TestDecodeAssociatedOwnProfile(t *testing.T) {
 		}
 		for i, b := range img.Pix {
 			want := byte(0x40)
-			if f == decoder.PixelFormatRGBA && i%4 == 3 {
+			if f == decoder.RGBA8 && i%4 == 3 {
 				want = 0x80
 			}
 			if b != want {
@@ -292,7 +288,7 @@ func TestDecodeAssociatedSlideColor(t *testing.T) {
 	a := &slideAssoc{fakeAssoc: fakeAssoc{fill: 0x80}, slide: true}
 	s := newProfiledSlide([]byte("slide-profile"), a)
 	defer s.Close()
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		img, err := s.DecodeAssociated(a, WithFormat(f), WithSRGB())
 		if err != nil {
 			t.Fatal(err)
@@ -302,7 +298,7 @@ func TestDecodeAssociatedSlideColor(t *testing.T) {
 		}
 		for i, b := range img.Pix {
 			want := byte(0x40)
-			if f == decoder.PixelFormatRGBA && i%4 == 3 {
+			if f == decoder.RGBA8 && i%4 == 3 {
 				want = 0x80
 			}
 			if b != want {
@@ -310,7 +306,7 @@ func TestDecodeAssociatedSlideColor(t *testing.T) {
 			}
 		}
 	}
-	if !s.ToSRGB(decoder.NewImageFormat(2, 2, decoder.PixelFormatRGB)) {
+	if !s.ToSRGB(decoder.NewImageFormat(2, 2, decoder.RGB8)) {
 		t.Fatal("ToSRGB not applied")
 	}
 	if b := h.builds(); len(b) != 1 || b[0] != "slide-profile" {
@@ -381,7 +377,7 @@ func TestColorTransformsSharedByProfile(t *testing.T) {
 	if err := s.CheckSRGB(); err != nil {
 		t.Fatal(err)
 	}
-	img := decoder.NewImageFormat(2, 2, decoder.PixelFormatRGB)
+	img := decoder.NewImageFormat(2, 2, decoder.RGB8)
 	if !s.ToSRGB(img) {
 		t.Fatal("ToSRGB not applied")
 	}
@@ -405,7 +401,7 @@ func TestRenderMacroSRGBBackground(t *testing.T) {
 	withHook(t, h.hook)
 	s := newProfiledSlide([]byte("slide-profile"))
 	defer s.Close()
-	for _, f := range []decoder.PixelFormat{decoder.PixelFormatRGB, decoder.PixelFormatRGBA} {
+	for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 		img, err := s.RenderMacro(Size{W: 500}, WithFormat(f), WithSRGB())
 		if err != nil {
 			t.Fatal(err)
@@ -414,7 +410,7 @@ func TestRenderMacroSRGBBackground(t *testing.T) {
 			t.Fatal("ColorManaged not set")
 		}
 		bpp := 3
-		if f == decoder.PixelFormatRGBA {
+		if f == decoder.RGBA8 {
 			bpp = 4
 		}
 		px := func(x, y int) []byte { o := y*img.Stride + x*bpp; return img.Pix[o : o+bpp] }

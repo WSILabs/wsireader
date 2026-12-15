@@ -33,8 +33,8 @@ func TestSparseCellsReadWhite(t *testing.T) {
 			}
 			defer s.Close()
 			found := false
-			for _, lv := range s.Levels() {
-				cell, ok := firstSparseCell(lv)
+			for _, lv := range s.Default().Levels {
+				cell, ok := firstSparseCell(&lv)
 				if !ok {
 					continue
 				}
@@ -54,7 +54,7 @@ func TestSparseCellsReadWhite(t *testing.T) {
 					}
 				}
 				if lv.Size.W*lv.Size.H <= 4096*4096 {
-					it := s.Pyramid(0).ScaledStrips(wsireader.Region{Size: s.Levels()[0].Size}, lv.Size, 512)
+					it := s.Default().ScaledStrips(wsireader.Region{Size: s.Default().Levels[0].Size}, lv.Size, 512)
 					for {
 						if _, err := it.Next(); err == io.EOF {
 							break

@@ -86,6 +86,13 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	default:
 		return nil, fmt.Errorf("decoder/htj2k: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
 	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/htj2k: %w", err)
+	}
+	if opts.Dst != nil && opts.Dst.Format.IsZero() {
+		opts.Dst.Format = format
+	}
 	// Phase 1: read header dimensions. The C side clamps resFactor to the
 	// codestream's decomposition levels (restrict beyond them fails) and
 	// reports the actual reduction applied; we box-finish the residual.
@@ -125,8 +132,8 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 			return nil, fmt.Errorf("decoder/htj2k: decode failed: %w", decoder.ErrCorruptInput)
 		}
 		var atCodec *decoder.Image
-		if opts.Format == decoder.PixelFormatRGBA {
-			atCodec = decoder.NewImageFormat(w, h, decoder.PixelFormatRGBA)
+		if format == decoder.RGBA8 {
+			atCodec = decoder.NewImageFormat(w, h, decoder.RGBA8)
 			for y := 0; y < h; y++ {
 				srow := scratch.Pix[y*scratch.Stride:]
 				drow := atCodec.Pix[y*atCodec.Stride:]
@@ -153,7 +160,7 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	}
 
 	// Phase 2: RGBA path — decode RGB into scratch, then expand to RGBA.
-	if opts.Format == decoder.PixelFormatRGBA {
+	if format == decoder.RGBA8 {
 		scratch := decoder.NewImage(w, h) // RGB scratch buffer, stride = w*3
 		rgbStride := w * 3
 		rc = C.wsi_htj2k_decode(
@@ -172,7 +179,7 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 
 		var dst *decoder.Image
 		if opts.Dst == nil {
-			dst = decoder.NewImageFormat(w, h, decoder.PixelFormatRGBA)
+			dst = decoder.NewImageFormat(w, h, decoder.RGBA8)
 		} else {
 			if opts.Dst.Width != w || opts.Dst.Height != h {
 				return nil, fmt.Errorf("decoder/htj2k: dst %dx%d != decoded %dx%d: %w",

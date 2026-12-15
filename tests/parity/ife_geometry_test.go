@@ -78,7 +78,7 @@ func TestIFEGeometry(t *testing.T) {
 			if got := tiler.Format(); got != fx.format {
 				t.Errorf("Format = %v, want %v", got, fx.format)
 			}
-			levels := tiler.Levels()
+			levels := tiler.Default().Levels
 			if len(levels) != len(fx.levels) {
 				t.Fatalf("level count = %d, want %d", len(levels), len(fx.levels))
 			}

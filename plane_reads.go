@@ -1,0 +1,64 @@
+package wsireader
+
+import (
+	"github.com/wsilabs/wsireader/decoder"
+)
+
+// This file holds the cross-level receiver-method read API on *Plane. Each
+// method delegates to the owning Slide with the plane's internal image id,
+// which the Slide sets when it builds its navigation. A *Plane obtained via
+// navigation (Slide.Default, Pyramid.Plane) carries its back-reference;
+// calling these on a Plane constructed outside a Slide (slide == nil)
+// panics, by design.
+
+// BestLevelForDownsample returns the *Level whose Downsample factor is
+// the largest value ≤ the requested downsample (openslide semantics).
+// Returns level 0 when every level is finer than requested.
+func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
+	idx := p.slide.imageBestLevelForDownsample(p.id, downsample)
+	if idx < 0 || idx >= len(p.Levels) {
+		return nil
+	}
+	return &p.Levels[idx]
+}
+
+// ReadRegionScaled reads an L0-coord rectangle within this plane and
+// resamples it to out, sourcing from the best level for the downsample.
+// WithFormat and WithResampleKernel apply; WithScale is ignored, because
+// the output size is fixed by out and the codec-domain scale is chosen
+// automatically.
+func (p *Plane) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
+	if err := p.slide.checkRead(opts); err != nil {
+		return nil, err
+	}
+	img, err := p.slide.imageReadRegionScaled(p.id, src, out, opts...)
+	if err == nil {
+		err = p.slide.finishSRGB(img, opts)
+	}
+	return img, err
+}
+
+// ReadRegionScaledInto fills the caller-provided dst with the resampled
+// L0-coord rectangle within this plane. As with ReadRegionScaled,
+// WithScale is ignored.
+func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...DecodeOption) error {
+	if err := prepareInto(dst); err != nil {
+		return err
+	}
+	if err := p.slide.checkRead(opts); err != nil {
+		return err
+	}
+	err := p.slide.imageReadRegionScaledInto(p.id, src, dst, opts...)
+	if err == nil {
+		err = p.slide.finishSRGB(dst, opts)
+	}
+	return err
+}
+
+// ScaledStrips returns a scaled-strip iterator over this plane's L0
+// rectangle: horizontal strips of stripHeight rows of src scaled to out.
+// See StripIterator for the iteration API; the caller must Close the
+// returned iterator.
+func (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator {
+	return p.slide.imageScaledStrips(p.id, src, out, stripHeight, opts...)
+}

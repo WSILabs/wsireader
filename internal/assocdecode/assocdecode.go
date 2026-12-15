@@ -51,11 +51,15 @@ func ViaCodec(comp wsireader.Compression, data []byte, opts decoder.DecodeOption
 // requested pixel format, honoring opts.Scale (1/2/4/8 via box downscale, to
 // match the codec decoders' contract).
 func decodePNG(data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("assocdecode: png: %w", err)
+	}
 	src, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("assocdecode: png decode: %w", err)
 	}
-	out := pngImageToDecoder(src, opts.Format)
+	out := pngImageToDecoder(src, format)
 	switch opts.Scale {
 	case 0, 1:
 		// no scaling
@@ -72,16 +76,13 @@ func decodePNG(data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) 
 }
 
 // pngImageToDecoder converts a decoded image.Image to a decoder.Image in the
-// requested format (RGB or RGBA; the zero PixelFormat is RGB). Uses the generic
+// requested format (RGB8 or RGBA8, resolved by the caller). Uses the generic
 // At().RGBA() path — associated images are small, so per-pixel access is fine.
 func pngImageToDecoder(src image.Image, format decoder.PixelFormat) *decoder.Image {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	out := decoder.NewImageFormat(w, h, format)
-	bpp := 3
-	if format == decoder.PixelFormatRGBA {
-		bpp = 4
-	}
+	bpp := out.Format.BytesPerPixel()
 	for y := 0; y < h; y++ {
 		rowOff := y * out.Stride
 		for x := 0; x < w; x++ {

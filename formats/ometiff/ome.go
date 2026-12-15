@@ -151,15 +151,14 @@ func buildLevels(
 				return nil, nil, nil, fmt.Errorf("level %d (tiled): %w", li, err)
 			}
 			valueLevels = append(valueLevels, wsireader.Level{
-				Index:        ti.index,
-				PyramidIndex: ti.pyrIndex,
-				Size:         ti.size,
-				TileSize:     ti.tileSize,
-				Grid:         ti.grid,
-				Compression:  ti.compression,
-				Predictor:    ti.predictor,
-				MPP:          ti.mpp,
-				Downsample:   float64(baseSize.W) / float64(ti.size.W),
+				Index:       ti.index,
+				Size:        ti.size,
+				TileSize:    ti.tileSize,
+				Grid:        ti.grid,
+				Compression: ti.compression,
+				Predictor:   ti.predictor,
+				MPP:         ti.mpp,
+				Downsample:  float64(baseSize.W) / float64(ti.size.W),
 			})
 			engines = append(engines, ti)
 		} else if isMultiStripJPEG(p) {
@@ -168,14 +167,13 @@ func buildLevels(
 				return nil, nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
 			}
 			valueLevels = append(valueLevels, wsireader.Level{
-				Index:        si.index,
-				PyramidIndex: si.pyrIndex,
-				Size:         si.size,
-				TileSize:     si.tileSize,
-				Grid:         si.grid,
-				Compression:  wsireader.CompressionJPEG,
-				MPP:          si.mpp,
-				Downsample:   float64(baseSize.W) / float64(si.size.W),
+				Index:       si.index,
+				Size:        si.size,
+				TileSize:    si.tileSize,
+				Grid:        si.grid,
+				Compression: wsireader.CompressionJPEG,
+				MPP:         si.mpp,
+				Downsample:  float64(baseSize.W) / float64(si.size.W),
 			})
 			engines = append(engines, si)
 		} else {
@@ -185,14 +183,13 @@ func buildLevels(
 			}
 			sz := of.Size()
 			valueLevels = append(valueLevels, wsireader.Level{
-				Index:        of.Index(),
-				PyramidIndex: of.PyramidIndex(),
-				Size:         sz,
-				TileSize:     of.TileSize(),
-				Grid:         of.Grid(),
-				Compression:  of.Compression(),
-				MPP:          of.MPP(),
-				Downsample:   float64(baseSize.W) / float64(sz.W),
+				Index:       of.Index(),
+				Size:        sz,
+				TileSize:    of.TileSize(),
+				Grid:        of.Grid(),
+				Compression: of.Compression(),
+				MPP:         of.MPP(),
+				Downsample:  float64(baseSize.W) / float64(sz.W),
 			})
 			engines = append(engines, of)
 		}
@@ -269,7 +266,7 @@ func (t *tiler) Level(image, level int) (wsireader.Level, error) {
 	if image < 0 || image >= len(t.images) {
 		return wsireader.Level{}, wsireader.ErrImageIndexOutOfRange
 	}
-	lvls := t.images[image].Levels
+	lvls := t.images[image].Planes[0].Levels
 	if level < 0 || level >= len(lvls) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
@@ -373,7 +370,7 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	}
 	tl, ok := eng.(*tiledImage)
 	if !ok {
-		lv := t.images[image].Levels[level]
+		lv := t.images[image].Planes[0].Levels[level]
 		if tx < 0 || ty < 0 || tx >= lv.Grid.W || ty >= lv.Grid.H {
 			return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
 		}

@@ -49,7 +49,7 @@ func TestTileLocation(t *testing.T) {
 		t.Fatalf("format %v", s.Format())
 	}
 	n := 0
-	for _, lv := range s.Levels() {
+	for _, lv := range s.Default().Levels {
 		for y := 0; y < lv.Grid.H; y++ {
 			for x := 0; x < lv.Grid.W; x++ {
 				loc, err := lv.TileLocation(x, y)
@@ -67,7 +67,7 @@ func TestTileLocation(t *testing.T) {
 	if n == 0 {
 		t.Fatal("no tiles")
 	}
-	lv := s.Levels()[0]
+	lv := &s.Default().Levels[0]
 	if _, err := lv.TileLocation(lv.Grid.W, 0); !errors.Is(err, wsireader.ErrTileOutOfBounds) {
 		t.Errorf("past the grid: %v", err)
 	}

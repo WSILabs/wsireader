@@ -53,6 +53,10 @@ type RegionLevel struct {
 // errors carry the specific violation message.
 var ErrUnsupportedSCN = errors.New("leicascn: unsupported SCN layout")
 
+// errChannelOutOfRange is returned (wrapped in TileError by the composite
+// level) for a channel index outside a level's channels.
+var errChannelOutOfRange = errors.New("leicascn: channel index out of range")
+
 // ComposePyramid validates and composes the main-scan list into a
 // single multi-region pyramid. Mirrors openslide's compositing logic
 // in src/openslide-vendor-leica.c:560+. Sealed Q5 invariants:

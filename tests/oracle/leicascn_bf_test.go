@@ -67,7 +67,7 @@ func TestBioFormatsParity_SCN(t *testing.T) {
 			}
 			defer tlr.Close()
 
-			levels := tlr.Levels()
+			levels := tlr.Default().Levels
 			associated := tlr.AssociatedImages()
 
 			// SizeC: Pyramid.SizeC() was removed in the v1.0 API. Derive

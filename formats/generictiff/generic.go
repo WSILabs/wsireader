@@ -91,9 +91,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	for i, info := range res.Pyramid {
 		// pyrIndex is 0: generic-TIFF (and the cog-wsi reader that wraps
 		// it) build exactly one pyramid (Index 0). The level's pyramid
-		// index is the pyramid's index, NOT the level index — passing i
-		// here was a latent bug that mis-set Level.PyramidIndex to the
-		// level number, surfaced by the v1.0 receiver-method restructure.
+		// index is the pyramid's index, NOT the level index.
 		lvl, err := newTiledImage(i, 0, pages[info.Index], r)
 		if err != nil {
 			return nil, fmt.Errorf("generic: level %d (page %d): %w", i, info.Index, err)
@@ -103,16 +101,14 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 		tiledLevels = append(tiledLevels, lvl)
 		valueLevels = append(valueLevels, wsireader.Level{
-			Index:        lvl.index,
-			PyramidIndex: lvl.pyrIndex,
-			Size:         lvl.size,
-			TileSize:     lvl.tileSize,
-			Grid:         lvl.grid,
-			Compression:  lvl.compression,
-			Predictor:    lvl.predictor,
-			MPP:          wsireader.MPP{},
-			FocalPlane:   0,
-			Downsample:   float64(l0Width) / float64(lvl.size.W),
+			Index:       lvl.index,
+			Size:        lvl.size,
+			TileSize:    lvl.tileSize,
+			Grid:        lvl.grid,
+			Compression: lvl.compression,
+			Predictor:   lvl.predictor,
+			MPP:         wsireader.MPP{},
+			Downsample:  float64(l0Width) / float64(lvl.size.W),
 		})
 		dirSpecs = append(dirSpecs, genericDirSpec{pageIdx: info.Index, typ: wsireader.DirLevel, level: i})
 		seenPages[info.Index] = true
@@ -153,7 +149,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	images := []wsireader.Pyramid{{
 		Name:   "",
 		Index:  0,
-		Levels: valueLevels,
+		Planes: []wsireader.Plane{{Levels: valueLevels}},
 	}}
 
 	return &tiler{
