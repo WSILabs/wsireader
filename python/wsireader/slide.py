@@ -352,7 +352,7 @@ class Plane:
                 f"wsireader: level index out of range: {i} (plane has {len(self.levels)})")
         return self.levels[i]
 
-    def read_region_scaled(self, x, y, w, h, out_w, out_h, rgba=False, srgb=False,
+    def read_region_scaled(self, x, y, w, h, *, out_w, out_h, rgba=False, srgb=False,
                            kernel="default"):
         """Read a region given in level-0 pixels, resampled to ``out_w``×``out_h``.
 
@@ -364,7 +364,8 @@ class Plane:
         x, y, w, h : int
             The source region, in level-0 pixels.
         out_w, out_h : int
-            The output size in pixels.
+            The output size in pixels. Keyword-only, so it can't be mistaken
+            for the source size or read in numpy's (height, width) order.
         rgba, srgb : bool, optional
             As in :meth:`Level.read_region`.
         kernel : str, optional

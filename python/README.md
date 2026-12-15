@@ -11,7 +11,7 @@ with Slide("slide.svs") as s:
     level = s.default.levels[0]                          # full resolution
     region = level.read_region(0, 0, 1024, 1024)         # -> numpy (H, W, 3) uint8
     raw = level.tile(0, 0)                               # -> bytes (compressed)
-    overview = s.default.read_region_scaled(0, 0, *level.size, 512, 384)  # -> numpy
+    overview = s.default.read_region_scaled(0, 0, *level.size, out_w=512, out_h=384)
     label = s.associated_images["label"]                 # -> numpy
     thumb = s.thumbnail(width=1024)                      # -> numpy
 ```
@@ -106,7 +106,7 @@ One channel at one focal plane, from `slide.default` or `pyramid.plane(c, z)`.
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `level(i)` | `Level` | `levels[i]`; raises `WSIReaderError` out of range. |
-| `read_region_scaled(x, y, w, h, out_w, out_h, rgba=False, srgb=False, kernel="default")` | `np.ndarray (out_h,out_w,3\|4)` | A region in level-0 pixels, resampled from the best level. `kernel`: `"default"`, `"nearest"`, `"bilinear"`, `"lanczos"` or `"box"`. |
+| `read_region_scaled(x, y, w, h, *, out_w, out_h, rgba=False, srgb=False, kernel="default")` | `np.ndarray (out_h,out_w,3\|4)` | A region in level-0 pixels, resampled from the best level. `kernel`: `"default"`, `"nearest"`, `"bilinear"`, `"lanczos"` or `"box"`. |
 
 ### `Level`
 

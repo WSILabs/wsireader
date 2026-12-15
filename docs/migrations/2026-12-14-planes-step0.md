@@ -115,7 +115,7 @@ The binding needs libwsireader 2.x and refuses any other major version.
 |---|---|
 | `slide.levels[i]` | `slide.default.levels[i]` |
 | — | `slide.pyramids`, `slide.pyramid(i)`; `Pyramid.plane(c=0, z=None)` (z defaults to the nominal plane), `channels`, `focal_planes`, `nominal_focal_plane`, `level_count`, `size` |
-| — | `Plane`: `c`, `z`, `channel`, `focal_plane`, `samples`, `bits`, `levels`, `level(i)`, `read_region_scaled(x, y, w, h, out_w, out_h, rgba=False, srgb=False, kernel="default")` |
+| — | `Plane`: `c`, `z`, `channel`, `focal_plane`, `samples`, `bits`, `levels`, `level(i)`, `read_region_scaled(x, y, w, h, *, out_w, out_h, rgba=False, srgb=False, kernel="default")` |
 | — | `Level.plane`, `Level.stitched_grid`, `Level.stitched_tile(x, y, rgba, srgb)` |
 
 Arrays keep their shapes and dtypes for brightfield (`uint8`, `(H, W, 3)` or

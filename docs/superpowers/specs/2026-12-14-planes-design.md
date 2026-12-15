@@ -289,7 +289,9 @@ wr_render_composite(s, pyramid, z, x, y, w, h, out_w, out_h, disp, n, mode, &px)
 `Slide.pyramids[i].plane(c, z).levels[n]`, `Slide.default`; numpy arrays
 shaped `(H, W)` for gray and `(H, W, 3)` for RGB, dtype `uint8` or
 `uint16`. The binding gains the `Pyramid` and `Plane` classes it never had
-(today `Slide.levels` reaches only pyramid 0).
+(today `Slide.levels` reaches only pyramid 0). An output size is passed
+as keyword-only `out_w=`, `out_h=` (decided 2026-12-15), never a `(w, h)`
+tuple, which reads backwards next to numpy's `(H, W)` shapes.
 
 ## API examples
 
@@ -406,7 +408,7 @@ with wsireader.Slide("XT375.ome.tif") as s:
 
     d = pyr.display_defaults()
     d[1].end = 4000
-    rgb = pyr.render_composite(out=(1024, 857), display=d)  # uint8, (857, 1024, 3)
+    rgb = pyr.render_composite(out_w=1024, out_h=857, display=d)  # uint8, (857, 1024, 3)
 
 with wsireader.Slide("retina_large.ome.tiff") as s:
     pyr = s.pyramids[0]
