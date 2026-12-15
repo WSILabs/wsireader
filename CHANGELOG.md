@@ -15,6 +15,28 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Tile order in the file** (#66, requested by wsitools).
+  - **`tileorder` package:** public, moved from wsitools
+    `internal/tiff/tileorder` so the reader and the writer share one
+    definition. It provides `RowMajor`, the new `ColumnMajor`,
+    `HilbertCurve` and `Morton`, plus `ByName`, `Known` and `InOrder`.
+  - **`Level.TilesInFileOrder(ctx)`:** lists the stored tiles sorted by
+    source, then offset, so a file can be read front to back in any order.
+  - **`Level.TileOrder(ctx)`:** the strategy the stored tiles follow
+    exactly, or nil when none does. It is measured, not taken from the
+    format, and cached per level.
+  - **Measured on the local samples:**
+    - Aperio level 0 and MIRAX quick saves are column-major.
+    - Leica GT450 DICOM stores the bottom row first.
+    - Philips, both BIF generations (the DP 200 in serpentine swaths) and
+      Iris follow no fixed order.
+  - **Docs:** each `docs/formats/` page now has a "Tile order in the file"
+    section with these results.
+  - **Not yet:** a declared-order marker (the planned TIFF tag 65088 / IFE
+    attribute) isn't read until wsitools defines it.
+
 ## [0.78.0] — 2026-12-13
 
 ### Fixed

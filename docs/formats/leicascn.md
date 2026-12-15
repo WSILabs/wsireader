@@ -146,6 +146,14 @@ Pre-v0.17 `leicascn.Tiler.Metadata()` returned an empty struct. v0.17 (T6) wires
 
 For multi-region SCN files, the cross-format Metadata reflects region 0; `leicascn.MetadataOf(t)` exposes the full per-region detail.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Row-major:** Leica-1 and Leica-Fluorescence-1 are row-major. Leica-2 (sparse, two regions) is row-major at level 0 and nearly so above.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/leicascn/`

@@ -158,6 +158,15 @@ For wsi-tools-tagged generic TIFFs, the v0.17 cross-format Metadata expansion li
 
 Per Q4 Option B, the format-specific `generictiff.Metadata.MicronsPerPixel` and `ImageDescription` duplicates were retired in v0.17 (the cross-format positions cover them; MPP is now at `wsireader.Metadata.MPP.X/Y`).
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Row-major:** every sample (CMU-1.tiff, the Grundium TIFFs, the stripped CMU-1-Small-Region) is row-major.
+- **wsitools:** it can write Hilbert or Morton orders.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/generictiff/`

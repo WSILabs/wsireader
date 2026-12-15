@@ -260,6 +260,16 @@ Gates: `TestLevelsRegister` (each level vs the level below, downsampled 2×,
 within 1 px; 92 pairs, worst 0.91) and `TestLevelsRegisterWithOpenSlide`
 (`-tags parity`, `WSIREADER_OPENSLIDE_PYTHON`; within 0.6 px).
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **Quick save:** the 1/16 quick save (CMU-1-Saved-1_16) is column-major on every level.
+- **Export:** the version 2.3 export (CMU-1-Exported) is row-major at level 0 and nearly so above.
+- **Ordering:** tiles in several data files are ordered by data file (`Slide.Sources` index), then offset.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Associated images
 
 Non-hierarchical `Scan data layer` records, sizes/types declared in

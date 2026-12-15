@@ -196,6 +196,16 @@ BIF's iScan XMP carries the cross-format-canonical fields. v0.17 surfaces them:
 
 Per Q4 Option B, `bif.Metadata.ImageDescription` was retired (the cross-format `ImageDescription` covers it); `bif.MetadataOf(t)` continues to expose `ZSpacing` and `ZPlaneFoci`.
 
+## Tile order in the file
+
+Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
+
+- **DP 200** (Ventana-1): vertical swaths, alternating direction. The swaths are 4 tiles wide at level 0, 2 at level 1 and 1 at level 2. Inside a swath the tiles go row by row, with small local swaps. The scan starts mid-slide (columns 12–15, going up), works right, then jumps back to columns 8–11 and works left. Levels 3 and 4 are row-major. This is no fixed tile order: the swath width changes by level and the start is mid-slide.
+- **Legacy iScan** (OS-1, OS-2, 1_19, AC1.592, S12-18199-1A and two more; writers 3.1–3.3): rows from the bottom, each right to left. Levels 0 and 1 are shuffled within each row; small levels follow it exactly, except that some OS-2 levels lead with a few tiles from the left edge.
+- Neither generation follows a known strategy.
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
+
 ## Implementation references
 
 - Our package: `formats/bif/`
