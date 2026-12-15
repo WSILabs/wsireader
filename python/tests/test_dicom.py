@@ -1,4 +1,4 @@
-"""DICOM series listing and open-by-UID (API 1.2).
+"""DICOM series listing and open-by-UID.
 
 The two-series cases build a folder from the 3DHISTECH-JP2K fixture (five
 VOLUME instances, one series): the original files plus three copies whose
@@ -11,7 +11,6 @@ import pytest
 
 import wsireader
 from wsireader import WSIReaderError, Slide
-from wsireader import _ffi
 
 KEYS = {
     "series_uid", "study_uid", "frame_of_reference_uid", "container_identifier",
@@ -38,8 +37,6 @@ def jp2k_dir():
     d = _find_dicom()
     if d is None:
         pytest.skip("3DHISTECH-JP2K DICOM fixture not found")
-    if _ffi._api_minor < 2:
-        pytest.skip("libwsireader older than API 1.2")
     return d
 
 
@@ -107,7 +104,7 @@ def test_two_series(two_series):
         with wsireader.open(folder, series_uid=uid) as s:
             assert s.format == "dicom"
             assert s.properties["dicom.SeriesInstanceUID"] == uid
-            assert len(s.levels) == entry["volume_level_count"]
+            assert len(s.default.levels) == entry["volume_level_count"]
         with Slide(entry["open_path"]) as s:
             assert s.properties["dicom.SeriesInstanceUID"] == uid
 
@@ -132,10 +129,3 @@ def test_non_dicom(jp2k_dir, slide_path):
     with Slide(slide_path, series_uid="") as s:  # "" = default
         assert s.format == "svs"
 
-
-def test_series_uid_needs_api_1_2(slide_path, monkeypatch):
-    monkeypatch.setattr(_ffi, "_api_minor", 1)
-    with pytest.raises(WSIReaderError, match="API 1.2"):
-        Slide(slide_path, series_uid="1.2")
-    with Slide(slide_path) as s:  # no UID: still fine
-        assert s.format

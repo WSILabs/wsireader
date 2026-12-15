@@ -109,10 +109,16 @@ wr_read_region(lv, x, y, w, h, &opts, &px);
 
 ## Python
 
+The binding needs libwsireader 2.x and refuses any other major version.
+
 | v0.79.0 | v0.80.0 |
 |---|---|
 | `slide.levels[i]` | `slide.default.levels[i]` |
-| — | `slide.pyramids`, `slide.pyramid(i)`, `pyramid.plane(c, z)`, `pyramid.channels`, `pyramid.focal_planes` |
+| — | `slide.pyramids`, `slide.pyramid(i)`; `Pyramid.plane(c=0, z=None)` (z defaults to the nominal plane), `channels`, `focal_planes`, `nominal_focal_plane`, `level_count`, `size` |
+| — | `Plane`: `c`, `z`, `channel`, `focal_plane`, `samples`, `bits`, `levels`, `level(i)`, `read_region_scaled(x, y, w, h, out_w, out_h, rgba=False, srgb=False, kernel="default")` |
+| — | `Level.plane`, `Level.stitched_grid`, `Level.stitched_tile(x, y, rgba, srgb)` |
 
 Arrays keep their shapes and dtypes for brightfield (`uint8`, `(H, W, 3)` or
-`(H, W, 4)`).
+`(H, W, 4)`). They follow the plane's samples and bits: `(H, W)` for one
+sample, `uint16` (little-endian) for 16-bit, once readers produce them.
+Planes and levels belong to their slide; after `close()` they raise.

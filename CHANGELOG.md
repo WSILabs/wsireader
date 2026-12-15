@@ -67,9 +67,13 @@ is archived.
     removed.
   - **Removed fields:** `wr_level_info.focal_plane`.
   - **Struct sizes:** the minimum struct sizes are the 2.0 layouts.
-- **Python:** `Slide.pyramids`, `Slide.default`, `Pyramid.plane(c, z)`,
-  channel and focal-plane info; `Slide.levels` is gone (use
-  `slide.default.levels`).
+- **Python:**
+  - **New:** `Slide.pyramids`, `Slide.pyramid(i)` and `Slide.default`;
+    `Pyramid.plane(c, z)`; channel and focal-plane info.
+  - **New reads:** `Plane.read_region_scaled` and `Level.stitched_tile`,
+    which the binding didn't have before.
+  - **Removed:** `Slide.levels`; use `slide.default.levels`.
+  - **Library:** the binding requires libwsireader 2.x.
 
 ## [0.80.0] — 2026-12-15
 

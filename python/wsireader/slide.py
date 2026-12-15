@@ -1,12 +1,21 @@
-"""Public numpy-first facade: :class:`Slide` and :class:`Level`.
+"""Public numpy-first facade: :class:`Slide`, :class:`Pyramid`, :class:`Plane`
+and :class:`Level`.
 
-Open a whole-slide image with :class:`Slide`, then read raw or decoded tiles,
-arbitrary regions, associated images, and rendered thumbnails/macro — decoded
-pixels come back as ``numpy`` ``uint8`` arrays shaped ``(H, W, 3)`` (or
-``(H, W, 4)`` with ``rgba=True``); raw tiles come back as compressed ``bytes``.
+A slide holds pyramids (imaged areas; most slides have one, multi-image
+OME-TIFF several). A pyramid holds planes, one per channel ``c`` and focal
+plane ``z``, which share one level geometry; a plane holds levels
+(resolutions). A brightfield slide has one RGB plane per pyramid, and
+:attr:`Slide.default` is pyramid 0's.
+
+Decoded pixels come back as ``numpy`` arrays: ``uint8`` for 8-bit samples,
+little-endian ``uint16`` for 16-bit ones, shaped ``(H, W)`` for one sample
+per pixel and ``(H, W, samples)`` otherwise, so ``(H, W, 3)`` for every
+brightfield read (``(H, W, 4)`` with ``rgba=True``). Raw tiles come back as
+compressed ``bytes``.
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from . import _ffi
 from . import WSIReaderError
@@ -36,14 +45,65 @@ class _AssociatedMap(Mapping):
         return len(self._names)
 
 
-class Level:
-    """One pyramid level of a :class:`Slide`.
-
-    Obtained from :attr:`Slide.levels` (do not construct directly). All pixel
-    methods raise :class:`WSIReaderError` if the owning slide has been closed.
+@dataclass(frozen=True)
+class Channel:
+    """One channel of a :class:`Pyramid`: the RGB samples of a brightfield
+    slide, or one fluorescence channel.
 
     Attributes
     ----------
+    name : str
+        The channel's name from the file; ``""`` when the file gives none
+        (every brightfield slide).
+    samples : int
+        Samples per pixel: 3 for brightfield RGB, 1 for a fluorescence
+        channel.
+    bits_stored : int
+        Significant bits per sample (8 for brightfield).
+    color : tuple[int, int, int] or None
+        The display color the file gives the channel, ``(r, g, b)``, or
+        ``None``.
+    component : int
+        ``-1``, or the component of a shared stored image that holds this
+        channel.
+    properties : dict[str, str]
+        Vendor passthrough (wavelengths, exposure, …); empty when the file
+        has none.
+    """
+
+    name: str
+    samples: int
+    bits_stored: int
+    color: tuple | None
+    component: int
+    properties: dict = field(default_factory=dict, compare=False)
+
+
+@dataclass(frozen=True)
+class FocalPlane:
+    """One focal plane (z) of a :class:`Pyramid`.
+
+    Attributes
+    ----------
+    offset_microns : float
+        Distance from the nominal focal plane, in microns; ``0.0`` for a
+        slide without Z.
+    """
+
+    offset_microns: float
+
+
+class Level:
+    """One resolution of a :class:`Plane`.
+
+    Obtained from :attr:`Plane.levels` or :meth:`Plane.level` (do not
+    construct directly). All methods raise :class:`WSIReaderError` once the
+    owning slide has been closed.
+
+    Attributes
+    ----------
+    plane : Plane
+        The plane this level belongs to.
     index : int
         Level index; ``0`` is full resolution.
     size : tuple[int, int]
@@ -52,29 +112,32 @@ class Level:
         ``(tile_width, tile_height)`` of the stored tile grid.
     grid : tuple[int, int]
         ``(columns, rows)`` — the number of tiles across and down.
+    stitched_grid : tuple[int, int]
+        ``(columns, rows)`` of the display grid :meth:`stitched_tile` reads.
     downsample : float
         Linear downsample factor relative to level 0 (``1.0`` at level 0).
     overlapping : bool
         ``True`` when stored tiles overlap and ``grid`` no longer tiles ``size``
-        cleanly (e.g. stitched Ventana BIF); use :meth:`read_region` for a clean
-        image rather than assembling tiles yourself.
+        cleanly (e.g. stitched Ventana BIF); use :meth:`read_region` or
+        :meth:`stitched_tile` for a clean image rather than assembling tiles
+        yourself.
     """
 
-    def __init__(self, slide, meta, index):
-        self._slide = slide
+    def __init__(self, plane, handle, meta, index):
+        self.plane = plane
+        self._lh = handle
         self.index = index
         self.size = tuple(meta["size"])
         self.tile_size = tuple(meta["tile_size"])
         self.grid = tuple(meta["grid"])
+        self.stitched_grid = tuple(meta.get("stitched_grid") or meta["grid"])
         self.downsample = float(meta["downsample"])
         self.overlapping = bool(meta.get("overlapping", False))
 
     def _handle(self):
-        """Return the live FFI handle, or raise WSIReaderError if the slide is closed."""
-        h = self._slide._h
-        if h is None:
-            raise WSIReaderError("wsireader: slide is closed")
-        return h
+        """Return the live level handle, or raise WSIReaderError if the slide is closed."""
+        self.plane.pyramid._slide._handle()
+        return self._lh
 
     def tile(self, x, y):
         """Return the raw compressed bytes of tile ``(x, y)`` — no decode.
@@ -97,7 +160,7 @@ class Level:
         WSIReaderError
             If the slide is closed or ``(x, y)`` is out of range.
         """
-        return _ffi.tile(self._handle(), self.index, x, y)
+        return _ffi.tile(self._handle(), x, y)
 
     def tile_location(self, x, y):
         """Where tile ``(x, y)``'s stored bytes live in a source file.
@@ -116,15 +179,14 @@ class Level:
         Raises
         ------
         WSIReaderError
-            If the slide is closed, ``(x, y)`` is out of range, or the library
-            is older than API 1.4.
+            If the slide is closed or ``(x, y)`` is out of range.
         """
-        return _ffi.tile_location(self._handle(), self.index, x, y)
+        return _ffi.tile_location(self._handle(), x, y)
 
     def tile_prefix(self):
         """The level's shared JPEG tables prefix (``b""`` when tiles are
         self-contained); see :meth:`tile_location`."""
-        return _ffi.tile_prefix(self._handle(), self.index)
+        return _ffi.tile_prefix(self._handle())
 
     def decoded_tile(self, x, y, rgba=False, srgb=False):
         """Decode tile ``(x, y)`` to a numpy array.
@@ -134,7 +196,8 @@ class Level:
         x, y : int
             Tile column and row in the level's tile grid.
         rgba : bool, optional
-            If ``True`` return ``(H, W, 4)`` RGBA; otherwise ``(H, W, 3)`` RGB.
+            If ``True`` return RGBA, ``(H, W, 4)`` ``uint8``; otherwise the
+            plane's native format (RGB, ``(H, W, 3)``, for brightfield).
         srgb : bool, optional
             If ``True`` convert the tissue from the slide's ICC profile to
             sRGB; the white background around it stays exactly white. A
@@ -145,8 +208,8 @@ class Level:
         Returns
         -------
         numpy.ndarray
-            ``uint8`` array of shape ``(H, W, 3)`` or ``(H, W, 4)``. Edge tiles
-            may be smaller than ``tile_size``.
+            The full stored tile (edge tiles are not cropped), shaped and
+            typed as described in the module docstring.
 
         Raises
         ------
@@ -154,13 +217,32 @@ class Level:
             If the slide is closed, the tile is out of range, or the codec is
             unavailable in this build.
         """
-        return _ffi.decoded_tile(self._handle(), self.index, x, y, rgba=rgba, srgb=srgb)
+        return _ffi.decoded_tile(self._handle(), x, y, self.plane._native,
+                                 rgba=rgba, srgb=srgb)
+
+    def stitched_tile(self, x, y, rgba=False, srgb=False):
+        """Decode display tile ``(x, y)`` of :attr:`stitched_grid`.
+
+        On an overlapping level (stitched BIF) this composites the
+        overlapping stored frames into a clean tile, the same pixels as
+        :meth:`read_region` over that tile's area; on any other level it is
+        :meth:`decoded_tile`. ``rgba`` and ``srgb`` are as in
+        :meth:`decoded_tile`.
+
+        Raises
+        ------
+        WSIReaderError
+            If the slide is closed or ``(x, y)`` is out of range.
+        """
+        return _ffi.stitched_tile(self._handle(), x, y, self.plane._native,
+                                  rgba=rgba, srgb=srgb)
 
     def read_region(self, x, y, w, h, rgba=False, srgb=False):
         """Decode an arbitrary ``w``×``h`` region of this level.
 
         Coordinates and size are in this level's pixel space (not level-0). For
         overlapping levels this composites a clean image (unlike raw tiles).
+        Pixels outside the level are white.
 
         Parameters
         ----------
@@ -169,7 +251,8 @@ class Level:
         w, h : int
             Region width and height in pixels.
         rgba : bool, optional
-            If ``True`` return ``(h, w, 4)`` RGBA; otherwise ``(h, w, 3)`` RGB.
+            If ``True`` return RGBA, ``(h, w, 4)`` ``uint8``; otherwise the
+            plane's native format (RGB, ``(h, w, 3)``, for brightfield).
         srgb : bool, optional
             If ``True`` convert the pixels from the slide's ICC profile to
             sRGB. A slide without a profile is returned as decoded (taken as
@@ -179,14 +262,15 @@ class Level:
         Returns
         -------
         numpy.ndarray
-            ``uint8`` array of shape ``(h, w, 3)`` or ``(h, w, 4)``.
+            Shaped and typed as described in the module docstring.
 
         Raises
         ------
         WSIReaderError
             If the slide is closed or the region cannot be read.
         """
-        return _ffi.read_region(self._handle(), self.index, x, y, w, h, rgba=rgba, srgb=srgb)
+        return _ffi.read_region(self._handle(), x, y, w, h, self.plane._native,
+                                rgba=rgba, srgb=srgb)
 
     @property
     def tiff_tags(self):
@@ -201,7 +285,175 @@ class Level:
         WSIReaderError
             If the slide is closed.
         """
-        return _ffi.tiff_tags(self._handle(), self.index)
+        return _ffi.tiff_tags(self._handle())
+
+
+class Plane:
+    """One stored image of a :class:`Pyramid`: channel ``c`` at focal plane
+    ``z``, as a stack of :class:`Level` resolutions.
+
+    Obtained from :attr:`Slide.default` or :meth:`Pyramid.plane` (do not
+    construct directly); asking for the same plane again returns the same
+    object. All methods raise :class:`WSIReaderError` once the owning slide
+    has been closed.
+
+    Attributes
+    ----------
+    pyramid : Pyramid
+        The pyramid this plane belongs to.
+    c : int
+        The plane's channel, an index into ``pyramid.channels``.
+    z : int
+        The plane's focal plane, an index into ``pyramid.focal_planes``.
+    samples, bits : int
+        The native pixel format: samples per pixel and bits per sample (3
+        and 8 for brightfield). Reads without ``rgba=True`` return it.
+    levels : list[Level]
+        The plane's levels, finest first (``levels[0]`` is full resolution).
+    """
+
+    def __init__(self, pyramid, handle):
+        self.pyramid = pyramid
+        self._ph = handle
+        info = _ffi.plane_info(handle)
+        self.c = info.c
+        self.z = info.z
+        self.samples = info.samples
+        self.bits = info.bits
+        self._native = (info.samples, info.bits)
+        self.levels = [Level(self, _ffi.level_get(handle, i), meta, i)
+                       for i, meta in enumerate(pyramid._level_meta[:info.level_count])]
+
+    @property
+    def channel(self):
+        """Channel: ``pyramid.channels[c]``."""
+        return self.pyramid.channels[self.c]
+
+    @property
+    def focal_plane(self):
+        """FocalPlane: ``pyramid.focal_planes[z]``."""
+        return self.pyramid.focal_planes[self.z]
+
+    def _handle(self):
+        """Return the live plane handle, or raise WSIReaderError if the slide is closed."""
+        self.pyramid._slide._handle()
+        return self._ph
+
+    def level(self, i):
+        """Return level ``i`` (``0`` is full resolution).
+
+        Raises
+        ------
+        WSIReaderError
+            If ``i`` is out of range.
+        """
+        if not 0 <= i < len(self.levels):
+            raise WSIReaderError(
+                f"wsireader: level index out of range: {i} (plane has {len(self.levels)})")
+        return self.levels[i]
+
+    def read_region_scaled(self, x, y, w, h, out_w, out_h, rgba=False, srgb=False,
+                           kernel="default"):
+        """Read a region given in level-0 pixels, resampled to ``out_w``×``out_h``.
+
+        The pixels come from the best level for the scale, so a whole-plane
+        overview costs about one coarse level's decode.
+
+        Parameters
+        ----------
+        x, y, w, h : int
+            The source region, in level-0 pixels.
+        out_w, out_h : int
+            The output size in pixels.
+        rgba, srgb : bool, optional
+            As in :meth:`Level.read_region`.
+        kernel : str, optional
+            The resampling kernel: ``"default"``, ``"nearest"``,
+            ``"bilinear"``, ``"lanczos"`` or ``"box"``.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``(out_h, out_w, 3)`` for a brightfield plane (``4`` with
+            ``rgba=True``), shaped and typed as described in the module
+            docstring.
+
+        Raises
+        ------
+        WSIReaderError
+            If the slide is closed, a size isn't positive, or the kernel is
+            unknown.
+        """
+        return _ffi.read_region_scaled(self._handle(), x, y, w, h, out_w, out_h,
+                                       self._native, rgba=rgba, srgb=srgb, kernel=kernel)
+
+
+class Pyramid:
+    """One imaged area of a :class:`Slide`, holding a :class:`Plane` per
+    channel and focal plane; every plane shares one level geometry.
+
+    Obtained from :attr:`Slide.pyramids` or :meth:`Slide.pyramid` (do not
+    construct directly). Most slides have one pyramid; multi-image OME-TIFF
+    has several.
+
+    Attributes
+    ----------
+    index : int
+        Position in :attr:`Slide.pyramids`.
+    name : str
+        The pyramid's name (for OME-TIFF the ``<Image Name>``); ``""`` for
+        single-image formats.
+    channels : list[Channel]
+        The channels, indexed by :attr:`Plane.c` (one RGB channel for
+        brightfield).
+    focal_planes : list[FocalPlane]
+        The focal planes, indexed by :attr:`Plane.z` (one, at offset 0, for
+        a slide without Z).
+    nominal_focal_plane : int
+        Index into :attr:`focal_planes` of the nominal (in-focus) plane.
+    level_count : int
+        Number of levels of each plane.
+    size : tuple[int, int]
+        ``(width, height)`` of level 0, shared by every plane.
+    """
+
+    def __init__(self, slide, meta, index):
+        self._slide = slide
+        self.index = index
+        self.name = meta.get("name") or ""
+        self.channels = [
+            Channel(
+                name=ch.get("name") or "",
+                samples=int(ch["samples"]),
+                bits_stored=int(ch["bits_stored"]),
+                color=tuple(ch["color"]) if ch.get("color") is not None else None,
+                component=int(ch["component"]),
+                properties=dict(ch.get("properties") or {}),
+            )
+            for ch in meta.get("channels") or []
+        ]
+        self.focal_planes = [FocalPlane(float(fp["offset_microns"]))
+                             for fp in meta.get("focal_planes") or []]
+        self.nominal_focal_plane = int(meta.get("nominal_focal_plane", 0))
+        self._level_meta = list(meta.get("levels") or [])
+        self.level_count = len(self._level_meta)
+        self.size = tuple(self._level_meta[0]["size"]) if self._level_meta else (0, 0)
+
+    def plane(self, c=0, z=None):
+        """Return the plane of channel ``c`` at focal plane ``z``.
+
+        ``z`` defaults to :attr:`nominal_focal_plane`, so ``plane()`` is the
+        brightfield plane. The same object is returned every time.
+
+        Raises
+        ------
+        WSIReaderError
+            If the pyramid stores no such plane, or the slide is closed.
+        """
+        if z is None:
+            z = self.nominal_focal_plane
+        h = _ffi.plane_get(self._slide._handle(), self.index, c, z)
+        return self._slide._plane(self, h)
 
 
 class Slide:
@@ -211,7 +463,7 @@ class Slide:
     released::
 
         with Slide("slide.svs") as s:
-            region = s.levels[0].read_region(0, 0, 1024, 1024)
+            region = s.default.levels[0].read_region(0, 0, 1024, 1024)
 
     Parameters
     ----------
@@ -223,8 +475,7 @@ class Slide:
         :func:`wsireader.dicom_list_series`). By default a folder opens its
         dominant series and a DICOM file its own series. A path that isn't
         DICOM, a UID with no series in the folder, or a DICOM file of another
-        series raises :class:`WSIReaderError`, as does a library older than
-        API 1.2.
+        series raises :class:`WSIReaderError`.
 
     Attributes
     ----------
@@ -237,21 +488,23 @@ class Slide:
         Objective magnification (e.g. ``40.0``), or ``None`` if unknown.
     properties : dict[str, str]
         Format-specific and vendor-namespaced metadata key/value pairs.
-    levels : list[Level]
-        Pyramid levels, finest first (``levels[0]`` is full resolution).
+    pyramids : list[Pyramid]
+        The slide's pyramids (imaged areas); most slides have one.
+    default : Plane
+        The default plane: pyramid 0, channel 0, at the nominal focal plane;
+        for a brightfield slide, the plane of pyramid 0.
     associated_images : Mapping[str, numpy.ndarray]
         Lazy mapping of associated-image name (e.g. ``"label"``, ``"macro"``,
-        ``"thumbnail"``) to a decoded ``(H, W, 3|4)`` ``uint8`` array, as
+        ``"thumbnail"``) to a decoded ``(H, W, 3)`` ``uint8`` array, as
         decoded (never color-converted; see :meth:`associated_image`).
     associated_info : dict[str, dict]
         Per associated-image name (first image of that name), its entry from
         the library's metadata: ``index``, ``type``, ``size``,
-        ``compression`` and, with libwsireader API 1.2 or later,
-        ``color_source`` (``"own"`` when the image carries its own ICC
-        profile, ``"slide"`` when it was built from the pyramid so the
-        slide's profile describes it, e.g. an Aperio SVS thumbnail,
-        ``"none"`` otherwise) and ``icc_size`` (bytes of that profile, 0
-        for ``"none"`` or a slide without one).
+        ``compression``, ``color_source`` (``"own"`` when the image carries
+        its own ICC profile, ``"slide"`` when it was built from the pyramid
+        so the slide's profile describes it, e.g. an Aperio SVS thumbnail,
+        ``"none"`` otherwise) and ``icc_size`` (bytes of that profile, 0 for
+        ``"none"`` or a slide without one).
 
     Raises
     ------
@@ -262,21 +515,55 @@ class Slide:
     def __init__(self, path, series_uid=None):
         self._h = _ffi.open_slide(path, series_uid)
         self._closed = False
-        meta = _ffi.metadata(self._h)
-        self.format = meta["format"]
-        self.mpp = tuple(meta["mpp"]) if meta.get("mpp") else None
-        self.magnification = meta.get("magnification")
-        self.properties = meta.get("properties") or {}
-        self._levels = [Level(self, lmeta, i) for i, lmeta in enumerate(meta["levels"])]
-        self.associated_images = _AssociatedMap(self, meta.get("associated") or [])
-        self.associated_info = {}
-        for a in meta.get("associated_images") or []:
-            self.associated_info.setdefault(a["type"], a)
+        try:
+            meta = _ffi.metadata(self._h)
+            self.format = meta["format"]
+            self.mpp = tuple(meta["mpp"]) if meta.get("mpp") else None
+            self.magnification = meta.get("magnification")
+            self.properties = meta.get("properties") or {}
+            self._planes = {}  # plane handle -> Plane; the library returns one handle per plane
+            self._pyramids = [Pyramid(self, pmeta, i)
+                              for i, pmeta in enumerate(meta.get("pyramids") or [])]
+            dh = _ffi.default_plane(self._h)
+            info = _ffi.plane_info(dh)
+            self._default = self._plane(self._pyramids[info.pyramid], dh)
+            self.associated_images = _AssociatedMap(self, meta.get("associated") or [])
+            self.associated_info = {}
+            for a in meta.get("associated_images") or []:
+                self.associated_info.setdefault(a["type"], a)
+        except BaseException:
+            self.close()
+            raise
 
     @property
-    def levels(self):
-        """list[Level]: the pyramid levels, finest first."""
-        return self._levels
+    def pyramids(self):
+        """list[Pyramid]: the slide's pyramids."""
+        return self._pyramids
+
+    def pyramid(self, i):
+        """Return pyramid ``i``.
+
+        Raises
+        ------
+        WSIReaderError
+            If ``i`` is out of range.
+        """
+        if not 0 <= i < len(self._pyramids):
+            raise WSIReaderError(
+                f"wsireader: pyramid index out of range: {i} (slide has {len(self._pyramids)})")
+        return self._pyramids[i]
+
+    @property
+    def default(self):
+        """Plane: pyramid 0's plane of channel 0 at the nominal focal plane."""
+        return self._default
+
+    def _plane(self, pyramid, handle):
+        """The one Plane object for a plane handle."""
+        p = self._planes.get(handle)
+        if p is None:
+            p = self._planes.setdefault(handle, Plane(pyramid, handle))
+        return p
 
     def _handle(self):
         """Return the live FFI handle, or raise WSIReaderError if closed."""
@@ -306,7 +593,6 @@ class Slide:
             :class:`WSIReaderError` (see :meth:`check_associated_srgb`). An
             image no profile describes is returned as decoded: the slide's
             profile describes the pyramid, not labels or overviews.
-            Needs libwsireader API 1.2 or later.
 
         Returns
         -------
@@ -332,8 +618,8 @@ class Slide:
         ------
         WSIReaderError
             If the image's own profile can't be applied (no color management
-            in this library, or lcms2 can't use it), if there is no image
-            named ``name``, or if the library is older than API 1.2.
+            in this library, or lcms2 can't use it), or if there is no image
+            named ``name``.
         """
         _ffi.check_associated_srgb(self._handle(), name)
 
@@ -364,9 +650,9 @@ class Slide:
         _ffi.check_srgb(self._handle())
 
     def thumbnail(self, width=None, height=None, srgb=False):
-        """Render a whole-slide thumbnail as a numpy array.
+        """Render a thumbnail of the :attr:`default` plane as a numpy array.
 
-        Fits the slide within the given bounding box, preserving aspect ratio
+        Fits the plane within the given bounding box, preserving aspect ratio
         and never upscaling past level 0. Pass one axis (the other is derived);
         with neither given a default width of 1024 is used.
 
@@ -383,7 +669,8 @@ class Slide:
         Returns
         -------
         numpy.ndarray
-            ``uint8`` array of shape ``(H, W, 3)``.
+            The default plane's native format: ``uint8`` ``(H, W, 3)`` for
+            brightfield.
 
         Raises
         ------
@@ -392,7 +679,9 @@ class Slide:
         """
         if not width and not height:
             width = 1024  # default fit-box when neither axis is given
-        return _ffi.thumbnail(self._handle(), width or 0, height or 0, srgb=srgb)
+        d = self._default
+        return _ffi.thumbnail(self._handle(), width or 0, height or 0, d._native,
+                              d.pyramid.size, srgb=srgb)
 
     def macro(self, width=None, height=None, srgb=False):
         """Render a synthesized pseudo-macro image as a numpy array.
@@ -428,10 +717,11 @@ class Slide:
     def close(self):
         """Release the native slide handle. Idempotent; called automatically on
         context-manager exit and garbage collection. After ``close()`` every
-        pixel/metadata method raises :class:`WSIReaderError`."""
+        pixel/metadata method, including those of its planes and levels,
+        raises :class:`WSIReaderError`."""
         if not self._closed:
             _ffi.close_slide(self._h)
-            self._h = None  # sentinel: prevents Level._handle() from passing a stale handle to the shim
+            self._h = None  # sentinel: Plane/Level._handle() refuse instead of passing a dead handle
             self._closed = True
 
     def __enter__(self):

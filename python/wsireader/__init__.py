@@ -6,10 +6,17 @@ Read whole-slide pathology images as numpy arrays::
 
     with Slide("slide.svs") as s:
         print(s.format, s.mpp, s.magnification)
-        region = s.levels[0].read_region(0, 0, 1024, 1024)  # numpy (H, W, 3) uint8
-        raw    = s.levels[0].tile(0, 0)                      # bytes (compressed)
+        level  = s.default.levels[0]                        # full resolution
+        region = level.read_region(0, 0, 1024, 1024)        # numpy (H, W, 3) uint8
+        raw    = level.tile(0, 0)                           # bytes (compressed)
         label  = s.associated_images["label"]               # numpy
-        thumb  = s.thumbnail(width=1024)                     # numpy
+        thumb  = s.thumbnail(width=1024)                    # numpy
+
+A slide holds pyramids (``s.pyramids``; multi-image OME-TIFF has several),
+a pyramid holds a plane per channel and focal plane
+(``s.pyramids[i].plane(c, z)``), and a plane holds levels. ``s.default`` is
+pyramid 0's plane of channel 0 at the nominal focal plane: for a
+brightfield slide, its only plane.
 
 A folder of DICOM files can hold several slides (series); list them and open
 one by UID::
@@ -20,7 +27,8 @@ one by UID::
         with wsireader.open("case_folder", series_uid=series["series_uid"]) as s:
             ...
 
-Public API: :class:`Slide`, :class:`Level`, :class:`WSIReaderError`,
+Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
+:class:`Channel`, :class:`FocalPlane`, :class:`WSIReaderError`,
 :func:`color_management_available`, :func:`dicom_list_series` and
 :func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
 shadow the builtin ``open``).
@@ -37,7 +45,7 @@ class WSIReaderError(Exception):
     """
 
 
-from .slide import Slide, Level  # noqa: E402
+from .slide import Slide, Pyramid, Plane, Level, Channel, FocalPlane  # noqa: E402
 from . import _ffi  # noqa: E402
 
 
@@ -83,11 +91,12 @@ def dicom_list_series(path):
     Raises
     ------
     WSIReaderError
-        If the path can't be read, is a file that isn't a DICOM whole-slide
-        instance, or the library is older than API 1.2.
+        If the path can't be read or is a file that isn't a DICOM whole-slide
+        instance.
     """
     return _ffi.dicom_list_series(path)
 
 
-__all__ = ["Slide", "Level", "WSIReaderError", "color_management_available",
-           "dicom_list_series", "__version__"]
+__all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane",
+           "WSIReaderError", "color_management_available", "dicom_list_series",
+           "__version__"]

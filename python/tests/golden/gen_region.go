@@ -23,7 +23,7 @@ func main() {
 		panic(err)
 	}
 	defer s.Close()
-	lv, err := s.Level(0)
+	lv, err := s.Default().Level(0)
 	if err != nil {
 		panic(err)
 	}
