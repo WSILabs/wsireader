@@ -8,7 +8,10 @@ import (
 	"github.com/wsilabs/wsireader/internal/jpegturbo"
 )
 
-var errCoefCacheClosed = errors.New("ndpi: coefficient cache closed")
+var (
+	errCoefCacheClosed = errors.New("ndpi: coefficient cache closed")
+	errCoefLoadAborted = errors.New("ndpi: frame load did not complete")
+)
 
 // coefCacheShare is the share of the Slide's read memory budget
 // (wsireader.WithMemoryBudget) the cache may hold: 1/16, 64 MiB at the
@@ -94,7 +97,22 @@ func (c *coefFrameCache) acquire(k coefKey, load func() (*jpegturbo.Frame, error
 	c.entries[k] = e
 	c.mu.Unlock()
 
+	// If load panics or exits the goroutine, still finish the entry, so
+	// callers waiting on it get an error (and fall back) instead of
+	// waiting forever; the panic then continues.
+	finished := false
+	defer func() {
+		if !finished {
+			c.mu.Lock()
+			e.err = errCoefLoadAborted
+			close(e.ready)
+			c.removeLocked(e)
+			c.mu.Unlock()
+			c.release(e)
+		}
+	}()
 	fr, err := load()
+	finished = true
 
 	var free []*jpegturbo.Frame
 	c.mu.Lock()

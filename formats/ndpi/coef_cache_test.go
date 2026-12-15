@@ -195,11 +195,12 @@ func frameOpen(f *jpegturbo.Frame) bool {
 
 func TestCoefCacheSharesOneLoad(t *testing.T) {
 	c := newCoefFrameCache(1 << 30)
+	f := testFrame(t) // here, not in load: t.Skip/Fatal must run on the test goroutine
 	var loads atomic.Int32
 	load := func() (*jpegturbo.Frame, error) {
 		loads.Add(1)
 		time.Sleep(20 * time.Millisecond)
-		return testFrame(t), nil
+		return f, nil
 	}
 	k := coefKey{level: 0, frameKey: frameKey{w: 64, h: 64}}
 	var wg sync.WaitGroup
@@ -265,13 +266,54 @@ func TestCoefCacheDoesNotCacheFailures(t *testing.T) {
 	if _, err := c.acquire(k, func() (*jpegturbo.Frame, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
 	}
+	f := testFrame(t)
 	loaded := false
-	e, err := c.acquire(k, func() (*jpegturbo.Frame, error) { loaded = true; return testFrame(t), nil })
+	e, err := c.acquire(k, func() (*jpegturbo.Frame, error) { loaded = true; return f, nil })
 	if err != nil || !loaded {
 		t.Fatalf("second acquire: err %v, loaded %v", err, loaded)
 	}
 	c.release(e)
 	c.close()
+}
+
+// TestCoefCacheLoadPanicReleasesWaiters: a load that panics still finishes
+// its entry, so callers waiting on the same frame get an error instead of
+// waiting forever (as they would in a server that recovers panics).
+func TestCoefCacheLoadPanicReleasesWaiters(t *testing.T) {
+	c := newCoefFrameCache(1 << 30)
+	k := coefKey{}
+	started, proceed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer func() { _ = recover() }()
+		_, _ = c.acquire(k, func() (*jpegturbo.Frame, error) {
+			close(started)
+			<-proceed
+			panic("load failed")
+		})
+	}()
+	<-started
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			_, err := c.acquire(k, func() (*jpegturbo.Frame, error) { return nil, errors.New("reloaded") })
+			errs <- err
+		}()
+	}
+	time.Sleep(20 * time.Millisecond) // let the waiters queue on the entry
+	close(proceed)
+	for i := 0; i < 4; i++ {
+		select {
+		case err := <-errs:
+			if err == nil {
+				t.Error("waiter got a frame from a load that panicked")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("waiter still blocked after the load panicked")
+		}
+	}
+	if _, n := c.stats(); n != 0 {
+		t.Errorf("%d entries left after the failed load", n)
+	}
 }
 
 func TestCoefCacheClose(t *testing.T) {
