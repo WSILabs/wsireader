@@ -60,6 +60,7 @@ func TestSparseCellsReadWhite(t *testing.T) {
 							break
 						} else if err != nil {
 							it.Close()
+							testutil.SkipIfNoDecode(t, err)
 							t.Fatalf("level %d: ScaledStrips: %v", lv.Index, err)
 						}
 					}

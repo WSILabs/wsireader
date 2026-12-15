@@ -11,6 +11,7 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 	_ "github.com/wsilabs/wsireader/decoder/all"
 	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 func cmu1(t *testing.T) string {
@@ -38,6 +39,7 @@ func assembleStrips(t *testing.T, s *wsireader.Slide, l0 wsireader.Region, out w
 			break
 		}
 		if err != nil {
+			testutil.SkipIfNoDecode(t, err)
 			t.Fatalf("Next: %v", err)
 		}
 		for r := 0; r < strip.Height; r++ {
@@ -136,6 +138,7 @@ func TestReadRegionScaledCodecScale(t *testing.T) {
 	defer s.Close()
 	got, err := s.Default().ReadRegionScaled(wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 2048, H: 2048}}, wsireader.Size{W: 1024, H: 1024})
 	if err != nil {
+		testutil.SkipIfNoDecode(t, err)
 		t.Fatal(err)
 	}
 	ref := assembleStrips(t, s, wsireader.Region{Origin: wsireader.Point{X: 0, Y: 0}, Size: wsireader.Size{W: 2048, H: 2048}}, wsireader.Size{W: 1024, H: 1024}, 1)
