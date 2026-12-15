@@ -8,13 +8,18 @@ import (
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
-// Expected ghost-area values per COG-WSI spec §3 (inherited from
+// Expected ghost-area values per COG-WSI spec §4 (inherited from
 // the GDAL COG ghost-area convention). validateGhost rejects any
 // drift from these — a COG-WSI-tagged file that mutates them is
 // not spec-conformant.
+//
+// BLOCK_ORDER is not among them. Since spec v0.2 it names the order of
+// each level's tile data (ROW_MAJOR, COLUMN_MAJOR, HILBERT or MORTON), and
+// a reader must open a file whatever the value, because tiles are found
+// through TileOffsets (spec §4.1). Level.TileOrder measures the actual
+// order. The key must still be present: cog.ParseGhostArea requires it.
 const (
 	expectedLayout                   = "IFDS_BEFORE_DATA"
-	expectedBlockOrder               = "ROW_MAJOR"
 	expectedBlockLeader              = "SIZE_AS_UINT4"
 	expectedBlockTrailer             = "LAST_4_BYTES_REPEATED"
 	expectedKnownIncompatibleEdition = "NO"
@@ -31,15 +36,14 @@ var validWSIImageTypes = map[string]struct{}{
 	"overview":  {},
 }
 
-// validateGhost checks the parsed ghost area satisfies the five
-// required-value invariants per spec §3. Returns nil on conformance;
+// validateGhost checks the parsed ghost area satisfies the four
+// required-value invariants per spec §4. Returns nil on conformance;
 // an ErrNotConformantCOGWSI-wrapped error on the first violation.
 func validateGhost(g cog.GhostArea) error {
 	checks := []struct {
 		key, got, want string
 	}{
 		{"LAYOUT", g.Layout, expectedLayout},
-		{"BLOCK_ORDER", g.BlockOrder, expectedBlockOrder},
 		{"BLOCK_LEADER", g.BlockLeader, expectedBlockLeader},
 		{"BLOCK_TRAILER", g.BlockTrailer, expectedBlockTrailer},
 		{"KNOWN_INCOMPATIBLE_EDITION", g.KnownIncompatibleEdition, expectedKnownIncompatibleEdition},

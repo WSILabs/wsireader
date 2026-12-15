@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Changed
+
+- **COG-WSI v0.2: any `BLOCK_ORDER`** (wsitools#86). The COG-WSI spec now
+  lets a level's tiles be stored row-major, column-major, or along a Hilbert
+  or Morton curve. The ghost area's `BLOCK_ORDER` names the order
+  (`ROW_MAJOR`, `COLUMN_MAJOR`, `HILBERT`, `MORTON`). Readers must open the
+  file whatever the value, since tiles are found through `TileOffsets`.
+  - **Before:** the COG-WSI reader refused any `BLOCK_ORDER` but
+    `ROW_MAJOR`.
+  - **Now:** it accepts any value, and the key must still be present.
+    `Level.TileOrder` still measures the real order.
+  - **Spec:** the vendored copy (`docs/specs/2026-05-20-cog-wsi-format.md`)
+    is updated to v0.2. Its new §4.3 defines each order exactly.
+
 ## [0.79.0] — 2026-12-14
 
 ### Added
