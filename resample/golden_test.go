@@ -75,8 +75,17 @@ func sha(b []byte) string {
 // TestResampleGolden pins every kernel's RGB8 and RGBA8 output to the hashes
 // recorded before Gray8 support was added (#42 step 1), so that change (and
 // any later one) leaves RGB and RGBA output byte-identical.
+//
+// The floating-point kernels (all but Nearest) are pinned only where the
+// hashes were recorded (pinFloatGolden): elsewhere fused multiply-adds may
+// round differently, as they did on the macOS arm64 runner. The Gray8
+// equivalence tests compare outputs on one machine, so they run everywhere.
 func TestResampleGolden(t *testing.T) {
 	for _, k := range testKernels {
+		if k.name != "Nearest" && !pinFloatGolden {
+			t.Logf("%s: hashes recorded on amd64 (GOAMD64=v1) only; not compared here", k.name)
+			continue
+		}
 		for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
 			for i, c := range resampleCases {
 				key := k.name + "/" + f.String() + "/" + c.name
