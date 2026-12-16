@@ -21,6 +21,9 @@ import (
 // and Lanczos-resampled via ReadRegionScaled, so memory stays bounded for large
 // slides) — it is NOT the embedded AssociatedThumbnail / AssociatedOverview;
 // use AssociatedImages() for those. For BIF the render is correctly stitched.
+// It renders this plane alone, in its native format (Gray8 for a
+// fluorescence channel); (*Pyramid).RenderThumbnail renders the channels'
+// composite.
 //
 // Returns an error if bounds constrains neither axis, if level 0 is unavailable,
 // or (like ReadRegionScaled) if no decoder is registered for level 0's
@@ -57,20 +60,63 @@ func (p *Plane) ThumbnailSize(bounds Size) (Size, error) {
 	return thumbnailTargetSize(l0.Size, bounds)
 }
 
-// RenderThumbnail renders the pyramid downscaled to fit bounds: its plane
-// of channel 0 at the nominal focal plane (for brightfield, the pyramid's
-// only plane). See (*Plane).RenderThumbnail for the sizing convention and
-// semantics.
+// RenderThumbnail renders the pyramid downscaled to fit bounds, at the
+// size (*Plane).ThumbnailSize gives its nominal plane (channel 0 at the
+// nominal focal plane); see (*Plane).RenderThumbnail for the sizing
+// convention.
+//
+// A brightfield pyramid (one RGB channel) renders that plane: exactly
+// (*Plane).RenderThumbnail, opts included. A pyramid of fluorescence
+// channels (more than one channel, or a 1-sample nominal plane) renders
+// the composite of its channels at the nominal focal plane: RenderComposite
+// of the whole level-0 area with DisplayDefaults(NominalFocalPlane) and
+// CombineAdd. That image is RGB8; WithFormat(RGBA8) widens it with opaque
+// alpha, and any other format fails with an error wrapping
+// decoder.ErrUnsupportedPixelFormat. WithResampleKernel applies to the
+// channel reads; WithScale is ignored, and WithSRGB is a no-op (the
+// channels' samples are signal, not colors the slide's ICC profile
+// describes).
 func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
 	pl, err := p.nominalPlane()
 	if err != nil {
 		return nil, err
 	}
-	return pl.RenderThumbnail(bounds, opts...)
+	if !p.thumbnailIsComposite(pl) {
+		return pl.RenderThumbnail(bounds, opts...)
+	}
+	cfg := applyDecodeOptions(opts)
+	f, err := resolveFormat(cfg.format, decoder.RGB8)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pl.ThumbnailSize(bounds)
+	if err != nil {
+		return nil, err
+	}
+	d, err := p.DisplayDefaults(p.NominalFocalPlane)
+	if err != nil {
+		return nil, err
+	}
+	src := Region{Size: pl.Levels[0].Size}
+	img, err := p.renderComposite(p.NominalFocalPlane, src, out, d, CombineAdd, cfg.kernel)
+	if err != nil {
+		return nil, err
+	}
+	return convertTo(img, f)
+}
+
+// thumbnailIsComposite reports whether RenderThumbnail renders the
+// pyramid's composite rather than its nominal plane pl: when the pyramid
+// has several channels, or its one channel is a 1-sample (fluorescence)
+// channel. A brightfield pyramid renders its RGB plane.
+func (p *Pyramid) thumbnailIsComposite(pl *Plane) bool {
+	return len(p.Channels) > 1 || pl.Channel.Samples == 1
 }
 
 // ThumbnailSize returns the size RenderThumbnail(bounds) would produce for
-// this pyramid, without decoding anything. See (*Plane).ThumbnailSize.
+// this pyramid, without decoding anything: its nominal plane's
+// (*Plane).ThumbnailSize, which is also the size of a composite
+// thumbnail.
 func (p *Pyramid) ThumbnailSize(bounds Size) (Size, error) {
 	pl, err := p.nominalPlane()
 	if err != nil {
@@ -79,21 +125,23 @@ func (p *Pyramid) ThumbnailSize(bounds Size) (Size, error) {
 	return pl.ThumbnailSize(bounds)
 }
 
-// RenderThumbnail renders the whole slide downscaled to fit bounds, from
-// s.Default() (pyramid 0, channel 0, nominal focal plane). See
-// (*Plane).RenderThumbnail for the sizing convention and semantics. For
-// multi-pyramid files (e.g. some OME-TIFF), use s.Pyramid(i) and its
+// RenderThumbnail renders the whole slide downscaled to fit bounds: pyramid
+// 0's (*Pyramid).RenderThumbnail, which renders s.Default() (channel 0 at
+// the nominal focal plane) for brightfield and the channels' composite for
+// fluorescence. See (*Plane).RenderThumbnail for the sizing convention.
+// For multi-pyramid files (e.g. some OME-TIFF), use s.Pyramid(i) and its
 // RenderThumbnail to choose a specific pyramid.
 func (s *Slide) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
 	p := s.Default()
 	if p == nil {
 		return nil, ErrPyramidOutOfRange
 	}
-	return p.RenderThumbnail(bounds, opts...)
+	return p.Pyramid().RenderThumbnail(bounds, opts...)
 }
 
-// ThumbnailSize returns the size RenderThumbnail(bounds) would produce, from
-// s.Default(), without decoding anything. See (*Plane).ThumbnailSize.
+// ThumbnailSize returns the size RenderThumbnail(bounds) would produce
+// (pyramid 0's (*Pyramid).ThumbnailSize: s.Default()'s size, for a
+// composite too), without decoding anything. See (*Plane).ThumbnailSize.
 func (s *Slide) ThumbnailSize(bounds Size) (Size, error) {
 	p := s.Default()
 	if p == nil {

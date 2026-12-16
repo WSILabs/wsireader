@@ -116,8 +116,9 @@ func (p *Pyramid) Size() Size {
 	return p.Planes[0].Levels[0].Size
 }
 
-// nominalPlane is the plane Pyramid.RenderThumbnail / ThumbnailSize render:
-// channel 0 at the nominal focal plane.
+// nominalPlane is channel 0 at the nominal focal plane: the plane
+// Pyramid.RenderThumbnail renders for brightfield, and whose size
+// Pyramid.ThumbnailSize (and a composite thumbnail) takes.
 func (p *Pyramid) nominalPlane() (*Plane, error) {
 	return p.Plane(0, p.NominalFocalPlane)
 }
