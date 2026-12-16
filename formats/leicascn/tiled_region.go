@@ -185,7 +185,7 @@ func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 	if c < 0 || c >= len(r.perChannel) {
 		return 0, errChannelOutOfRange
 	}
-	idx, err := r.indexOf(x, y)
+	idx, err := r.indexOf(c, x, y)
 	if err != nil {
 		return 0, err
 	}
@@ -201,16 +201,15 @@ func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 }
 
 // indexOf computes the row-major tile index for region-local (x, y)
-// and validates the entry. Returns ErrTileOutOfBounds for out-of-grid;
+// and validates channel c's entry (channels share the grid, but each has
+// its own byte counts). Returns ErrTileOutOfBounds for out-of-grid;
 // ErrCorruptTile for zero-length entries.
-func (r *tiledRegion) indexOf(x, y int) (int, error) {
+func (r *tiledRegion) indexOf(c, x, y int) (int, error) {
 	if x < 0 || y < 0 || x >= r.grid.W || y >= r.grid.H {
 		return 0, wsireader.ErrTileOutOfBounds
 	}
 	idx := y*r.grid.W + x
-	// Pick channel 0 for the count check; all channels at a level
-	// share the same grid, but per-channel zero-counts can differ.
-	if r.perChannel[0].counts[idx] == 0 {
+	if r.perChannel[c].counts[idx] == 0 {
 		return 0, wsireader.ErrCorruptTile
 	}
 	return idx, nil
@@ -222,7 +221,7 @@ func (r *tiledRegion) Tile(c, x, y int) ([]byte, error) {
 	if c < 0 || c >= len(r.perChannel) {
 		return nil, errChannelOutOfRange
 	}
-	idx, err := r.indexOf(x, y)
+	idx, err := r.indexOf(c, x, y)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +250,7 @@ func (r *tiledRegion) TileInto(c, x, y int, dst []byte) (int, error) {
 	if c < 0 || c >= len(r.perChannel) {
 		return 0, errChannelOutOfRange
 	}
-	idx, err := r.indexOf(x, y)
+	idx, err := r.indexOf(c, x, y)
 	if err != nil {
 		return 0, err
 	}
@@ -283,14 +282,16 @@ func (r *tiledRegion) TileInto(c, x, y int, dst []byte) (int, error) {
 	return n, nil
 }
 
-// warm pre-faults the page-cache pages backing every tile across
-// every channel on this region. Called via compositeLevel.warm().
-func (r *tiledRegion) warm() error {
-	for _, cd := range r.perChannel {
-		for i, off := range cd.offsets {
-			if err := tiff.TouchPages(r.reader, int64(off), int64(cd.counts[i])); err != nil {
-				return err
-			}
+// warm pre-faults the page-cache pages backing every tile of channel c
+// on this region. Called via compositeLevel.warm().
+func (r *tiledRegion) warm(c int) error {
+	if c < 0 || c >= len(r.perChannel) {
+		return errChannelOutOfRange
+	}
+	cd := &r.perChannel[c]
+	for i, off := range cd.offsets {
+		if err := tiff.TouchPages(r.reader, int64(off), int64(cd.counts[i])); err != nil {
+			return err
 		}
 	}
 	return nil

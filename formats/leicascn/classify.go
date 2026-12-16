@@ -174,7 +174,12 @@ func ComposePyramid(mains []Image, c *Collection) ([]CompositeLevel, error) {
 			}
 			rl.IFDPerChannel = make([]int, sizeC)
 			for ch := 0; ch < sizeC; ch++ {
-				rl.IFDPerChannel[ch] = dimensionByR(m, level, ch).IFD
+				dc, ok := lookupDimension(m, level, ch)
+				if !ok {
+					return nil, fmt.Errorf("%w: main %q has no dimension for level %d channel %d",
+						ErrUnsupportedSCN, m.Name, level, ch)
+				}
+				rl.IFDPerChannel[ch] = dc.IFD
 			}
 			cl.Regions = append(cl.Regions, rl)
 		}
@@ -198,12 +203,20 @@ func pyramidDepth(img Image) int {
 // dimensionByR finds the dimension entry matching (r, c). Returns
 // the zero Dimension if absent.
 func dimensionByR(img Image, r, c int) Dimension {
+	d, _ := lookupDimension(img, r, c)
+	return d
+}
+
+// lookupDimension finds the dimension entry matching (r, c), reporting
+// whether there is one. The zero Dimension names IFD 0, so a missing
+// entry must not be taken for one.
+func lookupDimension(img Image, r, c int) (Dimension, bool) {
 	for _, d := range img.Dimensions {
 		if d.R == r && d.C == c {
-			return d
+			return d, true
 		}
 	}
-	return Dimension{}
+	return Dimension{}, false
 }
 
 // nmPerPixelX returns image's L0 X-axis nm-per-pixel. The XML

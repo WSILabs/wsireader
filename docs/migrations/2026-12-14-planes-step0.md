@@ -167,3 +167,17 @@ this API and breaks nothing. What is new to plan for:
   `wr_macro` is `3 × 16` on a 16-bit slide.
 - **Python:** 16-bit planes read as `(H, W)` `uint16` arrays, and
   `rgba=True` on one raises `WSIReaderError`.
+
+## After step 3
+
+#42 step 3 (Leica SCN fluorescence; no API change) changes what one kind of
+slide opens as:
+
+- **A fluorescence Leica SCN opens as channel planes.** It used to be one
+  RGB plane, channel 0's gray copied into R, G and B. Now `s.Default()` is
+  channel 0 as Gray8, so a read with no format returns one byte per pixel,
+  and the slide's thumbnail is the composite. Ask for `decoder.RGB8` to
+  get the old pixels of channel 0; its raw tiles are the same bytes.
+  Brightfield SCN is unchanged.
+- **The JPEG codec gives Gray8** from a grayscale JPEG and refuses it from a
+  color one, with `decoder.ErrUnsupportedPixelFormat`.

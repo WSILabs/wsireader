@@ -2,7 +2,8 @@
 
 Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; steps 1 and 2
 shipped in v0.82.0 (see "Step 1 decisions" and "Step 2 decisions" under
-"Order of work"). Steps 1–2 settle the plane API. The sketches below predate
+"Order of work"); step 3 is implemented on branch `feat/42-step3` (see
+"Step 3 decisions"). Steps 1–2 settle the plane API. The sketches below predate
 the code; where they differ, the code and the step notes are final. It
 builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
@@ -430,7 +431,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet | **shipped, v0.81.0** |
 | 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **shipped, v0.82.0** |
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
-| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) | |
+| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **implemented** (`feat/42-step3`) |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom | |
 | 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
@@ -530,6 +531,35 @@ Plan: `docs/superpowers/plans/2026-12-15-planes-step2-plan.md`. Decided
   edges when upscaling (added to #77); Box drops the last source column or
   row at some ratios (#79). Both fixes change 8-bit output, so they go
   separately.
+
+### Step 3 decisions
+
+Decided 2026-12-16, with no new API:
+
+- **Planes.** A fluorescence main scan with several channels opens as one
+  pyramid with one Gray8 plane per channel, each read from its own
+  directories (one per level). Colors and names come from
+  `<channelSettings>`; filter settings go in `Channel.Properties`. The
+  slide used to open as one RGB plane (channel 0 replicated); that changes.
+- **Gray JPEG.** The JPEG codec decodes a 1-component JPEG to Gray8 (its
+  component as stored) and refuses Gray8 from a color JPEG. OME JPEG
+  channels stay refused: no OME sample has them.
+- **Refused until a sample exists:** channels in several regions (gaps
+  would need a gray fill; the alignment of channel regions is unmeasured),
+  `<dimension z>` (focal planes) on any main scan, a channel directory that
+  isn't one 8-bit BlackIsZero JPEG sample. A (level, channel) the XML
+  doesn't list fails instead of falling back to IFD 0.
+- **CI fixture:** none from the real file. Leica-Fluorescence-1's license
+  is "distributable" with credit, not a public license, so it stays local
+  (the tifffile gate and the pinned tests run there). CI runs tiny
+  synthetic SCN files that store channels the same way.
+- **Single-channel fluorescence** (SizeC 1) stays one RGB plane, as
+  before: no sample has one.
+- **Found and fixed:** `DecodedTileInto` into a padded destination wrote
+  packed rows on every compressed codec (JPEG, JPEG 2000, …) and on NDPI's
+  fast-path fallback (edge tiles, scaled reads); a padded destination is
+  now never handed to a decoder. The JPEG decoder also checks a caller's
+  `Dst` format and size (it used to mislabel or overrun one).
 
 ## Migration (step 0)
 

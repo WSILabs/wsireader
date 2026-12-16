@@ -12,7 +12,8 @@ import (
 
 // compositeLevel is the public Level impl for Leica SCN. Wraps N
 // tiledRegion slots (one per main scan) plus a synthesized blank
-// tile for inter-region gaps.
+// tile for inter-region gaps. It serves one channel of those regions:
+// channel 0 of a brightfield slide, or one fluorescence channel plane.
 //
 // Per sealed Q4 + Q6: the composite presents the slide as one
 // coherent canvas; consumers never see the discontinuous-scanning
@@ -28,6 +29,7 @@ type compositeLevel struct {
 	grid        wsireader.Size // composite tile grid (ceil(size / tileSize))
 	compression wsireader.Compression
 	sizeC       int
+	channel     int // the channel this level serves, in [0, sizeC)
 	maxTile     int
 
 	regions      []*tiledRegion
@@ -36,14 +38,17 @@ type compositeLevel struct {
 
 // newCompositeLevel constructs a compositeLevel from a CompositeLevel
 // (the value-typed result of ComposePyramid) plus the corresponding
-// per-region tiledRegion slots.
+// per-region tiledRegion slots, serving channel ch.
 //
 // The tile size is taken from the first region (Q5 invariant: all
 // regions share tile size at any given level). The composite grid
 // is ceil(size / tileSize).
-func newCompositeLevel(idx, pyrIdx int, cl CompositeLevel, regions []*tiledRegion) (*compositeLevel, error) {
+func newCompositeLevel(idx, pyrIdx, ch int, cl CompositeLevel, regions []*tiledRegion) (*compositeLevel, error) {
 	if len(regions) == 0 {
 		return nil, fmt.Errorf("leicascn: compositeLevel %d has no regions", idx)
+	}
+	if ch < 0 || ch >= cl.SizeC {
+		return nil, fmt.Errorf("leicascn: compositeLevel %d channel %d of %d: %w", idx, ch, cl.SizeC, errChannelOutOfRange)
 	}
 	tileSize := regions[0].tileSize
 	for i, r := range regions[1:] {
@@ -105,6 +110,7 @@ func newCompositeLevel(idx, pyrIdx int, cl CompositeLevel, regions []*tiledRegio
 		grid:         wsireader.Size{W: gx, H: gy},
 		compression:  wsireader.CompressionJPEG, // SCN tiles + blank tiles are always JPEG
 		sizeC:        cl.SizeC,
+		channel:      ch,
 		maxTile:      maxTile,
 		regions:      regions,
 		regionBounds: bounds,
@@ -133,10 +139,10 @@ func (l *compositeLevel) TilePrefix() []byte {
 		return nil
 	}
 	first := l.regions[0]
-	if len(first.perChannel) == 0 {
+	if l.channel >= len(first.perChannel) {
 		return nil
 	}
-	sp := first.perChannel[0].splicePrefix
+	sp := first.perChannel[l.channel].splicePrefix
 	if len(sp) == 0 {
 		return nil
 	}
@@ -146,7 +152,7 @@ func (l *compositeLevel) TilePrefix() []byte {
 }
 
 // TileBodyInto reads the on-disk tile bytes at composite-space (x, y)
-// channel 0 into dst WITHOUT applying the splice prefix. For
+// of the level's channel into dst WITHOUT applying the splice prefix. For
 // inter-region gap tiles, the synthesized blank JPEG is returned as
 // the body — it is a complete self-contained JPEG (per v0.13 spec Q4).
 //
@@ -173,7 +179,7 @@ func (l *compositeLevel) TileBodyInto(x, y int, dst []byte) (int, error) {
 	rb := l.regionBounds[regionIdx]
 	rx := (px - rb.OffsetX) / l.tileSize.W
 	ry := (py - rb.OffsetY) / l.tileSize.H
-	n, err := l.regions[regionIdx].tileBodyInto(0, rx, ry, dst)
+	n, err := l.regions[regionIdx].tileBodyInto(l.channel, rx, ry, dst)
 	if err != nil {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
@@ -221,20 +227,20 @@ func (l *compositeLevel) findRegion(px, py int) int {
 	return -1
 }
 
-// Tile returns the tile bytes at composite-space (x, y) for channel 0.
+// Tile returns the tile bytes at composite-space (x, y) of the level's
+// channel.
 func (l *compositeLevel) Tile(x, y int) ([]byte, error) {
-	return l.tileChannel(0, x, y)
+	return l.tileChannel(l.channel, x, y)
 }
 
-// TileInto writes tile bytes at composite (x, y) channel 0 into dst.
+// TileInto writes tile bytes at composite (x, y) of the level's channel
+// into dst.
 func (l *compositeLevel) TileInto(x, y int, dst []byte) (int, error) {
-	return l.tileIntoChannel(0, x, y, dst)
+	return l.tileIntoChannel(l.channel, x, y, dst)
 }
 
 // tileChannel returns the tile bytes at composite-space (x, y) for
-// channel c. SCN fluorescence files store SizeC > 1 channels; the public
-// API reads channel 0 (Tile) for now, and a channel outside [0, sizeC)
-// yields errChannelOutOfRange.
+// channel c. A channel outside [0, sizeC) yields errChannelOutOfRange.
 func (l *compositeLevel) tileChannel(c, x, y int) ([]byte, error) {
 	if c < 0 || c >= l.sizeC {
 		return nil, &wsireader.TileError{
@@ -318,7 +324,7 @@ func (l *compositeLevel) TileReader(x, y int) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
 
-// Tiles iterates all (x, y) in row-major order at channel 0.
+// Tiles iterates all (x, y) in row-major order of the level's channel.
 func (l *compositeLevel) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, wsireader.TileResult] {
 	return func(yield func(wsireader.Point, wsireader.TileResult) bool) {
 		for y := 0; y < l.grid.H; y++ {
@@ -336,17 +342,19 @@ func (l *compositeLevel) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, w
 	}
 }
 
-// warm pre-faults the page-cache pages backing every region's tile data.
+// warm pre-faults the page-cache pages backing every region's tile data
+// of the level's channel.
 func (l *compositeLevel) warm() error {
 	for _, r := range l.regions {
-		if err := r.warm(); err != nil {
+		if err := r.warm(l.channel); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// tileLocation reports where tile (x, y)'s stored body (channel 0) lives:
+// tileLocation reports where tile (x, y)'s stored body (the level's
+// channel) lives:
 // the byte range TileBodyInto reads (#24). An inter-region gap is a blank
 // wsireader builds: no location.
 func (l *compositeLevel) tileLocation(x, y int) (int64, int64, error) {
@@ -360,10 +368,10 @@ func (l *compositeLevel) tileLocation(x, y int) (int64, int64, error) {
 	}
 	rb := l.regionBounds[regionIdx]
 	r := l.regions[regionIdx]
-	idx, err := r.indexOf((px-rb.OffsetX)/l.tileSize.W, (py-rb.OffsetY)/l.tileSize.H)
+	idx, err := r.indexOf(l.channel, (px-rb.OffsetX)/l.tileSize.W, (py-rb.OffsetY)/l.tileSize.H)
 	if err != nil {
 		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
-	cd := &r.perChannel[0]
+	cd := &r.perChannel[l.channel]
 	return int64(cd.offsets[idx]), int64(cd.counts[idx]), nil
 }

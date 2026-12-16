@@ -137,18 +137,46 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		break
 	}
 
+	// Focal planes: no SCN sample has a <dimension z>, so one is refused
+	// rather than read as another level or channel (#42).
+	for _, m := range mains {
+		for _, d := range m.Dimensions {
+			if d.Z != 0 {
+				return nil, fmt.Errorf("leicascn: image %q: focal plane z=%d: SCN focal planes aren't supported until a sample needs them (#42): %w",
+					m.Name, d.Z, wsireader.ErrUnsupportedFormat)
+			}
+		}
+	}
+
 	// Compose the multi-region pyramid.
 	composite, err := ComposePyramid(mains, c)
 	if err != nil {
 		return nil, fmt.Errorf("leicascn: %w", err)
 	}
+	sizeC := 1
+	if len(composite) > 0 {
+		sizeC = composite[0].SizeC
+	}
+	// A fluorescence main scan with several channels (#42 step 3) opens
+	// as one plane per channel, each a Gray8 pyramid of its own IFDs.
+	channelPlanes := sizeC > 1
+	if channelPlanes {
+		if err := checkChannelScan(mains, composite, pages); err != nil {
+			return nil, fmt.Errorf("leicascn: %w", err)
+		}
+	}
 
-	// Build per-level compositeLevels and value-type Level metadata.
-	// While doing so, capture dirSpecs: for each level, the canonical IFD
-	// (region 0 / channel 0) becomes DirLevel; all other region/channel
-	// IFDs at that level become DirOther.
-	levelImpls := make([]*compositeLevel, len(composite))
-	valueLevels := make([]wsireader.Level, len(composite))
+	// Build per-level compositeLevels (one per channel plane) and
+	// value-type Level metadata. While doing so, capture dirSpecs: a
+	// brightfield level's canonical IFD (region 0 / channel 0) becomes
+	// DirLevel and every other region IFD at that level DirOther; a
+	// channel plane's IFD becomes DirLevel of that plane.
+	nPlanes := 1
+	if channelPlanes {
+		nPlanes = sizeC
+	}
+	levelImpls := make([][]*compositeLevel, nPlanes)
+	planeLevels := make([][]wsireader.Level, nPlanes)
 	var l0Width int
 	for li, cl := range composite {
 		regions := make([]*tiledRegion, len(cl.Regions))
@@ -163,30 +191,35 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 				if ifdIdx < 0 || ifdIdx >= len(pages) || seenIFDs[ifdIdx] {
 					continue
 				}
-				if ri == 0 && chi == 0 {
+				switch {
+				case channelPlanes && ri == 0:
+					dirSpecs = append(dirSpecs, scnDirSpec{page: pages[ifdIdx], typ: wsireader.DirLevel, image: chi, level: li})
+				case !channelPlanes && ri == 0 && chi == 0:
 					// Canonical page for this composite level.
 					dirSpecs = append(dirSpecs, scnDirSpec{page: pages[ifdIdx], typ: wsireader.DirLevel, level: li})
-				} else {
+				default:
 					dirSpecs = append(dirSpecs, scnDirSpec{page: pages[ifdIdx], typ: wsireader.DirOther})
 				}
 				seenIFDs[ifdIdx] = true
 			}
 		}
-		cmpl, err := newCompositeLevel(li, li, cl, regions)
-		if err != nil {
-			return nil, fmt.Errorf("leicascn: L%d composite: %w", li, err)
-		}
-		if li == 0 {
-			l0Width = cmpl.size.W
-		}
-		levelImpls[li] = cmpl
-		valueLevels[li] = wsireader.Level{
-			Index:       li,
-			Size:        cmpl.size,
-			TileSize:    cmpl.tileSize,
-			Grid:        cmpl.grid,
-			Compression: cmpl.compression,
-			Downsample:  float64(l0Width) / float64(cmpl.size.W),
+		for pi := 0; pi < nPlanes; pi++ {
+			cmpl, err := newCompositeLevel(li, li, pi, cl, regions)
+			if err != nil {
+				return nil, fmt.Errorf("leicascn: L%d composite: %w", li, err)
+			}
+			if li == 0 && pi == 0 {
+				l0Width = cmpl.size.W
+			}
+			levelImpls[pi] = append(levelImpls[pi], cmpl)
+			planeLevels[pi] = append(planeLevels[pi], wsireader.Level{
+				Index:       li,
+				Size:        cmpl.size,
+				TileSize:    cmpl.tileSize,
+				Grid:        cmpl.grid,
+				Compression: cmpl.compression,
+				Downsample:  float64(l0Width) / float64(cmpl.size.W),
+			})
 		}
 	}
 
@@ -198,15 +231,20 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		}
 	}
 
-	images := []wsireader.Pyramid{{Name: "", Index: 0, Planes: []wsireader.Plane{{Levels: valueLevels}}}}
-
-	sizeC := 1
-	if len(composite) > 0 {
-		sizeC = composite[0].SizeC
-	}
-
 	icc, _ := pages[0].ICCProfile()
 	md := buildMetadata(c, auxs, mains, desc)
+
+	pyr := wsireader.Pyramid{Name: "", Index: 0}
+	for pi := range planeLevels {
+		pyr.Planes = append(pyr.Planes, wsireader.Plane{C: pi, Levels: planeLevels[pi]})
+	}
+	// A brightfield pyramid leaves Channels and FocalPlanes to the Slide's
+	// defaults (one RGB channel, one focal plane).
+	if channelPlanes {
+		pyr.Channels = channelsOf(md.Channels, sizeC)
+		pyr.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
+	}
+	images := []wsireader.Pyramid{pyr}
 
 	return &tiler{
 		md:         md,
