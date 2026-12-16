@@ -44,6 +44,35 @@ is archived.
   component as stored. Gray8 from a color JPEG would drop color, so it
   fails with `decoder.ErrUnsupportedPixelFormat`. OME-TIFF JPEG channels
   stay refused, since no OME sample has them.
+- **Fluorescence DICOM: one plane per optical path** (#42 step 4, fixes
+  #41). A series whose every optical path is epifluorescence (Illumination
+  Type DCM 111743), stored one instance per (level, optical path) as every
+  IDC fluorescence collection is, opens as one pyramid with one Gray8 or
+  Gray16 plane per path, even with a single path. Such series were refused
+  at open, and 16-bit native frames didn't decode.
+  - **Order:** by Optical Path Identifier as numbers when every identifier
+    is a non-negative integer (`"0"` … `"39"` in IDC), else as strings.
+  - **Channels:** `Name` is the Optical Path Description (else the
+    identifier), `BitsStored` is Bits Stored, and `Color` is nil (no file
+    gives one; the default palette applies). `Properties` carry
+    `dicom.optical_path_id` and `dicom.illumination_wavelength_nm`.
+  - **Pixels:** native frames decode as Gray8 or Gray16, JPEG 2000 frames
+    too, 8-bit JPEG baseline frames as Gray8. Raw tiles are each instance's
+    frames.
+  - **Refused at open,** wrapping `ErrUnsupportedFormat` and naming what is
+    missing, until a sample has them: several optical paths or focal planes
+    in one instance, signed samples, fewer bits stored than allocated, mixed
+    bit depths, a photometric other than MONOCHROME2, a transfer syntax that
+    doesn't decode to gray (HTJ2K, JPEG-LS, RLE), paths whose levels differ,
+    and a series mixing epifluorescence and other paths.
+  - **Unchanged:** brightfield DICOM, including gray (MONOCHROME2) brightfield,
+    which stays one RGB plane.
+- **JPEG 2000 decodes gray codestreams.** A 1-component codestream of
+  unsigned samples decodes as stored: Gray8 up to 8 bits, Gray16
+  (little-endian) for 9 to 16 bits. On request it widens to RGB8 or RGBA8
+  (from 8 bits) or RGB16. Signed or wider samples fail with
+  `decoder.ErrUnsupportedPixelFormat`. Such codestreams used to fail as
+  corrupt.
 
 ### Changed
 
@@ -87,6 +116,22 @@ is archived.
 - **Synthetic SCN files** (`formats/leicascn/testdata/make_channel_scn.py`)
   cover the channel path in CI: a two-channel scan, every tile against
   tifffile, and each refusal. Leica-Fluorescence-1 isn't in wsi-fixtures.
+- **DICOM fluorescence against wsidicom and pydicom:** every channel and
+  level of IDC-HTAN-OHSU (60, 8-bit), IDC-HTAN-WUSTL (27, 16-bit), and the
+  two coarsest levels of an htan_hms (72, 16-bit) and an htan_tnp_sardana
+  series (80, 16-bit JPEG 2000) match byte for byte. wsidicom 0.38 shows
+  only OHSU's level 0, so OHSU's other levels were checked against frames
+  assembled with pydicom.
+- **16-bit DICOM composites against NumPy:** `DisplayDefaults` and
+  `RenderComposite` of IDC-HTAN-WUSTL (27 channels) match a NumPy reference
+  computed from pydicom's frames, byte for byte.
+- **Gray JPEG 2000:** lossless 8-, 12- and 16-bit test codestreams
+  (`decoder/jpeg2000/testdata/make_gray.py`) decode to exactly the
+  encoded samples.
+- **New public fixtures:** `dicom/IDC-HTAN-WUSTL` and
+  `dicom/IDC-HTAN-TNP-SARDANA` (wsi-fixtures v14, CC BY 4.0): 27 channels
+  of 16-bit uncompressed, and the coarsest level (40 channels, 16-bit JPEG
+  2000) of a CyCIF series.
 
 ## [0.82.0] — 2026-12-16
 

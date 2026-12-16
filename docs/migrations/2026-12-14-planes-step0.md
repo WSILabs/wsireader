@@ -181,3 +181,18 @@ slide opens as:
   Brightfield SCN is unchanged.
 - **The JPEG codec gives Gray8** from a grayscale JPEG and refuses it from a
   color one, with `decoder.ErrUnsupportedPixelFormat`.
+
+## After step 4
+
+#42 step 4 (DICOM fluorescence; no API change) opens series that used to be
+refused:
+
+- **A fluorescence DICOM series opens as channel planes,** one Gray8 or
+  Gray16 plane per optical path, ordered by Optical Path Identifier. Such
+  series failed to open before, so no existing read changes. 16-bit planes
+  need the 16-bit handling of step 2 (or a composite).
+- **Channel colors are nil** on DICOM (the files give none);
+  `DisplayDefaults` fills in the palette. Names come from the Optical Path
+  Description.
+- **The JPEG 2000 codec gives Gray8 or Gray16** from a 1-component
+  codestream, which used to fail.

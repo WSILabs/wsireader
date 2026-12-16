@@ -2,8 +2,9 @@
 
 Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; steps 1 and 2
 shipped in v0.82.0 (see "Step 1 decisions" and "Step 2 decisions" under
-"Order of work"); step 3 is implemented on branch `feat/42-step3` (see
-"Step 3 decisions"). Steps 1–2 settle the plane API. The sketches below predate
+"Order of work"); steps 3 and 4 are implemented on branches
+`feat/42-step3` and `feat/42-step4` (see "Step 3 decisions" and "Step 4
+decisions"). Steps 1–2 settle the plane API. The sketches below predate
 the code; where they differ, the code and the step notes are final. It
 builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
@@ -432,7 +433,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **shipped, v0.82.0** |
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **implemented** (`feat/42-step3`) |
-| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom | |
+| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **implemented** (`feat/42-step4`) |
 | 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
 | blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |
@@ -560,6 +561,27 @@ Decided 2026-12-16, with no new API:
   fast-path fallback (edge tiles, scaled reads); a padded destination is
   now never handed to a decoder. The JPEG decoder also checks a caller's
   `Dst` format and size (it used to mislabel or overrun one).
+
+### Step 4 decisions
+
+Plan: `docs/superpowers/plans/2026-12-16-planes-step4-plan.md` (with the
+measurements). Decided 2026-12-16:
+
+- **Channel order:** by Optical Path Identifier as numbers when every
+  identifier is a non-negative integer, else as strings (wsidicom uses file
+  order).
+- **Fluorescence = channel planes, whatever the count:** a series whose
+  every optical path is epifluorescence (DCM 111743) opens as one Gray8 or
+  Gray16 plane per path, even with one path (fixes #41). Brightfield gray
+  stays one RGB plane.
+- **No colors in the files:** the default palette by channel index.
+- **JPEG 2000 gray:** 1-component codestreams decode to Gray8/Gray16.
+- **Refused until a sample exists:** several paths or focal planes in one
+  instance, signed samples, fewer bits stored than allocated, mixed depths,
+  HTJ2K/JPEG-LS/RLE channels, paths whose levels differ.
+- **CI fixtures (wsi-fixtures v14):** IDC-HTAN-WUSTL (27 × 16-bit,
+  uncompressed) and the coarsest level of an htan_tnp_sardana series (40 ×
+  16-bit JPEG 2000).
 
 ## Migration (step 0)
 
