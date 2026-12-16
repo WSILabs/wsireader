@@ -5,13 +5,15 @@ A slide holds pyramids (imaged areas; most slides have one, multi-image
 OME-TIFF several). A pyramid holds planes, one per channel ``c`` and focal
 plane ``z``, which share one level geometry; a plane holds levels
 (resolutions). A brightfield slide has one RGB plane per pyramid, and
-:attr:`Slide.default` is pyramid 0's.
+:attr:`Slide.default` is pyramid 0's. A fluorescence pyramid has one gray
+plane per channel, which :meth:`Pyramid.render_composite` combines into RGB.
 
 Decoded pixels come back as ``numpy`` arrays: ``uint8`` for 8-bit samples,
 little-endian ``uint16`` for 16-bit ones, shaped ``(H, W)`` for one sample
 per pixel and ``(H, W, samples)`` otherwise, so ``(H, W, 3)`` for every
-brightfield read (``(H, W, 4)`` with ``rgba=True``). Raw tiles come back as
-compressed ``bytes``.
+brightfield read and ``(H, W)`` for a fluorescence channel (``(H, W, 4)``
+with ``rgba=True`` for both; a gray value is replicated). Raw tiles come
+back as compressed ``bytes``.
 """
 
 from collections.abc import Mapping
@@ -91,6 +93,40 @@ class FocalPlane:
     """
 
     offset_microns: float
+
+
+@dataclass
+class ChannelDisplay:
+    """How one channel shows in a composite (:meth:`Pyramid.render_composite`).
+
+    A sample ``x`` maps through the display window onto
+    ``v = clip((x - start) / (end - start), 0, 1)`` (when ``end <= start``,
+    ``v`` is 1 for ``x >= end`` and 0 below), and the channel contributes
+    ``v * color[k]`` to each component ``k``. Edit the entries
+    :meth:`Pyramid.display_defaults` returns, or build your own.
+
+    Attributes
+    ----------
+    channel : int
+        Index into :attr:`Pyramid.channels`.
+    color : tuple[int, int, int]
+        ``(r, g, b)``, each 0–255: the color of a sample at or above ``end``.
+    start, end : float
+        The display window, in stored sample units (0–255 for 8 bits).
+    min, max : float
+        The data range, the bounds a window slider spans (0 and 255 for 8
+        bits); the render doesn't use them.
+    visible : bool
+        Whether the channel is part of the composite.
+    """
+
+    channel: int
+    color: tuple
+    start: float
+    end: float
+    min: float = 0.0
+    max: float = 255.0
+    visible: bool = True
 
 
 class Level:
@@ -196,14 +232,17 @@ class Level:
         x, y : int
             Tile column and row in the level's tile grid.
         rgba : bool, optional
-            If ``True`` return RGBA, ``(H, W, 4)`` ``uint8``; otherwise the
-            plane's native format (RGB, ``(H, W, 3)``, for brightfield).
+            If ``True`` return RGBA, ``(H, W, 4)`` ``uint8`` (a gray value
+            replicated, alpha 255); otherwise the plane's native format:
+            ``(H, W, 3)`` RGB for brightfield, ``(H, W)`` gray for a
+            fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the tissue from the slide's ICC profile to
             sRGB; the white background around it stays exactly white. A
             slide without a profile is returned as decoded (taken as sRGB);
             one whose profile can't be applied raises
-            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`).
+            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`). A no-op
+            on a fluorescence channel, whose samples are signal, not colors.
 
         Returns
         -------
@@ -242,7 +281,7 @@ class Level:
 
         Coordinates and size are in this level's pixel space (not level-0). For
         overlapping levels this composites a clean image (unlike raw tiles).
-        Pixels outside the level are white.
+        Pixels outside the level are white (0 on a fluorescence channel).
 
         Parameters
         ----------
@@ -251,13 +290,16 @@ class Level:
         w, h : int
             Region width and height in pixels.
         rgba : bool, optional
-            If ``True`` return RGBA, ``(h, w, 4)`` ``uint8``; otherwise the
-            plane's native format (RGB, ``(h, w, 3)``, for brightfield).
+            If ``True`` return RGBA, ``(h, w, 4)`` ``uint8`` (a gray value
+            replicated, alpha 255); otherwise the plane's native format:
+            ``(h, w, 3)`` RGB for brightfield, ``(h, w)`` gray for a
+            fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the pixels from the slide's ICC profile to
             sRGB. A slide without a profile is returned as decoded (taken as
             sRGB); one whose profile can't be applied raises
-            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`).
+            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`). A no-op
+            on a fluorescence channel.
 
         Returns
         -------
@@ -307,7 +349,8 @@ class Plane:
         The plane's focal plane, an index into ``pyramid.focal_planes``.
     samples, bits : int
         The native pixel format: samples per pixel and bits per sample (3
-        and 8 for brightfield). Reads without ``rgba=True`` return it.
+        and 8 for brightfield, 1 and 8 for a fluorescence channel). Reads
+        without ``rgba=True`` return it.
     levels : list[Level]
         The plane's levels, finest first (``levels[0]`` is full resolution).
     """
@@ -375,7 +418,8 @@ class Plane:
         Returns
         -------
         numpy.ndarray
-            ``(out_h, out_w, 3)`` for a brightfield plane (``4`` with
+            ``(out_h, out_w, 3)`` for a brightfield plane, ``(out_h, out_w)``
+            for a fluorescence channel (``(out_h, out_w, 4)`` for both with
             ``rgba=True``), shaped and typed as described in the module
             docstring.
 
@@ -405,8 +449,9 @@ class Pyramid:
         The pyramid's name (for OME-TIFF the ``<Image Name>``); ``""`` for
         single-image formats.
     channels : list[Channel]
-        The channels, indexed by :attr:`Plane.c` (one RGB channel for
-        brightfield).
+        The channels, indexed by :attr:`Plane.c`: one RGB channel for
+        brightfield, one gray channel per fluorophore for fluorescence
+        (see :meth:`render_composite`).
     focal_planes : list[FocalPlane]
         The focal planes, indexed by :attr:`Plane.z` (one, at offset 0, for
         a slide without Z).
@@ -455,6 +500,86 @@ class Pyramid:
             z = self.nominal_focal_plane
         h = _ffi.plane_get(self._slide._handle(), self.index, c, z)
         return self._slide._plane(self, h)
+
+    @property
+    def _renders_composite(self):
+        """Whether the slide thumbnail of this pyramid is a composite: several
+        channels, or one single-sample channel (libwsireader's rule)."""
+        return len(self.channels) > 1 or any(ch.samples == 1 for ch in self.channels)
+
+    def display_defaults(self, z=None):
+        """Default display settings for the channels at focal plane ``z``.
+
+        One :class:`ChannelDisplay` per channel, in channel order: the
+        channel's color from the file (else a fixed palette by index: blue,
+        green, red, cyan, magenta, yellow, white), the window ``start``,
+        ``end`` from the 0.1st and 99.9th percentiles of the channel's
+        coarsest level, ``min``, ``max`` = 0, 255, and visible. ``z``
+        defaults to :attr:`nominal_focal_plane`.
+
+        Raises
+        ------
+        WSIReaderError
+            If the pyramid's channels aren't 8-bit gray (brightfield RGB has
+            no display window), ``z`` is out of range, the slide is closed,
+            or the library predates API 2.1.
+        """
+        if z is None:
+            z = self.nominal_focal_plane
+        return [ChannelDisplay(channel=e.channel, color=tuple(e.color_rgb),
+                               start=e.start, end=e.end, min=e.min, max=e.max,
+                               visible=bool(e.visible))
+                for e in _ffi.display_defaults(self._slide._handle(), self.index, z)]
+
+    def render_composite(self, x, y, w, h, *, out_w, out_h, display=None, mode="add",
+                         z=None):
+        """Render the channels at focal plane ``z`` as one RGB image.
+
+        Each visible entry of ``display`` reads its channel's plane over the
+        level-0 region as :meth:`Plane.read_region_scaled` does (Lanczos; 0
+        outside the image) and maps it through its window onto its color
+        (see :class:`ChannelDisplay`). Per pixel and component the entries
+        combine in ``display`` order, in float64, and the result is
+        ``min(255, floor(acc + 0.5))``.
+
+        Parameters
+        ----------
+        x, y, w, h : int
+            The source region, in level-0 pixels.
+        out_w, out_h : int
+            The output size in pixels (keyword-only).
+        display : list[ChannelDisplay], optional
+            The channels to show and how; :meth:`display_defaults` when
+            ``None``. An entry may repeat a channel; no visible entry renders
+            black.
+        mode : str, optional
+            ``"add"`` sums the colors, saturating at 255 (OMERO); ``"max"``
+            takes the largest per component ("lighten").
+        z : int, optional
+            The focal plane; :attr:`nominal_focal_plane` by default.
+
+        Returns
+        -------
+        numpy.ndarray
+            ``uint8`` array of shape ``(out_h, out_w, 3)``. The slide's ICC
+            profile doesn't apply: the channels are signal, not colors.
+
+        Raises
+        ------
+        ValueError
+            If ``mode`` isn't ``"add"`` or ``"max"``, or a color isn't
+            ``(r, g, b)`` in 0–255.
+        WSIReaderError
+            If a size isn't positive, a channel or ``z`` is out of range, a
+            visible channel isn't 8-bit gray, the slide is closed, or the
+            library predates API 2.1.
+        """
+        _ffi.combine_code(mode)  # a bad mode fails before any work
+        if z is None:
+            z = self.nominal_focal_plane
+        display = self.display_defaults(z) if display is None else list(display)
+        return _ffi.render_composite(self._slide._handle(), self.index, z, x, y, w, h,
+                                     out_w, out_h, display, mode)
 
 
 class Slide:
@@ -651,7 +776,11 @@ class Slide:
         _ffi.check_srgb(self._handle())
 
     def thumbnail(self, width=None, height=None, srgb=False):
-        """Render a thumbnail of the :attr:`default` plane as a numpy array.
+        """Render a thumbnail of the slide as a numpy array.
+
+        Brightfield: the :attr:`default` plane. Fluorescence: the composite of
+        pyramid 0's channels at the nominal focal plane with
+        :meth:`Pyramid.display_defaults` and ``mode="add"``, RGB.
 
         Fits the plane within the given bounding box, preserving aspect ratio
         and never upscaling past level 0. Pass one axis (the other is derived);
@@ -665,13 +794,13 @@ class Slide:
             If ``True`` convert the pixels from the slide's ICC profile to
             sRGB. A slide without a profile is returned as decoded (taken as
             sRGB); one whose profile can't be applied raises
-            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`).
+            :class:`WSIReaderError` (see :meth:`Slide.check_srgb`). A no-op
+            on a composite.
 
         Returns
         -------
         numpy.ndarray
-            The default plane's native format: ``uint8`` ``(H, W, 3)`` for
-            brightfield.
+            ``uint8`` ``(H, W, 3)``, for brightfield and composites alike.
 
         Raises
         ------
@@ -681,7 +810,8 @@ class Slide:
         if not width and not height:
             width = 1024  # default fit-box when neither axis is given
         d = self._default
-        return _ffi.thumbnail(self._handle(), width or 0, height or 0, d._native,
+        native = (3, 8) if d.pyramid._renders_composite else d._native
+        return _ffi.thumbnail(self._handle(), width or 0, height or 0, native,
                               d.pyramid.size, srgb=srgb)
 
     def macro(self, width=None, height=None, srgb=False):
