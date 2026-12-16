@@ -14,11 +14,14 @@ type DecodeOptions struct {
 	Scale int
 
 	// Format is the requested output pixel format; the zero value is the
-	// codestream's native format, RGB8 for every codec today (see
-	// ResolveRGB8). Decoders return an error wrapping
+	// codestream's native format, RGB8 for every compressed codec today
+	// (see ResolveFrom). Decoders return an error wrapping
 	// ErrUnsupportedPixelFormat if they can't produce the requested
-	// format. Today: RGB8 and RGBA8 are universal. The returned Image's
-	// Format is never the zero value.
+	// format. Today: RGB8 and RGBA8 are universal. The raw codecs (lzw,
+	// none, deflate) copy the stored samples verbatim into Dst, whose
+	// Format is the stored layout; they accept any Format that layout
+	// converts to (CanConvert) and leave the conversion to the caller. The
+	// returned Image's Format is never the zero value.
 	Format PixelFormat
 
 	// Dst is an optional caller-supplied destination Image. If nil, the
