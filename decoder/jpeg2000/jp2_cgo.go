@@ -252,6 +252,66 @@ static int opj_jpeg2000_decode(const uint8_t *in, size_t in_len,
     opj_stream_destroy(stream);
     return 0;
 }
+
+// opj_jpeg2000_decode_gray decodes a 1-component codestream of unsigned
+// samples of at most 16 bits and writes component 0 as stored into out:
+// one byte per sample (bytes 1) or a little-endian uint16 (bytes 2), w*h
+// samples. Returns 0 on success, -1 on failure (including a codestream
+// that isn't one unsigned component of w×h).
+static int opj_jpeg2000_decode_gray(const uint8_t *in, size_t in_len,
+                                    int codec_format, int resolution_factor,
+                                    uint8_t *out, int w, int h, int bytes) {
+    buf_stream_state_t state = { in, in_len, 0 };
+    opj_stream_t *stream = opj_stream_default_create(OPJ_TRUE);
+    if (!stream) return -1;
+    opj_stream_set_user_data(stream, &state, NULL);
+    opj_stream_set_user_data_length(stream, (OPJ_UINT64)in_len);
+    opj_stream_set_read_function(stream, buf_read);
+    opj_stream_set_skip_function(stream, buf_skip);
+    opj_stream_set_seek_function(stream, buf_seek);
+
+    opj_codec_t *codec = opj_create_decompress((OPJ_CODEC_FORMAT)codec_format);
+    if (!codec) {
+        opj_stream_destroy(stream);
+        return -1;
+    }
+    opj_set_info_handler(codec, noop_handler, NULL);
+    opj_set_warning_handler(codec, noop_handler, NULL);
+    opj_set_error_handler(codec, noop_handler, NULL);
+
+    opj_dparameters_t params;
+    opj_set_default_decoder_parameters(&params);
+    params.cp_reduce = (OPJ_UINT32)resolution_factor;
+    opj_image_t *image = NULL;
+    int ok = opj_setup_decoder(codec, &params) &&
+             opj_read_header(stream, codec, &image) && image &&
+             opj_decode(codec, stream, image) &&
+             opj_end_decompress(codec, stream);
+    if (ok) {
+        opj_image_comp_t *c0 = &image->comps[0];
+        ok = image->numcomps == 1 && !c0->sgnd && c0->prec >= 1 && c0->prec <= 16 &&
+             (int)c0->w == w && (int)c0->h == h && c0->data != NULL;
+    }
+    if (ok) {
+        const OPJ_INT32 *d = image->comps[0].data;
+        const int max = bytes == 1 ? 255 : 65535;
+        const size_t n = (size_t)w * (size_t)h;
+        for (size_t i = 0; i < n; i++) {
+            int v = d[i];
+            v = v < 0 ? 0 : (v > max ? max : v);
+            if (bytes == 1) {
+                out[i] = (uint8_t)v;
+            } else {
+                out[2 * i] = (uint8_t)(v & 0xFF);
+                out[2 * i + 1] = (uint8_t)(v >> 8);
+            }
+        }
+    }
+    if (image) opj_image_destroy(image);
+    opj_destroy_codec(codec);
+    opj_stream_destroy(stream);
+    return ok ? 0 : -1;
+}
 */
 import "C"
 
@@ -301,6 +361,83 @@ func detectCodecFormat(src []byte) C.int {
 	return C.OPJ_CODEC_JP2
 }
 
+// decodeGray decodes a 1-component codestream (h is its header) at DWT
+// reduction resFactor. The native format is Gray8 for up to 8 bits and
+// Gray16 (little-endian) for 9 to 16; samples are as stored, so a 12-bit
+// component reads 0–4095. The output is opts.Format, else a Dst's Format,
+// else native, widened as decoder.CanConvert allows. Signed samples and
+// more than 16 bits fail with ErrUnsupportedPixelFormat. A Dst must have
+// the output format (or none) and room for it at its Stride.
+func decodeGray(src []byte, opts decoder.DecodeOptions, h j2kheader.Info, resFactor int) (*decoder.Image, error) {
+	if h.Signed || h.BitDepth > 16 {
+		return nil, fmt.Errorf("decoder/jpeg2000: %w: one component of %d-bit samples (signed %v); gray decodes unsigned samples of up to 16 bits",
+			decoder.ErrUnsupportedPixelFormat, h.BitDepth, h.Signed)
+	}
+	native, bytes := decoder.Gray8, 1
+	if h.BitDepth > 8 {
+		native, bytes = decoder.Gray16, 2
+	}
+	requested := opts.Format
+	if requested.IsZero() && opts.Dst != nil {
+		requested = opts.Dst.Format
+	}
+	format, err := decoder.ResolveFrom(requested, native)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpeg2000: %w", err)
+	}
+	if opts.Dst != nil && !opts.Dst.Format.IsZero() && opts.Dst.Format != format {
+		return nil, fmt.Errorf("decoder/jpeg2000: %w: dst is %v, decoding to %v", decoder.ErrUnsupportedPixelFormat, opts.Dst.Format, format)
+	}
+
+	codecFmt := detectCodecFormat(src)
+	var cW, cH, cActualReduce C.int
+	if rc := C.opj_jpeg2000_dimensions((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)),
+		C.int(codecFmt), C.int(resFactor), &cW, &cH, &cActualReduce); rc != 0 {
+		return nil, fmt.Errorf("decoder/jpeg2000: failed to read header dimensions: %w", decoder.ErrCorruptInput)
+	}
+	codecW, codecH := int(cW), int(cH)
+	if codecW <= 0 || codecH <= 0 {
+		return nil, fmt.Errorf("decoder/jpeg2000: invalid dimensions %dx%d: %w", codecW, codecH, decoder.ErrCorruptInput)
+	}
+	boxTimes := resFactor - int(cActualReduce)
+	finalW, finalH := codecW, codecH
+	for i := 0; i < boxTimes; i++ {
+		finalW, finalH = (finalW+1)/2, (finalH+1)/2
+	}
+	if opts.Dst != nil && (opts.Dst.Width != finalW || opts.Dst.Height != finalH) {
+		return nil, fmt.Errorf("decoder/jpeg2000: dst %dx%d != decoded %dx%d: %w",
+			opts.Dst.Width, opts.Dst.Height, finalW, finalH, decoder.ErrDestinationSize)
+	}
+
+	img := decoder.NewImageFormat(codecW, codecH, native)
+	rc := C.opj_jpeg2000_decode_gray((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)),
+		C.int(codecFmt), cActualReduce, (*C.uint8_t)(unsafe.Pointer(&img.Pix[0])), cW, cH, C.int(bytes))
+	runtime.KeepAlive(src)
+	runtime.KeepAlive(img)
+	if rc != 0 {
+		return nil, fmt.Errorf("decoder/jpeg2000: gray decode failed: %w", decoder.ErrCorruptInput)
+	}
+	if boxTimes > 0 {
+		img = boxhalve.Halve(img, boxTimes)
+	}
+	if opts.Dst == nil && format == native {
+		return img, nil
+	}
+	dst := opts.Dst
+	if dst == nil {
+		dst = decoder.NewImageFormat(finalW, finalH, format)
+	} else {
+		dst.Format = format
+		if dst.Stride == 0 {
+			dst.Stride = finalW * format.BytesPerPixel()
+		}
+	}
+	if err := decoder.ConvertInto(img, dst); err != nil {
+		return nil, fmt.Errorf("decoder/jpeg2000: %w", err)
+	}
+	return dst, nil
+}
+
 func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if len(src) == 0 {
 		return nil, fmt.Errorf("decoder/jpeg2000: empty input: %w", decoder.ErrCorruptInput)
@@ -324,6 +461,12 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		resFactor = 3
 	default:
 		return nil, fmt.Errorf("decoder/jpeg2000: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
+	}
+
+	// A 1-component codestream is gray: decoded as stored (Gray8 up to 8
+	// bits, Gray16 up to 16) and widened on request (#42 step 4).
+	if h, err := j2kheader.Parse(src); err == nil && h.Components == 1 {
+		return decodeGray(src, opts, h, resFactor)
 	}
 
 	// Pixel format / bpp (RGB default, RGBA with opaque alpha). A Dst's own

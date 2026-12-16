@@ -23,6 +23,7 @@ var ErrNotJ2K = errors.New("j2kheader: not a JPEG 2000 codestream")
 type Info struct {
 	Components int  // SIZ Csiz
 	BitDepth   int  // (SIZ Ssiz[0] & 0x7F) + 1, component 0
+	Signed     bool // SIZ Ssiz[0] & 0x80: component 0 holds signed samples
 	Reversible bool // COD transformation == 1 (5/3 reversible) vs 0 (9/7 irreversible)
 	MCT        bool // COD SGcod multiple-component-transform flag
 	Boxed      bool // JP2/JPH box container (true) vs raw codestream (false)
@@ -137,6 +138,7 @@ func Parse(src []byte) (Info, error) {
 	}
 	info.Components = comps
 	info.BitDepth = bitDepth
+	info.Signed = cs[2+40]&0x80 != 0 // Ssiz of component 0 (parseSIZ checked the length)
 	info.XRsiz = xr
 	info.YRsiz = yr
 

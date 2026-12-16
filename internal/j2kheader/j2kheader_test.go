@@ -108,3 +108,21 @@ func TestParseNotJ2K(t *testing.T) {
 		t.Fatal("expected ErrNotJ2K on JPEG bytes")
 	}
 }
+
+// TestParseSigned: bit 7 of component 0's Ssiz marks signed samples; the
+// low 7 bits are the depth minus one either way.
+func TestParseSigned(t *testing.T) {
+	for _, tc := range []struct {
+		ssiz   byte
+		depth  int
+		signed bool
+	}{{0x0F, 16, false}, {0x8F, 16, true}, {0x07, 8, false}, {0x87, 8, true}} {
+		got, err := Parse(buildCodestream(1, tc.ssiz, 0, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BitDepth != tc.depth || got.Signed != tc.signed {
+			t.Errorf("Ssiz %#x: depth %d signed %v, want %d %v", tc.ssiz, got.BitDepth, got.Signed, tc.depth, tc.signed)
+		}
+	}
+}
