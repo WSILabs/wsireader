@@ -7,14 +7,12 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 )
 
-// lanczosNaiveRef is a verbatim copy of the original non-separable 2-D
-// Lanczos convolution. It is the correctness oracle for the separable
+// lanczosNaiveRef is a copy of the original non-separable 2-D Lanczos
+// convolution, changed only to take its sample count from the format
+// (Gray8 1, RGB8 3, RGBA8 4). It is the correctness oracle for the separable
 // rewrite: lanczosSeparableInto must match it to within 1 LSB per channel.
 func lanczosNaiveRef(src, dst *decoder.Image) error {
-	bpp := 3
-	if src.Format == decoder.RGBA8 {
-		bpp = 4
-	}
+	bpp := src.Format.BytesPerPixel()
 	scaleX := float64(src.Width) / float64(dst.Width)
 	scaleY := float64(src.Height) / float64(dst.Height)
 	supportX := lanczosA
@@ -80,14 +78,14 @@ func lanczosNaiveRef(src, dst *decoder.Image) error {
 // fillLanczosPattern writes a deterministic, spatially-varying pattern so
 // that resampling weights and edge clamping actually exercise the kernel.
 func fillLanczosPattern(img *decoder.Image) {
-	bpp := 3
-	if img.Format == decoder.RGBA8 {
-		bpp = 4
-	}
+	bpp := img.Format.BytesPerPixel()
 	for y := 0; y < img.Height; y++ {
 		for x := 0; x < img.Width; x++ {
 			off := y*img.Stride + x*bpp
-			img.Pix[off+0] = byte((x*7 + y*3) & 0xFF)                       // diagonal ramp
+			img.Pix[off+0] = byte((x*7 + y*3) & 0xFF) // diagonal ramp
+			if bpp == 1 {
+				continue
+			}
 			img.Pix[off+1] = byte((x * x) & 0xFF)                           // horizontal curve
 			img.Pix[off+2] = byte(int(40*math.Sin(float64(x+y)/3.0)) + 128) // high-freq
 			if bpp == 4 {
@@ -114,7 +112,7 @@ func maxChannelDiff(a, b *decoder.Image) int {
 // TestLanczosSeparableEquivalence is the safety net for the separable
 // rewrite (opentile-go#9): the new separable+weight-cached implementation must
 // produce output within 1 LSB per channel of the original naive 2-D
-// convolution, across RGB/RGBA, integer and non-integer ratios, edge
+// convolution, across gray/RGB/RGBA, integer and non-integer ratios, edge
 // clamping, and upsampling.
 func TestLanczosSeparableEquivalence(t *testing.T) {
 	cases := []struct {
@@ -129,6 +127,8 @@ func TestLanczosSeparableEquivalence(t *testing.T) {
 		{"rgb_edge_clamped_small", 5, 5, 3, 3, decoder.RGB8},
 		{"rgb_upsample_2x", 16, 16, 32, 32, decoder.RGB8},
 		{"rgb_asymmetric", 80, 50, 33, 27, decoder.RGB8},
+		{"gray_down_noninteger", 70, 70, 20, 20, decoder.Gray8},
+		{"gray_upsample_asymmetric", 17, 23, 40, 31, decoder.Gray8},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

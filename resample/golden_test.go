@@ -1,0 +1,205 @@
+package resample
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+
+	"github.com/wsilabs/wsireader/decoder"
+)
+
+// testKernel is one resampler under test: the four public kernels through
+// ImageInto, plus the naive Lanczos reference (lanczosNaiveRef).
+type testKernel struct {
+	name string
+	run  func(src, dst *decoder.Image) error
+}
+
+var testKernels = []testKernel{
+	{"Nearest", func(s, d *decoder.Image) error { return ImageInto(s, d, Nearest) }},
+	{"Bilinear", func(s, d *decoder.Image) error { return ImageInto(s, d, Bilinear) }},
+	{"Lanczos", func(s, d *decoder.Image) error { return ImageInto(s, d, Lanczos) }},
+	{"Box", func(s, d *decoder.Image) error { return ImageInto(s, d, Box) }},
+	{"LanczosNaive", lanczosNaiveRef},
+}
+
+// resampleCase is one geometry: source and output sizes, and extra bytes
+// at the end of every row of both images (so Stride is honored).
+type resampleCase struct {
+	name           string
+	sw, sh, dw, dh int
+	pad            int
+}
+
+// resampleCases covers down and up, integer and fractional ratios, odd
+// sizes, padded strides and the 1-pixel extremes.
+var resampleCases = []resampleCase{
+	{"down2x", 64, 48, 32, 24, 0},
+	{"down4x", 64, 48, 16, 12, 0},
+	{"down_frac_odd", 37, 29, 23, 17, 0},
+	{"down_frac_padded", 37, 29, 23, 17, 5},
+	{"up2x_odd", 37, 29, 74, 58, 0},
+	{"up_frac_padded", 37, 29, 50, 41, 3},
+	{"mixed", 37, 29, 20, 40, 0},
+	{"identity", 37, 29, 37, 29, 0},
+	{"to1x1", 37, 29, 1, 1, 0},
+	{"from1x1", 1, 1, 5, 3, 0},
+}
+
+// newPadded returns a zeroed w×h image of format f whose rows are pad bytes
+// longer than the pixels need.
+func newPadded(w, h int, f decoder.PixelFormat, pad int) *decoder.Image {
+	stride := w*f.BytesPerPixel() + pad
+	return &decoder.Image{Width: w, Height: h, Stride: stride, Format: f, Pix: make([]byte, stride*h)}
+}
+
+// randImage returns a w×h image of format f, padding included, filled with
+// deterministic pseudo-random bytes (xorshift64 from seed).
+func randImage(w, h int, f decoder.PixelFormat, pad int, seed uint64) *decoder.Image {
+	img := newPadded(w, h, f, pad)
+	x := seed | 1
+	for i := range img.Pix {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		img.Pix[i] = byte(x >> 32)
+	}
+	return img
+}
+
+func sha(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// TestResampleGolden pins every kernel's RGB8 and RGBA8 output to the hashes
+// recorded before Gray8 support was added (#42 step 1), so that change (and
+// any later one) leaves RGB and RGBA output byte-identical.
+func TestResampleGolden(t *testing.T) {
+	for _, k := range testKernels {
+		for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
+			for i, c := range resampleCases {
+				key := k.name + "/" + f.String() + "/" + c.name
+				src := randImage(c.sw, c.sh, f, c.pad, uint64(1000+i))
+				dst := newPadded(c.dw, c.dh, f, c.pad)
+				if err := k.run(src, dst); err != nil {
+					t.Fatalf("%s: %v", key, err)
+				}
+				got := sha(dst.Pix)
+				want, ok := resampleGolden[key]
+				if !ok {
+					t.Errorf("no golden hash: %q: %q,", key, got)
+					continue
+				}
+				if got != want {
+					t.Errorf("%s: sha256 %s, want %s", key, got, want)
+				}
+			}
+		}
+	}
+}
+
+// resampleGolden holds the SHA-256 of dst.Pix for every kernel, format and
+// case of TestResampleGolden, recorded on the code before Gray8 support.
+var resampleGolden = map[string]string{
+	"Nearest/RGB8/down2x":                 "1bf871e3f670284f456f30df4a28e1f10fde28f2ba3badb3bc4c460479c72e82",
+	"Nearest/RGB8/down4x":                 "7a71ab97fe7ef0b20cfd2ac0058fc2817be6ba59389b630629a40e40ff1374c9",
+	"Nearest/RGB8/down_frac_odd":          "9a97262385f0159601e989eececcf138f98dbbafc837b3711b4fb47cf0bdafc4",
+	"Nearest/RGB8/down_frac_padded":       "d2e1073a48d140ad9ffa3da0b57c65a94faf0173b0c2933e8142d212a3fe1382",
+	"Nearest/RGB8/up2x_odd":               "5a20da8c3759a222861234fecebef7d06f65728156c759abeacd32669a8085e0",
+	"Nearest/RGB8/up_frac_padded":         "91715abf292bbbfcc5de6ded337f627ce18514ff975555119827d7585e1c44d1",
+	"Nearest/RGB8/mixed":                  "c5051ff6ed26b01a4066cdbd6fa903a44aee501e861ab64b5ebfc50ca3527146",
+	"Nearest/RGB8/identity":               "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
+	"Nearest/RGB8/to1x1":                  "4f05678dba164ea8dcf2f4337cb361b89bf039bc0fdad07309a242cd5f20dc9e",
+	"Nearest/RGB8/from1x1":                "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
+	"Nearest/RGBA8/down2x":                "de8f3f7beba13f0137407afd917e1e3fd4f3512cedd0af5008003435b9ae78e3",
+	"Nearest/RGBA8/down4x":                "9ac354fe51641716e62ab86deadf5c73d004a3d3b0526f4233b5c8e33450207e",
+	"Nearest/RGBA8/down_frac_odd":         "5994be8f891d221786a3fb44209d9922127a0aa5e028f48afd0f804d0bc653ad",
+	"Nearest/RGBA8/down_frac_padded":      "413e29079f185a8a79c7689c99b4344db00ff3ac6550b57a0f9a023482c6355a",
+	"Nearest/RGBA8/up2x_odd":              "63e9f456fbb888d1283075acad261e2f92c10c6a428b5a44369f47debb5f875e",
+	"Nearest/RGBA8/up_frac_padded":        "b1df6facb1ee3f9bca4384e40926cfec50eecbdb50a12498f4cbdd892b247cec",
+	"Nearest/RGBA8/mixed":                 "92f188a09625c957502b8ae28ce27c77b04aa5f59aec8a1649f79f21c19ab228",
+	"Nearest/RGBA8/identity":              "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
+	"Nearest/RGBA8/to1x1":                 "3f9baaa2abfc66f7f6fa6cf72825387a12736a82af9073603c17c292025c7a95",
+	"Nearest/RGBA8/from1x1":               "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
+	"Bilinear/RGB8/down2x":                "53009bae5f5b03051dba1bfc7d45fce8015bc588bdafab902c95a55d0386f74a",
+	"Bilinear/RGB8/down4x":                "5d657d9bc2a1c6b7a2dc5e6d29daf1b27f3bf1a797b71110227d78dc09d664e8",
+	"Bilinear/RGB8/down_frac_odd":         "6a910b13e47ff9c73b751953c88eadf9df3e007a688b97d7b45e706e45830a94",
+	"Bilinear/RGB8/down_frac_padded":      "9d4ac31cf771d44cefce41a0231044515deac1ce8bf6aa4342cdccd314ed510b",
+	"Bilinear/RGB8/up2x_odd":              "995548c5e6626a88df69ddb371c2a29e514a745fd9991258459ff14a424cff7b",
+	"Bilinear/RGB8/up_frac_padded":        "baff540a833fa69ac3baf82495629711a6118b8d9ab9b5c6d633d9a034e7eeb2",
+	"Bilinear/RGB8/mixed":                 "e607240399ee80b5e3a64c964893c2e552297a3ff7b22eb3b02deb710d449f5d",
+	"Bilinear/RGB8/identity":              "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
+	"Bilinear/RGB8/to1x1":                 "3fa8e46ba9ae8cb16f3159b8c8eeac1aa26da36160d9e6ace3d2c95d0b0a5e46",
+	"Bilinear/RGB8/from1x1":               "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
+	"Bilinear/RGBA8/down2x":               "ec002fd2e703201c6556438d42049007ce236f1ae114083a46eacda7f71e1f73",
+	"Bilinear/RGBA8/down4x":               "2f5fcb60e971ed2ea6348ea125c95ba3112b15daa04be35c1861fa3f0544d675",
+	"Bilinear/RGBA8/down_frac_odd":        "724eb5cbca550922a87cca88c3af8c79140ec2f0e54db1eb98569c5b2ec3511a",
+	"Bilinear/RGBA8/down_frac_padded":     "70d6eff2a0321fc56d651405a209966e24cf43aa9cac6bc93254c2559f41b7b3",
+	"Bilinear/RGBA8/up2x_odd":             "8ff43cfb1f6cc0bb382fe92d071d72f84f479c2fd02cf1e24472e12b4390a6fa",
+	"Bilinear/RGBA8/up_frac_padded":       "e0b0a8331d97751edef711b57bc6bbe2df99272a41d85787343793319517f149",
+	"Bilinear/RGBA8/mixed":                "a78e5452116f7f44b2e8c5bad780d4e569bf6a38cbce85ee0e6175025b1f3e9f",
+	"Bilinear/RGBA8/identity":             "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
+	"Bilinear/RGBA8/to1x1":                "c40cdb52bece6619c70946df831c569472ceb84481e0e80802fbc24eb0bf9015",
+	"Bilinear/RGBA8/from1x1":              "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
+	"Lanczos/RGB8/down2x":                 "49ca96744dd2fdf9c93ca4e4c259c755b609d9b4f70af2505bf03a5f4b596915",
+	"Lanczos/RGB8/down4x":                 "dfb389a4224f6e38bd3d00f48756636d56d913b6ef114a1c2be3f1f7d65bda87",
+	"Lanczos/RGB8/down_frac_odd":          "2d32e26df4844000eba5b34d70229dcd7742deb902269b2837a9cd27440df314",
+	"Lanczos/RGB8/down_frac_padded":       "dab394cabf41ce3c4afa738ac0ea353d9ff9488438e96d9d6f4d6e00fe736e02",
+	"Lanczos/RGB8/up2x_odd":               "bb726dcc05bdaf8f0c4cefabdf9dbc0c2a65b3102eec7c1dbc94c063be41c024",
+	"Lanczos/RGB8/up_frac_padded":         "25810c70c2086bd56307d96a16195d292dee92280496b42d406193e29347d401",
+	"Lanczos/RGB8/mixed":                  "5c35f37698ebfb53935623ad31b1fc5e7c94ff6f746545064cc6145e602f1c79",
+	"Lanczos/RGB8/identity":               "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
+	"Lanczos/RGB8/to1x1":                  "cd97cc1798a41f1a5b57f92771f63d345a35ec89d6c354d48a4fb1ea6ba78aa3",
+	"Lanczos/RGB8/from1x1":                "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
+	"Lanczos/RGBA8/down2x":                "dfe71f7d2f866130084067ce705042d57d1f409ccdd282adcef0b519173fc1bf",
+	"Lanczos/RGBA8/down4x":                "158456679d0cf58aa9b329d34c4384c2ea7a92b5d91bc46b1216c92f680ff92e",
+	"Lanczos/RGBA8/down_frac_odd":         "f27e0e74ec114712520fc12ac77bb5625e3af9a4563c6cb1b0115294a1152d8b",
+	"Lanczos/RGBA8/down_frac_padded":      "a6b23d9f2097cafbc8d9fd96b9671cd2110261fce3d15fdfbebbe0f1022b2606",
+	"Lanczos/RGBA8/up2x_odd":              "bf75e87eed01bd00c57678a201dd0fac88cb097d8317a74873eb5fef4f037885",
+	"Lanczos/RGBA8/up_frac_padded":        "02e1416a6c7fc61e8f7c43db111cad186cccee4f95ee5970bef198feb4d333af",
+	"Lanczos/RGBA8/mixed":                 "06f9a57d45454c71a1dc138eb19176ea502decc30d50c048adede2493f38ee61",
+	"Lanczos/RGBA8/identity":              "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
+	"Lanczos/RGBA8/to1x1":                 "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
+	"Lanczos/RGBA8/from1x1":               "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
+	"Box/RGB8/down2x":                     "53009bae5f5b03051dba1bfc7d45fce8015bc588bdafab902c95a55d0386f74a",
+	"Box/RGB8/down4x":                     "0eb868c1e0e9c6d8a654896cc8e41e882e9d9a6691672e970919b38824f86d27",
+	"Box/RGB8/down_frac_odd":              "d994795466822862597c3724599e0d641c5a2a69a01466bd13385e0135695488",
+	"Box/RGB8/down_frac_padded":           "524ace30bfd3a4e760e368a9e9ee330f3ee5e6c7e8dfce073299018dc184d0b0",
+	"Box/RGB8/up2x_odd":                   "5a20da8c3759a222861234fecebef7d06f65728156c759abeacd32669a8085e0",
+	"Box/RGB8/up_frac_padded":             "91715abf292bbbfcc5de6ded337f627ce18514ff975555119827d7585e1c44d1",
+	"Box/RGB8/mixed":                      "1946749c7339bb45ca44a7545bd0df3711c46c4654db8ed821b3e24928151328",
+	"Box/RGB8/identity":                   "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
+	"Box/RGB8/to1x1":                      "b03256ba20cace04f110a6341390d8283789a96c79598ea85ca6f275bd0601cb",
+	"Box/RGB8/from1x1":                    "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
+	"Box/RGBA8/down2x":                    "ec002fd2e703201c6556438d42049007ce236f1ae114083a46eacda7f71e1f73",
+	"Box/RGBA8/down4x":                    "6d8f0cebd5528aba1f16d8a13cf2eabdd6fb7227d86eb803c23131bb23af96f0",
+	"Box/RGBA8/down_frac_odd":             "ef88b451cb3ab0a440c5d366484d381b3be4682ea562ab757983ea28cb33609d",
+	"Box/RGBA8/down_frac_padded":          "3e19a4ec644d5dc11b62c94e3034a3e244cd25f13f2f12593f6041726cb2ada4",
+	"Box/RGBA8/up2x_odd":                  "63e9f456fbb888d1283075acad261e2f92c10c6a428b5a44369f47debb5f875e",
+	"Box/RGBA8/up_frac_padded":            "b1df6facb1ee3f9bca4384e40926cfec50eecbdb50a12498f4cbdd892b247cec",
+	"Box/RGBA8/mixed":                     "346c91d13654b716948a00dd2d1a9942df6aaa8d0ad5a399459a05a91d2edb28",
+	"Box/RGBA8/identity":                  "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
+	"Box/RGBA8/to1x1":                     "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
+	"Box/RGBA8/from1x1":                   "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
+	"LanczosNaive/RGB8/down2x":            "49ca96744dd2fdf9c93ca4e4c259c755b609d9b4f70af2505bf03a5f4b596915",
+	"LanczosNaive/RGB8/down4x":            "dfb389a4224f6e38bd3d00f48756636d56d913b6ef114a1c2be3f1f7d65bda87",
+	"LanczosNaive/RGB8/down_frac_odd":     "2d32e26df4844000eba5b34d70229dcd7742deb902269b2837a9cd27440df314",
+	"LanczosNaive/RGB8/down_frac_padded":  "dab394cabf41ce3c4afa738ac0ea353d9ff9488438e96d9d6f4d6e00fe736e02",
+	"LanczosNaive/RGB8/up2x_odd":          "bb726dcc05bdaf8f0c4cefabdf9dbc0c2a65b3102eec7c1dbc94c063be41c024",
+	"LanczosNaive/RGB8/up_frac_padded":    "25810c70c2086bd56307d96a16195d292dee92280496b42d406193e29347d401",
+	"LanczosNaive/RGB8/mixed":             "5c35f37698ebfb53935623ad31b1fc5e7c94ff6f746545064cc6145e602f1c79",
+	"LanczosNaive/RGB8/identity":          "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
+	"LanczosNaive/RGB8/to1x1":             "cd97cc1798a41f1a5b57f92771f63d345a35ec89d6c354d48a4fb1ea6ba78aa3",
+	"LanczosNaive/RGB8/from1x1":           "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
+	"LanczosNaive/RGBA8/down2x":           "dfe71f7d2f866130084067ce705042d57d1f409ccdd282adcef0b519173fc1bf",
+	"LanczosNaive/RGBA8/down4x":           "158456679d0cf58aa9b329d34c4384c2ea7a92b5d91bc46b1216c92f680ff92e",
+	"LanczosNaive/RGBA8/down_frac_odd":    "f27e0e74ec114712520fc12ac77bb5625e3af9a4563c6cb1b0115294a1152d8b",
+	"LanczosNaive/RGBA8/down_frac_padded": "a6b23d9f2097cafbc8d9fd96b9671cd2110261fce3d15fdfbebbe0f1022b2606",
+	"LanczosNaive/RGBA8/up2x_odd":         "2cab5837932e57f82bc43e29d7208937264b1c76bbc2e33b1dde50ccea260d8b",
+	"LanczosNaive/RGBA8/up_frac_padded":   "02e1416a6c7fc61e8f7c43db111cad186cccee4f95ee5970bef198feb4d333af",
+	"LanczosNaive/RGBA8/mixed":            "06f9a57d45454c71a1dc138eb19176ea502decc30d50c048adede2493f38ee61",
+	"LanczosNaive/RGBA8/identity":         "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
+	"LanczosNaive/RGBA8/to1x1":            "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
+	"LanczosNaive/RGBA8/from1x1":          "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
+}

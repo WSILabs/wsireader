@@ -26,8 +26,9 @@ func lanczosWeight(x float64) float64 {
 // separable two-pass implementation (lanczosSeparableInto): O(out·scale)
 // with cached, pre-normalized weights and no transcendental in the hot
 // loops. Output matches the original non-separable convolution to within
-// 1 LSB per channel (TestLanczosSeparableEquivalence). Handles both
-// RGB8 (3 bpp) and RGBA8 (4 bpp) via src/dst.Stride.
+// 1 LSB per channel (TestLanczosSeparableEquivalence). Handles Gray8,
+// RGB8 and RGBA8 (1, 3 or 4 bpp) via src/dst.Stride; imageInto sends
+// Gray8 to lanczosGray.
 func lanczosInto(src, dst *decoder.Image, done func() error) error {
 	return lanczosSeparableInto(src, dst, done)
 }
