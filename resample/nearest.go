@@ -2,8 +2,10 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
+// nearestInto copies each output pixel's nearest source pixel whole, so
+// it handles 8- and 16-bit formats alike.
 func nearestInto(src, dst *decoder.Image, done func() error) error {
-	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
+	bpp := src.Format.BytesPerPixel() // 1, 2, 3, 4 or 6 bytes, checked by imageInto
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err

@@ -47,6 +47,9 @@ func (d *noneDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (*de
 	if opts.Dst.Format.IsZero() {
 		opts.Dst.Format = format
 	}
+	// 16-bit samples are taken as stored, in the file's byte order.
+	// Gray16 and RGB16 are little-endian, so a reader must refuse
+	// big-endian 16-bit data before it gets here (OME-TIFF does).
 	expect := opts.Dst.Stride * opts.Dst.Height
 	if len(compressed) != expect {
 		return nil, fmt.Errorf("decoder/none: src length %d != Dst.Stride*Height %d: %w", len(compressed), expect, decoder.ErrDestinationSize)

@@ -83,6 +83,30 @@ func TestDecodeGray8Dst(t *testing.T) {
 	}
 }
 
+// 16-bit samples are copied as stored (little-endian, as the reader
+// requires) into a Gray16 Dst, for any request Gray16 converts to; an
+// 8-bit request is refused (16 to 8 bits would lose data).
+func TestDecodeGray16Dst(t *testing.T) {
+	// 3×2 Gray16: 1, 258, 4100, 0x1234, 65535, 0.
+	pixels := []byte{1, 0, 2, 1, 4, 16, 0x34, 0x12, 0xFF, 0xFF, 0, 0}
+	for _, req := range []decoder.PixelFormat{{}, decoder.Gray16, decoder.RGB16} {
+		dst := decoder.NewImageFormat(3, 2, decoder.Gray16)
+		got, err := decode(t, encode(pixels), decoder.DecodeOptions{Format: req, Dst: dst})
+		if err != nil {
+			t.Fatalf("Format %v: Decode: %v", req, err)
+		}
+		if got != dst || got.Format != decoder.Gray16 || !bytes.Equal(got.Pix, pixels) {
+			t.Errorf("Format %v: got %v %v (same Dst %v), want Gray16 %v", req, got.Format, got.Pix, got == dst, pixels)
+		}
+	}
+	for _, req := range []decoder.PixelFormat{decoder.Gray8, decoder.RGB8, decoder.RGBA8} {
+		dst := decoder.NewImageFormat(3, 2, decoder.Gray16)
+		if _, err := decode(t, encode(pixels), decoder.DecodeOptions{Format: req, Dst: dst}); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
+			t.Errorf("Format %v into a Gray16 Dst: err = %v, want ErrUnsupportedPixelFormat", req, err)
+		}
+	}
+}
+
 // A request Dst's layout can't convert to, or a Dst of no known layout, is
 // refused before decoding.
 func TestDecodeFormatRules(t *testing.T) {

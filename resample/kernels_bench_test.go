@@ -20,7 +20,7 @@ func BenchmarkKernels(b *testing.B) {
 		{256, 256, 384, 384},
 	}
 	for _, kn := range kernels {
-		for _, f := range []decoder.PixelFormat{decoder.Gray8, decoder.RGB8, decoder.RGBA8} {
+		for _, f := range []decoder.PixelFormat{decoder.Gray8, decoder.RGB8, decoder.RGBA8, decoder.Gray16, decoder.RGB16} {
 			for _, s := range sizes {
 				name := fmt.Sprintf("%s/%v/%dto%d", kn.name, f, s.sw, s.dw)
 				b.Run(name, func(b *testing.B) {

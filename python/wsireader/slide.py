@@ -12,8 +12,10 @@ Decoded pixels come back as ``numpy`` arrays: ``uint8`` for 8-bit samples,
 little-endian ``uint16`` for 16-bit ones, shaped ``(H, W)`` for one sample
 per pixel and ``(H, W, samples)`` otherwise, so ``(H, W, 3)`` for every
 brightfield read and ``(H, W)`` for a fluorescence channel (``(H, W, 4)``
-with ``rgba=True`` for both; a gray value is replicated). Raw tiles come
-back as compressed ``bytes``.
+with ``rgba=True`` for both; a gray value is replicated). A 16-bit channel
+reads only as ``(H, W)`` ``uint16``: ``rgba=True`` raises
+:class:`WSIReaderError` there, since there is no 16-bit RGBA and 16 bits
+don't narrow to 8. Raw tiles come back as compressed ``bytes``.
 """
 
 from collections.abc import Mapping
@@ -61,7 +63,8 @@ class Channel:
         Samples per pixel: 3 for brightfield RGB, 1 for a fluorescence
         channel.
     bits_stored : int
-        Significant bits per sample (8 for brightfield).
+        Significant bits per sample: 8 for brightfield; for a fluorescence
+        channel, at most its plane's :attr:`Plane.bits` (8 or 16).
     color : tuple[int, int, int] or None
         The display color the file gives the channel, ``(r, g, b)``, or
         ``None``.
@@ -112,10 +115,14 @@ class ChannelDisplay:
     color : tuple[int, int, int]
         ``(r, g, b)``, each 0–255: the color of a sample at or above ``end``.
     start, end : float
-        The display window, in stored sample units (0–255 for 8 bits).
+        The display window, in stored sample units (0–255 for 8 bits,
+        0–65,535 for 16).
     min, max : float
-        The data range, the bounds a window slider spans (0 and 255 for 8
-        bits); the render doesn't use them.
+        The data range, the bounds a window slider spans; the render doesn't
+        use them. :meth:`Pyramid.display_defaults` gives 0 and 255 for an
+        8-bit channel and the coarsest level's actual minimum and maximum
+        for a 16-bit one. The defaults below (0 and 255) are for a display
+        you build yourself.
     visible : bool
         Whether the channel is part of the composite.
     """
@@ -233,9 +240,9 @@ class Level:
             Tile column and row in the level's tile grid.
         rgba : bool, optional
             If ``True`` return RGBA, ``(H, W, 4)`` ``uint8`` (a gray value
-            replicated, alpha 255); otherwise the plane's native format:
-            ``(H, W, 3)`` RGB for brightfield, ``(H, W)`` gray for a
-            fluorescence channel.
+            replicated, alpha 255; 8-bit planes only); otherwise the plane's
+            native format: ``(H, W, 3)`` RGB for brightfield, ``(H, W)`` gray
+            (``uint8`` or ``uint16``) for a fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the tissue from the slide's ICC profile to
             sRGB; the white background around it stays exactly white. A
@@ -253,8 +260,8 @@ class Level:
         Raises
         ------
         WSIReaderError
-            If the slide is closed, the tile is out of range, or the codec is
-            unavailable in this build.
+            If the slide is closed, the tile is out of range, the codec is
+            unavailable in this build, or ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.decoded_tile(self._handle(), x, y, self.plane._native,
                                  rgba=rgba, srgb=srgb)
@@ -291,9 +298,9 @@ class Level:
             Region width and height in pixels.
         rgba : bool, optional
             If ``True`` return RGBA, ``(h, w, 4)`` ``uint8`` (a gray value
-            replicated, alpha 255); otherwise the plane's native format:
-            ``(h, w, 3)`` RGB for brightfield, ``(h, w)`` gray for a
-            fluorescence channel.
+            replicated, alpha 255; 8-bit planes only); otherwise the plane's
+            native format: ``(h, w, 3)`` RGB for brightfield, ``(h, w)`` gray
+            (``uint8`` or ``uint16``) for a fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the pixels from the slide's ICC profile to
             sRGB. A slide without a profile is returned as decoded (taken as
@@ -309,7 +316,8 @@ class Level:
         Raises
         ------
         WSIReaderError
-            If the slide is closed or the region cannot be read.
+            If the slide is closed, the region cannot be read, or
+            ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.read_region(self._handle(), x, y, w, h, self.plane._native,
                                 rgba=rgba, srgb=srgb)
@@ -349,8 +357,9 @@ class Plane:
         The plane's focal plane, an index into ``pyramid.focal_planes``.
     samples, bits : int
         The native pixel format: samples per pixel and bits per sample (3
-        and 8 for brightfield, 1 and 8 for a fluorescence channel). Reads
-        without ``rgba=True`` return it.
+        and 8 for brightfield, 1 and 8 or 16 for a fluorescence channel).
+        Reads without ``rgba=True`` return it: ``(H, W)`` ``uint16`` for a
+        16-bit channel, which ``rgba=True`` refuses.
     levels : list[Level]
         The plane's levels, finest first (``levels[0]`` is full resolution).
     """
@@ -426,8 +435,8 @@ class Plane:
         Raises
         ------
         WSIReaderError
-            If the slide is closed, a size isn't positive, or the kernel is
-            unknown.
+            If the slide is closed, a size isn't positive, the kernel is
+            unknown, or ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.read_region_scaled(self._handle(), x, y, w, h, out_w, out_h,
                                        self._native, rgba=rgba, srgb=srgb, kernel=kernel)
@@ -514,15 +523,21 @@ class Pyramid:
         channel's color from the file (else a fixed palette by index: blue,
         green, red, cyan, magenta, yellow, white), the window ``start``,
         ``end`` from the 0.1st and 99.9th percentiles of the channel's
-        coarsest level, ``min``, ``max`` = 0, 255, and visible. ``z``
-        defaults to :attr:`nominal_focal_plane`.
+        coarsest level, ``min``, ``max`` = 0, 255 for an 8-bit channel and
+        that level's actual minimum and maximum for a 16-bit one, and
+        visible. ``z`` defaults to :attr:`nominal_focal_plane`.
+
+        For a constant channel ``end = start + 1``, which can be one above
+        ``max`` (a 16-bit channel's ``max`` is its data maximum; an 8-bit
+        channel constant at 255 gets ``end`` 256). Rendering is unaffected;
+        a slider over ``[min, max]`` should allow for it.
 
         Raises
         ------
         WSIReaderError
-            If the pyramid's channels aren't 8-bit gray (brightfield RGB has
-            no display window), ``z`` is out of range, the slide is closed,
-            or the library predates API 2.1.
+            If the pyramid's channels aren't gray (8- or 16-bit; brightfield
+            RGB has no display window), ``z`` is out of range, the slide is
+            closed, or the library predates API 2.1.
         """
         if z is None:
             z = self.nominal_focal_plane
@@ -538,9 +553,10 @@ class Pyramid:
         Each visible entry of ``display`` reads its channel's plane over the
         level-0 region as :meth:`Plane.read_region_scaled` does (Lanczos; 0
         outside the image) and maps it through its window onto its color
-        (see :class:`ChannelDisplay`). Per pixel and component the entries
-        combine in ``display`` order, in float64, and the result is
-        ``min(255, floor(acc + 0.5))``.
+        (see :class:`ChannelDisplay`); a 16-bit channel's window is in its
+        stored 16-bit units. Per pixel and component the entries combine in
+        ``display`` order, in float64, and the result is
+        ``min(255, floor(acc + 0.5))``, 8-bit whatever the channels' depth.
 
         Parameters
         ----------
@@ -571,8 +587,8 @@ class Pyramid:
             ``(r, g, b)`` in 0–255.
         WSIReaderError
             If a size isn't positive, a channel or ``z`` is out of range, a
-            visible channel isn't 8-bit gray, the slide is closed, or the
-            library predates API 2.1.
+            visible channel isn't gray (8- or 16-bit), the slide is closed,
+            or the library predates API 2.1.
         """
         _ffi.combine_code(mode)  # a bad mode fails before any work
         if z is None:
@@ -780,7 +796,8 @@ class Slide:
 
         Brightfield: the :attr:`default` plane. Fluorescence: the composite of
         pyramid 0's channels at the nominal focal plane with
-        :meth:`Pyramid.display_defaults` and ``mode="add"``, RGB.
+        :meth:`Pyramid.display_defaults`, ``mode="add"`` for up to 7 channels
+        and ``mode="max"`` for more (adding many channels saturates), RGB.
 
         Fits the plane within the given bounding box, preserving aspect ratio
         and never upscaling past level 0. Pass one axis (the other is derived);
@@ -834,7 +851,9 @@ class Slide:
         Returns
         -------
         numpy.ndarray
-            ``uint8`` array of shape ``(H, W, 3)``.
+            Array of shape ``(H, W, 3)``: ``uint8``, or ``uint16`` when the
+            :attr:`default` plane is 16-bit (a gray plane's value is
+            replicated).
 
         Raises
         ------
@@ -843,7 +862,8 @@ class Slide:
         """
         if not width and not height:
             width = 1024
-        return _ffi.macro(self._handle(), width or 0, height or 0, srgb=srgb)
+        native = (3, self._default.bits)  # RGB at the default plane's bit depth
+        return _ffi.macro(self._handle(), width or 0, height or 0, native, srgb=srgb)
 
     def close(self):
         """Release the native slide handle. Idempotent; called automatically on

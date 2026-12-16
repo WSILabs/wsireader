@@ -116,32 +116,37 @@ func pageDims(p *tiff.Page) (wsireader.Size, error) {
 	return wsireader.Size{W: int(iw), H: int(il)}, nil
 }
 
-// buildLevels walks an OME main pyramid's SubIFD chain and returns
-// the value-type level metadata slice, the internal tile-read engine
-// slice (top-level page L0 + each SubIFD as L1..Ln), and the per-level
-// *tiff.Page slice in the same order (used by the TIFF-tag provider to
-// capture dirSpecs at Open time).
+// levelPagesOf returns an OME main pyramid's level pages: the top-level
+// page (L0), then each of its SubIFDs (L1..Ln). The TIFF-tag provider
+// captures them as dirSpecs at Open time.
+func levelPagesOf(file *tiff.File, basePage *tiff.Page) ([]*tiff.Page, error) {
+	pages := []*tiff.Page{basePage}
+	if subOffsets, ok := basePage.SubIFDOffsets(); ok {
+		for _, off := range subOffsets {
+			sub, err := file.PageAtOffset(off)
+			if err != nil {
+				return nil, fmt.Errorf("read SubIFD at %d: %w", off, err)
+			}
+			pages = append(pages, sub)
+		}
+	}
+	return pages, nil
+}
+
+// buildLevels builds an OME main pyramid's levels from its level pages
+// (levelPagesOf): the value-type level metadata slice and the internal
+// tile-read engine slice, both in page order.
 // Dispatches per-page on TileWidth: tiled pages → tiledImage,
 // non-tiled JPEG pages in several strips (#60) and LZW / Deflate /
 // uncompressed strips (#42) → stripImage, other non-tiled pages →
 // oneframe.Image.
 func buildLevels(
 	file *tiff.File,
-	basePage *tiff.Page,
+	pages []*tiff.Page,
 	baseSize wsireader.Size,
 	baseMPP wsireader.MPP,
 	oneFrameTileSize wsireader.Size,
-) ([]wsireader.Level, []omeLevel, []*tiff.Page, error) {
-	pages := []*tiff.Page{basePage}
-	if subOffsets, ok := basePage.SubIFDOffsets(); ok {
-		for _, off := range subOffsets {
-			sub, err := file.PageAtOffset(off)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("read SubIFD at %d: %w", off, err)
-			}
-			pages = append(pages, sub)
-		}
-	}
+) ([]wsireader.Level, []omeLevel, error) {
 	valueLevels := make([]wsireader.Level, 0, len(pages))
 	engines := make([]omeLevel, 0, len(pages))
 	for li, p := range pages {
@@ -149,7 +154,7 @@ func buildLevels(
 		if tw > 0 {
 			ti, err := newTiledImage(li, p, baseSize, baseMPP, file.ReaderAt())
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("level %d (tiled): %w", li, err)
+				return nil, nil, fmt.Errorf("level %d (tiled): %w", li, err)
 			}
 			valueLevels = append(valueLevels, wsireader.Level{
 				Index:       ti.index,
@@ -165,7 +170,7 @@ func buildLevels(
 		} else if isMultiStripJPEG(p) || isRawStrips(p) {
 			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
+				return nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
 			}
 			valueLevels = append(valueLevels, wsireader.Level{
 				Index:       si.index,
@@ -180,7 +185,7 @@ func buildLevels(
 		} else {
 			of, err := newOneFrameImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("level %d (oneframe): %w", li, err)
+				return nil, nil, fmt.Errorf("level %d (oneframe): %w", li, err)
 			}
 			sz := of.Size()
 			valueLevels = append(valueLevels, wsireader.Level{
@@ -195,7 +200,7 @@ func buildLevels(
 			engines = append(engines, of)
 		}
 	}
-	return valueLevels, engines, pages, nil
+	return valueLevels, engines, nil
 }
 
 // omeDirSpec captures the *tiff.Page pointer and semantic role of one IFD,

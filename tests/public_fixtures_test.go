@@ -22,6 +22,7 @@ var publicFixtures = []string{
 	"generic-tiff/CMU-1-Small-Region.stripped.tiff",
 	"ome-tiff/CMU-1-Small-Region.ome.tiff",
 	"ome-tiff/LuCa-7color_crop.ome.tiff",
+	"ome-tiff/XT375_crop.ome.tif",
 	"bif/Ventana-1.bif",
 	"cog-wsi/CMU-1-Small-Region_cog-wsi.tiff",
 	"dicom/3DHISTECH-JP2K",

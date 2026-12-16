@@ -119,33 +119,48 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// PhysicalSizeX/Y are already in µm (converted by crossMetadata/convertToMicrons).
 		baseMPP := wsireader.MPP{X: m.PhysicalSizeX, Y: m.PhysicalSizeY}
 		pyr := wsireader.Pyramid{Index: k, Name: m.Name}
+		bits := 0 // a multichannel Image's bits per sample, from channel 0
 		for ch, pi := range planePages[k] {
 			where := fmt.Sprintf("image %d", omeIdx)
 			if multi {
 				where = fmt.Sprintf("image %d (%q) channel %d", omeIdx, m.Name, ch)
 			}
 			basePage := pages[pi]
-			if multi {
-				if err := checkChannelPage(basePage); err != nil {
+			if !multi {
+				if err := checkSingleGrayPage(basePage); err != nil {
 					return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
 				}
-			} else if err := checkSingleGrayPage(basePage); err != nil {
-				return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
+			}
+			levelPages, err := levelPagesOf(file, basePage)
+			if err != nil {
+				return nil, fmt.Errorf("ome: %s: %w", where, err)
+			}
+			if multi {
+				// Every level is checked before any is built: a level the
+				// engines can't read is refused, not opened.
+				for li, lp := range levelPages {
+					at := where
+					if li > 0 {
+						at = fmt.Sprintf("%s level %d", where, li)
+					}
+					b, err := checkChannelPage(lp, file.LittleEndian())
+					if err != nil {
+						return nil, fmt.Errorf("ome: %s: %v: %w", at, err, wsireader.ErrUnsupportedFormat)
+					}
+					if bits == 0 {
+						bits = b
+					} else if b != bits {
+						return nil, fmt.Errorf("ome: %s: %d bits per sample where channel 0 has %d: channels of different bit depths aren't supported: %w", at, b, bits, wsireader.ErrUnsupportedFormat)
+					}
+				}
 			}
 			baseSize, err := pageDims(basePage)
 			if err != nil {
 				return nil, fmt.Errorf("ome: %s base page: %w", where, err)
 			}
-			valueLevels, levelEngines, levelPages, err := buildLevels(file, basePage, baseSize, baseMPP, oneFrameTileSize)
+			valueLevels, levelEngines, err := buildLevels(file, levelPages, baseSize, baseMPP, oneFrameTileSize)
 			if err != nil {
 				return nil, fmt.Errorf("ome: %s: %w", where, err)
-			}
-			if multi {
-				for li, lp := range levelPages[1:] {
-					if err := checkChannelPage(lp); err != nil {
-						return nil, fmt.Errorf("ome: %s level %d: %v: %w", where, li+1, err, wsireader.ErrUnsupportedFormat)
-					}
-				}
 			}
 			id := len(engines)
 			pyr.Planes = append(pyr.Planes, wsireader.Plane{C: ch, Levels: valueLevels})
@@ -160,7 +175,11 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// A brightfield pyramid leaves Channels and FocalPlanes to the
 		// Slide's defaults (one RGB channel, one focal plane).
 		if multi {
-			pyr.Channels = channelsOf(m, len(planePages[k]))
+			chans, err := channelsOf(m, len(planePages[k]), bits)
+			if err != nil {
+				return nil, fmt.Errorf("ome: image %d (%q): %v: %w", omeIdx, m.Name, err, wsireader.ErrUnsupportedFormat)
+			}
+			pyr.Channels = chans
 			pyr.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
 		}
 		images = append(images, pyr)
@@ -206,16 +225,23 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	}, nil
 }
 
-// channelsOf lists a multichannel Image's n channels, one 8-bit sample
-// each, with the name and color its <Channel> elements give (in C order).
-func channelsOf(m OMEImage, n int) []wsireader.Channel {
-	bits := 8
-	if m.SignificantBits >= 1 && m.SignificantBits <= 8 {
-		bits = m.SignificantBits
+// channelsOf lists a multichannel Image's n channels, one sample of bits
+// (8 or 16, from the directories) each, with the name and color its
+// <Channel> elements give (in C order). BitsStored is SignificantBits when
+// the OME gives one that fits, else bits. A 16-bit channel claiming 8 or
+// fewer significant bits is refused: its plane would read as Gray8 from
+// 16-bit samples.
+func channelsOf(m OMEImage, n, bits int) ([]wsireader.Channel, error) {
+	stored := bits
+	if sb := m.SignificantBits; sb >= 1 && sb <= bits {
+		if bits == 16 && sb <= 8 {
+			return nil, fmt.Errorf("SignificantBits %d in 16-bit channels: not supported until a sample needs it (#42)", sb)
+		}
+		stored = sb
 	}
 	out := make([]wsireader.Channel, n)
 	for c := range out {
-		ch := wsireader.Channel{Samples: 1, BitsStored: bits, Component: -1}
+		ch := wsireader.Channel{Samples: 1, BitsStored: stored, Component: -1}
 		if c < len(m.ChannelNames) {
 			ch.Name = m.ChannelNames[c]
 		}
@@ -225,7 +251,7 @@ func channelsOf(m OMEImage, n int) []wsireader.Channel {
 		}
 		out[c] = ch
 	}
-	return out
+	return out, nil
 }
 
 // defaultOneFrameTileSizeFromFile picks the tile size for non-tiled

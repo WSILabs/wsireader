@@ -145,3 +145,25 @@ returns the same bytes as before. What is new to plan for:
 - **Python:** channel planes read as `(H, W)` `uint8` arrays.
 
 See the CHANGELOG and the README's "Fluorescence channels".
+
+## After step 2
+
+#42 step 2 (16-bit OME-TIFF channels, Gray16; still C API 2.1) adds to
+this API and breaks nothing. What is new to plan for:
+
+- **Channel planes may be Gray16.** A 16-bit channel's native format is
+  `decoder.Gray16`, one little-endian `uint16` per pixel. Code that assumes
+  a channel plane is Gray8 should check `p.Format()`. Gray16 widens only to
+  RGB16; asking for any 8-bit format fails with
+  `decoder.ErrUnsupportedPixelFormat`. For 8-bit display pixels, render a
+  composite.
+- **Display windows are in stored units,** up to 65,535 for a 16-bit
+  channel. `DisplayDefaults` gives a 16-bit channel's `Min`/`Max` as the
+  coarsest level's actual minimum and maximum, not 0 and 65,535.
+- **Composite thumbnails of more than 7 channels** combine with
+  `CombineMax` (`Pyramid.ThumbnailCombine`).
+- **C:** a 16-bit plane reads through `wr_pixels` as `samples` 1, `bits`
+  16, or as RGB `3 × 16`; 8-bit requests fail with `WR_ERR_UNSUPPORTED`.
+  `wr_macro` is `3 × 16` on a 16-bit slide.
+- **Python:** 16-bit planes read as `(H, W)` `uint16` arrays, and
+  `rgba=True` on one raises `WSIReaderError`.

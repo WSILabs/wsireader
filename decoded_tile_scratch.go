@@ -7,10 +7,10 @@ import (
 )
 
 // scratchKey identifies a buffer size class for the tile-Image
-// sync.Pool. Two formats (RGB, RGBA) × N tile sizes per format mean
-// we key on (W, H, Format) — but in practice every level of a single
-// Slide uses the same TileSize, so the per-Slide active key set is
-// small (typically 1 or 2).
+// sync.Pool. Several pixel formats (Gray8 to RGB16, each its own byte
+// size) × N tile sizes mean we key on (W, H, Format) — but in practice
+// every level of a single Slide uses the same TileSize, so the per-Slide
+// active key set is small (typically 1 or 2).
 type scratchKey struct {
 	w, h   int
 	format decoder.PixelFormat

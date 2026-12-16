@@ -145,7 +145,7 @@ func TestChannelDirs(t *testing.T) {
 		{"a lone TiffData without IFD or PlaneCount covers every plane", OMEImage{SizeC: 3, TiffData: td(OMETiffData{})}, 1, []int{0, 1, 2}, ""},
 		{"an IFD without PlaneCount is one plane", OMEImage{SizeC: 3, TiffData: td(OMETiffData{IFD: 0, PlaneCount: 1})}, 1, nil, "no <TiffData> gives channel 1's directory"},
 		{"retina_large (Z)", OMEImage{Name: "retina", SizeC: 2, SizeZ: 64, SizeT: 1, Type: "uint8"}, 1, nil, "64 focal planes: not yet supported, #42 step 5"},
-		{"XT375 (uint16)", OMEImage{Name: "Image0", SizeC: 22, SizeZ: 1, SizeT: 1, Type: "uint16", TiffData: td(OMETiffData{PlaneCount: 22})}, 1, nil, "16-bit channels (uint16): not yet supported, #42 step 2"},
+		{"XT375 (uint16)", OMEImage{Name: "Image0", SizeC: 22, SizeZ: 1, SizeT: 1, Type: "uint16", TiffData: td(OMETiffData{PlaneCount: 22})}, 1, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}, ""},
 		{"time series", OMEImage{SizeC: 2, SizeT: 3, Type: "uint8"}, 1, nil, "3 time points: wsireader has no time axis"},
 		{"float channels", OMEImage{SizeC: 2, Type: "float"}, 1, nil, "float channels: pixel type not supported"},
 		{"two RGB channel planes", OMEImage{SizeC: 6, Type: "uint8"}, 3, nil, "2 channels of 3 samples each"},
@@ -190,5 +190,28 @@ func TestPlaneDirsOrder(t *testing.T) {
 	got, err := planeDirs(OMEImage{TiffData: []OMETiffData{{PlaneCount: 0}, {FirstC: 1, IFD: 7, PlaneCount: 1}}}, 3, 1, 1)
 	if err != nil || !reflect.DeepEqual(got, []int{0, 7, 2}) {
 		t.Errorf("override: dirs %v, %v; want [0 7 2]", got, err)
+	}
+}
+
+// channelsOf takes BitsStored from SignificantBits when it fits the
+// directories' bits, else the directories' bits; a 16-bit channel claiming
+// 8 or fewer significant bits is refused (it would read as Gray8).
+func TestChannelsOfBits(t *testing.T) {
+	for _, c := range []struct {
+		sb, bits, want int // want 0: refused
+	}{
+		{0, 8, 8}, {8, 8, 8}, {6, 8, 6}, {12, 8, 8},
+		{0, 16, 16}, {16, 16, 16}, {12, 16, 12}, {20, 16, 16},
+		{8, 16, 0}, {1, 16, 0},
+	} {
+		chans, err := channelsOf(OMEImage{SignificantBits: c.sb, ChannelNames: []string{"a", "b"}}, 2, c.bits)
+		switch {
+		case c.want == 0 && (err == nil || !strings.Contains(err.Error(), "in 16-bit channels: not supported until a sample needs it")):
+			t.Errorf("SignificantBits %d, %d bits: err = %v, want a refusal", c.sb, c.bits, err)
+		case c.want != 0 && err != nil:
+			t.Errorf("SignificantBits %d, %d bits: %v", c.sb, c.bits, err)
+		case c.want != 0 && (len(chans) != 2 || chans[1].BitsStored != c.want || chans[1].Samples != 1 || chans[1].Name != "b"):
+			t.Errorf("SignificantBits %d, %d bits: channels %+v, want BitsStored %d", c.sb, c.bits, chans, c.want)
+		}
 	}
 }

@@ -100,10 +100,11 @@ func planeCounts(m OMEImage, spp int) (c, z, t int) {
 
 // channelDirs maps the channel planes of a multi-plane main Image (c > 1
 // planes along C, or any Z or T) to the top-level TIFF directory holding
-// each: dirs[k] is channel k's. Only channels in separate 1-sample 8-bit
-// directories, at one focal plane and one time point, are read; anything
-// else is refused with an error wrapping wsireader.ErrUnsupportedFormat
-// that names what is missing and the #42 step that brings it.
+// each: dirs[k] is channel k's. Only channels in separate 1-sample 8- or
+// 16-bit directories, at one focal plane and one time point, are read;
+// anything else is refused with an error wrapping
+// wsireader.ErrUnsupportedFormat that names what is missing and the #42
+// step that brings it.
 //
 // i is the Image's index, spp its base directory's samples per pixel and
 // rootUUID the <OME UUID>.
@@ -119,9 +120,7 @@ func channelDirs(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]int, error
 		parts = append(parts, fmt.Sprintf("%d time points: wsireader has no time axis", t))
 	}
 	switch typ := strings.ToLower(strings.TrimSpace(m.Type)); typ {
-	case "", "uint8":
-	case "uint16":
-		parts = append(parts, fmt.Sprintf("16-bit channels (%s): not yet supported, #42 step 2", typ))
+	case "", "uint8", "uint16":
 	default:
 		parts = append(parts, fmt.Sprintf("%s channels: pixel type not supported", typ))
 	}
@@ -237,33 +236,53 @@ func checkSingleGrayPage(p *tiff.Page) error {
 }
 
 // checkChannelPage refuses a channel plane's directory (any level) that
-// isn't one 8-bit unsigned sample with black as zero: what a Gray8 plane
-// reads. The OME-XML says the same for the Image; the directories are what
-// is decoded.
-func checkChannelPage(p *tiff.Page) error {
-	// Gray8 decodes only from the raw codecs so far; a JPEG or JPEG 2000
-	// channel would open and then fail every default read. Those come with
-	// the samples that use them (Leica SCN, DICOM; #42 steps 3 and 4).
+// isn't one 8- or 16-bit unsigned sample with black as zero: what a Gray8
+// or Gray16 plane reads. It returns the bits per sample. The OME-XML says
+// the same for the Image; the directories are what is decoded.
+//
+// 16-bit samples are read as stored, little-endian, from tiles without a
+// predictor: no sample has them big-endian, differenced or in strips, so
+// those are refused (#42). littleEndian is the file's byte order.
+func checkChannelPage(p *tiff.Page, littleEndian bool) (int, error) {
+	// Gray8 and Gray16 decode only from the raw codecs so far; a JPEG or
+	// JPEG 2000 channel would open and then fail every default read. Those
+	// come with the samples that use them (Leica SCN, DICOM; #42 steps 3
+	// and 4).
 	if c, _ := p.Compression(); !isRawCompression(c) {
-		return fmt.Errorf("compression %d: channels are read from LZW, Deflate or uncompressed data only so far (#42)", c)
+		return 0, fmt.Errorf("compression %d: channels are read from LZW, Deflate or uncompressed data only so far (#42)", c)
 	}
 	if spp, ok := p.SamplesPerPixel(); ok && spp != 1 {
-		return fmt.Errorf("%d samples per pixel, want 1", spp)
+		return 0, fmt.Errorf("%d samples per pixel, want 1", spp)
 	}
-	if bps, ok := p.BitsPerSample(); ok && bps != 8 {
-		return fmt.Errorf("%d bits per sample, want 8", bps)
+	bps, ok := p.BitsPerSample()
+	if !ok {
+		bps = 1 // the TIFF default
+	}
+	if bps != 8 && bps != 16 {
+		return 0, fmt.Errorf("%d bits per sample, want 8 or 16", bps)
 	}
 	if sf, ok := p.ScalarU32(339); ok && sf != 1 { // SampleFormat
-		return fmt.Errorf("SampleFormat %d, want 1 (unsigned)", sf)
+		return 0, fmt.Errorf("SampleFormat %d, want 1 (unsigned)", sf)
 	}
 	ph, ok := p.Photometric()
 	switch {
 	case !ok:
-		return errors.New("no PhotometricInterpretation, want 1 (BlackIsZero)")
+		return 0, errors.New("no PhotometricInterpretation, want 1 (BlackIsZero)")
 	case ph == 3:
-		return errors.New("palette (PhotometricInterpretation 3): not supported")
+		return 0, errors.New("palette (PhotometricInterpretation 3): not supported")
 	case ph != 1:
-		return fmt.Errorf("PhotometricInterpretation %d, want 1 (BlackIsZero)", ph)
+		return 0, fmt.Errorf("PhotometricInterpretation %d, want 1 (BlackIsZero)", ph)
 	}
-	return nil
+	if bps == 16 {
+		if !littleEndian {
+			return 0, errors.New("16-bit samples in a big-endian file: not supported until a sample needs it (#42)")
+		}
+		if pred, _ := p.Predictor(); pred > 1 {
+			return 0, fmt.Errorf("Predictor %d on 16-bit samples: not supported until a sample needs it (#42)", pred)
+		}
+		if tw, _ := p.TileWidth(); tw == 0 {
+			return 0, errors.New("16-bit stripped level: not supported until a sample needs it (#42)")
+		}
+	}
+	return int(bps), nil
 }

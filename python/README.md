@@ -27,8 +27,10 @@ pyramid has one gray plane per channel (see
 Decoded pixels are `numpy` arrays in the plane's native format: dtype `uint8`
 for 8-bit samples and little-endian `uint16` for 16-bit ones, shaped `(H, W)`
 for one sample per pixel and `(H, W, samples)` otherwise. Brightfield reads
-return `(H, W, 3)` `uint8` and fluorescence channel reads `(H, W)` `uint8`;
-`rgba=True` gives `(H, W, 4)` for both (a gray value replicated, alpha 255).
+return `(H, W, 3)` `uint8` and fluorescence channel reads `(H, W)` `uint8`,
+or `uint16` for a 16-bit channel; `rgba=True` gives `(H, W, 4)` `uint8` for
+8-bit planes (a gray value replicated, alpha 255) and raises
+`WSIReaderError` on a 16-bit one (see [16-bit channels](#16-bit-channels)).
 Raw tiles are compressed `bytes`. Every error is a `WSIReaderError`.
 Requires Python ≥ 3.10, `numpy`, and libwsireader API 2.x (bundled in the
 wheels); `display_defaults` and `render_composite` need 2.1 and raise
@@ -64,8 +66,8 @@ opens its dominant series and a `.dcm` file its own.
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `pyramid(i)` | `Pyramid` | `pyramids[i]`; raises `WSIReaderError` out of range. |
-| `thumbnail(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Thumbnail fit to the box (default width 1024): the default plane, or for fluorescence the composite of pyramid 0's channels with `display_defaults()` and `mode="add"`. |
-| `macro(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Synthesized pseudo-macro at true physical size. |
+| `thumbnail(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Thumbnail fit to the box (default width 1024): the default plane, or for fluorescence the composite of pyramid 0's channels with `display_defaults()`, `mode="add"` for up to 7 channels and `mode="max"` for more. |
+| `macro(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Synthesized pseudo-macro at true physical size; `uint16` when the default plane is 16-bit. |
 | `associated_image(name, rgba=False, srgb=False)` | `np.ndarray (H,W,3\|4)` | Decode an associated image. `srgb=True` converts an image with its own ICC profile (e.g. a DICOM label), or with the slide's one built from the pyramid (an Aperio SVS thumbnail); others are returned as decoded. |
 | `check_srgb()` | `None` | Raises `WSIReaderError` if `srgb=True` reads of the slide would. |
 | `check_associated_srgb(name)` | `None` | Raises `WSIReaderError` if `associated_image(name, srgb=True)` would. |
@@ -93,8 +95,9 @@ constructed directly).
 | `render_composite(x, y, w, h, *, out_w, out_h, display=None, mode="add", z=None)` | `np.ndarray (out_h,out_w,3)` | The channels combined into RGB `uint8`: a region in level-0 pixels, resampled from the best level. |
 
 A `Channel` has `name` (`""` when the file gives none), `samples` (3 for
-RGB, 1 for a fluorescence channel), `bits_stored`, `color` (`(r, g, b)` or
-`None`), `component` and `properties`; a `FocalPlane` has `offset_microns`
+RGB, 1 for a fluorescence channel), `bits_stored` (significant bits: 8, or
+up to 16 for a 16-bit channel), `color` (`(r, g, b)` or `None`), `component`
+and `properties`; a `FocalPlane` has `offset_microns`
 (distance from the nominal plane).
 
 ### `Plane`
@@ -106,7 +109,7 @@ One channel at one focal plane, from `slide.default` or `pyramid.plane(c, z)`.
 | `pyramid` | `Pyramid` | The pyramid it belongs to. |
 | `c`, `z` | `int` | Its channel and focal plane. |
 | `channel`, `focal_plane` | `Channel`, `FocalPlane` | `pyramid.channels[c]`, `pyramid.focal_planes[z]`. |
-| `samples`, `bits` | `int` | Native pixel format (3 and 8 for brightfield, 1 and 8 for a fluorescence channel). |
+| `samples`, `bits` | `int` | Native pixel format (3 and 8 for brightfield, 1 and 8 or 16 for a fluorescence channel). |
 | `levels` | `list[Level]` | Levels, finest first (`levels[0]` = full res). |
 
 | Method | Returns | Description |
@@ -139,8 +142,9 @@ One resolution of a plane, from `plane.levels[i]` (not constructed directly).
 | `stitched_tile(x, y, rgba=False, srgb=False)` | `np.ndarray (H,W[,3\|4])` | Display tile `(x, y)` of `stitched_grid`: overlapping frames composited (stitched BIF); `decoded_tile` elsewhere. |
 | `read_region(x, y, w, h, rgba=False, srgb=False)` | `np.ndarray (h,w[,3\|4])` | Decode an arbitrary region (this level's pixel space); outside the level is white (0 on a fluorescence channel). |
 
-Shapes: `(H, W, 3)` for brightfield, `(H, W)` for a fluorescence channel,
-`(H, W, 4)` for either with `rgba=True`.
+Shapes: `(H, W, 3)` for brightfield, `(H, W)` for a fluorescence channel
+(`uint16` when it is 16-bit), `(H, W, 4)` for an 8-bit plane with
+`rgba=True`.
 
 `srgb=True` converts pyramid pixels from the slide's ICC profile to sRGB; a
 slide without a profile is returned as decoded, and one whose profile can't
@@ -152,7 +156,9 @@ signal, not colors.
 
 A fluorescence pyramid (OME-TIFF with one gray image per channel, e.g. a
 multiplex immunofluorescence scan) has a `Channel` per fluorophore, with its
-`name` and `color` from the file, and a gray `(H, W)` `uint8` plane for each.
+`name` and `color` from the file, and a gray `(H, W)` plane for each
+(`uint8`, or `uint16` for 16-bit channels; see
+[16-bit channels](#16-bit-channels)).
 `render_composite` combines them into an RGB image the way a viewer shows
 them:
 
@@ -178,12 +184,17 @@ with wsireader.Slide("LuCa-7color.ome.tiff") as s:
 
 A `ChannelDisplay` has `channel` (index into `pyr.channels`), `color`
 (`(r, g, b)`, each 0–255), the display window `start`, `end` (in stored
-units, 0–255 for 8 bits), `min`, `max` (the data range, the bounds of a
-window slider; the render doesn't use them) and `visible`. Build your own
-(`ChannelDisplay(channel=2, color=(255, 0, 255), start=10, end=80)`), or edit
-the defaults: the file's color (else a palette by index: blue, green, red,
-cyan, magenta, yellow, white), a window from the 0.1st to the 99.9th
-percentile of the channel's coarsest level, `min`, `max` = 0, 255, visible.
+units, 0–255 for 8 bits, 0–65,535 for 16), `min`, `max` (the data range,
+the bounds of a window slider; the render doesn't use them) and `visible`.
+Build your own (`ChannelDisplay(channel=2, color=(255, 0, 255), start=10,
+end=80)`), or edit the defaults: the file's color (else a palette by index:
+blue, green, red, cyan, magenta, yellow, white), a window from the 0.1st to
+the 99.9th percentile of the channel's coarsest level, `min`, `max` = 0,
+255 for an 8-bit channel and that level's actual minimum and maximum for a
+16-bit one, visible. For a constant channel `end = start + 1`, which can be
+one above `max` (an 8-bit channel constant at 255 gets `end` 256);
+rendering is unaffected, but a slider over `[min, max]` should allow for
+it.
 
 `render_composite(x, y, w, h, *, out_w, out_h, display=None, mode="add",
 z=None)` reads each visible entry's channel over the level-0 region as
@@ -203,7 +214,40 @@ no visible entry renders black. `z` defaults to the nominal focal plane. A
 `ValueError`; a channel or `z` out of range, a non-positive size, or a
 brightfield pyramid (RGB has no display window) raises `WSIReaderError`.
 `Slide.thumbnail` of a fluorescence slide is this composite of pyramid 0
-with the defaults and `mode="add"`.
+with the defaults, `mode="add"` for up to 7 channels and `mode="max"` for
+more (adding many channels saturates: a 22-channel panel added is almost
+all white).
+
+### 16-bit channels
+
+Some fluorescence OME-TIFFs store 16-bit channels (e.g. CyCIF scans). Their
+planes have `samples == 1` and `bits == 16`, and every read returns the
+samples in the file's units as `(H, W)` arrays of dtype `uint16`
+(little-endian, `<u2`):
+
+```python
+with wsireader.Slide("XT375.ome.tif") as s:
+    pyr = s.pyramids[0]
+    print(pyr.channels[0].name, pyr.channels[0].bits_stored)      # DNA1 16
+    lv = pyr.plane(c=0).levels[0]
+    dna = lv.read_region(0, 0, 512, 512)                          # (512, 512) uint16
+    tile = lv.decoded_tile(0, 0)                                  # (1024, 1024) uint16
+    small = pyr.plane(c=0).read_region_scaled(0, 0, *pyr.size, out_w=256, out_h=214)
+```
+
+`read_region`, `decoded_tile`, `stitched_tile` and `read_region_scaled` all
+return `uint16`; scaled reads resample the 16-bit values (computed wide,
+clamped to 65,535), and pixels outside the image are 0. `Channel.bits_stored`
+gives the significant bits (16 unless the file says fewer). `rgba=True`
+raises `WSIReaderError` on a 16-bit plane: there is no 16-bit RGBA, and 16
+bits don't narrow to 8. For RGB, replicate the gray plane yourself
+(`np.repeat(a[..., None], 3, axis=2)`). `srgb=True` does nothing, as on every
+fluorescence channel. `Slide.macro` of such a slide is `(H, W, 3)` `uint16`
+(the default plane's gray replicated); `Slide.thumbnail` is the 8-bit
+composite, as for 8-bit channels. `display_defaults` and `render_composite`
+take 16-bit channels: windows are in stored 16-bit units, and the default
+`min`, `max` are the coarsest level's actual minimum and maximum, since
+16-bit signal rarely spans 0–65,535.
 
 ### DICOM series
 

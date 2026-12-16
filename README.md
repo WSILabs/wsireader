@@ -22,7 +22,7 @@ Runs on Linux, macOS, and **Windows** (x86-64, all codecs) — see [Building on 
 - **Raw tile extraction** — `level.Tile(x, y)` returns the compressed bitstream exactly as stored on disk. Pure Go, no cgo — the zero-copy fast path for tile servers and transcoders.
 - **Decoded pixels** — `ReadRegion` (arbitrary regions), `DecodedTile` (single tiles), `StitchedTile` (clean display tiles for rendering, with caller-chosen size), `ReadRegionScaled` (downsampled output), `RenderThumbnail` (whole-slide thumbnail/overview), and `RenderMacro` (synthesized macro at true physical scale) return `*decoder.Image`, via cgo codec decoders (JPEG, JPEG 2000, HTJ2K, WebP, AVIF, JPEG XL).
 - **Scaled strips / DZI** — `ScaledStrips`, a libvips-style whole-slide region iterator with **byte-bounded** peak memory, for Deep Zoom / tile-pyramid generation.
-- **Fluorescence channels** — 8-bit OME-TIFF channels read as grayscale planes, with RGB composites (`RenderComposite`) and composite thumbnails; see [Fluorescence channels](#fluorescence-channels).
+- **Fluorescence channels** — 8- and 16-bit OME-TIFF channels read as grayscale planes (Gray8, Gray16), with RGB composites (`RenderComposite`) and composite thumbnails; see [Fluorescence channels](#fluorescence-channels).
 - **13 formats, auto-detected** — Aperio SVS, Hamamatsu NDPI, Philips TIFF, OME-TIFF, Ventana BIF, Leica SCN, generic tiled TIFF, COG-WSI, [Iris IFE](https://github.com/IrisDigitalPathology/Iris-File-Extension), [SZI](https://github.com/smartinmedia/SZI-Format), multi-file **DICOM WSI**, **bare DZI**, and 3DHISTECH **MIRAX** (`.mrxs`).
 - **Associated images & metadata** — label / overview / thumbnail / macro, MPP, magnification, vendor properties, and raw per-level / per-image **TIFF-tag** access.
 - **Built for throughput** — mmap-backed reads, pool-friendly zero-alloc `TileInto`, concurrent-safe hot path; decoded-region throughput **3–14× openslide** on the in-repo benchmark ([Performance](#performance)).
@@ -62,7 +62,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 | **Aperio SVS** | `.svs` | tiled | label, overview, thumbnail | JPEG, JP2K (passthrough) | byte-parity vs. Python opentile | [docs/formats/svs.md](./docs/formats/svs.md) |
 | **Hamamatsu NDPI** | `.ndpi` | tiled (stripped + OneFrame) | overview, synthesized label\*, Map\* | JPEG | byte-parity vs. Python opentile | [docs/formats/ndpi.md](./docs/formats/ndpi.md) |
 | **Philips TIFF** | `.tiff` | tiled, with sparse-tile fill | label, overview, thumbnail | JPEG | byte-parity vs. Python opentile | [docs/formats/philipstiff.md](./docs/formats/philipstiff.md) |
-| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8-bit fluorescence channels as planes | overview, label, thumbnail | JPEG, LZW (uint8 only) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
+| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8- and 16-bit fluorescence channels as planes | overview, label, thumbnail | JPEG, LZW, Deflate (uint8; uint16 channels) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
 | **Ventana BIF** | `.bif` | tiled, row-major (`<Frame>`-declared) storage, with overlap metadata\* + ScanWhitePoint blank-tile fill | overview, synthesized label\*, probability\*, thumbnail | JPEG | tifffile (DP 200) + sampled-tile SHAs (both fixtures) | [docs/formats/bif.md](./docs/formats/bif.md) |
 | **Iris IFE\*** | `.iris` | tiled (256×256, native-first inversion) with sparse-tile sentinel | label, overview, thumbnail, macro, map, probability + free-form titles + ICC profile + free-form attribute map | JPEG, AVIF (passthrough), Iris-proprietary (passthrough) | sampled-tile SHAs + synthetic-writer + per-fixture geometry pin | [docs/formats/ife.md](./docs/formats/ife.md) |
 | **Generic TIFF\*** | `.tiff`, `.tif` | tiled pyramidal (≥1 level, geometric scale chain) | classifier-assigned: label, overview, thumbnail, or `"associated"` fallback | JPEG, JP2K, LZW, Deflate, None, WebP, JPEG XL, AVIF, HTJ2K (all passthrough) | sampled-tile SHAs + per-fixture geometry pin + cross-backing parity | [docs/formats/generictiff.md](./docs/formats/generictiff.md) |
@@ -327,9 +327,9 @@ _ = l.StitchedTileInto(tx, ty, dst)     // 512×512 display tile == ReadRegion o
 
 ### Fluorescence channels
 
-An OME-TIFF whose 8-bit channels are stored as separate grayscale images
-(LuCa-7color, for example) opens as one pyramid with one plane per channel.
-16-bit channels and Z-stacks are still refused at open (#42).
+An OME-TIFF whose 8- or 16-bit channels are stored as separate grayscale
+images (LuCa-7color, 8-bit; XT375, 16-bit) opens as one pyramid with one
+plane per channel. Z-stacks are still refused at open (#42).
 
 ```go
 s, err := wsireader.OpenFile("LuCa-7color_Scan1.ome.tiff")
@@ -342,10 +342,14 @@ for c, ch := range pyr.Channels {
 }
 ```
 
-A channel is a plane, and reads of it return its native format, Gray8 (one
-byte per pixel). Gray widens to RGB8 or RGBA8 on request, but RGB never
-narrows to gray. Pixels outside the image read 0 (no signal), and
-`WithSRGB` does nothing on a channel.
+A channel is a plane, and reads of it return its native format: Gray8 (one
+byte per pixel) for an 8-bit channel, Gray16 (one little-endian `uint16`
+per pixel, in the file's units) for a 16-bit one. Gray8 widens to RGB8 or
+RGBA8 on request and Gray16 to RGB16, but RGB never narrows to gray, and 16
+bits never narrow to 8: the composite below is the way to 8-bit display
+pixels. Scaled reads resample 16-bit samples, computed wide and clamped to
+65,535. Pixels outside the image read 0 (no signal), and `WithSRGB` does
+nothing on a channel.
 
 ```go
 z := pyr.NominalFocalPlane
@@ -363,9 +367,14 @@ To see the channels together, render a **composite**. Each visible channel
 maps linearly through its display window (`Start` to `End`) onto its color,
 and the colors combine per pixel: `CombineAdd` adds them (saturating at
 255, as OMERO does) and `CombineMax` takes the largest. The exact math is
-in the `RenderComposite` doc comment. `DisplayDefaults` gives the file's
-colors (or a fixed palette) and windows from the data, the 0.1st to 99.9th
-percentile of each channel's coarsest level.
+in the `RenderComposite` doc comment. Windows are in stored units: 0–255
+for an 8-bit channel, 0–65,535 for a 16-bit one. `DisplayDefaults` gives
+the file's colors (or a fixed palette) and windows from the data, the 0.1st
+to 99.9th percentile of each channel's coarsest level. Its data range
+(`Min`, `Max`, the bounds of a window slider) is 0–255 for an 8-bit
+channel, and the coarsest level's actual minimum and maximum for a 16-bit
+one, whose signal rarely spans the type. For a constant channel `End =
+Start + 1` can sit one above `Max`, so a slider should allow for it.
 
 ```go
 d, _ := pyr.DisplayDefaults(z)
@@ -381,17 +390,21 @@ comp, _ = pyr.RenderComposite(z, whole, out, d, wsireader.CombineMax)
 ```
 
 **Thumbnails** of a fluorescence slide are the default composite (RGB8,
-`CombineAdd`), so a gallery needs no special case. One channel alone is a
-plane thumbnail:
+8- or 16-bit channels alike), so a gallery needs no special case. It
+combines as `pyr.ThumbnailCombine()` says: `CombineAdd` for up to 7
+channels, `CombineMax` for more, since adding many channels saturates (a
+22-channel panel added is almost all white). One channel alone is a plane
+thumbnail:
 
 ```go
 thumb, _ := s.RenderThumbnail(wsireader.Size{W: 512, H: 512})          // RGB8 composite
-dapi, _ := s.Default().RenderThumbnail(wsireader.Size{W: 512, H: 512}) // Gray8, channel 0
+dapi, _ := s.Default().RenderThumbnail(wsireader.Size{W: 512, H: 512}) // Gray8, channel 0 (Gray16 if 16-bit)
 ```
 
 The C API (2.1: `wr_display_defaults`, `wr_render_composite`) and the
 Python binding (`Pyramid.display_defaults`, `Pyramid.render_composite`)
-expose the same calls.
+expose the same calls, and return 16-bit channel pixels as little-endian
+16-bit samples (`uint16` arrays in Python).
 
 ### Associated images
 

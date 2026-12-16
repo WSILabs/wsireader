@@ -183,3 +183,54 @@ func TestRawCodecRGBA(t *testing.T) {
 		})
 	}
 }
+
+// TestRawCodecIntoPaddedStride: DecodedTileInto on LZW and uncompressed
+// tiles into a destination whose rows are padded used to fail with
+// ErrDestinationSize, because those codecs fill a tightly packed buffer.
+// It now matches the allocating read row for row, padding untouched.
+func TestRawCodecIntoPaddedStride(t *testing.T) {
+	for _, rel := range []string{"svs/590_crop_lzw_imagescope.tif", "svs/590_crop_none_imagescope.tif"} {
+		t.Run(rel, func(t *testing.T) {
+			s, err := wsireader.OpenFile(crossFixture(t, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			l, err := s.Default().Level(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, ty := l.Grid.W/2, l.Grid.H/2
+			want, err := l.DecodedTile(tx, ty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
+				row := want.Width * f.BytesPerPixel()
+				dst := &decoder.Image{Width: want.Width, Height: want.Height, Format: f, Stride: row + 13}
+				dst.Pix = make([]byte, dst.Stride*dst.Height)
+				for i := range dst.Pix {
+					dst.Pix[i] = 0xAB
+				}
+				if err := l.DecodedTileInto(tx, ty, dst); err != nil {
+					t.Fatalf("%v padded dst: %v", f, err)
+				}
+				ref := want.Pix
+				if f == decoder.RGBA8 {
+					ref = widenRGBA(want)
+				}
+				for y := 0; y < dst.Height; y++ {
+					got := dst.Pix[y*dst.Stride : y*dst.Stride+row]
+					if !bytes.Equal(got, ref[y*row:(y+1)*row]) {
+						t.Fatalf("%v padded dst: row %d differs from DecodedTile", f, y)
+					}
+					for _, b := range dst.Pix[y*dst.Stride+row : (y+1)*dst.Stride] {
+						if b != 0xAB {
+							t.Fatalf("%v padded dst: row %d padding overwritten", f, y)
+						}
+					}
+				}
+			}
+		})
+	}
+}

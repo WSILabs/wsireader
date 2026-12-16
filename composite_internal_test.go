@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -20,8 +21,9 @@ import (
 // planes[i] = (c, z) is the plane with image id i, and every plane has the
 // levels in sizes (finest first) as uncompressed tiles of tile×tile pixels
 // whose samples are pix(c, z, level, x, y) (replicated for a 3-sample
-// channel). Tile padding past a level holds 0xEE, which no read may show.
-// Raw tile reads are counted.
+// channel). A channel with BitsStored > 8 is 16-bit: its samples are
+// pix16(c, z, level, x, y), little-endian. Tile padding past a level holds
+// 0xEE (0xEEEE), which no read may show. Raw tile reads are counted.
 type chanReader struct {
 	knownPixelReader
 	channels []Channel
@@ -30,6 +32,7 @@ type chanReader struct {
 	sizes    []Size
 	tile     int
 	pix      func(c, z, level, x, y int) byte
+	pix16    func(c, z, level, x, y int) uint16
 	icc      []byte
 	reads    atomic.Int64
 }
@@ -82,6 +85,22 @@ func (r *chanReader) ImageRawTile(image, level, tx, ty int) ([]byte, error) {
 	cz := r.planeList()[image]
 	spp := r.channels[cz[0]].Samples
 	sz := r.sizes[level]
+	if r.channels[cz[0]].BitsStored > 8 {
+		b := make([]byte, 0, 2*r.tile*r.tile*spp)
+		for y := 0; y < r.tile; y++ {
+			for x := 0; x < r.tile; x++ {
+				X, Y := tx*r.tile+x, ty*r.tile+y
+				v := uint16(0xEEEE)
+				if X < sz.W && Y < sz.H {
+					v = r.pix16(cz[0], cz[1], level, X, Y)
+				}
+				for k := 0; k < spp; k++ {
+					b = binary.LittleEndian.AppendUint16(b, v)
+				}
+			}
+		}
+		return b, nil
+	}
 	b := make([]byte, 0, r.tile*r.tile*spp)
 	for y := 0; y < r.tile; y++ {
 		for x := 0; x < r.tile; x++ {
@@ -141,8 +160,8 @@ func mathReader() *chanReader {
 }
 
 // refComposite is the composite math written out per pixel, without
-// lookup tables: planes[c] holds channel c's Gray8 samples.
-func refComposite(planes map[int][]byte, n int, d []ChannelDisplay, mode Combine) []byte {
+// lookup tables: planes[c] holds channel c's Gray8 or Gray16 samples.
+func refComposite[T byte | uint16](planes map[int][]T, n int, d []ChannelDisplay, mode Combine) []byte {
 	out := make([]byte, 3*n)
 	for i := 0; i < n; i++ {
 		var acc [3]float64
@@ -161,7 +180,7 @@ func refComposite(planes map[int][]byte, n int, d []ChannelDisplay, mode Combine
 			}
 			col := [3]float64{float64(e.Color.R), float64(e.Color.G), float64(e.Color.B)}
 			for k := range acc {
-				c := v * col[k]
+				c := float64(v * col[k]) // rounded: no fused multiply-add
 				if mode == CombineAdd {
 					acc[k] += c
 				} else {
@@ -377,13 +396,16 @@ func TestRenderCompositeErrors(t *testing.T) {
 	if _, err := rgb.DisplayDefaults(0); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
 		t.Errorf("RGB DisplayDefaults: err = %v, want ErrUnsupportedPixelFormat", err)
 	}
-	// Nor does a 16-bit channel yet (#42 step 2).
+	// Nor does a 16-bit RGB channel.
 	_, wide := openChannels(t, &chanReader{
-		channels: []Channel{{Samples: 1, BitsStored: 12, Component: -1}}, sizes: []Size{{W: 4, H: 2}}, tile: 4,
-		pix: func(c, z, level, x, y int) byte { return 9 },
+		channels: []Channel{{Samples: 3, BitsStored: 16, Component: -1}}, sizes: []Size{{W: 4, H: 2}}, tile: 4,
+		pix16: func(c, z, level, x, y int) uint16 { return 9 },
 	})
 	if _, err := wide.RenderComposite(0, src, out, []ChannelDisplay{ok}, CombineAdd); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
-		t.Errorf("Gray16 channel: err = %v, want ErrUnsupportedPixelFormat", err)
+		t.Errorf("RGB16 channel: err = %v, want ErrUnsupportedPixelFormat", err)
+	}
+	if _, err := wide.DisplayDefaults(0); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
+		t.Errorf("RGB16 DisplayDefaults: err = %v, want ErrUnsupportedPixelFormat", err)
 	}
 
 	// A channel with no plane at z (channel 1 is stored at z 0 only).
@@ -527,14 +549,14 @@ func TestDisplayDefaultsBands(t *testing.T) {
 	_, pyr := openChannels(t, defaultsReader(grayChannels(4)))
 	for c := 0; c < 4; c++ {
 		pl, _ := pyr.Plane(c, 0)
-		lo, hi, err := coarsestPercentiles(pl, percentileBandBytes)
+		want, err := coarsestStats(pl, percentileBandBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, band := range []int{1, defW, 3 * defW * 16, defW * 17} {
-			l, h, err := coarsestPercentiles(pl, band)
-			if err != nil || l != lo || h != hi {
-				t.Errorf("channel %d band %d bytes: %d, %d, %v; want %d, %d", c, band, l, h, err, lo, hi)
+			got, err := coarsestStats(pl, band)
+			if err != nil || got != want {
+				t.Errorf("channel %d band %d bytes: %+v, %v; want %+v", c, band, got, err, want)
 			}
 		}
 	}
@@ -556,10 +578,10 @@ func TestDisplayDefaultsRanks(t *testing.T) {
 		total := int64(n)
 		rlo := int(math.Ceil(float64(n) / 1000))
 		rhi := int(math.Ceil(999 * float64(n) / 1000))
-		if got, want := nearestRank(&hist, (total+999)/1000), sortedPercentile(vals, rlo); float64(got) != want {
+		if got, want := nearestRank(hist[:], (total+999)/1000), sortedPercentile(vals, rlo); float64(got) != want {
 			t.Errorf("n=%d low: %d, want %v", n, got, want)
 		}
-		if got, want := nearestRank(&hist, (999*total+999)/1000), sortedPercentile(vals, rhi); float64(got) != want {
+		if got, want := nearestRank(hist[:], (999*total+999)/1000), sortedPercentile(vals, rhi); float64(got) != want {
 			t.Errorf("n=%d high: %d, want %v", n, got, want)
 		}
 	}

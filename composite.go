@@ -1,6 +1,7 @@
 package wsireader
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"runtime"
@@ -25,12 +26,13 @@ type ChannelDisplay struct {
 	Color RGB
 
 	// Start and End are the display window, in stored sample units
-	// (0–255 for 8-bit samples).
+	// (0–255 for 8-bit samples, 0–65,535 for 16-bit).
 	Start, End float64
 
-	// Min and Max are the data range: the bounds a window slider spans,
-	// the sample type's range (0 and 255 for 8-bit samples).
-	// RenderComposite doesn't use them.
+	// Min and Max are the data range: the bounds a window slider spans.
+	// DisplayDefaults gives the sample type's range for 8-bit samples (0
+	// and 255) and the coarsest level's actual minimum and maximum for
+	// 16-bit. RenderComposite doesn't use them.
 	Min, Max float64
 
 	// Visible includes the channel in the composite.
@@ -80,7 +82,7 @@ const maxParallelPlanes = 8
 //
 //	acc[k] = 0
 //	for each visible entry e of d, in d's order:
-//	    x = the entry's plane's Gray8 value at the pixel
+//	    x = the entry's plane's value at the pixel (Gray8 or Gray16)
 //	    v = clamp((x − e.Start) / (e.End − e.Start), 0, 1)
 //	        (when e.End ≤ e.Start: v = 1 if x ≥ e.End, else 0)
 //	    c = v × e.Color[k]
@@ -97,11 +99,11 @@ const maxParallelPlanes = 8
 // Errors: z outside the pyramid's focal planes, an entry (visible or not)
 // whose Channel is outside the pyramid's channels, or a visible entry
 // whose channel has no plane at z wraps ErrPlaneOutOfRange; a visible
-// entry whose plane isn't 1-sample 8-bit (Gray8) wraps
-// decoder.ErrUnsupportedPixelFormat (16-bit channels aren't composited
-// yet); an unknown mode, a non-positive out, or a visible entry whose
-// Start or End isn't finite fails; an empty src returns ErrRegionEmpty;
-// a failed channel read fails the render, naming the channel.
+// entry whose plane isn't 1-sample (Gray8 or Gray16) wraps
+// decoder.ErrUnsupportedPixelFormat; an unknown mode, a non-positive out,
+// or a visible entry whose Start or End isn't finite fails; an empty src
+// returns ErrRegionEmpty; a failed channel read fails the render, naming
+// the channel.
 func (pyr *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) (*decoder.Image, error) {
 	return pyr.renderComposite(z, src, out, d, mode, resample.Lanczos)
 }
@@ -111,7 +113,7 @@ func (pyr *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisp
 // size query) can refuse a render exactly where RenderComposite would
 // without rendering: z in range, a known mode, a non-empty src and positive
 // out, every entry's Channel in range, and every visible entry's window
-// finite and its plane Gray8.
+// finite and its plane Gray8 or Gray16.
 func (pyr *Pyramid) CheckComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) error {
 	if err := pyr.checkFocalPlane(z); err != nil {
 		return err
@@ -183,23 +185,32 @@ func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisp
 	// Report the failing channel that comes first in d, not the first to
 	// fail, so the error doesn't depend on scheduling.
 	for j, err := range errs {
-		if err == nil && (imgs[j].Format != decoder.Gray8 || imgs[j].Width != out.W || imgs[j].Height != out.H) {
-			err = fmt.Errorf("wsireader: read returned %v %dx%d, want Gray8 %dx%d",
-				imgs[j].Format, imgs[j].Width, imgs[j].Height, out.W, out.H)
+		if f := planes[j].Format(); err == nil && (imgs[j].Format != f || imgs[j].Width != out.W || imgs[j].Height != out.H) {
+			err = fmt.Errorf("wsireader: read returned %v %dx%d, want %v %dx%d",
+				imgs[j].Format, imgs[j].Width, imgs[j].Height, f, out.W, out.H)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("wsireader: RenderComposite: channel %d: %w", planes[j].C, err)
 		}
 	}
 
+	// An 8-bit channel maps its samples through a table; a 16-bit one
+	// computes each pixel's value with the same operations.
 	type layer struct {
 		img *decoder.Image
-		lut *displayLUT
+		lut *displayLUT // Gray8
+		win window16    // Gray16
 	}
 	var layers []layer
 	for i, e := range d {
-		if slot[i] >= 0 {
-			layers = append(layers, layer{imgs[slot[i]], newDisplayLUT(e)})
+		if j := slot[i]; j >= 0 {
+			l := layer{img: imgs[j]}
+			if imgs[j].Format == decoder.Gray16 {
+				l.win = newWindow16(e)
+			} else {
+				l.lut = newDisplayLUT(e)
+			}
+			layers = append(layers, l)
 		}
 	}
 
@@ -210,6 +221,10 @@ func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisp
 	for y := 0; y < out.H; y++ {
 		clear(acc)
 		for _, l := range layers {
+			if l.lut == nil {
+				l.win.combine(acc, l.img.Pix[y*l.img.Stride:y*l.img.Stride+2*out.W], mode)
+				continue
+			}
 			row := l.img.Pix[y*l.img.Stride : y*l.img.Stride+out.W]
 			if mode == CombineAdd {
 				for x, s := range row {
@@ -246,16 +261,16 @@ func (pyr *Pyramid) checkFocalPlane(z int) error {
 }
 
 // compositePlane is the plane of channel c at z that a composite or
-// DisplayDefaults reads: it must be Gray8 (16-bit channels come with #42
-// step 2), and come from a Slide, since its reads run on other goroutines
-// where the nil-slide panic couldn't be recovered.
+// DisplayDefaults reads: it must be Gray8 or Gray16, and come from a
+// Slide, since its reads run on other goroutines where the nil-slide panic
+// couldn't be recovered.
 func (pyr *Pyramid) compositePlane(c, z int) (*Plane, error) {
 	pl, err := pyr.Plane(c, z)
 	if err != nil {
 		return nil, err
 	}
-	if f := pl.Format(); f != decoder.Gray8 {
-		return nil, fmt.Errorf("wsireader: channel %d is %v: %w (channels must be Gray8)",
+	if f := pl.Format(); f != decoder.Gray8 && f != decoder.Gray16 {
+		return nil, fmt.Errorf("wsireader: channel %d is %v: %w (channels must be Gray8 or Gray16)",
 			c, f, decoder.ErrUnsupportedPixelFormat)
 	}
 	if pl.slide == nil {
@@ -279,6 +294,43 @@ func newDisplayLUT(e ChannelDisplay) *displayLUT {
 		}
 	}
 	return &t
+}
+
+// window16 is an entry's window and color for 16-bit samples: combine
+// applies it per pixel with the operations newDisplayLUT does once per
+// 8-bit value, in the same order.
+type window16 struct {
+	start, end float64
+	col        [3]float64
+}
+
+func newWindow16(e ChannelDisplay) window16 {
+	return window16{e.Start, e.End, [3]float64{float64(e.Color.R), float64(e.Color.G), float64(e.Color.B)}}
+}
+
+// combine adds (or maxes) the entry's colors for row, a row of
+// little-endian 16-bit samples, into acc, three accumulators per pixel.
+// The float64 conversions round each product, so it can't fuse into the
+// add (as a table entry in memory can't).
+func (w *window16) combine(acc []float64, row []byte, mode Combine) {
+	n := len(acc) / 3
+	if mode == CombineAdd {
+		for x := 0; x < n; x++ {
+			v := windowValue(float64(binary.LittleEndian.Uint16(row[2*x:])), w.start, w.end)
+			a := acc[3*x : 3*x+3]
+			a[0] += float64(v * w.col[0])
+			a[1] += float64(v * w.col[1])
+			a[2] += float64(v * w.col[2])
+		}
+		return
+	}
+	for x := 0; x < n; x++ {
+		v := windowValue(float64(binary.LittleEndian.Uint16(row[2*x:])), w.start, w.end)
+		a := acc[3*x : 3*x+3]
+		a[0] = max(a[0], float64(v*w.col[0]))
+		a[1] = max(a[1], float64(v*w.col[1]))
+		a[2] = max(a[2], float64(v*w.col[2]))
+	}
 }
 
 // windowValue maps sample x through the display window [start, end] onto
@@ -378,7 +430,13 @@ type displayEntry struct {
 //     value v such that at least r samples are ≤ v, with r = ceil(N / 1000)
 //     for Start and r = ceil(999 × N / 1000) for End, computed exactly in
 //     integers. If End ≤ Start (a constant channel), End = Start + 1.
-//   - Min, Max: the sample type's range, 0 and 255 for 8-bit samples.
+//   - Min, Max: for 8-bit samples the type's range, 0 and 255; for 16-bit
+//     samples the smallest and largest sample of that same coarsest level
+//     (16-bit signal rarely spans 0–65,535, so a slider over the whole
+//     type would be mostly empty). For a constant channel, End = Start + 1
+//     can sit one above Max (a 16-bit Max is the data maximum; an 8-bit
+//     channel constant at 255 gets End 256). Rendering is unaffected; a
+//     slider over [Min, Max] should allow for it.
 //   - Visible: true.
 //
 // The result is computed once per pyramid and z and cached by the Slide
@@ -387,9 +445,8 @@ type displayEntry struct {
 //
 // Errors: z outside the pyramid's focal planes, or a channel without a
 // plane at z, wraps ErrPlaneOutOfRange; a channel whose plane isn't
-// 1-sample 8-bit (Gray8; 16-bit comes later, and brightfield RGB has no
-// display window) wraps decoder.ErrUnsupportedPixelFormat; a failed read
-// fails the call.
+// 1-sample (Gray8 or Gray16; brightfield RGB has no display window) wraps
+// decoder.ErrUnsupportedPixelFormat; a failed read fails the call.
 func (pyr *Pyramid) DisplayDefaults(z int) ([]ChannelDisplay, error) {
 	if err := pyr.checkFocalPlane(z); err != nil {
 		return nil, err
@@ -419,13 +476,13 @@ func (pyr *Pyramid) DisplayDefaults(z int) ([]ChannelDisplay, error) {
 	return append([]ChannelDisplay(nil), e.d...), nil
 }
 
-// displayDefaults computes DisplayDefaults for the given Gray8 planes, one
-// per channel in channel order.
+// displayDefaults computes DisplayDefaults for the given Gray8 or Gray16
+// planes, one per channel in channel order.
 func displayDefaults(pyr *Pyramid, planes []*Plane) ([]ChannelDisplay, error) {
 	d := make([]ChannelDisplay, len(planes))
 	errs := make([]error, len(planes))
 	parallelFor(len(planes), func(c int) {
-		lo, hi, err := coarsestPercentiles(planes[c], percentileBandBytes)
+		st, err := coarsestStats(planes[c], percentileBandBytes)
 		if err != nil {
 			errs[c] = fmt.Errorf("wsireader: DisplayDefaults: channel %d: %w", c, err)
 			return
@@ -434,11 +491,15 @@ func displayDefaults(pyr *Pyramid, planes []*Plane) ([]ChannelDisplay, error) {
 		if fc := pyr.Channels[c].Color; fc != nil {
 			col = *fc
 		}
-		start, end := float64(lo), float64(hi)
+		start, end := float64(st.lo), float64(st.hi)
 		if end <= start {
 			end = start + 1
 		}
-		d[c] = ChannelDisplay{Channel: c, Color: col, Start: start, End: end, Min: 0, Max: 255, Visible: true}
+		lo, hi := 0.0, 255.0
+		if planes[c].Format() == decoder.Gray16 {
+			lo, hi = float64(st.min), float64(st.max)
+		}
+		d[c] = ChannelDisplay{Channel: c, Color: col, Start: start, End: end, Min: lo, Max: hi, Visible: true}
 	})
 	for _, err := range errs {
 		if err != nil {
@@ -453,42 +514,60 @@ func displayDefaults(pyr *Pyramid, planes []*Plane) ([]ChannelDisplay, error) {
 // without a pyramid) is never decoded whole.
 const percentileBandBytes = 16 << 20
 
-// coarsestPercentiles returns the 0.1st and 99.9th percentiles (nearest
-// rank; see DisplayDefaults) of a Gray8 plane's coarsest level, read in
-// bands of whole tile rows of about bandBytes.
-func coarsestPercentiles(pl *Plane, bandBytes int) (lo, hi int, err error) {
+// levelStats are the statistics DisplayDefaults takes from a coarsest
+// level: the 0.1st and 99.9th percentiles (nearest rank) and the smallest
+// and largest sample.
+type levelStats struct {
+	lo, hi, min, max int
+}
+
+// coarsestStats counts the samples of a Gray8 or Gray16 plane's coarsest
+// level in a histogram (256 or 65,536 bins), read in its native format in
+// bands of whole tile rows of about bandBytes, and returns its statistics.
+func coarsestStats(pl *Plane, bandBytes int) (levelStats, error) {
 	lvl := &pl.Levels[len(pl.Levels)-1]
 	w, h := lvl.Size.W, lvl.Size.H
 	if w <= 0 || h <= 0 {
-		return 0, 0, ErrRegionEmpty
+		return levelStats{}, ErrRegionEmpty
 	}
+	f := pl.Format()
+	bpp := f.BytesPerPixel()
 	// Whole tile rows per band, so no tile is decoded twice.
 	unit := lvl.TileSize.H
 	if unit <= 0 {
 		unit = 256
 	}
-	rows := max(unit, bandBytes/w/unit*unit)
+	rows := max(unit, bandBytes/(w*bpp)/unit*unit)
 	rows = min(rows, h)
-	buf := make([]byte, w*rows)
-	var hist [256]int64
+	buf := make([]byte, w*bpp*rows)
+	hist := make([]int64, 1<<f.Bits)
 	for y := 0; y < h; y += rows {
 		n := min(rows, h-y)
-		band := &decoder.Image{Width: w, Height: n, Stride: w, Format: decoder.Gray8, Pix: buf[:w*n]}
+		band := &decoder.Image{Width: w, Height: n, Stride: w * bpp, Format: f, Pix: buf[:w*bpp*n]}
 		if err := lvl.ReadRegionInto(Point{X: 0, Y: y}, band); err != nil {
-			return 0, 0, err
+			return levelStats{}, err
 		}
-		for _, s := range band.Pix {
-			hist[s]++
+		if f == decoder.Gray16 {
+			for i := 0; i+1 < len(band.Pix); i += 2 {
+				hist[binary.LittleEndian.Uint16(band.Pix[i:])]++
+			}
+		} else {
+			for _, s := range band.Pix {
+				hist[s]++
+			}
 		}
 	}
 	total := int64(w) * int64(h)
-	lo = nearestRank(&hist, (total+999)/1000)
-	hi = nearestRank(&hist, (999*total+999)/1000)
-	return lo, hi, nil
+	return levelStats{
+		lo:  nearestRank(hist, (total+999)/1000),
+		hi:  nearestRank(hist, (999*total+999)/1000),
+		min: nearestRank(hist, 1),
+		max: nearestRank(hist, total),
+	}, nil
 }
 
 // nearestRank returns the smallest value v with at least r samples ≤ v.
-func nearestRank(hist *[256]int64, r int64) int {
+func nearestRank(hist []int64, r int64) int {
 	var n int64
 	for v, c := range hist {
 		n += c
