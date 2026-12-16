@@ -68,8 +68,10 @@ DCM 111744 (Brightfield illumination). No file gives a display color.
 
 - **When:** a series whose every optical path is epifluorescence opens as
   channel planes, whatever their number (a single downloaded channel opens
-  as one Gray16 plane). Brightfield gray (MONOCHROME2 without that code)
-  stays one RGB plane, as before. A series mixing the two is refused.
+  as one Gray16 plane). A single-path series that fails the channel checks
+  below opens as one plane, as it did before. Brightfield gray (MONOCHROME2
+  without that code) stays one RGB plane, as before. A series mixing the
+  two is refused.
 - **Planes:** one per optical path, ordered by Optical Path Identifier as
   numbers when every identifier is a non-negative integer (`"0"` … `"39"`
   on every IDC series), else as strings. wsidicom lists them in file order.
@@ -82,8 +84,8 @@ DCM 111744 (Brightfield illumination). No file gives a display color.
 - **Pixels:** native frames decode as Gray8 or Gray16 (little-endian);
   JPEG 2000 frames (1-component codestreams) too; 8-bit JPEG baseline
   frames as Gray8. Raw tiles are each instance's frames.
-- **Refused at open** until a sample has them, wrapping
-  `ErrUnsupportedFormat`: several optical paths or focal planes in one
+- **Refused at open** (several paths) until a sample has them, wrapping
+  `ErrUnsupportedFormat`, with the message `OpenFile` reports: several optical paths or focal planes in one
   instance, signed samples, fewer bits stored than allocated, mixed bit
   depths, other photometrics, transfer syntaxes that don't decode to gray
   (HTJ2K, JPEG-LS, RLE), and paths whose levels differ.
@@ -116,7 +118,7 @@ always gathers files. Two models, both supported:
   file's `SeriesUID` and assembles only same-series siblings — *unambiguous*
   even if the directory holds other series. The OpenSlide-style model.
 - **Directory (convenient).** Globs all WSM instances and **dominant-picks**
-  the series with the most VOLUME levels (ties by first SeriesUID). Mirrors
+  the series with the most levels, distinct VOLUME sizes (ties by first SeriesUID). Mirrors
   wsidicom's folder model. Convenient, but resolves a multi-series directory
   on its own (the opened slide's `dicom.series_count` property says how many
   series there were). To pick one, list them and open by UID (below).
@@ -160,7 +162,7 @@ when it has no VOLUME instance.
 | `SeriesDescription` | `series_description` | Series Description `(0008,103E)` |
 | `SeriesNumber` + `HasSeriesNumber` | `series_number` (`null` when absent, empty or not an integer) | Series Number `(0020,0011)` |
 | `InstanceCount` | `instance_count` | WSM instances in the series (all roles) |
-| `LevelCount` | `volume_level_count` | VOLUME instances (≈ pyramid levels) |
+| `LevelCount` | `volume_level_count` | pyramid levels: distinct VOLUME sizes (a concatenation's parts and a fluorescence series' optical paths count once; #42 step 4) |
 | `Roles` | `roles` | ImageType roles present, in the order VOLUME, LABEL, OVERVIEW, THUMBNAIL |
 | `OpenPath` | `open_path` | Absolute path of the level-0 VOLUME file (else the first file); opening it opens this series |
 | `Dominant` | `dominant` | The series `OpenFile(folder)` opens |
@@ -184,7 +186,7 @@ Example (`scan_621_grundium_dicom`):
 
 ### The dominant series
 
-`OpenFile(folder)` opens the series with the **most VOLUME instances**; a tie
+`OpenFile(folder)` opens the series with the **most levels** (distinct VOLUME sizes; VOLUME instances before #42 step 4, so a fluorescence series' many optical paths don't outrank a brightfield pyramid); a tie
 goes to the **lexicographically first Series Instance UID**. One function
 (`dominantSeriesUID`) decides it for both `OpenSeries` and `ListWSMSeries`, over
 the same scan — files with the DICM preamble (any name), parsed in parallel, kept

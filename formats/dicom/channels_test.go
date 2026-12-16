@@ -147,3 +147,37 @@ func TestChannelPlanesRefusals(t *testing.T) {
 		t.Errorf("duplicate level: err %v, want ambiguous", err)
 	}
 }
+
+// TestSinglePathFallback: a fluorescence series with one optical path opens
+// as a channel plane when the channel checks pass. When they fail (here 12
+// of 16 bits stored), it opens as one plane as it did before #42 step 4,
+// instead of being refused. With several paths, the failure stands.
+func TestSinglePathFallback(t *testing.T) {
+	insts := func(ids []string, edit func(*idicom.Instance)) []idicom.Instance {
+		var out []idicom.Instance
+		for _, l := range seriesOf(ids...) {
+			in := l.inst
+			in.SOPClassUID = idicom.WSMStorageUID
+			in.ImageType = []string{"DERIVED", "PRIMARY", "VOLUME", "NONE"}
+			in.DimOrg = "TILED_FULL"
+			if edit != nil {
+				edit(&in)
+			}
+			out = append(out, in)
+		}
+		return out
+	}
+	twelve := func(in *idicom.Instance) { in.BitsStored = 12 }
+
+	s, err := assembleSeries(insts([]string{"7"}, nil))
+	if err != nil || !s.channels || len(s.planes) != 1 || len(s.planes[0]) != 2 {
+		t.Errorf("one path: channels %v, %d planes, err %v; want one channel plane of 2 levels", s.channels, len(s.planes), err)
+	}
+	s, err = assembleSeries(insts([]string{"7"}, twelve))
+	if err != nil || s.channels || len(s.planes) != 1 || len(s.levels) != 2 {
+		t.Errorf("one path, 12 of 16 bits: channels %v, %d planes, err %v; want one plane as before", s.channels, len(s.planes), err)
+	}
+	if _, err := assembleSeries(insts([]string{"7", "8"}, twelve)); !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), "12 of 16 bits stored") {
+		t.Errorf("two paths, 12 of 16 bits: err %v, want the refusal", err)
+	}
+}

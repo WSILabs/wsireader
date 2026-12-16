@@ -37,6 +37,20 @@ func isFluorescence(levels []levelInfo) (bool, error) {
 	return fl > 0, nil
 }
 
+// singlePath reports whether every level holds the same single optical
+// path.
+func singlePath(levels []levelInfo) bool {
+	id := ""
+	for i, l := range levels {
+		ps := l.inst.OpticalPaths
+		if len(ps) != 1 || l.inst.NumOpticalPaths > 1 || (i > 0 && ps[0].ID != id) {
+			return false
+		}
+		id = ps[0].ID
+	}
+	return true
+}
+
 // channelPlanes groups a fluorescence series' VOLUME levels (largest
 // first) into one plane per optical path, ordered numerically by Optical
 // Path Identifier when every identifier is a non-negative integer, else by

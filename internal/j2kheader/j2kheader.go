@@ -32,6 +32,10 @@ type Info struct {
 	// on a boxed input (16 = sRGB, 17 = grayscale, 18 = sYCC); -1 otherwise.
 	EnumColorspace int
 
+	// Palette reports a JP2 'pclr' box in 'jp2h': the decoder expands the
+	// codestream's component through the palette into several.
+	Palette bool
+
 	// XRsiz / YRsiz are the per-component horizontal / vertical sub-sampling
 	// factors from SIZ (component 0 = luma, typically 1/1). Used to derive
 	// chroma subsampling (4:2:2 vs 4:4:4, etc.).
@@ -119,11 +123,12 @@ func Parse(src []byte) (Info, error) {
 	cs := src
 	if isJP2Signature(src) {
 		info.Boxed = true
-		codestream, enumCS, ok := walkJP2Boxes(src)
+		codestream, enumCS, palette, ok := walkJP2Boxes(src)
 		if !ok {
 			return Info{}, ErrNotJ2K
 		}
 		info.EnumColorspace = enumCS
+		info.Palette = palette
 		cs = codestream
 	}
 
@@ -242,9 +247,10 @@ func isJP2Signature(src []byte) bool {
 
 // walkJP2Boxes scans the top-level JP2/JPH boxes for the contiguous codestream
 // box ('jp2c') and, inside the 'jp2h' superbox, the enumerated colorspace
-// ('colr'). Returns the codestream slice, the enumerated colorspace (or -1),
-// and whether a codestream was found.
-func walkJP2Boxes(src []byte) (codestream []byte, enumCS int, ok bool) {
+// ('colr') and whether a palette ('pclr') is present. Returns the codestream
+// slice, the enumerated colorspace (or -1), the palette flag, and whether a
+// codestream was found.
+func walkJP2Boxes(src []byte) (codestream []byte, enumCS int, palette, ok bool) {
 	enumCS = -1
 	for p := 0; p+8 <= len(src); {
 		boxLen := int(binary.BigEndian.Uint32(src[p : p+4]))
@@ -254,7 +260,7 @@ func walkJP2Boxes(src []byte) (codestream []byte, enumCS int, ok bool) {
 		switch {
 		case boxLen == 1: // 64-bit extended length
 			if p+16 > len(src) {
-				return nil, enumCS, ok
+				return nil, enumCS, palette, ok
 			}
 			xl := int(binary.BigEndian.Uint64(src[p+8 : p+16]))
 			contentStart = p + 16
@@ -265,7 +271,7 @@ func walkJP2Boxes(src []byte) (codestream []byte, enumCS int, ok bool) {
 			boxEnd = p + boxLen
 		}
 		if boxEnd < contentStart || boxEnd > len(src) {
-			return nil, enumCS, ok
+			return nil, enumCS, palette, ok
 		}
 		switch typ {
 		case "jp2c":
@@ -273,13 +279,30 @@ func walkJP2Boxes(src []byte) (codestream []byte, enumCS int, ok bool) {
 			ok = true
 		case "jp2h":
 			enumCS = findColrEnumCS(src[contentStart:boxEnd])
+			palette = hasChildBox(src[contentStart:boxEnd], "pclr")
 		}
 		if boxEnd == p { // guard against zero-progress
 			break
 		}
 		p = boxEnd
 	}
-	return codestream, enumCS, ok
+	return codestream, enumCS, palette, ok
+}
+
+// hasChildBox reports whether a superbox's content holds a child box of
+// type typ.
+func hasChildBox(super []byte, typ string) bool {
+	for p := 0; p+8 <= len(super); {
+		boxLen := int(binary.BigEndian.Uint32(super[p : p+4]))
+		if string(super[p+4:p+8]) == typ {
+			return true
+		}
+		if boxLen < 8 {
+			return false // 0 (to the end) or malformed: nothing after it
+		}
+		p += boxLen
+	}
+	return false
 }
 
 // findColrEnumCS scans a jp2h superbox's children for a 'colr' box with an

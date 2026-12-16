@@ -48,8 +48,8 @@ is archived.
   #41). A series whose every optical path is epifluorescence (Illumination
   Type DCM 111743), stored one instance per (level, optical path) as every
   IDC fluorescence collection is, opens as one pyramid with one Gray8 or
-  Gray16 plane per path, even with a single path. Such series were refused
-  at open, and 16-bit native frames didn't decode.
+  Gray16 plane per path, even with a single path. Series of several paths
+  were refused at open; 16-bit native frames didn't decode.
   - **Order:** by Optical Path Identifier as numbers when every identifier
     is a non-negative integer (`"0"` … `"39"` in IDC), else as strings.
   - **Channels:** `Name` is the Optical Path Description (else the
@@ -64,7 +64,8 @@ is archived.
     in one instance, signed samples, fewer bits stored than allocated, mixed
     bit depths, a photometric other than MONOCHROME2, a transfer syntax that
     doesn't decode to gray (HTJ2K, JPEG-LS, RLE), paths whose levels differ,
-    and a series mixing epifluorescence and other paths.
+    and a series mixing epifluorescence and other paths. A single-path
+    series that fails these checks opens as one plane, as before.
   - **Unchanged:** brightfield DICOM, including gray (MONOCHROME2) brightfield,
     which stays one RGB plane.
 - **JPEG 2000 decodes gray codestreams.** A 1-component codestream of
@@ -76,6 +77,20 @@ is archived.
 
 ### Changed
 
+- **A single-path fluorescence DICOM series opens as a channel plane**
+  (#42 step 4).
+  - **Before:** one RGB plane. 8-bit reads returned the gray value in R, G
+    and B, and 16-bit frames didn't decode.
+  - **Now:** one Gray8 or Gray16 channel plane, as in a multichannel
+    series. Ask for `decoder.RGB8` to get the old 8-bit pixels.
+  - **Unchanged:** a single-path series that fails the channel checks (for
+    example 12 of 16 bits stored) still opens as before.
+- **DICOM listing counts levels, not instances.** `SeriesInfo.LevelCount`
+  is the number of distinct VOLUME sizes: a fluorescence series' optical
+  paths count once (IDC-HTAN-OHSU: 5, not 60). A folder opens its series
+  with the most levels (`Dominant`), so a fluorescence series of many paths
+  no longer outranks a brightfield one with more levels. Brightfield-only
+  folders choose as before.
 - **Leica SCN fluorescence opens as channel planes.**
   - **Before:** one RGB8 plane, channel 0's gray copied into R, G and B.
   - **Now:** `s.Default()` is channel 0 as Gray8, with the same raw tile
@@ -86,6 +101,14 @@ is archived.
 
 ### Fixed
 
+- **`OpenFile` reports DICOM refusals.**
+  - **Before:** an error from the DICOM reader that wrapped
+    `ErrUnsupportedFormat` made `OpenFile` try the other formats and
+    report "unknown format". That covered a sparse level without frame
+    positions, a broken concatenation, and step 4's refusals.
+  - **Now:** only "not a DICOM WSM file or folder" falls through to the other
+    formats; everything else is reported as the DICOM reader says it, and
+    still wraps `ErrUnsupportedFormat`.
 - **`DecodedTileInto` into a destination with padded rows on JPEG, JPEG 2000
   and the other compressed codecs.** Found during #42 step 3.
   - **Before:** the codecs wrote packed rows over the padding, so every row

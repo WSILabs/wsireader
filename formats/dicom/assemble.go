@@ -55,28 +55,22 @@ func selectDominantSeries(parsed []idicom.Instance) []idicom.Instance {
 }
 
 // dominantSeriesUID returns the SeriesUID a folder opens by default: the
-// series with the most VOLUME instances, ties broken by the
+// series with the most levels (levelCount), ties broken by the
 // lexicographically first UID. "" when insts is empty. OpenSeries and
 // ListWSMSeries (SeriesInfo.Dominant) both use it, so they always agree.
 func dominantSeriesUID(insts []idicom.Instance) string {
 	vols := map[string]int{}
-	seen := map[string]bool{} // concatenations counted: each is one level
 	var uids []string
+	bySeries := map[string][]idicom.Instance{}
 	for _, in := range insts {
 		if _, ok := vols[in.SeriesUID]; !ok {
 			vols[in.SeriesUID] = 0
 			uids = append(uids, in.SeriesUID)
 		}
-		if roleOfInstance(in) != "VOLUME" {
-			continue
-		}
-		if k := concatenationKey(in); k != "" {
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-		}
-		vols[in.SeriesUID]++
+		bySeries[in.SeriesUID] = append(bySeries[in.SeriesUID], in)
+	}
+	for uid, ins := range bySeries {
+		vols[uid] = levelCount(ins)
 	}
 	if len(uids) == 0 {
 		return ""
@@ -90,6 +84,21 @@ func dominantSeriesUID(insts []idicom.Instance) string {
 		}
 	}
 	return best
+}
+
+// levelCount is the number of pyramid levels among insts (one series):
+// their distinct VOLUME sizes. The parts of a concatenation share their
+// level's size, and so do the optical paths of a fluorescence series, so
+// each counts once.
+func levelCount(insts []idicom.Instance) int {
+	type size struct{ w, h int }
+	seen := map[size]bool{}
+	for _, in := range insts {
+		if roleOfInstance(in) == "VOLUME" {
+			seen[size{in.TotalCols, in.TotalRows}] = true
+		}
+	}
+	return len(seen)
 }
 
 // levelInfo is one pyramid level. inst describes the whole level; for a
@@ -153,15 +162,20 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 	}
 	if fluorescence {
 		planes, paths, err := channelPlanes(levels)
-		if err != nil {
+		switch {
+		case err == nil:
+			for _, p := range planes {
+				setDownsamples(p)
+			}
+			s.planes, s.paths, s.channels = planes, paths, true
+			s.levels = planes[0]
+			return s, nil
+		case !singlePath(levels):
 			return series{}, err
 		}
-		for _, p := range planes {
-			setDownsamples(p)
-		}
-		s.planes, s.paths, s.channels = planes, paths, true
-		s.levels = planes[0]
-		return s, nil
+		// One optical path the channel planes can't read (e.g. 12 of 16
+		// bits stored, or RGB): it opened as one plane before #42 step 4,
+		// and still does.
 	}
 	if err := checkOnePlane(levels); err != nil {
 		return series{}, err

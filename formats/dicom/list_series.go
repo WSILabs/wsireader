@@ -22,7 +22,7 @@ import (
 // path.
 type SeriesInfo struct {
 	SeriesUID     string
-	LevelCount    int    // number of pyramid levels: VOLUME instances, a concatenation counted once
+	LevelCount    int    // number of pyramid levels: distinct VOLUME sizes (a concatenation's parts and a fluorescence series' optical paths count once)
 	InstanceCount int    // number of WSM instances in the series (all roles)
 	Manufacturer  string // from the level-0 VOLUME instance
 	Model         string
@@ -110,21 +110,10 @@ func seriesInfosFromInstances(insts []idicom.Instance, dominant string) []Series
 			si.OpenPath = abs
 		}
 		present := map[string]bool{}
-		concats := map[string]bool{} // a concatenation is one level
 		for _, in := range g.insts {
-			role := roleOfInstance(in)
-			present[role] = true
-			if role != "VOLUME" {
-				continue
-			}
-			if k := concatenationKey(in); k != "" {
-				if concats[k] {
-					continue
-				}
-				concats[k] = true
-			}
-			si.LevelCount++
+			present[roleOfInstance(in)] = true
 		}
+		si.LevelCount = levelCount(g.insts)
 		for _, r := range roleOrder {
 			if present[r] {
 				si.Roles = append(si.Roles, r)
@@ -202,18 +191,30 @@ func scanPath(path string) (dir, anchorUID string, scan dedupeResult, err error)
 	if !fi.IsDir() {
 		dir = filepath.Dir(path)
 		if !hasDICMMagic(path) {
-			return "", "", dedupeResult{}, fmt.Errorf("dicom: %s is not a DICOM file: %w", path, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, notWSM("dicom: %s is not a DICOM file", path)
 		}
 		in, err := idicom.ParseInstance(path)
 		if err != nil {
-			return "", "", dedupeResult{}, fmt.Errorf("dicom: parse %s: %v: %w", path, err, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, notWSM("dicom: parse %s: %v", path, err)
 		}
 		if in.SOPClassUID != idicom.WSMStorageUID {
-			return "", "", dedupeResult{}, fmt.Errorf("dicom: %s is not a WSM instance (SOP class %s): %w", path, in.SOPClassUID, wsireader.ErrUnsupportedFormat)
+			return "", "", dedupeResult{}, notWSM("dicom: %s is not a WSM instance (SOP class %s)", path, in.SOPClassUID)
 		}
 		anchorUID = in.SeriesUID
 	}
 	return dir, anchorUID, dedupeInstances(scanWSMInstances(dir)), nil
+}
+
+// notWSMError is scanPath's failure for a file that isn't a DICOM WSM
+// instance. It wraps wsireader.ErrUnsupportedFormat; OpenFile's hook turns
+// it into the bare sentinel so the other formats get to try the file.
+type notWSMError struct{ msg string }
+
+func (e *notWSMError) Error() string { return e.msg + ": " + wsireader.ErrUnsupportedFormat.Error() }
+func (e *notWSMError) Unwrap() error { return wsireader.ErrUnsupportedFormat }
+
+func notWSM(format string, a ...any) error {
+	return &notWSMError{msg: fmt.Sprintf(format, a...)}
 }
 
 // filterSeries returns the instances of insts whose SeriesUID is uid.

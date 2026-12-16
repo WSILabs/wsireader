@@ -465,7 +465,9 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 
 	// A 1-component codestream is gray: decoded as stored (Gray8 up to 8
 	// bits, Gray16 up to 16) and widened on request (#42 step 4).
-	if h, err := j2kheader.Parse(src); err == nil && h.Components == 1 {
+	// A JP2 palette ('pclr') expands the one component into color, which
+	// the RGB path below decodes.
+	if h, err := j2kheader.Parse(src); err == nil && h.Components == 1 && !h.Palette {
 		return decodeGray(src, opts, h, resFactor)
 	}
 

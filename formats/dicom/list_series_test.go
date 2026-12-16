@@ -39,7 +39,7 @@ func TestSeriesInfoFromInstances(t *testing.T) {
 	}
 
 	want := SeriesInfo{
-		SeriesUID: "B", LevelCount: 3, InstanceCount: 5, Manufacturer: "Acme", Model: "X1", Magnification: 40,
+		SeriesUID: "B", LevelCount: 2 /* 500×400 and 1000×800 (b3, b4 share a size) */, InstanceCount: 5, Manufacturer: "Acme", Model: "X1", Magnification: 40,
 		StudyUID: "S", FrameOfReferenceUID: "F", ContainerIdentifier: "C", SpecimenIdentifiers: []string{"s1", "s2"},
 		AccessionNumber: "ACC", SeriesDescription: "desc", SeriesNumber: 3, HasSeriesNumber: true,
 		Roles: []string{"VOLUME", "LABEL", "THUMBNAIL"}, OpenPath: abs("b3.dcm"), Dominant: true,
@@ -56,19 +56,24 @@ func TestSeriesInfoFromInstances(t *testing.T) {
 }
 
 func TestDominantSeriesUID(t *testing.T) {
-	vol := func(uid string) idicom.Instance {
-		return idicom.Instance{SeriesUID: uid, ImageType: []string{"VOLUME"}}
+	vol := func(uid string, w int) idicom.Instance {
+		return idicom.Instance{SeriesUID: uid, ImageType: []string{"VOLUME"}, TotalCols: w, TotalRows: w}
 	}
 	lbl := func(uid string) idicom.Instance { return idicom.Instance{SeriesUID: uid, ImageType: []string{"LABEL"}} }
+	// A fluorescence series: 3 optical paths × 2 levels, 6 instances.
+	fl := []idicom.Instance{vol("f", 100), vol("f", 100), vol("f", 100), vol("f", 50), vol("f", 50), vol("f", 50)}
 	cases := []struct {
 		name  string
 		insts []idicom.Instance
 		want  string
 	}{
 		{"empty", nil, ""},
-		{"most volumes", []idicom.Instance{vol("1"), vol("2"), vol("2"), lbl("1"), lbl("1")}, "2"},
-		{"tie first uid", []idicom.Instance{vol("2"), vol("1")}, "1"},
-		{"tie first uid reversed", []idicom.Instance{vol("1"), vol("2")}, "1"},
+		{"most levels", []idicom.Instance{vol("1", 100), vol("2", 100), vol("2", 50), lbl("1"), lbl("1")}, "2"},
+		{"tie first uid", []idicom.Instance{vol("2", 100), vol("1", 100)}, "1"},
+		{"tie first uid reversed", []idicom.Instance{vol("1", 100), vol("2", 100)}, "1"},
+		// Levels, not instances: 3 brightfield levels beat 2 fluorescence
+		// levels of 3 optical paths each.
+		{"levels not instances", append(fl, vol("z", 100), vol("z", 50), vol("z", 25)), "z"},
 		{"no volumes", []idicom.Instance{lbl("b"), lbl("a")}, "a"},
 	}
 	for _, c := range cases {
