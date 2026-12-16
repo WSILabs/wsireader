@@ -8,6 +8,7 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 	_ "github.com/wsilabs/wsireader/decoder/all"
 	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 // TestDecodedTileTiledNonSelfDescribing covers the allocating DecodedTile path
@@ -184,12 +185,17 @@ func TestRawCodecRGBA(t *testing.T) {
 	}
 }
 
-// TestRawCodecIntoPaddedStride: DecodedTileInto on LZW and uncompressed
-// tiles into a destination whose rows are padded used to fail with
-// ErrDestinationSize, because those codecs fill a tightly packed buffer.
-// It now matches the allocating read row for row, padding untouched.
-func TestRawCodecIntoPaddedStride(t *testing.T) {
-	for _, rel := range []string{"svs/590_crop_lzw_imagescope.tif", "svs/590_crop_none_imagescope.tif"} {
+// TestDecodedTileIntoPaddedStride: DecodedTileInto into a destination whose
+// rows are padded matches the allocating read row for row, padding
+// untouched. On LZW and uncompressed tiles it used to fail with
+// ErrDestinationSize; on JPEG and JPEG 2000 it wrote packed rows over the
+// padding. The NDPI fast path is covered too.
+func TestDecodedTileIntoPaddedStride(t *testing.T) {
+	for _, rel := range []string{
+		"svs/590_crop_lzw_imagescope.tif", "svs/590_crop_none_imagescope.tif",
+		"svs/CMU-1-Small-Region.svs", "svs/590_crop_jp2k_imagescope.svs",
+		"philips-tiff/Philips-4.tiff", "bif/Ventana-1.bif", "ndpi/CMU-1.ndpi",
+	} {
 		t.Run(rel, func(t *testing.T) {
 			s, err := wsireader.OpenFile(crossFixture(t, rel))
 			if err != nil {
@@ -202,6 +208,7 @@ func TestRawCodecIntoPaddedStride(t *testing.T) {
 			}
 			tx, ty := l.Grid.W/2, l.Grid.H/2
 			want, err := l.DecodedTile(tx, ty)
+			testutil.SkipIfNoDecode(t, err)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -219,6 +219,20 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 		}
 		return convertInto(out, dst)
 	}
+	// Codecs write packed rows (libjpeg-turbo, OpenJPEG and the rest take no
+	// row pitch from Dst), so a destination with padded rows is decoded into
+	// a packed scratch and copied row by row.
+	if dst.Stride != dst.Width*cfg.format.BytesPerPixel() {
+		scratch := decoder.NewImageFormat(dst.Width, dst.Height, cfg.format)
+		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: cfg.format, Dst: scratch})
+		if err != nil {
+			return err
+		}
+		if err := undoPredictor(out, lvl); err != nil {
+			return err
+		}
+		return convertInto(out, dst)
+	}
 	out, err := dec.Decode(compressed, decoder.DecodeOptions{
 		Scale:  cfg.scale,
 		Format: cfg.format,
