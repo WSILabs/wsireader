@@ -2,6 +2,11 @@
 
 // Package jpeg implements the JPEG decoder via libjpeg-turbo.
 // TIFF Compression=7. Supports IDCT-time scale factors 1, 2, 4, 8.
+//
+// Output is RGB8 or RGBA8 from any JPEG, and Gray8 from a 1-component
+// (grayscale) JPEG only: its one component is the stored sample. Gray8 from
+// a color JPEG would be a lossy conversion and fails with
+// decoder.ErrUnsupportedPixelFormat.
 package jpeg
 
 /*
@@ -119,9 +124,14 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	if scale != 1 && scale != 2 && scale != 4 && scale != 8 {
 		return nil, fmt.Errorf("decoder/jpeg: scale=%d (want 1,2,4,8): %w", scale, decoder.ErrUnsupportedScale)
 	}
-	format, err := decoder.ResolveRGB8(opts.Format)
-	if err != nil {
-		return nil, fmt.Errorf("decoder/jpeg: %w", err)
+	// Gray8 is the one format a grayscale JPEG gives that a color one
+	// doesn't; it is checked against the header below.
+	format := opts.Format
+	if format != decoder.Gray8 {
+		var err error
+		if format, err = decoder.ResolveRGB8(opts.Format); err != nil {
+			return nil, fmt.Errorf("decoder/jpeg: %w", err)
+		}
 	}
 
 	// Read JPEG header to get full-resolution dimensions.
@@ -132,6 +142,10 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		&srcW, &srcH, &subsamp, &colorspace); rc != 0 {
 		return nil, fmt.Errorf("decoder/jpeg: tjDecompressHeader3: %s: %w",
 			C.GoString(C.tjGetErrorStr2(d.handle)), decoder.ErrCorruptInput)
+	}
+	if format == decoder.Gray8 && colorspace != C.TJCS_GRAY {
+		return nil, fmt.Errorf("decoder/jpeg: %w: Gray8 from a %d-component color JPEG (RGB8 or RGBA8 only)",
+			decoder.ErrUnsupportedPixelFormat, componentsOf(colorspace))
 	}
 
 	// Compute scaled output dimensions: ceil(srcDim / scale).
@@ -148,8 +162,11 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	}
 
 	pixelFormat, bpp := C.int(C.TJPF_RGB), 3
-	if format == decoder.RGBA8 {
+	switch format {
+	case decoder.RGBA8:
 		pixelFormat, bpp = C.TJPF_RGBA, 4
+	case decoder.Gray8:
+		pixelFormat, bpp = C.TJPF_GRAY, 1
 	}
 
 	var dst *decoder.Image
@@ -180,6 +197,17 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 			C.GoString(C.tjGetErrorStr2(d.handle)), decoder.ErrCorruptInput)
 	}
 	return dst, nil
+}
+
+// componentsOf is the component count of a JPEG colorspace, for messages.
+func componentsOf(cs C.int) int {
+	switch cs {
+	case C.TJCS_GRAY:
+		return 1
+	case C.TJCS_CMYK, C.TJCS_YCCK:
+		return 4
+	}
+	return 3
 }
 
 func (d *cgoDecoder) Close() error {
