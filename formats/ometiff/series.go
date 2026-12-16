@@ -211,11 +211,42 @@ func isPermutation(s, of string) bool {
 	return true
 }
 
+// isRawCompression reports whether a TIFF Compression value is one whose
+// decoded bytes are the stored samples verbatim (uncompressed, LZW,
+// Deflate): the codecs that decode any stored layout, Gray8 included.
+func isRawCompression(c uint32) bool {
+	return c == 1 || c == 5 || c == 8 || c == 32946
+}
+
+// checkSingleGrayPage refuses a single-directory Image that stores one
+// sample per pixel with a raw codec. Without channel information the plane
+// would be taken as RGB, so its tiled levels fail every read and its
+// stripped levels would serve gray tiles under an RGB plane. No sample of
+// this kind is at hand to say how it should display (a gray brightfield
+// image or one fluorescence channel), so it is refused clearly instead. A
+// 1-sample JPEG still opens: the JPEG codec decodes it to RGB.
+func checkSingleGrayPage(p *tiff.Page) error {
+	spp, ok := p.SamplesPerPixel()
+	if !ok || spp != 1 {
+		return nil
+	}
+	if c, _ := p.Compression(); isRawCompression(c) {
+		return fmt.Errorf("one gray sample per pixel (compression %d): single-channel gray images aren't supported yet (#42)", c)
+	}
+	return nil
+}
+
 // checkChannelPage refuses a channel plane's directory (any level) that
 // isn't one 8-bit unsigned sample with black as zero: what a Gray8 plane
 // reads. The OME-XML says the same for the Image; the directories are what
 // is decoded.
 func checkChannelPage(p *tiff.Page) error {
+	// Gray8 decodes only from the raw codecs so far; a JPEG or JPEG 2000
+	// channel would open and then fail every default read. Those come with
+	// the samples that use them (Leica SCN, DICOM; #42 steps 3 and 4).
+	if c, _ := p.Compression(); !isRawCompression(c) {
+		return fmt.Errorf("compression %d: channels are read from LZW, Deflate or uncompressed data only so far (#42)", c)
+	}
 	if spp, ok := p.SamplesPerPixel(); ok && spp != 1 {
 		return fmt.Errorf("%d samples per pixel, want 1", spp)
 	}

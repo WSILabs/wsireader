@@ -129,6 +129,8 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 				if err := checkChannelPage(basePage); err != nil {
 					return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
 				}
+			} else if err := checkSingleGrayPage(basePage); err != nil {
+				return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
 			}
 			baseSize, err := pageDims(basePage)
 			if err != nil {

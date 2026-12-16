@@ -33,7 +33,12 @@ is archived.
     that names what is missing: 16-bit channels (#42 step 2), more than one
     focal plane (#42 step 5), more than one time point (wsireader has no time
     axis), other pixel types, palette directories, and planes stored in
-    another file.
+    another file. Also refused: channels compressed with JPEG or JPEG 2000
+    (gray decodes only from LZW, Deflate or uncompressed data so far; those
+    come with #42 steps 3 and 4), and a single-directory image with one gray
+    sample per pixel in one of those raw codecs. Such an image used to open
+    as RGB and fail every tiled read; with no sample of it at hand, it is
+    refused clearly. A single 1-sample JPEG image still opens, as RGB.
 - **OME-TIFF stripped levels in LZW, Deflate or no compression** (#42).
   LuCa-7color stores levels 3–5 of each channel in strips of one row each
   (level 3: 4,320 strips).
@@ -61,7 +66,10 @@ is archived.
   - **Resampling:** the `resample` kernels (and the internal box halver)
     take Gray8 images, so scaled reads, `ScaledStrips` and
     `Plane.RenderThumbnail` work on channel planes. Source and destination
-    must have the same format. RGB8 and RGBA8 output is byte-identical.
+    must have the same format. RGB8 and RGBA8 output is byte-identical. The
+    public `resample` package now refuses a zero-format image with
+    `decoder.ErrUnsupportedPixelFormat`; it used to treat one as RGB8. Set
+    the image's `Format`, as `decoder.NewImageFormat` does.
 - **Composites of channels.** `Pyramid.RenderComposite(z, src, out, d,
   mode)` renders the channels at focal plane `z` as one RGB8 image: the
   level-0 rectangle `src`, resampled to `out`, each visible channel tinted

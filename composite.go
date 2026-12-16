@@ -349,9 +349,11 @@ var defaultPalette = [...]RGB{
 
 // displayKey identifies a cached DisplayDefaults result: the pyramid (a
 // pointer into the Slide's navigation) and the focal plane.
+// displayKey names one pyramid's focal plane by index, not by *Pyramid, so a
+// caller holding a copy of a Pyramid shares the cached entry instead of
+// adding one per copy.
 type displayKey struct {
-	pyr *Pyramid
-	z   int
+	pyramid, z int
 }
 
 // displayEntry is one cached DisplayDefaults result. mu serializes its
@@ -403,7 +405,7 @@ func (pyr *Pyramid) DisplayDefaults(z int) ([]ChannelDisplay, error) {
 	if len(planes) == 0 {
 		return nil, nil
 	}
-	v, _ := planes[0].slide.displays.LoadOrStore(displayKey{pyr, z}, &displayEntry{})
+	v, _ := planes[0].slide.displays.LoadOrStore(displayKey{pyr.Index, z}, &displayEntry{})
 	e := v.(*displayEntry)
 	e.mu.Lock()
 	defer e.mu.Unlock()
