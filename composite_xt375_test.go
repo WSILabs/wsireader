@@ -175,7 +175,10 @@ func TestCompositeXT375Thumbnail(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			comp, err := pyr.RenderComposite(0, wsireader.Region{Size: pyr.Size()}, tc.want, defs, wsireader.CombineAdd)
+			if pyr.ThumbnailCombine() != wsireader.CombineMax {
+				t.Fatalf("ThumbnailCombine = %v for 22 channels, want CombineMax", pyr.ThumbnailCombine())
+			}
+			comp, err := pyr.RenderComposite(0, wsireader.Region{Size: pyr.Size()}, tc.want, defs, wsireader.CombineMax)
 			if err != nil {
 				t.Fatal(err)
 			}

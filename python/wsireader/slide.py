@@ -785,7 +785,8 @@ class Slide:
 
         Brightfield: the :attr:`default` plane. Fluorescence: the composite of
         pyramid 0's channels at the nominal focal plane with
-        :meth:`Pyramid.display_defaults` and ``mode="add"``, RGB.
+        :meth:`Pyramid.display_defaults`, ``mode="add"`` for up to 7 channels
+        and ``mode="max"`` for more (adding many channels saturates), RGB.
 
         Fits the plane within the given bounding box, preserving aspect ratio
         and never upscaling past level 0. Pass one axis (the other is derived);

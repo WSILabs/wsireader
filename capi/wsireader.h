@@ -496,8 +496,8 @@ WR_API int wr_render_composite(wr_slide s, int32_t pyramid, int32_t z,
  * wr_read_region_scaled. The thumbnail is of the default plane on a
  * brightfield slide; on a fluorescence slide it is the composite of pyramid
  * 0's channels (wr_render_composite of the whole slide at the nominal focal
- * plane with wr_display_defaults and WR_COMBINE_ADD), RGB, also readable as
- * RGBA. */
+ * plane with wr_display_defaults, WR_COMBINE_ADD for up to 7 channels and
+ * WR_COMBINE_MAX for more), RGB, also readable as RGBA. */
 WR_API int wr_thumbnail(wr_slide s, int32_t max_w, int32_t max_h,
                         const wr_decode_opts* opts, wr_pixels* px);
 WR_API int wr_macro(wr_slide s, int32_t max_w, int32_t max_h,

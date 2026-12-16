@@ -70,7 +70,7 @@ func (p *Plane) ThumbnailSize(bounds Size) (Size, error) {
 // channels (more than one channel, or a 1-sample nominal plane) renders
 // the composite of its channels at the nominal focal plane: RenderComposite
 // of the whole level-0 area with DisplayDefaults(NominalFocalPlane) and
-// CombineAdd. That image is RGB8; WithFormat(RGBA8) widens it with opaque
+// ThumbnailCombine(). That image is RGB8; WithFormat(RGBA8) widens it with opaque
 // alpha, and any other format fails with an error wrapping
 // decoder.ErrUnsupportedPixelFormat. WithResampleKernel applies to the
 // channel reads; WithScale is ignored, and WithSRGB is a no-op (the
@@ -98,16 +98,27 @@ func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.I
 		return nil, err
 	}
 	src := Region{Size: pl.Levels[0].Size}
-	img, err := p.renderComposite(p.NominalFocalPlane, src, out, d, CombineAdd, cfg.kernel)
+	img, err := p.renderComposite(p.NominalFocalPlane, src, out, d, p.ThumbnailCombine(), cfg.kernel)
 	if err != nil {
 		return nil, err
 	}
 	return convertTo(img, f)
 }
 
+// ThumbnailCombine is the mode a composite thumbnail combines the channels
+// with: CombineAdd for up to 7 channels (each default color then differs,
+// and colors blend), CombineMax for more (adding many channels saturates:
+// a 22-channel panel added is almost all white).
+func (p *Pyramid) ThumbnailCombine() Combine {
+	if len(p.Channels) <= len(defaultPalette) {
+		return CombineAdd
+	}
+	return CombineMax
+}
+
 // RendersComposite reports whether RenderThumbnail renders the pyramid's
 // channels as a composite (DisplayDefaults at the nominal focal plane,
-// CombineAdd, RGB8) rather than its nominal plane: when the pyramid has
+// ThumbnailCombine, RGB8) rather than its nominal plane: when the pyramid has
 // several channels, or its one channel is a 1-sample (fluorescence)
 // channel. A brightfield pyramid renders its RGB plane.
 func (p *Pyramid) RendersComposite() bool {

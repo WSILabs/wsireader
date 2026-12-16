@@ -355,3 +355,34 @@ func TestCompositeThumbnail16(t *testing.T) {
 		t.Errorf("Plane.RenderThumbnail: %v, %v; want Gray16 25 wide", g, err)
 	}
 }
+
+// TestThumbnailCombine: composite thumbnails add up to 7 channels (one
+// default color each) and take the max beyond, where adding saturates.
+func TestThumbnailCombine(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want Combine
+	}{{1, CombineAdd}, {5, CombineAdd}, {7, CombineAdd}, {8, CombineMax}, {22, CombineMax}} {
+		_, pyr := openChannels(t, defaults16Reader(gray16Channels(tc.n)))
+		if got := pyr.ThumbnailCombine(); got != tc.want {
+			t.Fatalf("%d channels: ThumbnailCombine = %v, want %v", tc.n, got, tc.want)
+		}
+		bounds := Size{W: 25}
+		img, err := pyr.RenderThumbnail(bounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := pyr.DisplayDefaults(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pl, _ := pyr.Plane(0, 0)
+		want, err := pyr.RenderComposite(0, Region{Size: pl.Levels[0].Size}, Size{W: img.Width, H: img.Height}, d, tc.want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(img.Pix, want.Pix) {
+			t.Errorf("%d channels: thumbnail isn't the %v composite", tc.n, tc.want)
+		}
+	}
+}
