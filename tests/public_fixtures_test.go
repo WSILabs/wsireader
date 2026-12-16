@@ -33,6 +33,8 @@ var publicFixtures = []string{
 	"dicom/IDC-TCGA-STAD",
 	"dicom/IDC-TCGA-HNSC",
 	"dicom/IDC-HTAN-OHSU",
+	"dicom/IDC-HTAN-WUSTL",
+	"dicom/IDC-HTAN-TNP-SARDANA",
 	"mrxs/CMU-1-Saved-1_2.mrxs",
 	"mrxs/CMU-1-Saved-1_2",
 	"mrxs/CMU-1-Saved-1_16.mrxs",
