@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.83.0] — 2026-12-16
+
 ### Added
 
 - **Fluorescence Leica SCN: channels as planes** (#42 step 3). A

@@ -1,10 +1,8 @@
 # Channels and focal planes: design (#42)
 
-Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; steps 1 and 2
-shipped in v0.82.0 (see "Step 1 decisions" and "Step 2 decisions" under
-"Order of work"); steps 3 and 4 are implemented on branches
-`feat/42-step3` and `feat/42-step4` (see "Step 3 decisions" and "Step 4
-decisions"). Steps 1–2 settle the plane API. The sketches below predate
+Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0, steps 1 and 2
+in v0.82.0, steps 3 and 4 in v0.83.0 (see the step decisions under "Order
+of work"). Steps 1–2 settle the plane API. The sketches below predate
 the code; where they differ, the code and the step notes are final. It
 builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
@@ -432,8 +430,8 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet | **shipped, v0.81.0** |
 | 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **shipped, v0.82.0** |
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
-| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **implemented** (`feat/42-step3`) |
-| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **implemented** (`feat/42-step4`) |
+| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **shipped, v0.83.0** |
+| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **shipped, v0.83.0** |
 | 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
 | blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |

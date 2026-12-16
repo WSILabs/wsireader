@@ -285,6 +285,32 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   1,936 false diffs); packing wsi-fixtures on Windows, the local
   `fixtures/` lacks most binaries and autocrlf makes sidecars CRLF (take
   them from `git cat-file`).
+- **v0.83.0 (2026-12-16):** **Fluorescence Leica SCN and DICOM channels**
+  (#42 steps 3–4) **+ resampling edge fixes** (#77, #79). SCN: a
+  fluorescence main scan (one 1-sample JPEG directory per level and
+  channel) opens as one Gray8 plane per channel, with names, colors and
+  filter settings from `<channelSettings>`; the JPEG codec decodes a
+  1-component JPEG to Gray8. DICOM: a series whose optical paths are all
+  epifluorescence (DCM 111743), one instance per (level, path) as in every
+  IDC fluorescence collection, opens as one Gray8/Gray16 plane per path,
+  numerically ordered by Optical Path Identifier, even with one path (fixes
+  #41); the JPEG 2000 codec decodes 1-component codestreams to Gray8/Gray16.
+  Layouts without a sample (several regions or paths per instance, Z,
+  signed or partly stored samples, HTJ2K channels) are refused, naming what
+  is missing; `OpenFile` now reports DICOM refusals instead of "unknown
+  format". Gates: Leica-Fluorescence-1 every tile vs tifffile (432);
+  OHSU/WUSTL/HMS/Sardana every channel and level vs wsidicom + pydicom;
+  composites vs NumPy; brightfield byte-identical. wsi-fixtures v14 adds
+  IDC-HTAN-WUSTL and a Sardana level. Fixes found on the way:
+  `DecodedTileInto` into padded rows on every compressed codec (and NDPI's
+  fallback); the JPEG decoder checks a caller's `Dst`. Resampling: bilinear
+  upscaling clamps its coordinates (the edge "darkening" and wrap were both
+  extrapolation with weight −0.25), Box edges are exact integers (the last
+  pixel was dropped at some ratios); the hash gate showed no default read
+  affected. Lessons: an independent review after each step found real bugs
+  every time (an `OpenFile` fall-through that swallowed DICOM messages, a
+  single-path regression, NDPI's padded fallback); `go test -race ./...`
+  can exhaust this machine's memory, so use `-p 2`.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
