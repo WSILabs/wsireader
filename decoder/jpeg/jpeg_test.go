@@ -159,3 +159,40 @@ func TestDecodeGray8FromColorRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeDstChecked: a caller's Dst must match the decoded format and be
+// large enough; a padded Dst gets its rows at its own pitch. Before, a
+// Dst of the wrong format was filled and mislabeled, and a short one was
+// overrun.
+func TestDecodeDstChecked(t *testing.T) {
+	src := grayJPEG(t, 40, 24)
+	f, _ := decoder.Get("jpeg")
+	d := f.New()
+	defer d.Close()
+	if _, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.Gray8, Dst: decoder.NewImageFormat(40, 24, decoder.RGB8)}); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
+		t.Errorf("Gray8 into an RGB8 Dst: err %v, want ErrUnsupportedPixelFormat", err)
+	}
+	short := &decoder.Image{Width: 40, Height: 24, Format: decoder.RGB8, Pix: make([]byte, 40*24)}
+	if _, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.RGB8, Dst: short}); !errors.Is(err, decoder.ErrDestinationSize) {
+		t.Errorf("RGB8 into a Gray8-sized buffer: err %v, want ErrDestinationSize", err)
+	}
+	want, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.Gray8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	padded := &decoder.Image{Width: 40, Height: 24, Format: decoder.Gray8, Stride: 45, Pix: make([]byte, 45*24)}
+	for i := range padded.Pix {
+		padded.Pix[i] = 0xAB
+	}
+	if _, err := d.Decode(src, decoder.DecodeOptions{Format: decoder.Gray8, Dst: padded}); err != nil {
+		t.Fatal(err)
+	}
+	for y := 0; y < 24; y++ {
+		if !bytes.Equal(padded.Pix[y*45:y*45+40], want.Pix[y*40:(y+1)*40]) {
+			t.Fatalf("padded Dst: row %d differs", y)
+		}
+		if b := padded.Pix[y*45+40 : (y+1)*45]; !bytes.Equal(b, []byte{0xAB, 0xAB, 0xAB, 0xAB, 0xAB}) {
+			t.Fatalf("padded Dst: row %d padding overwritten: % x", y, b)
+		}
+	}
+}

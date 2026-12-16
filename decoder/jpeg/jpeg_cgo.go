@@ -169,6 +169,10 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 		pixelFormat, bpp = C.TJPF_GRAY, 1
 	}
 
+	// A caller's Dst must hold the decoded format: libjpeg-turbo writes
+	// outH rows of outW*bpp bytes at Dst's row pitch, and a wrong format
+	// or a short buffer would label or overrun it.
+	stride := outW * bpp
 	var dst *decoder.Image
 	if opts.Dst == nil {
 		dst = decoder.NewImageFormat(outW, outH, format)
@@ -178,12 +182,23 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 				opts.Dst.Width, opts.Dst.Height, outW, outH, decoder.ErrDestinationSize)
 		}
 		dst = opts.Dst
-		if dst.Format.IsZero() {
+		switch {
+		case dst.Format.IsZero():
 			dst.Format = format
+		case dst.Format != format:
+			return nil, fmt.Errorf("decoder/jpeg: %w: dst is %v, decoding to %v",
+				decoder.ErrUnsupportedPixelFormat, dst.Format, format)
 		}
+		if dst.Stride == 0 {
+			dst.Stride = stride
+		}
+		if dst.Stride < stride || len(dst.Pix) < dst.Stride*(outH-1)+stride {
+			return nil, fmt.Errorf("decoder/jpeg: dst stride %d, %d bytes: too small for %dx%d %v: %w",
+				dst.Stride, len(dst.Pix), outW, outH, format, decoder.ErrDestinationSize)
+		}
+		stride = dst.Stride
 	}
 
-	stride := outW * bpp
 	if rc := C.tjDecompress2(d.handle,
 		(*C.uchar)(unsafe.Pointer(&src[0])),
 		C.ulong(len(src)),

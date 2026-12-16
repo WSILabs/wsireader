@@ -52,17 +52,28 @@ is archived.
   - **Now:** `s.Default()` is channel 0 as Gray8, with the same raw tile
     bytes. Reads default to Gray8, and the thumbnail is the composite of
     the channels. `WithSRGB` is a no-op on it.
-  - **Unchanged:** brightfield SCN.
+  - **Unchanged:** brightfield SCN, and a fluorescence scan with a single
+    channel, which still opens as one RGB plane (no sample has one).
 
 ### Fixed
 
 - **`DecodedTileInto` into a destination with padded rows on JPEG, JPEG 2000
   and the other compressed codecs.** Found during #42 step 3.
   - **Before:** the codecs wrote packed rows over the padding, so every row
-    after the first landed in the wrong place. v0.82.0 fixed only LZW,
-    Deflate and uncompressed tiles.
-  - **Now:** such a destination gets the tile decoded into a packed buffer,
-    then copied row by row. The NDPI fast path already handled it.
+    after the first landed in the wrong place. NDPI did too on edge tiles
+    and scaled reads, where its fast path falls back to the codec. v0.82.0
+    fixed only LZW, Deflate and uncompressed tiles.
+  - **Now:** a padded destination is never handed to a decoder. The tile is
+    decoded into a packed buffer, then copied row by row.
+- **The JPEG decoder checks a caller's `Dst`** (for direct users of the
+  `decoder` package; reads through a `Slide` always passed a matching one).
+  - **Before:** only its size was checked. A `Dst` of another format was
+    filled and kept its label, and one with a short `Pix` was written past
+    its end.
+  - **Now:** a `Dst` whose `Format` differs from the decoded format fails
+    with `decoder.ErrUnsupportedPixelFormat`, and one too small with
+    `decoder.ErrDestinationSize`. A padded `Dst` gets its rows at its own
+    `Stride`.
 
 ### Tests
 

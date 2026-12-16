@@ -165,16 +165,27 @@ func needsExplicitTileDims(c Compression) bool {
 func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
 	native := s.planeFormat(image)
 	cfg := newDecodeConfig(opts, native)
+	// Codecs write packed rows (libjpeg-turbo, OpenJPEG and the rest take no
+	// row pitch from Dst), so a destination with padded rows is never handed
+	// to a decoder as Dst: the tile is decoded into a packed buffer and
+	// copied row by row.
+	packed := dst.Stride == dst.Width*cfg.format.BytesPerPixel()
 
 	if dr, ok := s.r.(decodedTiler); ok {
 		// v0.29 Layer 2: pass dst as opts.Dst so the fast path can
 		// write directly into it (eliminating the v0.28 copy step).
 		// Fast-path impls that ignore Dst still return a fresh Image;
-		// the out != dst branch below covers that defensively.
+		// the out != dst branch below covers that defensively. A padded
+		// dst isn't passed: a fast path's codec fallback (NDPI edge
+		// tiles, scaled reads) would write packed rows into it.
+		fastDst := dst
+		if !packed {
+			fastDst = nil
+		}
 		out, err := dr.ImageDecodedTile(image, level, tx, ty, decoder.DecodeOptions{
 			Format: cfg.format,
 			Scale:  cfg.scale,
-			Dst:    dst,
+			Dst:    fastDst,
 		})
 		if err == nil {
 			if out == dst {
@@ -219,10 +230,7 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 		}
 		return convertInto(out, dst)
 	}
-	// Codecs write packed rows (libjpeg-turbo, OpenJPEG and the rest take no
-	// row pitch from Dst), so a destination with padded rows is decoded into
-	// a packed scratch and copied row by row.
-	if dst.Stride != dst.Width*cfg.format.BytesPerPixel() {
+	if !packed {
 		scratch := decoder.NewImageFormat(dst.Width, dst.Height, cfg.format)
 		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: cfg.format, Dst: scratch})
 		if err != nil {

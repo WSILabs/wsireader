@@ -553,9 +553,13 @@ Decided 2026-12-16, with no new API:
   is "distributable" with credit, not a public license, so it stays local
   (the tifffile gate and the pinned tests run there). CI runs tiny
   synthetic SCN files that store channels the same way.
+- **Single-channel fluorescence** (SizeC 1) stays one RGB plane, as
+  before: no sample has one.
 - **Found and fixed:** `DecodedTileInto` into a padded destination wrote
-  packed rows on every compressed codec (JPEG, JPEG 2000, …); it now
-  decodes into a packed buffer and copies row by row.
+  packed rows on every compressed codec (JPEG, JPEG 2000, …) and on NDPI's
+  fast-path fallback (edge tiles, scaled reads); a padded destination is
+  now never handed to a decoder. The JPEG decoder also checks a caller's
+  `Dst` format and size (it used to mislabel or overrun one).
 
 ## Migration (step 0)
 
