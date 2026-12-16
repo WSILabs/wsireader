@@ -205,9 +205,10 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 		return err
 	}
 	defer pool.Return(dec)
-	// Raw codecs copy the stored samples verbatim (see imageDecodedTile):
-	// decode into a stored-layout scratch when dst is wider, then widen.
-	if needsExplicitTileDims(lvl.Compression) && dst.Format != native {
+	// Raw codecs copy the stored samples verbatim into a tightly packed Dst
+	// (see imageDecodedTile): decode into a stored-layout scratch when dst
+	// is wider or its rows are padded, then copy row by row.
+	if needsExplicitTileDims(lvl.Compression) && (dst.Format != native || dst.Stride != dst.Width*native.BytesPerPixel()) {
 		scratch := decoder.NewImageFormat(dst.Width, dst.Height, native)
 		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: native, Dst: scratch})
 		if err != nil {
