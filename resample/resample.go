@@ -18,9 +18,9 @@ const (
 
 // Image returns a freshly-allocated Image at the requested output
 // dimensions, resampled from src using kernel k. The output format
-// matches src.Format, which must be Gray8, RGB8 or RGBA8. Image can't
-// report an error, so for any other format it returns an image left
-// unwritten (all zero); ImageInto returns the error instead.
+// matches src.Format, which must be Gray8, Gray16, RGB8, RGB16 or RGBA8.
+// Image can't report an error, so for any other format it returns an
+// image left unwritten (all zero); ImageInto returns the error instead.
 func Image(src *decoder.Image, outW, outH int, k Kernel) *decoder.Image {
 	dst := decoder.NewImageFormat(outW, outH, src.Format)
 	_ = ImageInto(src, dst, k) // can't fail for a supported format
@@ -29,9 +29,10 @@ func Image(src *decoder.Image, outW, outH int, k Kernel) *decoder.Image {
 
 // ImageInto writes the resampled output into dst (dimensions
 // determined by dst). src and dst must have the same format, one of
-// Gray8, RGB8 or RGBA8: resampling doesn't convert formats. Any other
-// format, the zero value included (it names no layout), fails with an
-// error wrapping decoder.ErrUnsupportedPixelFormat.
+// Gray8, Gray16, RGB8, RGB16 or RGBA8: resampling doesn't convert
+// formats. 16-bit samples are computed wide and clamped to [0, 65535]
+// (wide.go). Any other format, the zero value included (it names no
+// layout), fails with an error wrapping decoder.ErrUnsupportedPixelFormat.
 func ImageInto(src, dst *decoder.Image, k Kernel) error {
 	return imageInto(src, dst, k, nil)
 }
@@ -56,14 +57,15 @@ func checkDone(done func() error, row int) error {
 }
 
 // checkFormat accepts the formats the kernels handle: 8-bit samples, 1, 3
-// or 4 per pixel. The kernels index samples as bytes, so the sample count
-// is the format's BytesPerPixel.
+// or 4 per pixel, and 16-bit samples, 1 or 3 per pixel. The 8-bit kernels
+// index samples as bytes, so their sample count is the format's
+// BytesPerPixel; the 16-bit kernels use Samples.
 func checkFormat(f decoder.PixelFormat) error {
 	switch f {
-	case decoder.Gray8, decoder.RGB8, decoder.RGBA8:
+	case decoder.Gray8, decoder.RGB8, decoder.RGBA8, decoder.Gray16, decoder.RGB16:
 		return nil
 	}
-	return fmt.Errorf("%w: %v (Gray8, RGB8 or RGBA8 only)", decoder.ErrUnsupportedPixelFormat, f)
+	return fmt.Errorf("%w: %v (Gray8, Gray16, RGB8, RGB16 or RGBA8 only)", decoder.ErrUnsupportedPixelFormat, f)
 }
 
 func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
@@ -76,21 +78,32 @@ func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
 	if src.Format != dst.Format {
 		return fmt.Errorf("resample: format mismatch: src=%v dst=%v", src.Format, dst.Format)
 	}
-	// Gray8 takes the gray kernels where they exist (gray.go), so the RGB
-	// and RGBA loops stay as they are.
+	// Gray8 takes the gray kernels where they exist (gray.go) and 16-bit
+	// formats the wide ones (wide.go), so the RGB and RGBA loops stay as
+	// they are. Nearest copies whole pixels, so it serves every format.
 	gray := src.Format == decoder.Gray8
+	wide := src.Format.Bits == 16
 	switch k {
 	case Nearest:
 		return nearestInto(src, dst, done)
 	case Bilinear:
+		if wide {
+			return bilinear16(src, dst, done)
+		}
 		return bilinearInto(src, dst, done)
 	case Lanczos:
-		if gray {
+		switch {
+		case wide:
+			return lanczos16(src, dst, done)
+		case gray:
 			return lanczosGray(src, dst, done)
 		}
 		return lanczosInto(src, dst, done)
 	case Box:
-		if gray {
+		switch {
+		case wide:
+			return box16(src, dst, done)
+		case gray:
 			return boxGray(src, dst, done)
 		}
 		return boxInto(src, dst, done)

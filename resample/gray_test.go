@@ -110,11 +110,11 @@ func TestImageGray(t *testing.T) {
 	}
 }
 
-// Formats other than Gray8, RGB8 and RGBA8 are refused with
+// Formats other than Gray8, Gray16, RGB8, RGB16 and RGBA8 are refused with
 // ErrUnsupportedPixelFormat, the zero value too; differing formats are
 // refused because resampling doesn't convert.
 func TestImageIntoFormats(t *testing.T) {
-	for _, f := range []decoder.PixelFormat{{}, decoder.Gray16, decoder.RGB16, {Samples: 2, Bits: 8}} {
+	for _, f := range []decoder.PixelFormat{{}, {Samples: 2, Bits: 8}, {Samples: 4, Bits: 16}, {Samples: 1, Bits: 12}} {
 		for _, k := range []Kernel{Nearest, Bilinear, Lanczos, Box} {
 			src := &decoder.Image{Width: 4, Height: 4, Stride: 12, Format: f, Pix: make([]byte, 48)}
 			dst := &decoder.Image{Width: 2, Height: 2, Stride: 12, Format: f, Pix: make([]byte, 24)}
@@ -126,6 +126,8 @@ func TestImageIntoFormats(t *testing.T) {
 	pairs := [][2]decoder.PixelFormat{
 		{decoder.Gray8, decoder.RGB8}, {decoder.RGB8, decoder.Gray8},
 		{decoder.Gray8, decoder.RGBA8}, {decoder.RGBA8, decoder.Gray8},
+		{decoder.Gray16, decoder.Gray8}, {decoder.Gray8, decoder.Gray16},
+		{decoder.RGB16, decoder.RGB8}, {decoder.Gray16, decoder.RGB16},
 	}
 	for _, p := range pairs {
 		src := decoder.NewImageFormat(4, 4, p[0])

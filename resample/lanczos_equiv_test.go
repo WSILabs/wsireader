@@ -1,6 +1,7 @@
 package resample
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 
@@ -9,10 +10,17 @@ import (
 
 // lanczosNaiveRef is a copy of the original non-separable 2-D Lanczos
 // convolution, changed only to take its sample count from the format
-// (Gray8 1, RGB8 3, RGBA8 4). It is the correctness oracle for the separable
-// rewrite: lanczosSeparableInto must match it to within 1 LSB per channel.
+// (Gray8 1, RGB8 3, RGBA8 4) and to read and write 16-bit samples (Gray16,
+// RGB16, clamped to 65,535). It is the correctness oracle for the separable
+// rewrite: lanczosSeparableInto and lanczos16 must match it to within 1 LSB
+// per channel.
 func lanczosNaiveRef(src, dst *decoder.Image) error {
 	bpp := src.Format.BytesPerPixel()
+	spp, maxV := bpp, 255.0
+	wide := src.Format.Bits == 16
+	if wide {
+		spp, maxV = int(src.Format.Samples), 65535
+	}
 	scaleX := float64(src.Width) / float64(dst.Width)
 	scaleY := float64(src.Height) / float64(dst.Height)
 	supportX := lanczosA
@@ -51,8 +59,14 @@ func lanczosNaiveRef(src, dst *decoder.Image) error {
 					wx := lanczosWeight((float64(sx) - centerX) / scaleX)
 					w := wx * wy
 					off := sy*src.Stride + sx*bpp
-					for c := 0; c < bpp; c++ {
-						acc[c] += float64(src.Pix[off+c]) * w
+					for c := 0; c < spp; c++ {
+						var p float64
+						if wide {
+							p = float64(binary.LittleEndian.Uint16(src.Pix[off+2*c:]))
+						} else {
+							p = float64(src.Pix[off+c])
+						}
+						acc[c] += p * w
 					}
 					wSum += w
 				}
@@ -61,14 +75,18 @@ func lanczosNaiveRef(src, dst *decoder.Image) error {
 			if wSum == 0 {
 				wSum = 1
 			}
-			for c := 0; c < bpp; c++ {
+			for c := 0; c < spp; c++ {
 				v := acc[c]/wSum + 0.5
 				if v < 0 {
 					v = 0
-				} else if v > 255 {
-					v = 255
+				} else if v > maxV {
+					v = maxV
 				}
-				dst.Pix[dstOff+c] = byte(v)
+				if wide {
+					binary.LittleEndian.PutUint16(dst.Pix[dstOff+2*c:], uint16(v))
+				} else {
+					dst.Pix[dstOff+c] = byte(v)
+				}
 			}
 		}
 	}

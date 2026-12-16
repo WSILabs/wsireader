@@ -28,7 +28,7 @@ func lanczosWeight(x float64) float64 {
 // loops. Output matches the original non-separable convolution to within
 // 1 LSB per channel (TestLanczosSeparableEquivalence). Handles Gray8,
 // RGB8 and RGBA8 (1, 3 or 4 bpp) via src/dst.Stride; imageInto sends
-// Gray8 to lanczosGray.
+// Gray8 to lanczosGray and 16-bit formats to lanczos16.
 func lanczosInto(src, dst *decoder.Image, done func() error) error {
 	return lanczosSeparableInto(src, dst, done)
 }
