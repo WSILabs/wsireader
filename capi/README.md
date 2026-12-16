@@ -4,7 +4,7 @@
 consumer: the Python binding (`python/`) and native desktop apps. The public
 header is [`wsireader.h`](wsireader.h). The design and its conventions are in
 [`docs/superpowers/specs/2026-11-23-capi-design.md`](../docs/superpowers/specs/2026-11-23-capi-design.md);
-API 2.0's model is in
+API 2.0's model, and 2.1's channel display and composites, are in
 [`docs/superpowers/specs/2026-12-14-planes-design.md`](../docs/superpowers/specs/2026-12-14-planes-design.md).
 
 This is a separate Go module, so its cgo dependency never reaches users of
@@ -31,10 +31,11 @@ under `WR_DECODE_SRGB`); `wr_associated_icc_profile` and
 | `capi.go` | `//export` functions, buffer conventions |
 | `handles.go` | the handle table behind `wr_slide`, `wr_plane` and `wr_level` |
 | `json.go`, `enums.go`, `errmap.go`, `version.go` | metadata/TIFF-tag/DICOM-series JSON, frozen enum codes and pixel formats, Go error → status code mapping, version and codec probes |
-| `internal.h` | frozen API 2.0 struct layouts and the struct-growth rules |
+| `internal.h` | frozen struct layouts (API 2.0, and 2.1 for `wr_channel_display`) and the struct-growth rules |
 | `errors.c` | per-thread last error |
-| `header_test.go`, `handles_test.go`, `json_test.go`, `pixels_test.go` | header ↔ `//export` sync, frozen constants and struct layouts, `.def` freshness; handle semantics (same handle on repeat, invalid after close, close drains calls); JSON schemas; pixel formats |
-| `test/smoke.c`, `test/threads.c`, `test/dlopen.c` | C tests against a built library and a real slide (`smoke <slide> [dicom-folder]`); run-time loading (`dlopen`) |
+| `header_test.go`, `handles_test.go`, `json_test.go`, `pixels_test.go`, `channels_test.go` | header ↔ `//export` sync, frozen constants and struct layouts, `.def` freshness; handle semantics (same handle on repeat, invalid after close, close drains calls); JSON schemas; pixel formats; display defaults, composites, thumbnails and gray reads against the Go library (on samples under `$WSIREADER_TESTDIR`) |
+| `testcalls.go` | helpers for those tests, which can't use cgo themselves (not exported to C) |
+| `test/smoke.c`, `test/threads.c`, `test/dlopen.c` | C tests against a built library and a real slide (`smoke <slide> [dicom-folder]`; with `$WSIREADER_TESTDIR` set, also the channel calls on `ome-tiff/LuCa-7color_crop.ome.tiff`); run-time loading (`dlopen`) |
 
 ## API 2.0: pyramids, planes and levels
 
@@ -72,8 +73,10 @@ wr_close(s);                                   /* pl and lv become invalid */
   `wr_default_plane(s, &pl)` return plane handles; `wr_plane_info_get` gives
   the plane's `pyramid`, `c`, `z`, native `samples`/`bits` and `level_count`;
   `wr_level_get(pl, level, &lv)` returns a level handle and
-  `wr_level_info_get(lv, ...)` describes it. Today every reader reports one
-  RGB plane per pyramid: channel 0 at focal plane 0.
+  `wr_level_info_get(lv, ...)` describes it. A brightfield slide has one RGB
+  plane per pyramid: channel 0 at focal plane 0. A fluorescence OME-TIFF
+  whose 8-bit channels are stored as separate images has one gray plane per
+  channel (see API 2.1 below).
 - **Handles.** Plane and level handles belong to their slide: there is no
   function to free them; they stay valid until `wr_close` of the slide, which
   waits for calls in flight through them, and any use after that returns
@@ -85,17 +88,20 @@ wr_close(s);                                   /* pl and lv become invalid */
   `wr_tile_prefix`, `wr_tile_decoded`, `wr_tile_stitched`, `wr_read_region`,
   `wr_tiff_tags_json`. `wr_read_region_scaled` takes a `wr_plane`. Slide-level
   calls (`wr_thumbnail`, `wr_macro`, metadata, ICC, sources, associated images,
-  DICOM listing) keep their `wr_slide`.
+  DICOM listing, and 2.1's `wr_display_defaults` and `wr_render_composite`)
+  keep their `wr_slide`.
 - **Pixels.** The output struct is `wr_pixels`; its format is `samples` ×
   `bits` (bits per sample; 16-bit samples are little-endian), and it takes
   `stride * (height - 1) + width * samples * bits / 8` bytes.
   `wr_decode_opts.samples`/`bits` ask for a format: both 0 (the default) is
   the source's native format (`wr_plane_info`; RGB for `wr_macro` and
   associated images), setting only one is `WR_ERR_ARG`, and a format the
-  source can't produce is `WR_ERR_UNSUPPORTED`, for a size query too. Every
-  plane today is RGB, 3 × 8, and can also be read as RGBA, 4 × 8 (alpha
-  0xFF).
-- **Metadata JSON** (`wr_metadata_json`, `"api_version": [2, 0]`): each
+  source can't produce is `WR_ERR_UNSUPPORTED`, for a size query too.
+  Formats only widen, without loss: an RGB plane (3 × 8) also reads as RGBA
+  (4 × 8, alpha 0xFF); a gray channel plane (1 × 8) also reads as RGB or
+  RGBA, the gray value replicated. RGB never reads as gray. Out-of-image
+  pixels are white on an RGB plane and 0 (no signal) on a gray one.
+- **Metadata JSON** (`wr_metadata_json`, `"api_version": [2, minor]`): each
   `pyramids[]` entry gains `channels` (`name`, `samples`, `bits_stored`,
   `color` as `[r, g, b]` or `null`, `component`, `properties`),
   `focal_planes` (`offset_microns`) and `nominal_focal_plane`. Its `levels`
@@ -119,11 +125,70 @@ wr_close(s);                                   /* pl and lv become invalid */
 | bytes per pixel 3 or 4 | `samples * bits / 8` |
 | metadata JSON `pyramids[].levels[].focal_plane` | `pyramids[].focal_planes[]`, `nominal_focal_plane` |
 
+## API 2.1: channel display and composites
+
+A fluorescence pyramid holds one gray plane (1 × 8) per channel. Reading a
+channel plane is an ordinary read: `wr_plane_get(s, pyramid, c, z, &pl)`,
+then `wr_read_region` / `wr_read_region_scaled` return `samples` 1 (or RGB /
+RGBA with the value replicated, if asked). To see the channels together,
+2.1 adds a composite: each visible channel's samples go through a linear
+display window onto a color, and the colors combine per pixel.
+
+- **`wr_channel_display`** (48 bytes; `struct_size` first): `channel`,
+  `color_rgb[3]`, `visible` (`int32_t`, nonzero = shown), the window
+  `start`/`end` in stored units, and the data range `min`/`max` (slider
+  bounds; the render doesn't use them). Its minimum `struct_size` is its 2.1
+  size. In an array, set `struct_size` in every element.
+- **`wr_display_defaults(s, pyramid, z, out, cap, &count)`**: one entry per
+  channel, in channel order. `color_rgb` is the file's channel color, else a
+  palette by channel index (blue, green, red, cyan, magenta, yellow, white);
+  `start`/`end` are the 0.1st / 99.9th percentiles of the channel's coarsest
+  level; `min`/`max` 0 / 255; `visible` 1. `out == NULL` is a size query
+  (`count` = the channel count); `cap < count` is `WR_ERR_BUFFER` with
+  `count` set, the same convention as the byte outputs. A brightfield
+  pyramid (RGB, no display window) is `WR_ERR_UNSUPPORTED`.
+- **`wr_render_composite(s, pyramid, z, x, y, w, h, out_w, out_h, d, n,
+  mode, &px)`**: the level-0 region resampled to `out_w` × `out_h`, RGB 3 × 8,
+  with the size query and capacity rules of `wr_read_region_scaled`.
+  `mode` is `WR_COMBINE_ADD` (add per component, saturating at 255: OMERO)
+  or `WR_COMBINE_MAX` (the largest per component: "lighten"); anything else
+  is `WR_ERR_ARG`. The exact math is in the header and in the Go
+  `Pyramid.RenderComposite`, and the output is byte-identical to it. An
+  out-of-range channel or `z` is `WR_ERR_RANGE`, a visible channel that isn't
+  1 × 8 `WR_ERR_UNSUPPORTED`; no visible entry renders black.
+- **`wr_thumbnail`** of a fluorescence slide is the composite of pyramid 0's
+  channels with `wr_display_defaults` and `WR_COMBINE_ADD`, RGB (it was the
+  default plane's gray in 2.0, which the composite can't produce). Brightfield
+  thumbnails are unchanged.
+- **`WR_DECODE_SRGB`** is a no-op on gray planes (read in any format) and on
+  composites: their samples are signal, not colors the slide's ICC profile
+  describes (`color_managed` = 0, no failure).
+
+```c
+wr_pyramid_info pi = {sizeof pi};
+wr_pyramid_info_get(s, 0, &pi);
+int32_t n = 0;
+wr_display_defaults(s, 0, pi.nominal_focal_plane, NULL, 0, &n);   /* size query */
+wr_channel_display* cd = calloc(n, sizeof *cd);
+for (int32_t i = 0; i < n; i++) cd[i].struct_size = sizeof *cd;
+wr_display_defaults(s, 0, pi.nominal_focal_plane, cd, n, &n);
+cd[1].end = 60;                                                   /* brighten channel 1 */
+cd[3].visible = 0;                                                /* hide channel 3 */
+
+wr_pixels px = {sizeof px};                                       /* size query: 3 x 8 */
+wr_render_composite(s, 0, pi.nominal_focal_plane, 0, 0, pi.width, pi.height,
+                    1024, 768, cd, n, WR_COMBINE_ADD, &px);
+px.capacity = (size_t)px.stride * px.height;
+px.data = malloc(px.capacity);
+wr_render_composite(s, 0, pi.nominal_focal_plane, 0, 0, pi.width, pi.height,
+                    1024, 768, cd, n, WR_COMBINE_ADD, &px);
+```
+
 ## DICOM series
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 0], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 1], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

@@ -1,0 +1,212 @@
+package main
+
+// Helpers for the Go tests, which can't use cgo themselves (cgo isn't
+// supported in _test.go files): they call the exported functions with C
+// structs in C memory and hand back Go values. Nothing here is exported to
+// C.
+
+/*
+#include <stdlib.h>
+#include <string.h>
+#include "wsireader.h"
+#include "internal.h"
+*/
+import "C"
+
+import (
+	"unsafe"
+
+	"github.com/wsilabs/wsireader"
+)
+
+// testPixels is a wr_pixels after a call: its output fields and, unless the
+// call was a size query, a copy of the buffer.
+type testPixels struct {
+	status                int
+	width, height, stride int
+	samples, bits         int
+	colorManaged          bool
+	data                  []byte
+}
+
+// testOpts are wr_decode_opts fields; a nil *testOpts passes NULL.
+type testOpts struct {
+	samples, bits int32
+	flags         uint32
+}
+
+// callPixels runs call with o and a wr_pixels in C memory: a size query
+// when capacity < 0, else a buffer of capacity bytes with row pitch stride
+// (0 = tight).
+func callPixels(o *testOpts, capacity, stride int, call func(*C.wr_decode_opts, *C.wr_pixels) C.int) testPixels {
+	px := (*C.wr_pixels)(C.calloc(1, C.size_t(unsafe.Sizeof(C.wr_pixels{}))))
+	defer C.free(unsafe.Pointer(px))
+	px.struct_size = C.uint32_t(unsafe.Sizeof(*px))
+	px.stride = C.int32_t(stride)
+	if capacity >= 0 {
+		px.data = (*C.uint8_t)(C.malloc(C.size_t(max(capacity, 1))))
+		defer C.free(unsafe.Pointer(px.data))
+		C.memset(unsafe.Pointer(px.data), 0xAB, C.size_t(max(capacity, 1)))
+		px.capacity = C.size_t(capacity)
+	}
+	var op *C.wr_decode_opts
+	if o != nil {
+		op = (*C.wr_decode_opts)(C.calloc(1, C.size_t(unsafe.Sizeof(C.wr_decode_opts{}))))
+		defer C.free(unsafe.Pointer(op))
+		op.struct_size = C.uint32_t(unsafe.Sizeof(*op))
+		op.samples, op.bits, op.flags = C.int32_t(o.samples), C.int32_t(o.bits), C.uint32_t(o.flags)
+	}
+	r := testPixels{status: int(call(op, px))}
+	r.width, r.height, r.stride = int(px.width), int(px.height), int(px.stride)
+	r.samples, r.bits = int(px.samples), int(px.bits)
+	r.colorManaged = px.color_managed != 0
+	if capacity >= 0 && r.status == statusOK {
+		r.data = C.GoBytes(unsafe.Pointer(px.data), C.int(capacity))
+	}
+	return r
+}
+
+func testPlaneGet(s uint64, pyramid, c, z int32) (uint64, int) {
+	var pl C.wr_plane
+	st := wr_plane_get(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(c), C.int32_t(z), &pl)
+	return uint64(pl), int(st)
+}
+
+func testLevelGet(pl uint64, level int32) (uint64, int) {
+	var lv C.wr_level
+	st := wr_level_get(C.wr_plane(pl), C.int32_t(level), &lv)
+	return uint64(lv), int(st)
+}
+
+func testReadRegion(lv uint64, x, y int64, w, h int32, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_read_region(C.wr_level(lv), C.int64_t(x), C.int64_t(y), C.int32_t(w), C.int32_t(h), op, px)
+	})
+}
+
+func testTileDecoded(lv uint64, x, y int32, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_tile_decoded(C.wr_level(lv), C.int32_t(x), C.int32_t(y), op, px)
+	})
+}
+
+func testReadRegionScaled(pl uint64, src wsireader.Region, out wsireader.Size, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_read_region_scaled(C.wr_plane(pl), C.int64_t(src.Origin.X), C.int64_t(src.Origin.Y),
+			C.int64_t(src.Size.W), C.int64_t(src.Size.H), C.int32_t(out.W), C.int32_t(out.H), op, px)
+	})
+}
+
+func testThumbnail(s uint64, maxW, maxH int32, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_thumbnail(C.wr_slide(s), C.int32_t(maxW), C.int32_t(maxH), op, px)
+	})
+}
+
+// testDisplays is a C array of wr_channel_display: n elements spaced
+// stride bytes apart (0 = sizeof), each with struct_size stride, the bytes
+// past the library's struct filled with 0xAB.
+type testDisplays struct {
+	p      unsafe.Pointer
+	n      int
+	stride uintptr
+}
+
+func newTestDisplays(n int, stride uintptr) *testDisplays {
+	if stride == 0 {
+		stride = unsafe.Sizeof(C.wr_channel_display{})
+	}
+	size := max(uintptr(n)*stride, 1)
+	t := &testDisplays{p: C.malloc(C.size_t(size)), n: n, stride: stride}
+	C.memset(t.p, 0xAB, C.size_t(size))
+	for i := 0; i < n; i++ {
+		t.setSize(i, uint32(stride))
+	}
+	return t
+}
+
+func (t *testDisplays) free() { C.free(t.p) }
+
+func (t *testDisplays) elem(i int) unsafe.Pointer { return unsafe.Add(t.p, uintptr(i)*t.stride) }
+
+func (t *testDisplays) setSize(i int, size uint32) { *(*C.uint32_t)(t.elem(i)) = C.uint32_t(size) }
+
+func (t *testDisplays) size(i int) uint32 { return uint32(*(*C.uint32_t)(t.elem(i))) }
+
+// set writes cd into element i, as much of it as the element's stride
+// holds, keeping its struct_size.
+func (t *testDisplays) set(i int, cd wsireader.ChannelDisplay) {
+	v := cDisplay(cd)
+	size := t.size(i)
+	C.memcpy(t.elem(i), unsafe.Pointer(&v), C.size_t(min(t.stride, unsafe.Sizeof(v))))
+	t.setSize(i, size)
+}
+
+// get reads element i (as much as the library's struct has).
+func (t *testDisplays) get(i int) wsireader.ChannelDisplay {
+	var v C.wr_channel_display
+	C.memcpy(unsafe.Pointer(&v), t.elem(i), C.size_t(min(t.stride, unsafe.Sizeof(v))))
+	return wsireader.ChannelDisplay{
+		Channel: int(v.channel),
+		Color:   wsireader.RGB{R: uint8(v.color_rgb[0]), G: uint8(v.color_rgb[1]), B: uint8(v.color_rgb[2])},
+		Start:   float64(v.start), End: float64(v.end),
+		Min: float64(v.min), Max: float64(v.max),
+		Visible: v.visible != 0,
+	}
+}
+
+// tail returns element i's bytes past the library's struct.
+func (t *testDisplays) tail(i int) []byte {
+	lib := unsafe.Sizeof(C.wr_channel_display{})
+	if t.stride <= lib {
+		return nil
+	}
+	return C.GoBytes(unsafe.Add(t.elem(i), lib), C.int(t.stride-lib))
+}
+
+// testDisplayDefaults calls wr_display_defaults with out = d (nil: NULL) and
+// cap; count NULL when nullCount.
+func testDisplayDefaults(s uint64, pyramid, z int32, d *testDisplays, capacity int32, nullCount bool) (count int32, status int) {
+	var out *C.wr_channel_display
+	if d != nil {
+		out = (*C.wr_channel_display)(d.p)
+	}
+	c := C.int32_t(-7)
+	cp := &c
+	if nullCount {
+		cp = nil
+	}
+	st := wr_display_defaults(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(z), out, C.int32_t(capacity), cp)
+	return int32(c), int(st)
+}
+
+// testRenderComposite calls wr_render_composite with the n entries of d
+// (nil: NULL).
+func testRenderComposite(s uint64, pyramid, z int32, src wsireader.Region, out wsireader.Size,
+	d *testDisplays, n, mode int32, capacity, stride int) testPixels {
+	var dp *C.wr_channel_display
+	if d != nil {
+		dp = (*C.wr_channel_display)(d.p)
+	}
+	return callPixels(nil, capacity, stride, func(_ *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_render_composite(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(z),
+			C.int64_t(src.Origin.X), C.int64_t(src.Origin.Y), C.int64_t(src.Size.W), C.int64_t(src.Size.H),
+			C.int32_t(out.W), C.int32_t(out.H), dp, C.int32_t(n), C.int32_t(mode), px)
+	})
+}
+
+// testLastError is the calling thread's last error message. The tests lock
+// their goroutine to a thread around a call and this.
+func testLastError() string {
+	var n C.size_t
+	msg := C.wr__error_msg(&n)
+	return C.GoStringN(msg, C.int(n))
+}
+
+func testSizeofChannelDisplay() uintptr { return unsafe.Sizeof(C.wr_channel_display{}) }
+
+// raw returns element i's bytes, stride of them.
+func (t *testDisplays) raw(i int) []byte { return C.GoBytes(t.elem(i), C.int(t.stride)) }
+
+// testClose is wr_close.
+func testClose(s uint64) int { return int(wr_close(C.wr_slide(s))) }

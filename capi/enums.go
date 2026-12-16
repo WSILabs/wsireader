@@ -58,6 +58,12 @@ var colorSourceCodes = map[wsireader.ColorSource]int32{
 	wsireader.ColorSourceSlide:   3,
 }
 
+// combineCodes are the WR_COMBINE_* modes of wr_render_composite (API 2.1).
+var combineCodes = map[wsireader.Combine]int32{
+	wsireader.CombineAdd: 0,
+	wsireader.CombineMax: 1,
+}
+
 var kernelCodes = map[int32]resample.Kernel{
 	1: resample.Nearest,
 	2: resample.Bilinear,
@@ -105,6 +111,16 @@ func truncateUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// combineFromCode is the Combine a WR_COMBINE_* code names.
+func combineFromCode(code int32) (wsireader.Combine, bool) {
+	for c, v := range combineCodes {
+		if v == code {
+			return c, true
+		}
+	}
+	return 0, false
 }
 
 // compressionFromCode is the inverse of compressionCode.

@@ -27,11 +27,14 @@
  *     wr_pixels (see below).
  *   - Every struct starts with struct_size: set it to sizeof(the struct).
  *     Structs only grow, by appending fields in minor versions. A library
- *     accepts any struct_size from the struct's API 2.0 size up: it reads and
- *     writes only the prefix both sides know, an input field the caller's
- *     struct lacks counts as 0 (its default), and the tail of a struct newer
- *     than the library is zeroed on output and ignored on input. API 1.x
- *     layouts are not accepted: check wr_api_version's major first.
+ *     accepts any struct_size from the struct's API 2.0 size up (for a
+ *     struct added later, its size in the version that added it): it reads
+ *     and writes only the prefix both sides know, an input field the
+ *     caller's struct lacks counts as 0 (its default), and the tail of a
+ *     struct newer than the library is zeroed on output and ignored on
+ *     input. In an array of structs, set struct_size in every element; the
+ *     library steps through the array by that size. API 1.x layouts are not
+ *     accepted: check wr_api_version's major first.
  *   - Enum values are int32_t constants, frozen once released.
  *   - All functions are safe to call concurrently from any thread.
  *     wr_close blocks until calls in flight on that slide have returned,
@@ -65,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 0
+#define WR_API_VERSION_MINOR 1
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -135,6 +138,11 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_CORRUPT_TILE_ERROR  0  /* corrupt tiles fail with WR_ERR_CORRUPT */
 #define WR_CORRUPT_TILE_BLANK  1  /* corrupt tiles read as blank */
 
+/* How wr_render_composite combines the visible channels' colors (since API
+ * 2.1). */
+#define WR_COMBINE_ADD  0  /* add per component, saturating at 255 (OMERO) */
+#define WR_COMBINE_MAX  1  /* the largest per component ("lighten") */
+
 /* Which ICC profile describes an associated image (wr_associated_info.
  * color_source). */
 #define WR_COLOR_SOURCE_UNKNOWN  0  /* not reported */
@@ -156,7 +164,11 @@ typedef uint64_t wr_level;                /* since API 2.0 */
  *    (WR_COLOR_SOURCE_SLIDE) with the slide's, under the same failure rule
  *    (wr_associated_srgb_check); one no profile describes
  *    (WR_COLOR_SOURCE_NONE, or SLIDE on a slide without a profile) is
- *    returned unconverted, color_managed = 0. */
+ *    returned unconverted, color_managed = 0.
+ *  - A single-sample plane (a fluorescence channel), read in any format,
+ *    and a composite (wr_thumbnail of a fluorescence slide) hold signal,
+ *    not colors the profile describes: the flag is a no-op there (no
+ *    conversion, no failure, color_managed = 0). */
 #define WR_DECODE_SRGB  (1u << 0)
 
 /* ---- structs ---- */
@@ -252,10 +264,12 @@ typedef struct {
 
 /* Decode options. samples and bits choose the output pixel format: both 0
  * (the default) = the plane's native format (wr_plane_info; for
- * wr_thumbnail the default plane's, for wr_macro and associated images
- * RGB, 3 x 8). Set both or neither (WR_ERR_ARG otherwise). A format the
- * source can't produce fails with WR_ERR_UNSUPPORTED. Today every plane is
- * RGB (3 x 8) and can also be read as RGBA (4 x 8, alpha = 0xFF). */
+ * wr_thumbnail, wr_macro and associated images RGB, 3 x 8). Set both or
+ * neither (WR_ERR_ARG otherwise). A format the source can't produce fails
+ * with WR_ERR_UNSUPPORTED. Formats only widen, without loss: an RGB plane
+ * (3 x 8) also reads as RGBA (4 x 8, alpha = 0xFF); a gray plane (1 x 8, a
+ * fluorescence channel) also reads as RGB or RGBA, the gray value
+ * replicated. RGB never reads as gray, nor 16 bits as 8. */
 typedef struct {
     uint32_t struct_size;
     int32_t  samples;                     /* samples per pixel: 1 gray, 3 RGB, 4 RGBA; 0 = native */
@@ -292,6 +306,24 @@ typedef struct {
     int64_t  length;                      /* byte count */
 } wr_tile_location;
 
+/* How one channel shows in a composite (wr_render_composite); since API
+ * 2.1. Each of the channel's samples x maps through the display window onto
+ * v = clamp((x - start) / (end - start), 0, 1), or, when end <= start, 1 if
+ * x >= end and 0 below; the channel adds v * color_rgb[k] to component k
+ * (see wr_render_composite). wr_display_defaults gives one per channel.
+ * Layout: 48 bytes, no tail padding (one padding byte after color_rgb). */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  channel;                     /* channel index (wr_channel_info_get) */
+    uint8_t  color_rgb[3];                /* color of a sample at or above end (R, G, B) */
+    int32_t  visible;                     /* nonzero: included in the composite */
+    double   start, end;                  /* display window, in stored sample units
+                                             (0-255 for 8-bit samples) */
+    double   min, max;                    /* data range, the bounds a window slider spans
+                                             (0 and 255 for 8 bits); not used by
+                                             wr_render_composite */
+} wr_channel_display;
+
 #ifndef WR_NO_PROTOTYPES
 
 /* ---- library ---- */
@@ -312,7 +344,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 0], "series": [ ... ]}
+ *   {"api_version": [2, 1], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
@@ -401,7 +433,8 @@ WR_API int wr_tile_decoded(wr_level l, int32_t x, int32_t y,
 /* Display tile (x, y) on the level's stitched grid; composites overlapping frames. */
 WR_API int wr_tile_stitched(wr_level l, int32_t x, int32_t y,
                             const wr_decode_opts* opts, wr_pixels* px);
-/* Region in the level's own pixel coordinates; out-of-bounds pixels are white.
+/* Region in the level's own pixel coordinates; out-of-bounds pixels are white
+ * (0 on a single-sample plane: no signal), here and in wr_read_region_scaled.
  * opts->scale > 1 returns WR_ERR_UNSUPPORTED on every format, as with
  * wr_tile_stitched; use wr_read_region_scaled for scaled reads. */
 WR_API int wr_read_region(wr_level l, int64_t x, int64_t y, int32_t w, int32_t h,
@@ -413,11 +446,53 @@ WR_API int wr_read_region_scaled(wr_plane p, int64_t x, int64_t y, int64_t w, in
                                  int32_t out_w, int32_t out_h,
                                  const wr_decode_opts* opts, wr_pixels* px);
 
+/* ---- channels: display settings and composites (since API 2.1) ---- */
+/* Default display settings for focal plane z of a pyramid of fluorescence
+ * channels: one per channel, in channel order (out[i].channel = i). color_rgb
+ * is the channel's color from the file, else a fixed palette by channel index
+ * (blue, green, red, cyan, magenta, yellow, white, cycling); start and end are
+ * the 0.1st and 99.9th percentiles of the channel's coarsest level (end =
+ * start + 1 for a constant channel); min, max = 0, 255; visible = 1. Computed
+ * once per pyramid and z.
+ * *count = the number of channels (wr_pyramid_info.channel_count). out ==
+ * NULL is a size query; cap < *count returns WR_ERR_BUFFER with *count set.
+ * Set struct_size in each of the first *count elements of out.
+ * WR_ERR_RANGE: pyramid or z out of range. WR_ERR_UNSUPPORTED: a channel that
+ * isn't 1 x 8-bit, such as brightfield RGB, which has no display window. */
+WR_API int wr_display_defaults(wr_slide s, int32_t pyramid, int32_t z,
+                               wr_channel_display* out, int32_t cap, int32_t* count);
+/* The composite of focal plane z's channels, RGB (3 x 8): the level-0 region
+ * (x, y, w, h) resampled to out_w x out_h. Each visible entry of d[0 .. n-1]
+ * reads its channel's plane as wr_read_region_scaled does (Lanczos; 0
+ * outside the image), then per pixel and component k, in d's order, in
+ * double precision:
+ *   acc[k] = 0
+ *   for each visible entry e:  c = v(x) * e.color_rgb[k]   (v: see wr_channel_display)
+ *       WR_COMBINE_ADD: acc[k] += c;  WR_COMBINE_MAX: acc[k] = max(acc[k], c)
+ *   out[k] = min(255, floor(acc[k] + 0.5))
+ * No visible entry (or n = 0) renders black. An entry may repeat a channel.
+ * The slide's ICC profile doesn't apply (color_managed = 0). Size query and
+ * capacity as for wr_read_region_scaled (px->data == NULL: no render).
+ * WR_ERR_ARG: non-positive sizes, n < 0, d NULL with n > 0, an unknown mode,
+ * a bad struct_size, or a visible entry whose start or end isn't finite.
+ * WR_ERR_RANGE: pyramid or z out of range, or an entry's channel (visible or
+ * not) out of range. WR_ERR_UNSUPPORTED: a visible channel that isn't 1 x
+ * 8-bit (16-bit channels aren't composited yet). */
+WR_API int wr_render_composite(wr_slide s, int32_t pyramid, int32_t z,
+                               int64_t x, int64_t y, int64_t w, int64_t h,
+                               int32_t out_w, int32_t out_h,
+                               const wr_channel_display* d, int32_t n, int32_t mode,
+                               wr_pixels* px);
+
 /* ---- rendered & associated images ---- */
-/* Thumbnail (of the default plane) / macro fitted into max_w x max_h,
- * keeping the aspect ratio. 0 leaves that axis unconstrained; at least one
- * must be positive. A size query (px->data == NULL) does not render.
- * opts->scale is ignored, as for wr_read_region_scaled. */
+/* Thumbnail / macro fitted into max_w x max_h, keeping the aspect ratio.
+ * 0 leaves that axis unconstrained; at least one must be positive. A size
+ * query (px->data == NULL) does not render. opts->scale is ignored, as for
+ * wr_read_region_scaled. The thumbnail is of the default plane on a
+ * brightfield slide; on a fluorescence slide it is the composite of pyramid
+ * 0's channels (wr_render_composite of the whole slide at the nominal focal
+ * plane with wr_display_defaults and WR_COMBINE_ADD), RGB, also readable as
+ * RGBA. */
 WR_API int wr_thumbnail(wr_slide s, int32_t max_w, int32_t max_h,
                         const wr_decode_opts* opts, wr_pixels* px);
 WR_API int wr_macro(wr_slide s, int32_t max_w, int32_t max_h,
