@@ -361,13 +361,13 @@ func TestFactory_Open_AllFixtures_ReadL0Corner(t *testing.T) {
 				t.Errorf("first 2 bytes = % x, want FF D8", b[:2])
 			}
 
-			// Multi-channel check on Fluorescence: channel 1 tile is
-			// distinct from channel 0.
+			// Multi-channel check on Fluorescence: plane 1's tile is
+			// distinct from plane 0's.
 			if tlr.SizeC() == 3 {
 				c0, _ := tlr.ImageRawTile(0, 0, 0, 0)
-				c1, err := tlr.levelImpls[0].tileChannel(1, 0, 0)
+				c1, err := tlr.ImageRawTile(1, 0, 0, 0)
 				if err != nil {
-					t.Errorf("tileChannel(C=1): %v", err)
+					t.Errorf("ImageRawTile(plane 1): %v", err)
 				}
 				if len(c0) > 0 && len(c1) > 0 && string(c0) == string(c1) {
 					t.Error("channel 0 and channel 1 returned identical bytes")

@@ -35,7 +35,7 @@ func helperBuildCompositeLevel(t *testing.T, fixture string, level int) *composi
 		}
 		regions[i] = tr
 	}
-	cmpl, err := newCompositeLevel(level, level, cl, regions)
+	cmpl, err := newCompositeLevel(level, level, 0, cl, regions)
 	if err != nil {
 		t.Fatal(err)
 	}

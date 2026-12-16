@@ -64,6 +64,7 @@ type Image struct {
 type Dimension struct {
 	R     int    // resolution / level (0 = highest)
 	C     int    // channel index; 0 if absent (single-channel)
+	Z     int    // focal plane index; 0 if absent (no sample has another)
 	SizeX uint32 // pixel width at this level
 	SizeY uint32 // pixel height at this level
 	IFD   int    // TIFF IFD index containing this level/channel's tiles
@@ -331,6 +332,8 @@ func parseDimensionAttrs(attrs []xml.Attr) Dimension {
 			d.R = int(parseUint64(a.Value))
 		case "c":
 			d.C = int(parseUint64(a.Value))
+		case "z":
+			d.Z = int(parseUint64(a.Value))
 		case "sizeX":
 			d.SizeX = uint32(parseUint64(a.Value))
 		case "sizeY":

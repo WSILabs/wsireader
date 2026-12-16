@@ -115,14 +115,19 @@ func MetadataOf(v any) (*Metadata, bool) {
 type scnDirSpec struct {
 	page  *tiff.Page
 	typ   wsireader.DirectoryType
+	image int                      // valid when typ==DirLevel: the plane id
 	level int                      // valid when typ==DirLevel
 	assoc wsireader.AssociatedType // valid when typ==DirAssociated; matches AssociatedImage.Type()
 }
 
 // tiler is the Leica SCN implementation of format.Reader.
+//
+// It exposes one pyramid. A brightfield slide has one plane; a
+// fluorescence slide has one plane per channel. The image id the read
+// methods take is the plane's index in that pyramid.
 type tiler struct {
 	md         Metadata
-	levelImpls []*compositeLevel   // parallel to images[0].Planes[0].Levels; tile-read logic
+	levelImpls [][]*compositeLevel // [plane][level], parallel to images[0].Planes; tile-read logic
 	images     []wsireader.Pyramid // value-type pyramid/level metadata
 	associated []wsireader.AssociatedImage
 	icc        []byte
@@ -148,12 +153,13 @@ func (t *tiler) Close() error                                  { return nil }
 // Implements wsireader's (unexported) tiffTagProvider.
 //
 // SCN is multi-region: each composite level is backed by N regions × M
-// channels IFDs. The canonical IFD for each level is region 0 / channel 0
-// (the same page newTiledRegion uses as its "canonical" source for tile
-// size / grid). All other region/channel IFDs at a level are emitted as
-// DirOther. Associated images use the lowest-resolution auxiliary IFD
-// (the page selected by newAssociatedImage). SCN exposes a single main
-// image (Image: 0).
+// channels IFDs. On a brightfield slide the canonical IFD for each level
+// is region 0 / channel 0 (the same page newTiledRegion uses as its
+// "canonical" source for tile size / grid), and all other region IFDs at
+// a level are emitted as DirOther. On a fluorescence slide each channel's
+// IFD is a DirLevel of its plane (Image is the plane id). Associated
+// images use the lowest-resolution auxiliary IFD (the page selected by
+// newAssociatedImage).
 func (t *tiler) TIFFDirectories() []wsireader.TIFFDirectory {
 	out := make([]wsireader.TIFFDirectory, 0, len(t.dirSpecs))
 	for _, ds := range t.dirSpecs {
@@ -162,7 +168,7 @@ func (t *tiler) TIFFDirectories() []wsireader.TIFFDirectory {
 		}
 		out = append(out, wsireader.TIFFDirectory{
 			Type:           ds.typ,
-			Image:          0, // SCN exposes a single main image
+			Image:          ds.image,
 			Level:          ds.level,
 			AssociatedType: ds.assoc,
 			Tags:           wsireader.TIFFTagsFromPage(ds.page),
@@ -171,92 +177,94 @@ func (t *tiler) TIFFDirectories() []wsireader.TIFFDirectory {
 	return out
 }
 
+// levelImpl returns the tile-read logic of plane image, level level.
+func (t *tiler) levelImpl(image, level int) (*compositeLevel, error) {
+	if image < 0 || image >= len(t.levelImpls) {
+		return nil, wsireader.ErrImageIndexOutOfRange
+	}
+	if level < 0 || level >= len(t.levelImpls[image]) {
+		return nil, wsireader.ErrLevelOutOfRange
+	}
+	return t.levelImpls[image][level], nil
+}
+
 func (t *tiler) Level(image, level int) (wsireader.Level, error) {
-	if image != 0 || image >= len(t.images) {
-		return wsireader.Level{}, wsireader.ErrImageIndexOutOfRange
+	if _, err := t.levelImpl(image, level); err != nil {
+		return wsireader.Level{}, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
-	}
-	return t.images[image].Planes[0].Levels[level], nil
+	return t.images[0].Planes[image].Levels[level], nil
 }
 
 func (t *tiler) WarmLevel(image, level int) error {
-	if image != 0 {
-		return wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return wsireader.ErrLevelOutOfRange
-	}
-	return t.levelImpls[level].warm()
+	return l.warm()
 }
 
 func (t *tiler) ImageRawTile(image, level, tx, ty int) ([]byte, error) {
-	if image != 0 {
-		return nil, wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return nil, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return nil, wsireader.ErrLevelOutOfRange
-	}
-	return t.levelImpls[level].Tile(tx, ty)
+	return l.Tile(tx, ty)
 }
 
 func (t *tiler) ImageRawTileInto(image, level, tx, ty int, dst []byte) (int, error) {
-	if image != 0 {
-		return 0, wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return 0, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return 0, wsireader.ErrLevelOutOfRange
-	}
-	return t.levelImpls[level].TileInto(tx, ty, dst)
+	return l.TileInto(tx, ty, dst)
 }
 
 func (t *tiler) ImageTileMaxSize(image, level int) int {
-	if image != 0 || level < 0 || level >= len(t.levelImpls) {
+	l, err := t.levelImpl(image, level)
+	if err != nil {
 		return 0
 	}
-	return t.levelImpls[level].TileMaxSize()
+	return l.TileMaxSize()
 }
 
 func (t *tiler) ImageTilePrefix(image, level int) []byte {
-	if image != 0 || level < 0 || level >= len(t.levelImpls) {
+	l, err := t.levelImpl(image, level)
+	if err != nil {
 		return nil
 	}
-	return t.levelImpls[level].TilePrefix()
+	return l.TilePrefix()
 }
 
 func (t *tiler) ImageTileBodyMaxSize(image, level int) int {
-	if image != 0 || level < 0 || level >= len(t.levelImpls) {
+	l, err := t.levelImpl(image, level)
+	if err != nil {
 		return 0
 	}
-	return t.levelImpls[level].TileBodyMaxSize()
+	return l.TileBodyMaxSize()
 }
 
 func (t *tiler) ImageTileBodyInto(image, level, tx, ty int, dst []byte) (int, error) {
-	if image != 0 {
-		return 0, wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return 0, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return 0, wsireader.ErrLevelOutOfRange
-	}
-	return t.levelImpls[level].TileBodyInto(tx, ty, dst)
+	return l.TileBodyInto(tx, ty, dst)
 }
 
 func (t *tiler) ImageTileReader(image, level, tx, ty int) (io.ReadCloser, error) {
-	if image != 0 {
-		return nil, wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return nil, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return nil, wsireader.ErrLevelOutOfRange
-	}
-	return t.levelImpls[level].TileReader(tx, ty)
+	return l.TileReader(tx, ty)
 }
 
 func (t *tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2[wsireader.Point, wsireader.TileResult] {
-	if image != 0 || level < 0 || level >= len(t.levelImpls) {
+	l, err := t.levelImpl(image, level)
+	if err != nil {
 		return func(yield func(wsireader.Point, wsireader.TileResult) bool) {}
 	}
-	return t.levelImpls[level].Tiles(ctx)
+	return l.Tiles(ctx)
 }
 
 // SizeC returns the number of fluorescence channels for this slide
@@ -440,12 +448,10 @@ var _ = fmt.Sprintf
 // ImageTileLocation reports where a tile's stored bytes live in the slide
 // file (#24); see wsireader.Level.TileLocation.
 func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
-	if image != 0 {
-		return 0, 0, 0, wsireader.ErrImageIndexOutOfRange
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return 0, 0, 0, err
 	}
-	if level < 0 || level >= len(t.levelImpls) {
-		return 0, 0, 0, wsireader.ErrLevelOutOfRange
-	}
-	off, n, err := t.levelImpls[level].tileLocation(tx, ty)
+	off, n, err := l.tileLocation(tx, ty)
 	return 0, off, n, err
 }
