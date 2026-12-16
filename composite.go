@@ -433,7 +433,10 @@ type displayEntry struct {
 //   - Min, Max: for 8-bit samples the type's range, 0 and 255; for 16-bit
 //     samples the smallest and largest sample of that same coarsest level
 //     (16-bit signal rarely spans 0–65,535, so a slider over the whole
-//     type would be mostly empty).
+//     type would be mostly empty). For a constant channel, End = Start + 1
+//     can sit one above Max (a 16-bit Max is the data maximum; an 8-bit
+//     channel constant at 255 gets End 256). Rendering is unaffected; a
+//     slider over [Min, Max] should allow for it.
 //   - Visible: true.
 //
 // The result is computed once per pyramid and z and cached by the Slide

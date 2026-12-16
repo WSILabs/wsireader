@@ -323,10 +323,12 @@ typedef struct {
     uint8_t  color_rgb[3];                /* color of a sample at or above end (R, G, B) */
     int32_t  visible;                     /* nonzero: included in the composite */
     double   start, end;                  /* display window, in stored sample units
-                                             (0-255 for 8-bit samples) */
+                                             (0-255 for 8-bit samples, 0-65535 for
+                                             16-bit) */
     double   min, max;                    /* data range, the bounds a window slider spans
-                                             (0 and 255 for 8 bits); not used by
-                                             wr_render_composite */
+                                             (wr_display_defaults: 0 and 255 for 8 bits,
+                                             the coarsest level's minimum and maximum
+                                             for 16); not used by wr_render_composite */
 } wr_channel_display;
 
 #ifndef WR_NO_PROTOTYPES
@@ -457,13 +459,18 @@ WR_API int wr_read_region_scaled(wr_plane p, int64_t x, int64_t y, int64_t w, in
  * is the channel's color from the file, else a fixed palette by channel index
  * (blue, green, red, cyan, magenta, yellow, white, cycling); start and end are
  * the 0.1st and 99.9th percentiles of the channel's coarsest level (end =
- * start + 1 for a constant channel); min, max = 0, 255; visible = 1. Computed
- * once per pyramid and z.
+ * start + 1 for a constant channel); min, max = 0, 255 for an 8-bit channel,
+ * and that level's actual minimum and maximum for a 16-bit one; visible = 1.
+ * A constant channel's end (start + 1) can sit one above max (an 8-bit
+ * channel constant at 255 gets end 256): rendering is unaffected, but a
+ * slider over [min, max] should allow for it. Computed once per pyramid and
+ * z.
  * *count = the number of channels (wr_pyramid_info.channel_count). out ==
  * NULL is a size query; cap < *count returns WR_ERR_BUFFER with *count set.
  * Set struct_size in each of the first *count elements of out.
  * WR_ERR_RANGE: pyramid or z out of range. WR_ERR_UNSUPPORTED: a channel that
- * isn't 1 x 8-bit, such as brightfield RGB, which has no display window. */
+ * isn't gray (1 x 8 or 1 x 16), such as brightfield RGB, which has no display
+ * window. */
 WR_API int wr_display_defaults(wr_slide s, int32_t pyramid, int32_t z,
                                wr_channel_display* out, int32_t cap, int32_t* count);
 /* The composite of focal plane z's channels, RGB (3 x 8): the level-0 region
@@ -481,8 +488,9 @@ WR_API int wr_display_defaults(wr_slide s, int32_t pyramid, int32_t z,
  * WR_ERR_ARG: non-positive sizes, n < 0, d NULL with n > 0, an unknown mode,
  * a bad struct_size, or a visible entry whose start or end isn't finite.
  * WR_ERR_RANGE: pyramid or z out of range, or an entry's channel (visible or
- * not) out of range. WR_ERR_UNSUPPORTED: a visible channel that isn't 1 x
- * 8-bit (16-bit channels aren't composited yet). */
+ * not) out of range. WR_ERR_UNSUPPORTED: a visible channel that isn't gray
+ * (1 x 8 or 1 x 16; a 16-bit channel's window is in its stored 16-bit
+ * units). */
 WR_API int wr_render_composite(wr_slide s, int32_t pyramid, int32_t z,
                                int64_t x, int64_t y, int64_t w, int64_t h,
                                int32_t out_w, int32_t out_h,

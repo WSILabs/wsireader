@@ -75,8 +75,9 @@ wr_close(s);                                   /* pl and lv become invalid */
   `wr_level_get(pl, level, &lv)` returns a level handle and
   `wr_level_info_get(lv, ...)` describes it. A brightfield slide has one RGB
   plane per pyramid: channel 0 at focal plane 0. A fluorescence OME-TIFF
-  whose 8-bit channels are stored as separate images has one gray plane per
-  channel (see API 2.1 below).
+  whose 8- or 16-bit channels are stored as separate images has one gray
+  plane per channel (see API 2.1 and [16-bit channels](#16-bit-channels)
+  below).
 - **Handles.** Plane and level handles belong to their slide: there is no
   function to free them; they stay valid until `wr_close` of the slide, which
   waits for calls in flight through them, and any use after that returns
@@ -129,7 +130,8 @@ wr_close(s);                                   /* pl and lv become invalid */
 
 ## API 2.1: channel display and composites
 
-A fluorescence pyramid holds one gray plane (1 × 8) per channel. Reading a
+A fluorescence pyramid holds one gray plane per channel: 1 × 8, or 1 × 16
+for 16-bit channels (see [16-bit channels](#16-bit-channels)). Reading a
 channel plane is an ordinary read: `wr_plane_get(s, pyramid, c, z, &pl)`,
 then `wr_read_region` / `wr_read_region_scaled` return `samples` 1 (or RGB /
 RGBA with the value replicated, if asked). To see the channels together,
@@ -138,14 +140,19 @@ display window onto a color, and the colors combine per pixel.
 
 - **`wr_channel_display`** (48 bytes; `struct_size` first): `channel`,
   `color_rgb[3]`, `visible` (`int32_t`, nonzero = shown), the window
-  `start`/`end` in stored units, and the data range `min`/`max` (slider
-  bounds; the render doesn't use them). Its minimum `struct_size` is its 2.1
-  size. In an array, set `struct_size` in every element.
+  `start`/`end` in stored units (0–255 for 8-bit samples, 0–65,535 for
+  16-bit), and the data range `min`/`max` (slider bounds; the render
+  doesn't use them). Its minimum `struct_size` is its 2.1 size. In an
+  array, set `struct_size` in every element.
 - **`wr_display_defaults(s, pyramid, z, out, cap, &count)`**: one entry per
   channel, in channel order. `color_rgb` is the file's channel color, else a
   palette by channel index (blue, green, red, cyan, magenta, yellow, white);
   `start`/`end` are the 0.1st / 99.9th percentiles of the channel's coarsest
-  level; `min`/`max` 0 / 255; `visible` 1. `out == NULL` is a size query
+  level; `min`/`max` are 0 / 255 for an 8-bit channel and that level's
+  actual minimum / maximum for a 16-bit one; `visible` 1. A constant
+  channel's `end` (`start + 1`) can be one above `max` (an 8-bit channel
+  constant at 255 gets `end` 256); rendering is unaffected, but a slider
+  over `[min, max]` should allow for it. `out == NULL` is a size query
   (`count` = the channel count); `cap < count` is `WR_ERR_BUFFER` with
   `count` set, the same convention as the byte outputs. A brightfield
   pyramid (RGB, no display window) is `WR_ERR_UNSUPPORTED`.
@@ -157,11 +164,14 @@ display window onto a color, and the colors combine per pixel.
   is `WR_ERR_ARG`. The exact math is in the header and in the Go
   `Pyramid.RenderComposite`, and the output is byte-identical to it. An
   out-of-range channel or `z` is `WR_ERR_RANGE`, a visible channel that isn't
-  1 × 8 `WR_ERR_UNSUPPORTED`; no visible entry renders black.
+  gray (1 × 8 or 1 × 16) `WR_ERR_UNSUPPORTED`; no visible entry renders
+  black.
 - **`wr_thumbnail`** of a fluorescence slide is the composite of pyramid 0's
-  channels with `wr_display_defaults` and `WR_COMBINE_ADD`, RGB (also
-  readable as RGBA). A 2.0 library refuses such slides at open. Brightfield
-  thumbnails are unchanged.
+  channels with `wr_display_defaults`, RGB (also readable as RGBA). It
+  combines with `WR_COMBINE_ADD` for up to 7 channels and `WR_COMBINE_MAX`
+  for more, since adding many channels saturates (the Go
+  `Pyramid.ThumbnailCombine`). A 2.0 library refuses such slides at open.
+  Brightfield thumbnails are unchanged.
 - **`WR_DECODE_SRGB`** is a no-op on gray planes (read in any format) and on
   composites: their samples are signal, not colors the slide's ICC profile
   describes (`color_managed` = 0, no failure).
@@ -211,6 +221,8 @@ The API is unchanged; only the pixel format differs.
   fails. **`wr_thumbnail`** is the slide's 8-bit RGB composite, as for 8-bit
   channels; display defaults and composites of 16-bit channels are the Go
   library's, passed through unchanged, with windows in stored 16-bit units.
+  `wr_display_defaults` gives `min`/`max` as the coarsest level's actual
+  minimum and maximum, since 16-bit signal rarely spans 0–65,535.
 - **`WR_DECODE_SRGB`** is a no-op, as on every gray plane.
 
 ```c

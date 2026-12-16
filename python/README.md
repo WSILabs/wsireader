@@ -66,7 +66,7 @@ opens its dominant series and a `.dcm` file its own.
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `pyramid(i)` | `Pyramid` | `pyramids[i]`; raises `WSIReaderError` out of range. |
-| `thumbnail(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Thumbnail fit to the box (default width 1024): the default plane, or for fluorescence the composite of pyramid 0's channels with `display_defaults()` and `mode="add"`. |
+| `thumbnail(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Thumbnail fit to the box (default width 1024): the default plane, or for fluorescence the composite of pyramid 0's channels with `display_defaults()`, `mode="add"` for up to 7 channels and `mode="max"` for more. |
 | `macro(width=None, height=None, srgb=False)` | `np.ndarray (H,W,3)` | Synthesized pseudo-macro at true physical size; `uint16` when the default plane is 16-bit. |
 | `associated_image(name, rgba=False, srgb=False)` | `np.ndarray (H,W,3\|4)` | Decode an associated image. `srgb=True` converts an image with its own ICC profile (e.g. a DICOM label), or with the slide's one built from the pyramid (an Aperio SVS thumbnail); others are returned as decoded. |
 | `check_srgb()` | `None` | Raises `WSIReaderError` if `srgb=True` reads of the slide would. |
@@ -156,7 +156,9 @@ signal, not colors.
 
 A fluorescence pyramid (OME-TIFF with one gray image per channel, e.g. a
 multiplex immunofluorescence scan) has a `Channel` per fluorophore, with its
-`name` and `color` from the file, and a gray `(H, W)` `uint8` plane for each.
+`name` and `color` from the file, and a gray `(H, W)` plane for each
+(`uint8`, or `uint16` for 16-bit channels; see
+[16-bit channels](#16-bit-channels)).
 `render_composite` combines them into an RGB image the way a viewer shows
 them:
 
@@ -182,12 +184,17 @@ with wsireader.Slide("LuCa-7color.ome.tiff") as s:
 
 A `ChannelDisplay` has `channel` (index into `pyr.channels`), `color`
 (`(r, g, b)`, each 0–255), the display window `start`, `end` (in stored
-units, 0–255 for 8 bits), `min`, `max` (the data range, the bounds of a
-window slider; the render doesn't use them) and `visible`. Build your own
-(`ChannelDisplay(channel=2, color=(255, 0, 255), start=10, end=80)`), or edit
-the defaults: the file's color (else a palette by index: blue, green, red,
-cyan, magenta, yellow, white), a window from the 0.1st to the 99.9th
-percentile of the channel's coarsest level, `min`, `max` = 0, 255, visible.
+units, 0–255 for 8 bits, 0–65,535 for 16), `min`, `max` (the data range,
+the bounds of a window slider; the render doesn't use them) and `visible`.
+Build your own (`ChannelDisplay(channel=2, color=(255, 0, 255), start=10,
+end=80)`), or edit the defaults: the file's color (else a palette by index:
+blue, green, red, cyan, magenta, yellow, white), a window from the 0.1st to
+the 99.9th percentile of the channel's coarsest level, `min`, `max` = 0,
+255 for an 8-bit channel and that level's actual minimum and maximum for a
+16-bit one, visible. For a constant channel `end = start + 1`, which can be
+one above `max` (an 8-bit channel constant at 255 gets `end` 256);
+rendering is unaffected, but a slider over `[min, max]` should allow for
+it.
 
 `render_composite(x, y, w, h, *, out_w, out_h, display=None, mode="add",
 z=None)` reads each visible entry's channel over the level-0 region as
@@ -207,7 +214,9 @@ no visible entry renders black. `z` defaults to the nominal focal plane. A
 `ValueError`; a channel or `z` out of range, a non-positive size, or a
 brightfield pyramid (RGB has no display window) raises `WSIReaderError`.
 `Slide.thumbnail` of a fluorescence slide is this composite of pyramid 0
-with the defaults and `mode="add"`.
+with the defaults, `mode="add"` for up to 7 channels and `mode="max"` for
+more (adding many channels saturates: a 22-channel panel added is almost
+all white).
 
 ### 16-bit channels
 
@@ -235,7 +244,10 @@ bits don't narrow to 8. For RGB, replicate the gray plane yourself
 (`np.repeat(a[..., None], 3, axis=2)`). `srgb=True` does nothing, as on every
 fluorescence channel. `Slide.macro` of such a slide is `(H, W, 3)` `uint16`
 (the default plane's gray replicated); `Slide.thumbnail` is the 8-bit
-composite, as for 8-bit channels.
+composite, as for 8-bit channels. `display_defaults` and `render_composite`
+take 16-bit channels: windows are in stored 16-bit units, and the default
+`min`, `max` are the coarsest level's actual minimum and maximum, since
+16-bit signal rarely spans 0–65,535.
 
 ### DICOM series
 

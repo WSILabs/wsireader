@@ -136,8 +136,8 @@ func TestCompositeXT375Reference(t *testing.T) {
 }
 
 // TestCompositeXT375Thumbnail: the thumbnail of the crop (and of the
-// whole XT375, local only) is its default composite (CombineAdd), RGB8,
-// fitted to the bounds.
+// whole XT375, local only) is its default composite, RGB8, fitted to the
+// bounds, combined with CombineMax (ThumbnailCombine for 22 channels).
 func TestCompositeXT375Thumbnail(t *testing.T) {
 	for _, tc := range []struct {
 		rel  string

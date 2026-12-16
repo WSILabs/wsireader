@@ -30,9 +30,10 @@ is archived.
     directories through `<TiffData>` (`IFD`, `FirstC`/`FirstZ`/`FirstT`,
     `PlaneCount`), as tifffile does.
   - **Still refused** at open, with an error wrapping `ErrUnsupportedFormat`
-    that names what is missing: 16-bit channels (#42 step 2), more than one
-    focal plane (#42 step 5), more than one time point (wsireader has no time
-    axis), other pixel types, palette directories, and planes stored in
+    that names what is missing: more than one focal plane (#42 step 5), more
+    than one time point (wsireader has no time axis), pixel types other than
+    `uint8` and `uint16` (16-bit channels: step 2, below), palette
+    directories, and planes stored in
     another file. Also refused: channels compressed with JPEG or JPEG 2000
     (gray decodes only from LZW, Deflate or uncompressed data so far; those
     come with #42 steps 3 and 4), and a single-directory image with one gray
@@ -105,8 +106,9 @@ is archived.
   - **Checks:** `Pyramid.CheckComposite` runs every check `RenderComposite`
     makes before it reads pixels, with the same errors.
   - **Thumbnails:** `Pyramid.RenderThumbnail`, and so
-    `Slide.RenderThumbnail`, renders the default composite (`CombineAdd`)
-    of a pyramid with more than one channel or a 1-sample channel. It is
+    `Slide.RenderThumbnail`, renders the default composite (combined as
+    `ThumbnailCombine` says, below) of a pyramid with more than one channel
+    or a 1-sample channel. It is
     RGB8, or RGBA8 on request. `Pyramid.RendersComposite` reports which
     pyramids do. `Plane.RenderThumbnail` still renders one plane (Gray8 for
     a channel), and brightfield thumbnails are unchanged.
@@ -140,6 +142,78 @@ is archived.
     `Slide.thumbnail` of a fluorescence slide is the RGB composite.
   - **Library:** any 2.x library still loads; the two new calls need 2.1
     and raise `WSIReaderError` on 2.0.
+- **Fluorescence OME-TIFF: 16-bit channels** (#42 step 2). Channel
+  directories may hold 16-bit unsigned samples as well as 8-bit. XT375 (22
+  channels, 5712 × 4779, 682 MB, written by palom; Zenodo 19355873, CC BY
+  4.0) was refused at open before. It now opens as one pyramid of 22 Gray16
+  planes.
+  - **What opens:** every channel directory, at every level, holds one
+    unsigned 16-bit sample with black as zero, in LZW, Deflate or
+    uncompressed tiles, in a little-endian file, without a predictor. All
+    channels have the same bit depth. Every level is checked before any is
+    built. The OME `Type` `uint16` is accepted.
+  - **Channels:** `Channel.BitsStored` is the OME `SignificantBits` when
+    the file gives one that fits (9–16 for 16-bit channels), else the
+    directories' bits (16 on XT375, which gives none).
+  - **Still refused** at open, with an error wrapping `ErrUnsupportedFormat`
+    that names what is missing: 16-bit samples in a big-endian file,
+    Predictor 2 on 16-bit samples, and 16-bit stripped levels (no sample has
+    any of these); channels of different bit depths; `SignificantBits` of 8
+    or fewer in 16-bit channels; and a channel directory without
+    `BitsPerSample`, which counts as 1, the TIFF default (step 1 took it as
+    8).
+- **Gray16 pixels.** A 16-bit channel plane's native format is
+  `decoder.Gray16`: one little-endian `uint16` per pixel, in the file's
+  units. Every read returns it unless asked for another format: tiles,
+  `Into` reads, regions, stitched tiles, scaled reads, strips and
+  thumbnails. Pixels outside the image read 0.
+  - **Conversions:** Gray16 widens to RGB16 (gray replicated). 16 → 8 bits
+    fails with `decoder.ErrUnsupportedPixelFormat`: the composite is the way
+    to 8-bit display pixels.
+  - **Resampling:** every `resample` kernel, and the internal box halver,
+    takes Gray16 and RGB16. Samples are computed wide, rounded half up and
+    clamped to 0–65,535, so a Lanczos overshoot clamps instead of wrapping.
+    Each RGB16 channel resamples exactly as a Gray16 image would. 8-bit
+    output is byte-identical (the golden hashes are unchanged).
+- **Composites of 16-bit channels.** `RenderComposite`, `CheckComposite`
+  and `DisplayDefaults` take Gray16 channels.
+  - **Math:** the same as above, with `x` a 16-bit sample and the window in
+    stored 16-bit units (0–65,535). A 16-bit channel computes each pixel with
+    the same float64 operations, in the same order. 8-bit channels keep
+    their 256-entry table, and their composites are unchanged.
+  - **Defaults:** `Start` and `End` are the 0.1st and 99.9th percentiles of
+    the coarsest level, as for 8-bit. `Min` and `Max` are that level's
+    actual minimum and maximum, since 16-bit signal rarely spans the type:
+    XT375 reaches 65,074, but its 99.9th percentiles run from 406 to 16,095
+    across channels. 8-bit channels keep 0 and 255. For a constant channel,
+    `End = Start + 1` can sit one above `Max` (an 8-bit channel constant at
+    255 gets `End` 256); rendering is unaffected, but a slider over `[Min,
+    Max]` should allow for it.
+- **`Pyramid.ThumbnailCombine()`**: how a composite thumbnail combines the
+  channels. It is `CombineAdd` for up to 7 channels, where each default
+  color differs, and `CombineMax` for more. Added, XT375's 22 channels made
+  a thumbnail that was 98% white; their maximum is 0.7% white. LuCa-7color's
+  thumbnail (5 channels) is unchanged, and so is `RenderComposite`.
+- **C API, 16-bit channels** (still API 2.1; no new calls or struct
+  layouts).
+  - **Reads:** a 16-bit channel plane reads through `wr_pixels` as
+    `samples` 1, `bits` 16 (little-endian, `stride` in bytes), or as RGB
+    `3 × 16` with the gray value replicated. 8-bit requests and `4 × 16` fail
+    with `WR_ERR_UNSUPPORTED`, for a size query too.
+  - **Info:** `wr_plane_info` reports `bits` 16, and
+    `wr_channel_info.bits_stored` and the metadata JSON's `bits_stored`
+    report the significant bits.
+  - **`wr_macro`** is RGB at the default plane's bit depth: `3 × 16` on a
+    16-bit slide.
+  - **Composites:** `wr_display_defaults`, `wr_render_composite` and
+    `wr_thumbnail` take 16-bit pyramids. Composites and thumbnails stay RGB
+    `3 × 8`, and `wr_thumbnail` combines as `ThumbnailCombine` does.
+- **Python, 16-bit channels:** 16-bit planes read as `(H, W)` `uint16`
+  arrays (`<u2`), and `rgba=True` on one raises `WSIReaderError`.
+  `Slide.macro` is `(H, W, 3)` `uint16` on a 16-bit slide.
+  `Pyramid.display_defaults`, `Pyramid.render_composite` and
+  `Slide.thumbnail` take 16-bit pyramids, and `Slide.thumbnail` uses
+  `mode="max"` beyond 7 channels.
 
 ### Changed
 
@@ -209,6 +283,19 @@ is archived.
     their destination in the requested format.
   - **Now:** they decode into the stored layout and add alpha, matching
     the RGB8 read.
+- **`ReadRegionScaledInto` into a destination with padded rows.** Found
+  during #42 step 2.
+  - **Before:** it copied the pixels as one block and ignored the
+    destination's `Stride`. In a destination whose rows are wider than its
+    pixels (a view into a larger buffer), every row after the first landed
+    in the wrong place.
+  - **Now:** it copies row by row, at each image's stride.
+- **`DecodedTileInto` on LZW, Deflate and uncompressed tiles into a
+  destination with padded rows.** Found during #42 step 2.
+  - **Before:** it failed with `ErrDestinationSize`. These codecs fill a
+    tightly packed buffer.
+  - **Now:** the tile decodes into a packed buffer and is copied row by
+    row.
 
 ### Tests
 
@@ -225,6 +312,21 @@ is archived.
   (wsi-fixtures v12, CC BY 4.0), cut from every level of LuCa-7color with
   its structure kept: 5 LZW channels, tiled and one-row-strip levels,
   SubIFDs, and the planar RGB associated images.
+- **XT375 against tifffile:** every tile of every channel and level of
+  XT375 (968 tiles) matches tifffile bit for bit (local only). The tests
+  pin level 3 of every channel, interior and edge tiles at every level, the
+  RGB16 reads and the raw Deflate tiles at tifffile's offsets.
+- **16-bit composites against NumPy:** `DisplayDefaults` and
+  `RenderComposite` of the XT375 crop match a NumPy reference computed from
+  tifffile's level arrays with the math above, byte for byte: at two level
+  sizes, add and max, default and custom displays (windows above 255, an
+  empty, an inverted and a fractional window).
+- **16-bit refusals:** tiny synthetic files
+  (`formats/ometiff/testdata/make_16bit_refusals.py`) cover a big-endian
+  file, Predictor 2, a stripped 16-bit level and mixed bit depths.
+- **New public fixture:** `ome-tiff/XT375_crop.ome.tif` (wsi-fixtures
+  v13, CC BY 4.0), cut from every level of XT375 with its structure kept:
+  22 Deflate channels of 16 bits, 1024 × 1024 tiles, SubIFD levels.
 
 ### Notes
 
@@ -233,6 +335,15 @@ is archived.
   shares the kernel. It is tracked separately and not fixed here, since the
   fix changes RGB output of upscaled bilinear reads. Downscaling, which
   nearly every scaled read, strip and thumbnail does, isn't affected.
+  Step 2 found that the 8-bit kernel can also wrap there: upscaling
+  `[0, 255]` from 2 to 4 pixels gives `193 64 191 255`, where the first
+  pixel should be about 0. The new 16-bit kernel clamps correctly; the
+  8-bit one is left as is, so 8-bit output doesn't change in this release.
+- **Box drops the last source column or row at some ratios** (#79). Found
+  while adding 16-bit resampling: at 15 → 11, the last output pixel leaves
+  out the last source pixel. Integer ratios are probably unaffected. The
+  16-bit Box kernel computes its box edges as the 8-bit one does, so it has
+  the same behavior. Not fixed here, since the fix changes Box output.
 
 ## [0.81.0] — 2026-12-15
 

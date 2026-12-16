@@ -1,9 +1,11 @@
 # Channels and focal planes: design (#42)
 
 Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; step 1 is
-implemented on branch `feat/42-step1` (see "Step 1 decisions" under "Order
-of work"). The sketches below predate the code; where they differ, the
-code and the step notes are final. It builds on the discovery record,
+merged into `main`, unreleased (see "Step 1 decisions" under "Order of
+work"); step 2 is implemented on branch `feat/42-step2` (see "Step 2
+decisions"). Steps 1–2 settle the plane API. The sketches below predate
+the code; where they differ, the code and the step notes are final. It
+builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
 measurements, ground rules), and keeps its rules: no examples, no
 implementation; no time axis; bit depth measured, never assumed.
@@ -427,8 +429,8 @@ with wsireader.Slide("CMU-1.svs") as s:
 | Step | What | Samples | Gate | Status |
 |---|---|---|---|---|
 | 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet | **shipped, v0.81.0** |
-| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **implemented** (`feat/42-step1`) |
-| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | |
+| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **merged** (`main`, unreleased) |
+| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **implemented** (`feat/42-step2`) |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) | |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom | |
 | 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
@@ -495,6 +497,40 @@ Plan: `docs/superpowers/plans/2026-12-15-planes-step1-plan.md`. Decided
   copies.
 - **Found, not fixed:** bilinear upscaling darkens the top and left edges
   (#77), on `main` too; its fix changes RGB output, so it goes separately.
+
+### Step 2 decisions
+
+Plan: `docs/superpowers/plans/2026-12-15-planes-step2-plan.md`. Decided
+2026-12-15:
+
+- **Native format and conversions.** A 16-bit channel plane reads as
+  Gray16 (little-endian `uint16`) by default and widens to RGB16 (gray
+  replicated). 16 → 8 bits is refused; the composite is the way to 8-bit
+  display pixels.
+- **Resampling** (every kernel, and the box halver) computes 16-bit samples
+  wide, rounds half up and clamps to 0–65,535. 8-bit output is unchanged.
+- **Composite math** is unchanged, with `x` a 16-bit value and windows in
+  stored units. It runs per pixel (no 65,536-entry table per channel), with
+  the same operations in the same order.
+- **Display defaults for 16-bit:** `Start`/`End` as for 8-bit; `Min`/`Max`
+  the coarsest level's actual minimum and maximum (8-bit keeps 0–255).
+- **Composite thumbnails** combine with `Pyramid.ThumbnailCombine()`:
+  `CombineAdd` for up to 7 channels, `CombineMax` for more. XT375's 22
+  channels added were 98% white; their maximum is 0.7% white.
+- **Refused until a sample exists,** each naming what is missing:
+  16-bit in a big-endian file, Predictor 2 on 16-bit, 16-bit stripped
+  levels; also mixed bit depths, and `SignificantBits` ≤ 8 in 16-bit
+  channels. A missing `BitsPerSample` counts as 1 (the TIFF default) and is
+  refused.
+- **C API** stays 2.1 (unreleased): 16-bit pixels through `wr_pixels`
+  (`bits` 16); `wr_macro` is RGB at the default plane's bit depth. Python
+  returns `(H, W)` `<u2` arrays.
+- **CI fixture:** a crop of XT375, every level cut from the real file, as
+  `ome-tiff/XT375_crop.ome.tif` in wsi-fixtures v13 (CC BY 4.0).
+- **Found, not fixed:** the 8-bit bilinear kernel can also wrap at the
+  edges when upscaling (added to #77); Box drops the last source column or
+  row at some ratios (#79). Both fixes change 8-bit output, so they go
+  separately.
 
 ## Migration (step 0)
 

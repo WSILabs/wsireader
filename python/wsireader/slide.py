@@ -115,10 +115,14 @@ class ChannelDisplay:
     color : tuple[int, int, int]
         ``(r, g, b)``, each 0–255: the color of a sample at or above ``end``.
     start, end : float
-        The display window, in stored sample units (0–255 for 8 bits).
+        The display window, in stored sample units (0–255 for 8 bits,
+        0–65,535 for 16).
     min, max : float
-        The data range, the bounds a window slider spans (0 and 255 for 8
-        bits); the render doesn't use them.
+        The data range, the bounds a window slider spans; the render doesn't
+        use them. :meth:`Pyramid.display_defaults` gives 0 and 255 for an
+        8-bit channel and the coarsest level's actual minimum and maximum
+        for a 16-bit one. The defaults below (0 and 255) are for a display
+        you build yourself.
     visible : bool
         Whether the channel is part of the composite.
     """
@@ -519,15 +523,21 @@ class Pyramid:
         channel's color from the file (else a fixed palette by index: blue,
         green, red, cyan, magenta, yellow, white), the window ``start``,
         ``end`` from the 0.1st and 99.9th percentiles of the channel's
-        coarsest level, ``min``, ``max`` = 0, 255, and visible. ``z``
-        defaults to :attr:`nominal_focal_plane`.
+        coarsest level, ``min``, ``max`` = 0, 255 for an 8-bit channel and
+        that level's actual minimum and maximum for a 16-bit one, and
+        visible. ``z`` defaults to :attr:`nominal_focal_plane`.
+
+        For a constant channel ``end = start + 1``, which can be one above
+        ``max`` (a 16-bit channel's ``max`` is its data maximum; an 8-bit
+        channel constant at 255 gets ``end`` 256). Rendering is unaffected;
+        a slider over ``[min, max]`` should allow for it.
 
         Raises
         ------
         WSIReaderError
-            If the pyramid's channels aren't 8-bit gray (brightfield RGB has
-            no display window), ``z`` is out of range, the slide is closed,
-            or the library predates API 2.1.
+            If the pyramid's channels aren't gray (8- or 16-bit; brightfield
+            RGB has no display window), ``z`` is out of range, the slide is
+            closed, or the library predates API 2.1.
         """
         if z is None:
             z = self.nominal_focal_plane
@@ -543,9 +553,10 @@ class Pyramid:
         Each visible entry of ``display`` reads its channel's plane over the
         level-0 region as :meth:`Plane.read_region_scaled` does (Lanczos; 0
         outside the image) and maps it through its window onto its color
-        (see :class:`ChannelDisplay`). Per pixel and component the entries
-        combine in ``display`` order, in float64, and the result is
-        ``min(255, floor(acc + 0.5))``.
+        (see :class:`ChannelDisplay`); a 16-bit channel's window is in its
+        stored 16-bit units. Per pixel and component the entries combine in
+        ``display`` order, in float64, and the result is
+        ``min(255, floor(acc + 0.5))``, 8-bit whatever the channels' depth.
 
         Parameters
         ----------
@@ -576,8 +587,8 @@ class Pyramid:
             ``(r, g, b)`` in 0–255.
         WSIReaderError
             If a size isn't positive, a channel or ``z`` is out of range, a
-            visible channel isn't 8-bit gray, the slide is closed, or the
-            library predates API 2.1.
+            visible channel isn't gray (8- or 16-bit), the slide is closed,
+            or the library predates API 2.1.
         """
         _ffi.combine_code(mode)  # a bad mode fails before any work
         if z is None:
