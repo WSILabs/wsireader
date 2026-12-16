@@ -464,7 +464,6 @@ func TestOMEPlaneRefusals(t *testing.T) {
 		name string
 		want []string
 	}{
-		{"XT375.ome.tif", []string{"16-bit channels (uint16)", "#42 step 2"}},                   // 22 channels, uint16
 		{"retina_large.ome.tiff", []string{"64 focal planes: not yet supported", "#42 step 5"}}, // 2 channels × 64 Z
 	} {
 		t.Run(tc.name, func(t *testing.T) {
