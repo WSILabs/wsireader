@@ -213,6 +213,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 			Predictor:    int(a.info.predictor),
 			Compression:  int(a.info.compression),
 			RowsPerStrip: int(a.info.rowsPerStrip),
+			Planar:       int(a.info.planar),
 			Strips:       a.rawStrips,
 		}, opts)
 	case wsireader.CompressionJPEG:
@@ -242,9 +243,11 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 // Encoding returns the source strips + TIFF tags for faithful
 // standalone re-emission (opentile-go#22): the original strips (not the re-encoded
 // Bytes()) plus Compression/Predictor/JPEGTables/RowsPerStrip. ok=false for
-// tiled associated images (no strip layout retained).
+// tiled associated images (no strip layout retained) and for planar ones:
+// AssociatedEncoding has no PlanarConfiguration, so their strips would be
+// re-emitted as chunky (the OME reader does the same).
 func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
-	if len(a.rawStrips) == 0 {
+	if len(a.rawStrips) == 0 || a.info.isPlanar() {
 		return wsireader.AssociatedEncoding{}, false
 	}
 	return wsireader.AssociatedEncoding{
@@ -286,9 +289,17 @@ type associatedSourceInfo struct {
 	compression  uint32 // TIFF tag 259 raw value
 	predictor    uint32 // TIFF tag 317 (1/0 none, 2 horizontal differencing)
 	photometric  uint32 // TIFF tag 262
+	planar       uint32 // TIFF tag 284 (1/0 chunky, 2 one plane per sample)
 	jpegTables   []byte // tag 347 (DQT/DHT), spliced before decoding stripped JPEG
 	stripOffsets []uint64
 	stripCounts  []uint64
+}
+
+// isPlanar reports PlanarConfiguration 2 with more than one sample: strips
+// hold one sample each, all of plane 0's rows, then plane 1's, and so on.
+// With one sample the layout is the same as chunky.
+func (i associatedSourceInfo) isPlanar() bool {
+	return i.planar == tiffstrip.PlanarSeparate && i.samples > 1
 }
 
 // assembleAssociated builds the final byte buffer for the
@@ -369,18 +380,37 @@ func concatStrips(strips [][]byte) []byte {
 // TIFF-LZW reader using the page's standard tag values
 // (BitsPerSample=8, SamplesPerPixel from info, ImageWidth/Length,
 // MSB bit ordering).
+//
+// A planar image (PlanarConfiguration 2) decodes the same way, but each strip
+// holds one sample and each plane restarts at row 0, so the raster is the
+// planes one after another (what concatStrips gives uncompressed planar data).
 func reconstructMultiStripLZW(strips [][]byte, info associatedSourceInfo) ([]byte, error) {
+	imgW, imgH := int(info.width), int(info.height)
+	samples := int(info.samples)
+	if samples == 0 {
+		samples = 1
+	}
 	rps := int(info.rowsPerStrip)
+	stripSamples, perPlane := samples, len(strips)
+	if info.isPlanar() {
+		// Several strips are normal here even without RowsPerStrip: at least
+		// one per plane.
+		if rps == 0 || rps > imgH {
+			rps = imgH
+		}
+		stripSamples = 1
+		if rps > 0 {
+			perPlane = (imgH + rps - 1) / rps
+		}
+		if len(strips) > samples*perPlane {
+			strips = strips[:samples*perPlane] // extra strips — ignore
+		}
+	}
 	if rps == 0 {
 		// TIFF spec default: one strip = whole image. But we already
 		// handled single-strip above; reaching here with rps=0 means
 		// the IFD has multiple strips with no RowsPerStrip — invalid.
 		return nil, fmt.Errorf("multi-strip LZW with no RowsPerStrip (got %d strips)", len(strips))
-	}
-	imgW, imgH := int(info.width), int(info.height)
-	samples := int(info.samples)
-	if samples == 0 {
-		samples = 1
 	}
 	expectedTotal := imgH * imgW * samples
 	raster := make([]byte, 0, expectedTotal)
@@ -392,21 +422,21 @@ func reconstructMultiStripLZW(strips [][]byte, info associatedSourceInfo) ([]byt
 		if err != nil {
 			return nil, fmt.Errorf("strip %d decode: %w", i, err)
 		}
-		// Last strip may have fewer rows.
+		// Last strip (of the image, or of a plane) may have fewer rows.
 		rowsThisStrip := rps
-		if start := i * rps; start+rowsThisStrip > imgH {
+		if start := (i % perPlane) * rps; start+rowsThisStrip > imgH {
 			rowsThisStrip = imgH - start
 		}
 		if rowsThisStrip <= 0 {
 			continue // extra strips beyond image height — ignore
 		}
-		expectedThisStrip := rowsThisStrip * imgW * samples
+		expectedThisStrip := rowsThisStrip * imgW * stripSamples
 		if len(decoded) > expectedThisStrip {
 			decoded = decoded[:expectedThisStrip]
 		}
 		if len(decoded) < expectedThisStrip {
 			return nil, fmt.Errorf("strip %d short: got %d bytes, want %d (rows=%d w=%d samples=%d)",
-				i, len(decoded), expectedThisStrip, rowsThisStrip, imgW, samples)
+				i, len(decoded), expectedThisStrip, rowsThisStrip, imgW, stripSamples)
 		}
 		raster = append(raster, decoded...)
 	}

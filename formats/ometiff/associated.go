@@ -96,6 +96,8 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		// sample interpretation (opentile-go#23). Previously these routed through the
 		// strip-0-only Bytes(), truncating multi-strip images — and an LZW
 		// associated reported CompressionUnknown so it had no decoder at all.
+		// Planar pages (LuCa-7color's RGB images, #42) list every strip of
+		// each sample plane in turn; readAllStrips reads all of them.
 		strips, err := a.readAllStrips()
 		if err != nil {
 			return nil, err
@@ -108,6 +110,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 			Predictor:    a.predictor,
 			Compression:  int(wsireader.CompressionToTIFFTag(a.compression)),
 			RowsPerStrip: a.rowsPerStrip,
+			Planar:       a.planar,
 			Strips:       strips,
 		}, opts)
 	case wsireader.CompressionJPEG:

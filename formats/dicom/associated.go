@@ -16,6 +16,7 @@ type associatedImage struct {
 	data        []byte // the single frame's bytes (already extracted at open time)
 	samples     int    // SamplesPerPixel (0028,0002); authoritative for native decode
 	photometric string // PhotometricInterpretation (0028,0004)
+	planar      int    // PlanarConfiguration (0028,0006): 1 = color-by-plane (native color only)
 	icc         []byte // the instance's own ICC Profile (0028,2000); nil if none
 }
 
@@ -48,9 +49,10 @@ func (a *associatedImage) IFDOffset() (int64, bool) { return 0, false }
 // Decode returns the decoded associated-image pixels (opentile-go#20). Encapsulated
 // frames (JPEG / JPEG 2000 / HTJ2K) decode via the registry; native/
 // uncompressed frames decode via the strip path using the instance's
-// authoritative SamplesPerPixel / PhotometricInterpretation. DICOM PixelData
-// is padded to even length (PS3.5 §7.1.1), so the buffer can be one byte
-// longer than w*h*samples — that pad byte is tolerated and trimmed (opentile-go#21).
+// authoritative SamplesPerPixel / PhotometricInterpretation / Planar
+// Configuration. DICOM PixelData is padded to even length (PS3.5 §7.1.1), so
+// the buffer can be one byte longer than w*h*samples — that pad byte is
+// tolerated and trimmed (opentile-go#21).
 func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if a.compression != wsireader.CompressionNone {
 		return assocdecode.ViaCodec(a.compression, a.data, opts)
@@ -88,13 +90,26 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 	if need := w * h * samples; need > 0 && len(data) > need {
 		data = data[:need] // drop the even-length pad byte
 	}
+	strips, planar := [][]byte{data}, tiffstrip.PlanarChunky
+	if a.planar == 1 && samples > 1 {
+		// Color-by-plane: all R, then all G, then all B. tiffstrip takes that
+		// as one strip per plane; a frame too short to split fails there.
+		planar = tiffstrip.PlanarSeparate
+		if n := w * h; n > 0 && len(data) >= n*samples {
+			strips = make([][]byte, samples)
+			for s := range strips {
+				strips[s] = data[s*n : (s+1)*n]
+			}
+		}
+	}
 	return tiffstrip.Decode(tiffstrip.Params{
 		Width:       w,
 		Height:      h,
 		Samples:     samples,
 		Photometric: photo,
 		Compression: tiffstrip.CompNone,
-		Strips:      [][]byte{data},
+		Planar:      planar,
+		Strips:      strips,
 	}, opts)
 }
 
@@ -134,6 +149,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 			data:        frame,
 			samples:     a.inst.SamplesPerPixel,
 			photometric: a.inst.Photometric,
+			planar:      a.inst.PlanarConfig,
 			icc:         a.inst.ICCProfile,
 		})
 	}
