@@ -21,7 +21,7 @@ import (
 // and Lanczos-resampled via ReadRegionScaled, so memory stays bounded for large
 // slides) — it is NOT the embedded AssociatedThumbnail / AssociatedOverview;
 // use AssociatedImages() for those. For BIF the render is correctly stitched.
-// It renders this plane alone, in its native format (Gray8 for a
+// It renders this plane alone, in its native format (Gray8 or Gray16 for a
 // fluorescence channel); (*Pyramid).RenderThumbnail renders the channels'
 // composite.
 //
