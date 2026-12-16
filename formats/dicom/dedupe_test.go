@@ -140,7 +140,7 @@ func TestDuplicateSeriesFolder(t *testing.T) {
 	if !wsireader.CodecAvailable(wsireader.CompressionHTJ2K) && wsireader.CodecAvailable(wsireader.CompressionJP2K) {
 		wantPrefix = "jp2k-"
 	}
-	for i, e := range tl.levels {
+	for i, e := range tl.planes[0] {
 		if got := filepath.Base(e.info.inst.Path); !strings.HasPrefix(got, wantPrefix) {
 			t.Errorf("level %d opened from %s, want a %s copy", i, got, wantPrefix)
 		}

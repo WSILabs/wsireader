@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,13 +32,24 @@ func IsDICOM(path string) bool {
 }
 
 // openForHook is the entry point called by the root's dicomPathOpenHook.
-// It returns wsireader.ErrUnsupportedFormat when the path is not DICOM, so
-// the root's OpenFile can fall through to normal single-file dispatch.
+// It returns the bare wsireader.ErrUnsupportedFormat when the path is not a
+// DICOM WSM path (no DICOM file, or a file that isn't a WSM instance), so
+// the root's OpenFile can fall through to normal single-file dispatch. Any
+// other error, including a refusal that wraps ErrUnsupportedFormat, is a
+// series this reader recognizes and can't open, and is returned as is.
 func openForHook(path string) (any, error) {
 	if !IsDICOM(path) {
 		return nil, wsireader.ErrUnsupportedFormat
 	}
-	return OpenSeries(path)
+	t, err := OpenSeries(path)
+	if err != nil {
+		var nw *notWSMError
+		if errors.As(err, &nw) {
+			return nil, wsireader.ErrUnsupportedFormat
+		}
+		return nil, err
+	}
+	return t, nil
 }
 
 // openSeriesForHook is the entry point called by the root's

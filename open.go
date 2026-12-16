@@ -29,15 +29,18 @@ var openAnyHook func(
 // dicomPathOpenHook is set by formats/dicom's init() via SetDICOMPathOpenHook
 // to avoid an import cycle: formats/dicom imports wsireader; wsireader cannot
 // import formats/dicom. The hook receives the path and returns a slideReader
-// wrapped in an any (type-asserted in OpenFile). Returns ErrUnsupportedFormat
-// if the path is not a DICOM series; OpenFile falls through to normal dispatch.
+// wrapped in an any (type-asserted in OpenFile). Returns the bare
+// ErrUnsupportedFormat if the path is not a DICOM series; OpenFile falls
+// through to normal dispatch. Any other error is reported.
 var dicomPathOpenHook func(path string) (any, error)
 
 // SetDICOMPathOpenHook registers the DICOM path-open function. Called once
 // from formats/dicom's init() via factory.go. The hook receives a path (file
 // or directory) and returns a slideReader (as any) or an error. If it returns
-// ErrUnsupportedFormat the path is not DICOM and OpenFile falls through to
-// the normal single-file dispatch. Not safe for concurrent use during setup.
+// the bare ErrUnsupportedFormat the path is not DICOM and OpenFile falls
+// through to the normal single-file dispatch; an error wrapping it (a DICOM
+// series the reader refuses) is reported. Not safe for concurrent use during
+// setup.
 //
 // This indirection avoids an import cycle: formats/dicom imports the root
 // wsireader package (for Level, Image, etc.); the root cannot import
@@ -218,8 +221,9 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 	// DICOM path-aware branch — must come before the single-file dispatch
 	// because DICOM is multi-file (a directory or a single instance that
 	// expands to its sibling series). The hook is nil when formats/dicom is
-	// not imported. ErrUnsupportedFormat from the hook means "not DICOM —
-	// fall through to normal dispatch."
+	// not imported. The bare ErrUnsupportedFormat from the hook means "not a
+	// DICOM WSM path — fall through to normal dispatch"; an error that wraps
+	// it is a DICOM series the reader refuses, reported as is.
 	if dicomPathOpenHook != nil {
 		result, err := dicomPathOpenHook(path)
 		if err == nil {
@@ -229,10 +233,10 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 			}
 			return newSlide(sr, 0, cfg.resolveMemoryBudget())
 		}
-		if !errors.Is(err, ErrUnsupportedFormat) {
+		if err != ErrUnsupportedFormat {
 			return nil, err
 		}
-		// ErrUnsupportedFormat: not DICOM — fall through to normal dispatch.
+		// The bare ErrUnsupportedFormat: not DICOM — fall through.
 	}
 
 	// Bare-DZI path-aware branch — same rationale as DICOM: bare DZI is a .dzi

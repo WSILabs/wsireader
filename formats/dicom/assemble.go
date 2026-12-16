@@ -55,28 +55,22 @@ func selectDominantSeries(parsed []idicom.Instance) []idicom.Instance {
 }
 
 // dominantSeriesUID returns the SeriesUID a folder opens by default: the
-// series with the most VOLUME instances, ties broken by the
+// series with the most levels (levelCount), ties broken by the
 // lexicographically first UID. "" when insts is empty. OpenSeries and
 // ListWSMSeries (SeriesInfo.Dominant) both use it, so they always agree.
 func dominantSeriesUID(insts []idicom.Instance) string {
 	vols := map[string]int{}
-	seen := map[string]bool{} // concatenations counted: each is one level
 	var uids []string
+	bySeries := map[string][]idicom.Instance{}
 	for _, in := range insts {
 		if _, ok := vols[in.SeriesUID]; !ok {
 			vols[in.SeriesUID] = 0
 			uids = append(uids, in.SeriesUID)
 		}
-		if roleOfInstance(in) != "VOLUME" {
-			continue
-		}
-		if k := concatenationKey(in); k != "" {
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-		}
-		vols[in.SeriesUID]++
+		bySeries[in.SeriesUID] = append(bySeries[in.SeriesUID], in)
+	}
+	for uid, ins := range bySeries {
+		vols[uid] = levelCount(ins)
 	}
 	if len(uids) == 0 {
 		return ""
@@ -90,6 +84,21 @@ func dominantSeriesUID(insts []idicom.Instance) string {
 		}
 	}
 	return best
+}
+
+// levelCount is the number of pyramid levels among insts (one series):
+// their distinct VOLUME sizes. The parts of a concatenation share their
+// level's size, and so do the optical paths of a fluorescence series, so
+// each counts once.
+func levelCount(insts []idicom.Instance) int {
+	type size struct{ w, h int }
+	seen := map[size]bool{}
+	for _, in := range insts {
+		if roleOfInstance(in) == "VOLUME" {
+			seen[size{in.TotalCols, in.TotalRows}] = true
+		}
+	}
+	return len(seen)
 }
 
 // levelInfo is one pyramid level. inst describes the whole level; for a
@@ -108,7 +117,13 @@ type assocInfo struct {
 }
 
 type series struct {
-	levels     []levelInfo
+	levels []levelInfo // planes[0]
+	// planes holds each plane's levels, largest first: one plane for a
+	// brightfield series, one per optical path for a fluorescence one
+	// (paths, channels; #42 step 4).
+	planes     [][]levelInfo
+	paths      []idicom.OpticalPath
+	channels   bool
 	associated []assocInfo
 	// notLevels describes VOLUME instances left out of the pyramid because
 	// they cover a different extent than level 0 (reported by Validate).
@@ -141,15 +156,43 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 	}
 	sort.SliceStable(levels, func(i, j int) bool { return levels[i].inst.TotalCols > levels[j].inst.TotalCols })
 	levels, s.notLevels = sameExtent(levels)
+	fluorescence, err := isFluorescence(levels)
+	if err != nil {
+		return series{}, err
+	}
+	if fluorescence {
+		planes, paths, err := channelPlanes(levels)
+		switch {
+		case err == nil:
+			for _, p := range planes {
+				setDownsamples(p)
+			}
+			s.planes, s.paths, s.channels = planes, paths, true
+			s.levels = planes[0]
+			return s, nil
+		case !singlePath(levels):
+			return series{}, err
+		}
+		// One optical path the channel planes can't read (e.g. 12 of 16
+		// bits stored, or RGB): it opened as one plane before #42 step 4,
+		// and still does.
+	}
 	if err := checkOnePlane(levels); err != nil {
 		return series{}, err
 	}
+	setDownsamples(levels)
+	s.levels = levels
+	s.planes = [][]levelInfo{levels}
+	return s, nil
+}
+
+// setDownsamples sets each level's downsample from its width against the
+// first (largest) level's.
+func setDownsamples(levels []levelInfo) {
 	l0 := float64(levels[0].inst.TotalCols)
 	for i := range levels {
 		levels[i].downsample = l0 / float64(levels[i].inst.TotalCols)
 	}
-	s.levels = levels
-	return s, nil
 }
 
 // sameExtent keeps the levels that cover level 0's imaged extent

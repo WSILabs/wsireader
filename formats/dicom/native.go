@@ -15,11 +15,12 @@ import (
 // what the bytes are. Encapsulated frames fall through (fastpath.ErrUnsupported)
 // to the pooled codec path.
 //
-// Decoded: 8-bit RGB (either planar configuration) and 8-bit MONOCHROME2,
-// expanded to gray RGB. Refused with decoder.ErrUnsupportedPixelFormat, raw tiles
-// still readable: more than 8 bits (mapping to 8-bit output needs a
-// windowing choice, part of the undesigned >8-bit API), MONOCHROME1 and YBR
-// photometrics (not seen in any sample).
+// Decoded: a fluorescence channel plane's 8- or 16-bit samples as Gray8 or
+// Gray16 (#42 step 4); on a brightfield series, 8-bit RGB (either planar
+// configuration) and 8-bit MONOCHROME2, expanded to gray RGB. Refused with
+// decoder.ErrUnsupportedPixelFormat, raw tiles still readable: brightfield
+// with more than 8 bits, MONOCHROME1 and YBR photometrics (not seen in any
+// sample).
 func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	e, err := t.engine(image, level)
 	if err != nil {
@@ -29,8 +30,10 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	if in.PixelData.Encapsulated {
 		return nil, fmt.Errorf("dicom: ImageDecodedTile: %w", fastpath.ErrUnsupported)
 	}
-	if err := nativeDecodable(in); err != nil {
-		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
+	if !t.channels {
+		if err := nativeDecodable(in); err != nil {
+			return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
+		}
 	}
 	if opts.Scale > 1 {
 		return nil, fmt.Errorf("dicom: native frames: %w", decoder.ErrUnsupportedScale)
@@ -38,6 +41,11 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	raw, err := t.ImageRawTile(image, level, tx, ty)
 	if err != nil {
 		return nil, err
+	}
+	if t.channels {
+		// A fluorescence channel plane (#42 step 4): Gray8 or Gray16, as
+		// checked at open (checkChannelInstance).
+		return decodeNativeGray(raw, in, opts)
 	}
 	return decodeNative(raw, in, opts)
 }

@@ -5,7 +5,7 @@ import "sort"
 // PartTiles returns the tiles of a level whose frames come from part p of
 // the level (the parts of a concatenation, in frame order), sorted.
 func PartTiles(t *Tiler, level, p int) [][2]int {
-	e := t.levels[level]
+	e := t.planes[0][level]
 	lo := e.frames.starts[p]
 	hi := int(^uint(0) >> 1)
 	if p+1 < len(e.frames.starts) {
@@ -27,10 +27,10 @@ func PartTiles(t *Tiler, level, p int) [][2]int {
 }
 
 // LevelParts returns the number of instances level is stored in.
-func LevelParts(t *Tiler, level int) int { return len(t.levels[level].frames.parts) }
+func LevelParts(t *Tiler, level int) int { return len(t.planes[0][level].frames.parts) }
 
 // HasTile reports whether the level has a frame at (tx, ty).
 func HasTile(t *Tiler, level, tx, ty int) bool {
-	_, ok := t.levels[level].tileMap[tileKey{tx, ty}]
+	_, ok := t.planes[0][level].tileMap[tileKey{tx, ty}]
 	return ok
 }

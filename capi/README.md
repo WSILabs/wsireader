@@ -75,8 +75,9 @@ wr_close(s);                                   /* pl and lv become invalid */
   `wr_level_get(pl, level, &lv)` returns a level handle and
   `wr_level_info_get(lv, ...)` describes it. A brightfield slide has one RGB
   plane per pyramid: channel 0 at focal plane 0. A fluorescence OME-TIFF
-  whose 8- or 16-bit channels are stored as separate images, or a
-  fluorescence Leica SCN, has one gray plane per channel (see API 2.1 and
+  whose 8- or 16-bit channels are stored as separate images, a
+  fluorescence Leica SCN, or a fluorescence DICOM series (one plane per
+  optical path) has one gray plane per channel (see API 2.1 and
   [16-bit channels](#16-bit-channels) below).
 - **Handles.** Plane and level handles belong to their slide: there is no
   function to free them; they stay valid until `wr_close` of the slide, which

@@ -108,3 +108,51 @@ func TestParseNotJ2K(t *testing.T) {
 		t.Fatal("expected ErrNotJ2K on JPEG bytes")
 	}
 }
+
+// TestParseSigned: bit 7 of component 0's Ssiz marks signed samples; the
+// low 7 bits are the depth minus one either way.
+func TestParseSigned(t *testing.T) {
+	for _, tc := range []struct {
+		ssiz   byte
+		depth  int
+		signed bool
+	}{{0x0F, 16, false}, {0x8F, 16, true}, {0x07, 8, false}, {0x87, 8, true}} {
+		got, err := Parse(buildCodestream(1, tc.ssiz, 0, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BitDepth != tc.depth || got.Signed != tc.signed {
+			t.Errorf("Ssiz %#x: depth %d signed %v, want %d %v", tc.ssiz, got.BitDepth, got.Signed, tc.depth, tc.signed)
+		}
+	}
+}
+
+// TestParsePalette: a 'pclr' box in 'jp2h' sets Palette (the decoder
+// expands the one component through it), whatever box comes before it;
+// without one, Palette is false.
+func TestParsePalette(t *testing.T) {
+	cs := buildCodestream(1, 0x07, 0, 1)
+	be32 := func(v uint32) []byte { x := make([]byte, 4); binary.BigEndian.PutUint32(x, v); return x }
+	sig := []byte{0x00, 0x00, 0x00, 0x0C, 'j', 'P', ' ', ' ', 0x0D, 0x0A, 0x87, 0x0A}
+	box := func(typ string, content []byte) []byte {
+		return append(append(be32(uint32(8+len(content))), []byte(typ)...), content...)
+	}
+	ihdr := box("ihdr", make([]byte, 14))
+	pclr := box("pclr", []byte{0x00, 0x02, 0x03, 0x07, 0x07, 0x07, 1, 2, 3, 4, 5, 6})
+	for _, tc := range []struct {
+		jp2h    []byte
+		palette bool
+	}{
+		{append(append([]byte{}, ihdr...), pclr...), true},
+		{ihdr, false},
+	} {
+		boxed := append(append(append([]byte{}, sig...), box("jp2h", tc.jp2h)...), box("jp2c", cs)...)
+		got, err := Parse(boxed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Palette != tc.palette || got.Components != 1 {
+			t.Errorf("Palette %v comps %d, want %v 1", got.Palette, got.Components, tc.palette)
+		}
+	}
+}

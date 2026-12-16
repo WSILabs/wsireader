@@ -37,6 +37,7 @@ associated image.
 | Uncompressed associated images | ✅ | `decoder/none` raw passthrough; Leica GT450 label |
 | JPEG associated images | ✅ | label / overview / thumbnail per `ImageType` tokens |
 | Navigation (`Default()`, `Pyramid` → `Plane` → `Level`) / `Metadata()` / tile reads via `Level.Tile` / `Level.DecodedTile` / `Level.ReadRegion` / `Plane.ScaledStrips` | ✅ | Standard wsireader interfaces |
+| Fluorescence series, one instance per (level, optical path) (#42 step 4) | ✅ | One Gray8 or Gray16 plane per optical path, even with one path. Refused since v0.73 until then. See [Fluorescence channels](#fluorescence-channels-42-step-4) |
 | Verified scanners | Leica GT450, 3DHISTECH, Grundium | Cross-scanner byte-identical frame extraction confirmed |
 | `wsireader.FormatDICOM` enum | ✅ | Format string `"dicom"` |
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |
@@ -50,10 +51,50 @@ associated image.
 |---|---|
 | Multi-fragment-per-frame pixel data | ❌ deferred; not present in fixture corpus |
 | JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`) and HTJ2K (`.201`–`.203`) now supported, JPEG-LS / RLE remain deferred |
-| Multi-optical-path / Z-stack / multi-pyramid series | ❌ **refused** (v0.73): an instance with several optical paths or focal planes, or a series with one channel per instance (IDC HTAN fluorescence: 12 channels × 5 levels), fails to open with a message naming the channels, instead of becoming one level per instance. Design pending: `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` |
+| Several optical paths or focal planes in one instance; Z-stacks; signed or partly stored (`BitsStored` < `BitsAllocated`) fluorescence samples | ❌ **refused** at open, naming what is missing: no sample has them |
 | VOLUME instance covering a different extent than level 0 | left out of the pyramid (v0.73), `Validate` warns `inconsistent-pyramid`. IDC tcga_hnsc: a 144×54 VOLUME instance imaging 1.02×0.38 mm beside a 2040×1536 level 0 imaging 1.02×0.77 mm; wsidicom leaves it out too |
 | DICOMweb / PACS network fetch | ❌ permanent YAGNI for this library |
 | Raw DICOM attribute access API | ❌ deferred; `s.TIFFDirectories()` returns `ok=false` for DICOM |
+
+## Fluorescence channels (#42 step 4)
+
+Measured on every IDC fluorescence collection (htan_ohsu, htan_wustl,
+htan_hms, htan_tnp_sardana): a series stores **one instance per (level,
+optical path)**, all sharing one Pyramid UID; every instance is MONOCHROME2
+with one unsigned sample (8-bit OHSU; 16 bits allocated and stored on the
+others), and every optical path's Illumination Type is **DCM 111743
+(Epifluorescence illumination)**. Every brightfield instance we hold is
+DCM 111744 (Brightfield illumination). No file gives a display color.
+
+- **When:** a series whose every optical path is epifluorescence opens as
+  channel planes, whatever their number (a single downloaded channel opens
+  as one Gray16 plane). A single-path series that fails the channel checks
+  below opens as one plane, as it did before. Brightfield gray (MONOCHROME2
+  without that code) stays one RGB plane, as before. A series mixing the
+  two is refused.
+- **Planes:** one per optical path, ordered by Optical Path Identifier as
+  numbers when every identifier is a non-negative integer (`"0"` … `"39"`
+  on every IDC series), else as strings. wsidicom lists them in file order.
+  Each path's levels must have the same sizes and tile sizes as every
+  other path's.
+- **Channels:** `Name` is the Optical Path Description (`DNA`, `CD45`, …),
+  else the identifier; `BitsStored` is Bits Stored; `Color` is nil (the
+  default palette applies); `Properties` carry `dicom.optical_path_id` and,
+  when given, `dicom.illumination_wavelength_nm`.
+- **Pixels:** native frames decode as Gray8 or Gray16 (little-endian);
+  JPEG 2000 frames (1-component codestreams) too; 8-bit JPEG baseline
+  frames as Gray8. Raw tiles are each instance's frames.
+- **Refused at open** (several paths) until a sample has them, wrapping
+  `ErrUnsupportedFormat`, with the message `OpenFile` reports: several optical paths or focal planes in one
+  instance, signed samples, fewer bits stored than allocated, mixed bit
+  depths, other photometrics, transfer syntaxes that don't decode to gray
+  (HTJ2K, JPEG-LS, RLE), and paths whose levels differ.
+- **Checked:** every channel and level of IDC-HTAN-OHSU (60), IDC-HTAN-WUSTL
+  (27), and the two coarsest levels of an htan_hms (72) and an
+  htan_tnp_sardana series (80, JPEG 2000) read bit-exact against wsidicom
+  0.38 (which exposes only OHSU's level 0, so OHSU's other levels were
+  checked against frames assembled with pydicom, as were WUSTL and HMS). wsi-fixtures v14 adds IDC-HTAN-WUSTL and Sardana's coarsest
+  level for CI.
 
 ## Open contracts
 
@@ -77,7 +118,7 @@ always gathers files. Two models, both supported:
   file's `SeriesUID` and assembles only same-series siblings — *unambiguous*
   even if the directory holds other series. The OpenSlide-style model.
 - **Directory (convenient).** Globs all WSM instances and **dominant-picks**
-  the series with the most VOLUME levels (ties by first SeriesUID). Mirrors
+  the series with the most levels, distinct VOLUME sizes (ties by first SeriesUID). Mirrors
   wsidicom's folder model. Convenient, but resolves a multi-series directory
   on its own (the opened slide's `dicom.series_count` property says how many
   series there were). To pick one, list them and open by UID (below).
@@ -121,7 +162,7 @@ when it has no VOLUME instance.
 | `SeriesDescription` | `series_description` | Series Description `(0008,103E)` |
 | `SeriesNumber` + `HasSeriesNumber` | `series_number` (`null` when absent, empty or not an integer) | Series Number `(0020,0011)` |
 | `InstanceCount` | `instance_count` | WSM instances in the series (all roles) |
-| `LevelCount` | `volume_level_count` | VOLUME instances (≈ pyramid levels) |
+| `LevelCount` | `volume_level_count` | pyramid levels: distinct VOLUME sizes (a concatenation's parts and a fluorescence series' optical paths count once; #42 step 4) |
 | `Roles` | `roles` | ImageType roles present, in the order VOLUME, LABEL, OVERVIEW, THUMBNAIL |
 | `OpenPath` | `open_path` | Absolute path of the level-0 VOLUME file (else the first file); opening it opens this series |
 | `Dominant` | `dominant` | The series `OpenFile(folder)` opens |
@@ -145,7 +186,7 @@ Example (`scan_621_grundium_dicom`):
 
 ### The dominant series
 
-`OpenFile(folder)` opens the series with the **most VOLUME instances**; a tie
+`OpenFile(folder)` opens the series with the **most levels** (distinct VOLUME sizes; VOLUME instances before #42 step 4, so a fluorescence series' many optical paths don't outrank a brightfield pyramid); a tie
 goes to the **lexicographically first Series Instance UID**. One function
 (`dominantSeriesUID`) decides it for both `OpenSeries` and `ListWSMSeries`, over
 the same scan — files with the DICM preamble (any name), parsed in parallel, kept
@@ -237,7 +278,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   | Transfer syntax | UID | wsireader codec |
   |---|---|---|
   | JPEG Baseline | `1.2.840.10008.1.2.4.50` | ✅ `decoder/jpeg` (libjpeg-turbo) |
-  | Uncompressed (native) | `1.2.840.10008.1.2.1` | ✅ pyramid levels since v0.73: frames located by computed offset; 8-bit RGB (either planar configuration) and 8-bit MONOCHROME2 (as gray RGB) decode; >8-bit, MONOCHROME1 and YBR return `decoder.ErrUnsupportedFormat` (raw tiles still readable). Associated images: as before |
+  | Uncompressed (native) | `1.2.840.10008.1.2.1` | ✅ pyramid levels since v0.73: frames located by computed offset; 8-bit RGB (either planar configuration) and 8-bit MONOCHROME2 (as gray RGB) decode; a fluorescence channel's 8- or 16-bit samples decode as Gray8 or Gray16 (#42 step 4). Brightfield >8-bit, MONOCHROME1 and YBR return `decoder.ErrUnsupportedPixelFormat` (raw tiles still readable). Associated images: as before |
   | JPEG 2000 | `…4.90` / `…4.91` | ✅ `decoder/jpeg2000` (OpenJPEG) |
   | HTJ2K | `…4.201`–`.203` | ✅ `decoder/htj2k` (openjph); needs the parser proxy-substitution |
   | JPEG-LS | `…4.80` / `…4.81` | ❌ deferred |
