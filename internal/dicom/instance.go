@@ -51,6 +51,11 @@ type Instance struct {
 	// absent. A fluorescence series typically stores one channel per
 	// instance; multichannel and multi-plane series aren't read yet.
 	OpticalPathIDs []string
+	// OpticalPaths describes each item of the Optical Path Sequence, in
+	// order (OpticalPathIDs holds the same identifiers).
+	OpticalPaths []OpticalPath
+	// PixelRepresentation (0028,0103): 0 unsigned samples, 1 signed.
+	PixelRepresentation int
 
 	// ImagedVolumeWidth/Height (0048,0001/0002, mm): the extent the image
 	// covers. Every level of one pyramid covers the same extent; 0 when
@@ -252,6 +257,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.NumOpticalPaths = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0302})
 	in.FocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0303})
 	in.OpticalPathIDs = parseOpticalPathIDs(ds)
+	in.OpticalPaths = parseOpticalPaths(ds)
+	in.PixelRepresentation = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0103})
 	in.ImagedVolumeWidth = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0001})
 	in.ImagedVolumeHeight = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0002})
 	if e, err := ds.FindElementByTagNested(tag.Tag{Group: 0x0028, Element: 0x2000}); err == nil {
@@ -313,6 +320,92 @@ func parseSpecimenIdentifiers(ds dicom.Dataset) []string {
 			seen[id] = true
 			out = append(out, id)
 		}
+	}
+	return out
+}
+
+// OpticalPath is one item of the Optical Path Sequence (0048,0105): the
+// facts a fluorescence channel is described by (PS3.3 C.8.12.5).
+type OpticalPath struct {
+	ID          string // Optical Path Identifier (0048,0106)
+	Description string // Optical Path Description (0048,0107); "" when absent
+	// IlluminationTypes are the Illumination Type Code Sequence's
+	// (0022,0016) codes as "scheme:value", e.g. "DCM:111743"
+	// (Epifluorescence illumination) or "DCM:111744" (Brightfield
+	// illumination).
+	IlluminationTypes []string
+	// WavelengthNM is the Illumination Wave Length (0022,0055) in nm; 0 when
+	// absent.
+	WavelengthNM float64
+}
+
+// Illumination type codes (PS3.16 CID 8123).
+const (
+	IlluminationEpifluorescence = "DCM:111743"
+	IlluminationBrightfield     = "DCM:111744"
+)
+
+// Fluorescence reports whether the path's illumination is epifluorescence.
+func (p OpticalPath) Fluorescence() bool {
+	for _, c := range p.IlluminationTypes {
+		if c == IlluminationEpifluorescence {
+			return true
+		}
+	}
+	return false
+}
+
+// parseOpticalPaths describes each item of the Optical Path Sequence
+// (0048,0105), in order.
+func parseOpticalPaths(ds dicom.Dataset) []OpticalPath {
+	sq, err := ds.FindElementByTag(tag.Tag{Group: 0x0048, Element: 0x0105})
+	if err != nil {
+		return nil
+	}
+	items, ok := sq.Value.GetValue().([]*dicom.SequenceItemValue)
+	if !ok {
+		return nil
+	}
+	str := func(els []*dicom.Element, t tag.Tag) string {
+		if e := findIn(els, t); e != nil {
+			if v, ok := e.Value.GetValue().([]string); ok && len(v) > 0 {
+				return cleanStr(v[0])
+			}
+		}
+		return ""
+	}
+	var out []OpticalPath
+	for _, it := range items {
+		els, _ := it.GetValue().([]*dicom.Element)
+		p := OpticalPath{
+			ID:          str(els, tag.Tag{Group: 0x0048, Element: 0x0106}),
+			Description: str(els, tag.Tag{Group: 0x0048, Element: 0x0107}),
+		}
+		if e := findIn(els, tag.Tag{Group: 0x0022, Element: 0x0055}); e != nil {
+			switch v := e.Value.GetValue().(type) {
+			case []float64:
+				if len(v) > 0 {
+					p.WavelengthNM = v[0]
+				}
+			case []float32:
+				if len(v) > 0 {
+					p.WavelengthNM = float64(v[0])
+				}
+			}
+		}
+		if e := findIn(els, tag.Tag{Group: 0x0022, Element: 0x0016}); e != nil {
+			if codes, ok := e.Value.GetValue().([]*dicom.SequenceItemValue); ok {
+				for _, c := range codes {
+					cels, _ := c.GetValue().([]*dicom.Element)
+					value := str(cels, tag.Tag{Group: 0x0008, Element: 0x0100})
+					scheme := str(cels, tag.Tag{Group: 0x0008, Element: 0x0102})
+					if value != "" {
+						p.IlluminationTypes = append(p.IlluminationTypes, scheme+":"+value)
+					}
+				}
+			}
+		}
+		out = append(out, p)
 	}
 	return out
 }

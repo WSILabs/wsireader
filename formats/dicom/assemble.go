@@ -108,7 +108,13 @@ type assocInfo struct {
 }
 
 type series struct {
-	levels     []levelInfo
+	levels []levelInfo // planes[0]
+	// planes holds each plane's levels, largest first: one plane for a
+	// brightfield series, one per optical path for a fluorescence one
+	// (paths, channels; #42 step 4).
+	planes     [][]levelInfo
+	paths      []idicom.OpticalPath
+	channels   bool
 	associated []assocInfo
 	// notLevels describes VOLUME instances left out of the pyramid because
 	// they cover a different extent than level 0 (reported by Validate).
@@ -141,15 +147,38 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 	}
 	sort.SliceStable(levels, func(i, j int) bool { return levels[i].inst.TotalCols > levels[j].inst.TotalCols })
 	levels, s.notLevels = sameExtent(levels)
+	fluorescence, err := isFluorescence(levels)
+	if err != nil {
+		return series{}, err
+	}
+	if fluorescence {
+		planes, paths, err := channelPlanes(levels)
+		if err != nil {
+			return series{}, err
+		}
+		for _, p := range planes {
+			setDownsamples(p)
+		}
+		s.planes, s.paths, s.channels = planes, paths, true
+		s.levels = planes[0]
+		return s, nil
+	}
 	if err := checkOnePlane(levels); err != nil {
 		return series{}, err
 	}
+	setDownsamples(levels)
+	s.levels = levels
+	s.planes = [][]levelInfo{levels}
+	return s, nil
+}
+
+// setDownsamples sets each level's downsample from its width against the
+// first (largest) level's.
+func setDownsamples(levels []levelInfo) {
 	l0 := float64(levels[0].inst.TotalCols)
 	for i := range levels {
 		levels[i].downsample = l0 / float64(levels[i].inst.TotalCols)
 	}
-	s.levels = levels
-	return s, nil
 }
 
 // sameExtent keeps the levels that cover level 0's imaged extent

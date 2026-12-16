@@ -32,7 +32,21 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 	for _, m := range t.notLevels {
 		p.Flag(wsireader.CheckInconsistentPyramid, 0, -1, m)
 	}
-	for level, e := range t.levels {
+	for plane, engines := range t.planes {
+		for level, e := range engines {
+			t.validateLevel(p, plane, level, e)
+		}
+	}
+}
+
+// validateLevel checks one level's frame indexes. A channel plane's
+// messages name the plane; a brightfield series has just one.
+func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e *levelEngine) {
+	where := fmt.Sprintf("level %d", level)
+	if len(t.planes) > 1 {
+		where = fmt.Sprintf("plane %d level %d", plane, level)
+	}
+	{
 		for pi, fi := range e.frames.parts {
 			path := e.info.parts[pi].Path
 			if fi.nativeSize > 0 {
@@ -44,17 +58,17 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 					code = wsireader.CheckNonConformantFormat
 				}
 				p.Flag(code, 0, level,
-					fmt.Sprintf("level %d (%s): %s; frames located by walking the items instead", level, path, fi.rejected))
+					fmt.Sprintf("%s (%s): %s; frames located by walking the items instead", where, path, fi.rejected))
 			}
 			bad, err := fi.tableMismatches()
 			if err != nil {
 				p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
-					fmt.Sprintf("level %d (%s): %v", level, path, err))
+					fmt.Sprintf("%s (%s): %v", where, path, err))
 				continue
 			}
 			for _, m := range bad {
 				p.Flag(wsireader.CheckNonConformantFormat, 0, level,
-					fmt.Sprintf("level %d (%s): %s", level, path, m))
+					fmt.Sprintf("%s (%s): %s", where, path, m))
 			}
 		}
 	}
