@@ -15,6 +15,68 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Fluorescence Leica SCN: channels as planes** (#42 step 3). A
+  fluorescence main scan whose channels are stored as separate tiled JPEG
+  directories of one 8-bit gray sample, one per (level, channel), opens as
+  one pyramid with one Gray8 plane per channel. Leica-Fluorescence-1 (3
+  channels, 4 levels) used to open as one RGB plane (see Changed).
+  - **Channels:** `Pyramid.Channels` gives each channel's name and display
+    color from `<channelSettings>` (`rgb="#0000ff"`), `Samples` 1 and
+    `BitsStored` 8. The filter settings are in `Properties`:
+    `leica.excitation_filter`, `leica.dichromatic_mirror`,
+    `leica.suppression_filter`, `leica.exposure_time` and `leica.ccd_gain`.
+    Exposure and gain are the XML's values verbatim; no document gives the
+    exposure's unit.
+  - **Raw tiles** are each channel's stored JPEG. `Tile`, `TileLocation`
+    and `TIFFDirectories` are per plane, and each channel's directory is a
+    `DirLevel` of its plane.
+  - **Composites and thumbnails** work as for OME-TIFF channels.
+  - **Refused at open,** wrapping `ErrUnsupportedFormat` and naming what
+    is missing, until a sample shows them: channels in several regions, a
+    `<dimension z>` (focal planes) on any main scan, and a channel
+    directory that isn't one 8-bit BlackIsZero sample in JPEG. A (level,
+    channel) the XML doesn't list fails with `leicascn.ErrUnsupportedSCN`.
+    The reader used to take IFD 0, the collection photo, for it, though
+    nothing read it then.
+- **JPEG decodes to Gray8** from a 1-component (grayscale) JPEG: the
+  component as stored. Gray8 from a color JPEG would drop color, so it
+  fails with `decoder.ErrUnsupportedPixelFormat`. OME-TIFF JPEG channels
+  stay refused, since no OME sample has them.
+
+### Changed
+
+- **Leica SCN fluorescence opens as channel planes.**
+  - **Before:** one RGB8 plane, channel 0's gray copied into R, G and B.
+  - **Now:** `s.Default()` is channel 0 as Gray8, with the same raw tile
+    bytes. Reads default to Gray8, and the thumbnail is the composite of
+    the channels. `WithSRGB` is a no-op on it.
+  - **Unchanged:** brightfield SCN.
+
+### Fixed
+
+- **`DecodedTileInto` into a destination with padded rows on JPEG, JPEG 2000
+  and the other compressed codecs.** Found during #42 step 3.
+  - **Before:** the codecs wrote packed rows over the padding, so every row
+    after the first landed in the wrong place. v0.82.0 fixed only LZW,
+    Deflate and uncompressed tiles.
+  - **Now:** such a destination gets the tile decoded into a packed buffer,
+    then copied row by row. The NDPI fast path already handled it.
+
+### Tests
+
+- **Leica-Fluorescence-1 against tifffile:** every tile of every channel
+  and level (432) and every whole-level read (12) matches tifffile bit for
+  bit (local only). The tests pin interior and edge tiles of each channel.
+- **Composites against NumPy:** `DisplayDefaults` and `RenderComposite` of
+  Leica-Fluorescence-1 match a NumPy reference computed from tifffile's
+  level arrays, byte for byte: at two level sizes, add and max, default and
+  custom displays.
+- **Synthetic SCN files** (`formats/leicascn/testdata/make_channel_scn.py`)
+  cover the channel path in CI: a two-channel scan, every tile against
+  tifffile, and each refusal. Leica-Fluorescence-1 isn't in wsi-fixtures.
+
 ## [0.82.0] — 2026-12-16
 
 ### Added

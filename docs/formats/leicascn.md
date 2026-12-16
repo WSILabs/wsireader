@@ -11,7 +11,7 @@ Leica's WSI format for the SCN400 / SCN400F brightfield + fluorescence scanner f
 - **Mental model**: a SCN file is **one slide, discontinuously sampled**. The scanner scans only the rectangles containing tissue (not the whole slide bounding box like SVS does). Multiple `<image>` elements share one slide-level coordinate system via `<view offsetX/Y>` attributes. Whitespace between scan rectangles isn't stored at all — our reader fills those gaps with synthesized white JPEG tiles so the consumer sees one continuous slide.
 - **XML mapping**: IFD 0's ImageDescription carries the SCN XML. `<scn>/<collection>` defines slide physical extents (in nm); each `<image>` has `<pixels>/<dimension r="N" c="C" ifd="K">` entries mapping (resolution × channel) → TIFF IFD index, plus `<view>` (slide-physical offset/size) and `<scanSettings>/<objective>` + `<illuminationSource>` metadata. **Without the XML the file is a pile of unlabeled IFDs.**
 - **Auxiliary vs main classification (sealed Q2)**: an `<image>` is auxiliary iff its `<view>` covers the entire `<collection>` (offset 0,0 + dims match). Otherwise it's a main scan. Magnification is metadata only — geometric matters. Mirrors openslide's `is_macro` check at `src/openslide-vendor-leica.c:469` and bio-formats's classification.
-- **Multi-channel**: fluorescence main scans carry `<dimension c="N">` attributes mapping each (resolution, channel) pair to its own IFD. Internally the reader maps each (resolution, channel) to its IFD; fluorescence slides aren't opened yet (#42), and the v0.7 `TileCoord` / `Level.TileAt` API was removed in v0.81.0; channels and focal planes are planes now (Pyramid → Plane → Level, #42).
+- **Multi-channel**: fluorescence main scans carry `<dimension c="N">` attributes mapping each (resolution, channel) pair to its own IFD. Since #42 step 3 each channel is a Gray8 plane of the pyramid (see [Fluorescence channels](#fluorescence-channels-42-step-3)).
 - **Compression**: JPEG (tag 7) on every pyramid IFD across all 3 fixtures. Our reader assumes JPEG-only; non-JPEG SCN files would error.
 - **JPEG splice**: pyramid + auxiliary IFDs that carry shared `JPEGTables` (tag 347) get the v0.9 in-place splice template applied per tile (`internal/jpeg.BuildSplicePrefix` + `InsertPrefixInPlace`). No APP14 — SCN tiles are standard YCbCr JPEG, not Aperio's Adobe-marker variant.
 
@@ -60,7 +60,7 @@ The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN store
 | Single-region pyramid | ✅ | Leica-1, Leica-Fluorescence-1 |
 | Multi-region composite pyramid | ✅ | Leica-2; sealed Q4. Multi-region offsets are tile-snapped (rounded down to nearest tile boundary) for raw-tile-bytes API alignment — see "Position imprecision" below |
 | Inter-region blank fill | ✅ | Sealed Q6. Synthesized white JPEG cached per tile size; consumer never sees the discontinuity |
-| Multi-channel fluorescence | Planned (#42 step 3) | Sealed Q7. Per-channel IFD mapping exists internally; the v0.7 `TileCoord` / `Level.TileAt` API was removed in v0.81.0; channels and focal planes are planes now (Pyramid → Plane → Level, #42) |
+| Multi-channel fluorescence | ✅ (#42 step 3) | One Gray8 plane per channel, each read from its own JPEG directories; names, colors and filter settings from `<channelSettings>`. Pixel-exact vs. tifffile on Leica-Fluorescence-1. See [Fluorescence channels](#fluorescence-channels-42-step-3) |
 | Auxiliary `<image>` → AssociatedImage | ✅ | Sealed Q8. Each auxiliary surfaces its lowest-resolution IFD as a single AssociatedImage with `Type() == "overview"`; multiple auxiliaries (Fluorescence has 2) surfaced in XML order |
 | Synthesized `label` | ✅ | #8. `Type() == "label"`: the **bottom 1/3** of the brightfield collection photo at its **largest** stored size (1616×4668 → 1616×1556 on every sample), decoded from its tiles. Measured on Leica-1, -2, -3 and -Fluorescence-1: the label covers the bottom 26–30% of the photo (not the top, as for BIF); the XML has no label region. Pixel-domain crop, so `Compression()` is `none` and `Encoding()`/`TIFFTags()`/`IFDOffset()` report false. Leica-1/-2 are bit-identical to the bottom rows of OpenSlide's `macro` image. The text may be upside down as photographed (Leica-1); orientation is left to the caller. A fluorescence collection photo yields no label. `overview` stays the full photo (smallest size, 101×291) |
 | Overview decode size | ✅ | The stored overview tile is padded to 512×512; `Decode` returns only the 101×291 image. `Bytes()` is still the stored JPEG tile |
@@ -69,6 +69,18 @@ The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN store
 | JPEG splice via shared JPEGTables | ✅ | v0.9 in-place splice template; zero-alloc TileInto |
 | `WarmLevel(i)` page-cache pre-warm | ✅ | Standard v0.9 pattern |
 | Cross-backing parity (mmap default vs pread) | ✅ | `tests/parity/leicascn_geometry_test.go::TestSCNOpenFileBackingsByteIdentical` |
+
+## Fluorescence channels (#42 step 3)
+
+Measured on Leica-Fluorescence-1 (the only fluorescence SCN we hold; openslide-testdata, "distributable", credit Yves Sucaet): the main scan stores each (level, channel) as its own tiled JPEG directory of **one 8-bit gray sample** (PhotometricInterpretation 1, no JPEGTables, 512 × 512 tiles), 4 levels × 3 channels = 12 directories. `<channelSettings>` names the channels (`405|Empty`, `L5|Empty`, `TX2|Empty`) and gives each a display color (`rgb="#0000ff"`, `#00ff00`, `#ff0000`).
+
+- **Planes.** The pyramid has one plane per channel, natively Gray8: `pyr.Plane(c, 0)` is channel `c`, and `s.Default()` is channel 0. Before step 3 the slide opened as one RGB plane, channel 0's gray copied into R, G and B.
+- **Channels.** `Pyramid.Channels[c]` carries the name, the color, `Samples` 1, `BitsStored` 8, and the filter settings as `Properties`: `leica.excitation_filter`, `leica.dichromatic_mirror`, `leica.suppression_filter`, `leica.exposure_time` and `leica.ccd_gain`. Exposure and gain are the XML's values verbatim; no document gives the exposure's unit.
+- **Raw tiles** are each channel's stored JPEG. `Tile`, `TileLocation`, `TilesInFileOrder` and `TIFFDirectories` are per plane; each channel's directory is a `DirLevel` of its plane.
+- **Decoding.** The JPEG codec decodes a 1-component JPEG to Gray8 (its component as stored); a color JPEG refuses Gray8. Every tile of every channel and level (432) and every whole-level read (12) matches tifffile bit for bit; composites match a NumPy reference (`scn_channels_test.go`, local only).
+- **Composites** (`Pyramid.RenderComposite`, `DisplayDefaults`) and the composite thumbnail work as for OME-TIFF channels. The three default colors are pure blue, green and red, so add and max give the same default composite.
+- **Refused at open** until a sample shows them, each wrapping `ErrUnsupportedFormat` and naming what is missing: channels in several regions (their gaps would need a gray fill), a `<dimension z>` on any main scan (focal planes), and a channel directory that isn't one 8-bit BlackIsZero sample in JPEG. A (level, channel) the XML doesn't list fails with `ErrUnsupportedSCN`; it used to fall back to IFD 0, the collection photo, though nothing read it.
+- **CI** covers this path with tiny synthetic files (`formats/leicascn/testdata/make_channel_scn.py`): a two-channel scan, plus each refusal. Leica-Fluorescence-1 isn't in wsi-fixtures.
 
 ## Edge tile semantics
 
@@ -157,7 +169,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 ## Implementation references
 
 - Our package: `formats/leicascn/`
-- Public API: `leicascn.New() wsireader.FormatFactory`; read through `wsireader.Slide` → `Pyramid` → `Plane` → `Level`. Channels will be planes (#42 step 3); the v0.7 `TileCoord` / `Level.TileAt` API was removed in v0.81.0; channels and focal planes are planes now (Pyramid → Plane → Level, #42).
+- Public API: `leicascn.New() wsireader.FormatFactory`; read through `wsireader.Slide` → `Pyramid` → `Plane` → `Level`. A fluorescence slide's channels are the pyramid's planes (#42 step 3).
 - Our metadata accessor: `leicascn.MetadataOf(wsireader.Tiler) (*Metadata, bool)` — exposes CollectionUUID, Barcode, Auxiliaries, Regions, Channels in addition to the embedded `wsireader.Metadata` cross-format fields.
 - XML schema parser: `formats/leicascn/scnxml.go`. Hand-rolled walker over `xml.Decoder` tokens (mirrors `internal/bifxml/`). Schema URN: `http://www.leica-microsystems.com/scn/2010/10/01`.
 - Multi-region compositor: `formats/leicascn/classify.go::ComposePyramid` — value-in / value-out helper enforcing the v0.11 sealed Q5 invariants (matching depth + illumination + objective + ±2% per-level resolution similarity).

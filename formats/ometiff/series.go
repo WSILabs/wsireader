@@ -244,10 +244,10 @@ func checkSingleGrayPage(p *tiff.Page) error {
 // predictor: no sample has them big-endian, differenced or in strips, so
 // those are refused (#42). littleEndian is the file's byte order.
 func checkChannelPage(p *tiff.Page, littleEndian bool) (int, error) {
-	// Gray8 and Gray16 decode only from the raw codecs so far; a JPEG or
-	// JPEG 2000 channel would open and then fail every default read. Those
-	// come with the samples that use them (Leica SCN, DICOM; #42 steps 3
-	// and 4).
+	// OME channels are read from the raw codecs only. A 1-component JPEG
+	// decodes to Gray8 since #42 step 3 (Leica SCN), but no OME sample has
+	// JPEG channels, so they stay refused until one does; JPEG 2000 comes
+	// with DICOM (step 4).
 	if c, _ := p.Compression(); !isRawCompression(c) {
 		return 0, fmt.Errorf("compression %d: channels are read from LZW, Deflate or uncompressed data only so far (#42)", c)
 	}
