@@ -18,17 +18,20 @@ const (
 
 // Image returns a freshly-allocated Image at the requested output
 // dimensions, resampled from src using kernel k. The output format
-// matches src.Format.
+// matches src.Format, which must be Gray8, RGB8 or RGBA8. Image can't
+// report an error, so for any other format it returns an image left
+// unwritten (all zero); ImageInto returns the error instead.
 func Image(src *decoder.Image, outW, outH int, k Kernel) *decoder.Image {
 	dst := decoder.NewImageFormat(outW, outH, src.Format)
-	_ = ImageInto(src, dst, k) // can't fail for matched formats
+	_ = ImageInto(src, dst, k) // can't fail for a supported format
 	return dst
 }
 
 // ImageInto writes the resampled output into dst (dimensions
-// determined by dst). dst.Format must match src.Format, and both must be
-// RGB8 or RGBA8 (the zero format counts as RGB8); any other format fails
-// with an error wrapping decoder.ErrUnsupportedPixelFormat.
+// determined by dst). src and dst must have the same format, one of
+// Gray8, RGB8 or RGBA8: resampling doesn't convert formats. Any other
+// format, the zero value included (it names no layout), fails with an
+// error wrapping decoder.ErrUnsupportedPixelFormat.
 func ImageInto(src, dst *decoder.Image, k Kernel) error {
 	return imageInto(src, dst, k, nil)
 }
@@ -52,27 +55,44 @@ func checkDone(done func() error, row int) error {
 	return done()
 }
 
+// checkFormat accepts the formats the kernels handle: 8-bit samples, 1, 3
+// or 4 per pixel. The kernels index samples as bytes, so the sample count
+// is the format's BytesPerPixel.
+func checkFormat(f decoder.PixelFormat) error {
+	switch f {
+	case decoder.Gray8, decoder.RGB8, decoder.RGBA8:
+		return nil
+	}
+	return fmt.Errorf("%w: %v (Gray8, RGB8 or RGBA8 only)", decoder.ErrUnsupportedPixelFormat, f)
+}
+
 func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
-	// The kernels handle 8-bit RGB and RGBA; a zero (native) format is RGB8.
-	sf, err := decoder.ResolveRGB8(src.Format)
-	if err != nil {
+	if err := checkFormat(src.Format); err != nil {
 		return fmt.Errorf("resample: src: %w", err)
 	}
-	df, err := decoder.ResolveRGB8(dst.Format)
-	if err != nil {
+	if err := checkFormat(dst.Format); err != nil {
 		return fmt.Errorf("resample: dst: %w", err)
 	}
-	if sf != df {
+	if src.Format != dst.Format {
 		return fmt.Errorf("resample: format mismatch: src=%v dst=%v", src.Format, dst.Format)
 	}
+	// Gray8 takes the gray kernels where they exist (gray.go), so the RGB
+	// and RGBA loops stay as they are.
+	gray := src.Format == decoder.Gray8
 	switch k {
 	case Nearest:
 		return nearestInto(src, dst, done)
 	case Bilinear:
 		return bilinearInto(src, dst, done)
 	case Lanczos:
+		if gray {
+			return lanczosGray(src, dst, done)
+		}
 		return lanczosInto(src, dst, done)
 	case Box:
+		if gray {
+			return boxGray(src, dst, done)
+		}
 		return boxInto(src, dst, done)
 	default:
 		return fmt.Errorf("resample: unknown kernel %d", k)

@@ -1,6 +1,10 @@
 // Package boxhalve finishes a partial codec resolution reduction by box-
 // averaging the residual power-of-two factor, so a wavelet decoder that
 // could only reduce part of the requested Scale still lands on exact dims.
+//
+// Halve and To take 8-bit images of 1, 3 or 4 samples per pixel (Gray8,
+// RGB8, RGBA8) and return the same format. They can't report an error, so
+// other formats (16-bit, or the zero value) aren't supported.
 package boxhalve
 
 import "github.com/wsilabs/wsireader/decoder"
@@ -28,7 +32,7 @@ func To(img *decoder.Image, w, h int) *decoder.Image {
 }
 
 func halveOnce(src *decoder.Image) *decoder.Image {
-	b := src.Format.BytesPerPixel() // 8-bit samples (RGB8 or RGBA8)
+	b := src.Format.BytesPerPixel() // 1, 3 or 4 samples of 8 bits
 	dw := (src.Width + 1) / 2
 	dh := (src.Height + 1) / 2
 	dst := decoder.NewImageFormat(dw, dh, src.Format)

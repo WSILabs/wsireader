@@ -3,7 +3,7 @@ package resample
 import "github.com/wsilabs/wsireader/decoder"
 
 func nearestInto(src, dst *decoder.Image, done func() error) error {
-	bpp := src.Format.BytesPerPixel() // RGB8 or RGBA8, checked by imageInto
+	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err

@@ -10,10 +10,10 @@ import "github.com/wsilabs/wsireader/decoder"
 // Algorithm ported from wsitools/internal/resample/area.go.
 // The wsitools implementation performs a fixed 2×2 average (half
 // dimensions, RGB-only). This version generalizes to arbitrary output
-// dimensions and handles both RGB8 (3 bytes/pixel) and RGBA8
-// (4 bytes/pixel) using src.Stride / dst.Stride.
+// dimensions and handles Gray8, RGB8 and RGBA8 (1, 3 or 4 bytes/pixel)
+// using src.Stride / dst.Stride; imageInto sends Gray8 to boxGray.
 func boxInto(src, dst *decoder.Image, done func() error) error {
-	bpp := src.Format.BytesPerPixel() // RGB8 or RGBA8, checked by imageInto
+	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
 
 	scaleX := float64(src.Width) / float64(dst.Width)
 	scaleY := float64(src.Height) / float64(dst.Height)
