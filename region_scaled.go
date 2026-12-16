@@ -140,6 +140,10 @@ func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Im
 	if dst.Format != out.Format {
 		return fmt.Errorf("wsireader: ReadRegionScaledInto: dst format %v != opts format %v", dst.Format, out.Format)
 	}
-	copy(dst.Pix, out.Pix)
+	// Row by row at each image's stride: dst may be a view into a larger
+	// buffer.
+	if err := decoder.ConvertInto(out, dst); err != nil {
+		return fmt.Errorf("wsireader: ReadRegionScaledInto: %w", err)
+	}
 	return nil
 }

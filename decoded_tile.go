@@ -85,6 +85,8 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	// These codecs copy the stored samples verbatim, so they decode into the
 	// stored layout, the plane's native format, and are widened to the
 	// requested format afterwards; an RGBA8 Dst used to fail on size.
+	// 16-bit samples are taken as little-endian, as stored: readers refuse
+	// big-endian 16-bit files.
 	if needsExplicitTileDims(lvl.Compression) {
 		dopts.Format = native
 		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, native)
@@ -126,7 +128,8 @@ func undoPredictor(img *decoder.Image, lvl Level) error {
 		return fmt.Errorf("wsireader: TIFF Predictor %d not supported (only 1 none, 2 horizontal): %w", lvl.Predictor, ErrUnsupportedCompression)
 	}
 	// 16-bit differences are taken on whole samples in the file's byte
-	// order, which a byte-wise pass would corrupt.
+	// order, which a byte-wise pass would corrupt. No sample has them, so
+	// they stay refused.
 	if img.Format.Bits != 8 {
 		return fmt.Errorf("wsireader: TIFF Predictor 2 on %d-bit samples not supported: %w", img.Format.Bits, ErrUnsupportedCompression)
 	}

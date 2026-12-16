@@ -133,7 +133,8 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 		countFormulaCap = 8
 	}
 	// Per-tile bytes at the decoded (post-IDCT) resolution the workers
-	// actually cache, in the plane's native format (3 bytes/px RGB).
+	// actually cache, in the plane's native format (3 bytes/px RGB8, 2
+	// Gray16, 1 Gray8).
 	// idctScale shrinks both dims.
 	scale := it.idctScale
 	if scale < 1 {

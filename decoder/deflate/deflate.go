@@ -45,6 +45,9 @@ func (d *deflateDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (
 	if opts.Dst.Format.IsZero() {
 		opts.Dst.Format = format
 	}
+	// 16-bit samples are taken as stored, in the file's byte order.
+	// Gray16 and RGB16 are little-endian, so a reader must refuse
+	// big-endian 16-bit data before it gets here (OME-TIFF does).
 	zr, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, fmt.Errorf("decoder/deflate: zlib header: %w (%w)", err, decoder.ErrCorruptInput)

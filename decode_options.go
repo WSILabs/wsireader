@@ -75,9 +75,10 @@ func resolveFormat(f, native decoder.PixelFormat) (decoder.PixelFormat, error) {
 // f is asked for (WithFormat, or an Into destination's Format): the
 // plane's native format (Format) for the zero value, or f when the native
 // format converts to it without loss (decoder.CanConvert: a Gray8 plane
-// reads as Gray8, RGB8 or RGBA8; an RGB8 plane as RGB8 or RGBA8). Any
-// other format fails with an error wrapping
-// decoder.ErrUnsupportedPixelFormat, as the read would.
+// reads as Gray8, RGB8 or RGBA8; a Gray16 plane as Gray16 or RGB16; an
+// RGB8 plane as RGB8 or RGBA8). Any other format, 16 bits to 8 included,
+// fails with an error wrapping decoder.ErrUnsupportedPixelFormat, as the
+// read would.
 func (p *Plane) ResolveFormat(f decoder.PixelFormat) (decoder.PixelFormat, error) {
 	return resolveFormat(f, p.Format())
 }
@@ -145,11 +146,13 @@ func requestedFormat(opts []DecodeOption) decoder.PixelFormat {
 // WithFormat sets the requested output pixel format. The default, and the
 // zero PixelFormat, is the plane's native format (Plane.Format):
 // decoder.RGB8 (3 bytes per pixel, alpha-free) for a brightfield plane,
-// decoder.Gray8 for an 8-bit fluorescence channel. A plane also reads in
-// any format its native format widens to without loss (gray replicated,
-// opaque alpha; see Plane.ResolveFormat): RGBA8 from RGB8, RGB8 or RGBA8
-// from Gray8. Any other format fails the read with an error wrapping
-// decoder.ErrUnsupportedPixelFormat. Associated images are RGB8.
+// decoder.Gray8 for an 8-bit fluorescence channel, decoder.Gray16
+// (little-endian) for a 16-bit one. A plane also reads in any format its
+// native format widens to without loss (gray replicated, opaque alpha; see
+// Plane.ResolveFormat): RGBA8 from RGB8, RGB8 or RGBA8 from Gray8, RGB16
+// from Gray16. Any other format, 16 bits to 8 included, fails the read
+// with an error wrapping decoder.ErrUnsupportedPixelFormat. Associated
+// images are RGB8.
 //
 // For a read into a caller's image (the Into methods), the destination's
 // Format decides when WithFormat isn't given, and a WithFormat that differs

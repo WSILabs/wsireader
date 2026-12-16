@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"testing"
@@ -15,12 +16,15 @@ import (
 // fluorescence channel): one 6×5 level of uncompressed 4×4 tiles whose
 // pixel (x, y) is grayValue(x, y). Tile padding past the image holds
 // 0xEE, which no read may show. With predictor 2 the tiles store
-// horizontal differences, as a TIFF writer would.
+// horizontal differences, as a TIFF writer would. With bits16 the plane is
+// Gray16 instead (a 16-bit channel): pixel (x, y) is gray16Value(x, y),
+// stored little-endian.
 type grayReader struct {
 	knownPixelReader
 	predictor int
 	sparse    map[Point]bool // tiles stored as empty sparse cells
 	icc       []byte
+	bits16    bool
 }
 
 const grayW, grayH, grayTile = 6, 5, 4
@@ -32,6 +36,19 @@ func grayValue(x, y int) byte {
 	return byte(1 + x + 10*y)
 }
 
+// gray16Value is pixel (x, y) of the Gray16 plane: 1 at the origin, values
+// above 255 with both bytes in use elsewhere, 65535 at the last pixel, and
+// 0xEEEE in the tile padding.
+func gray16Value(x, y int) uint16 {
+	switch {
+	case x >= grayW || y >= grayH:
+		return 0xEEEE // tile padding
+	case x == grayW-1 && y == grayH-1:
+		return 0xFFFF
+	}
+	return uint16(1 + 257*x + 4099*y)
+}
+
 func (r *grayReader) level() Level {
 	return Level{
 		Index: 0, Size: Size{W: grayW, H: grayH}, TileSize: Size{W: grayTile, H: grayTile},
@@ -40,8 +57,12 @@ func (r *grayReader) level() Level {
 }
 
 func (r *grayReader) Pyramids() []Pyramid {
+	bits := 8
+	if r.bits16 {
+		bits = 16
+	}
 	return []Pyramid{{
-		Channels: []Channel{{Name: "DAPI", Samples: 1, BitsStored: 8, Component: -1}},
+		Channels: []Channel{{Name: "DAPI", Samples: 1, BitsStored: bits, Component: -1}},
 		Planes:   []Plane{{Levels: []Level{r.level()}}},
 	}}
 }
@@ -59,6 +80,9 @@ func (r *grayReader) ImageRawTile(image, level, tx, ty int) ([]byte, error) {
 	if r.sparse[Point{X: tx, Y: ty}] {
 		return nil, ErrSparseTile
 	}
+	if r.bits16 {
+		return r.rawTile16(tx, ty), nil
+	}
 	b := make([]byte, grayTile*grayTile)
 	for y := 0; y < grayTile; y++ {
 		prev := byte(0)
@@ -73,6 +97,23 @@ func (r *grayReader) ImageRawTile(image, level, tx, ty int) ([]byte, error) {
 		}
 	}
 	return b, nil
+}
+
+// rawTile16 is tile (tx, ty) of the Gray16 plane as a little-endian TIFF
+// stores it: whole 16-bit samples, differenced with predictor 2.
+func (r *grayReader) rawTile16(tx, ty int) []byte {
+	b := make([]byte, 2*grayTile*grayTile)
+	for y := 0; y < grayTile; y++ {
+		prev := uint16(0)
+		for x := 0; x < grayTile; x++ {
+			v := gray16Value(tx*grayTile+x, ty*grayTile+y)
+			if r.predictor == 2 {
+				v, prev = v-prev, v
+			}
+			binary.LittleEndian.PutUint16(b[2*(y*grayTile+x):], v)
+		}
+	}
+	return b
 }
 
 // ImageDecodedTile declines the fast path, so reads decode the raw tiles.
@@ -92,8 +133,12 @@ func openGray(t *testing.T, r *grayReader) (*Slide, *Plane, *Level) {
 	}
 	t.Cleanup(func() { s.Close() })
 	p := s.Default()
-	if p.Format() != decoder.Gray8 {
-		t.Fatalf("plane Format() = %v, want Gray8", p.Format())
+	want := decoder.Gray8
+	if r.bits16 {
+		want = decoder.Gray16
+	}
+	if p.Format() != want {
+		t.Fatalf("plane Format() = %v, want %v", p.Format(), want)
 	}
 	l, err := p.Level(0)
 	if err != nil {
