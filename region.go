@@ -69,8 +69,9 @@ func regionLayoutOf(v any) (regionLayout, bool) {
 // (*Level).ReadRegion. All coords are at the level's own resolution.
 //
 // The rectangle may extend beyond the level's bounds; out-of-bounds
-// pixels are white-filled (0xFF, 0xFF, 0xFF). Returns ErrRegionEmpty
-// if the entire rectangle is outside the level.
+// pixels read as the plane's background (see fillBackground): white on an
+// RGB plane, 0 on a single-sample plane. Returns ErrRegionEmpty if the
+// entire rectangle is outside the level.
 //
 // Requires a registered decoder for the level's Compression — same
 // constraint as DecodedTile.
@@ -89,7 +90,7 @@ func (s *Slide) imageReadRegion(image, level int, r Region, opts ...DecodeOption
 	if r.Size.W <= 0 || r.Size.H <= 0 {
 		return nil, ErrRegionEmpty
 	}
-	cfg := newDecodeConfig(opts)
+	cfg := s.readConfig(image, opts)
 	dst := decoder.NewImageFormat(r.Size.W, r.Size.H, cfg.format)
 	if err := s.imageReadRegionImpl(image, level, r.Origin.X, r.Origin.Y, dst, opts); err != nil {
 		return nil, err
@@ -111,20 +112,21 @@ func (s *Slide) imageReadRegionInto(image, level int, origin Point, dst *decoder
 }
 
 // imageReadRegionImpl is the shared core. dst is pre-allocated; this
-// function fills it (white-fills, then blits decoded tile bytes over
+// function fills it (background-fills, then blits decoded tile bytes over
 // the in-bounds intersection).
 func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, opts []DecodeOption) error {
 	// Both the regular grid and the stitched composite place tiles at their
 	// full-resolution origins, so a tile decoded at a reduced codec scale
 	// would land in the wrong place (or fail the TileSize scratch). Match
 	// StitchedTile: scale > 1 is unsupported for every format (opentile-go#146, #16).
-	if newDecodeConfig(opts).scale > 1 {
+	if applyDecodeOptions(opts).scale > 1 {
 		return decoder.ErrUnsupportedScale
 	}
 	lvl, err := s.r.Level(image, level)
 	if err != nil {
 		return err
 	}
+	native := s.planeFormat(image)
 
 	w, h := dst.Width, dst.Height
 
@@ -167,7 +169,7 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 		if x0 >= x1 || y0 >= y1 {
 			return ErrRegionEmpty
 		}
-		fillWhite(dst) // stitched output always white-initialized (overlaps/gaps)
+		fillBackground(dst, native) // stitched output always background-initialized (overlaps/gaps)
 		// Fetch through the per-Slide decoded-frame cache, as StitchedTile does
 		// (opentile-go#140). A subtile level (BIF reduced levels) composites one unit per L0
 		// frame, so a stored tile feeds up to 2ⁱ×2ⁱ units, often non-consecutively;
@@ -177,16 +179,16 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 			lvl.TileSize.W, lvl.TileSize.H, dst, s.cachedFrameFetch(image, level, dst.Format, opts))
 	}
 
-	// v0.29 Layer 1: skip fillWhite when the requested region is fully
-	// in-bounds AND no edge tile contributes. Edge tiles return less
-	// than nominal TileSize, and the blit only writes the actual
-	// decoded extent — pre-existing dst contents would leak in
-	// without a fillWhite prelude.
+	// v0.29 Layer 1: skip the background fill when the requested region
+	// is fully in-bounds AND no edge tile contributes. Edge tiles return
+	// less than nominal TileSize, and the blit only writes the actual
+	// decoded extent — pre-existing dst contents would leak in without a
+	// fill prelude.
 	fullyInBounds := x0 == x && y0 == y && x1 == x+w && y1 == y+h
 	edgeTileX := x1 == lvl.Size.W && lvl.Size.W%lvl.TileSize.W != 0
 	edgeTileY := y1 == lvl.Size.H && lvl.Size.H%lvl.TileSize.H != 0
 	if !fullyInBounds || edgeTileX || edgeTileY {
-		fillWhite(dst)
+		fillBackground(dst, native)
 	}
 
 	// Tile grid covering the clipped rectangle.
@@ -243,8 +245,8 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 			if errors.Is(err, ErrSparseTile) {
 				// An empty cell (DICOM TILED_SPARSE, IFE null tile) has no
 				// pixels: it is background, like the area outside the level.
-				// dst may not have been white-filled above, so fill the cell.
-				fillWhiteRect(dst, ix0-x, iy0-y, ix1-ix0, iy1-iy0)
+				// dst may not have been filled above, so fill the cell.
+				fillBackgroundRect(dst, native, ix0-x, iy0-y, ix1-ix0, iy1-iy0)
 				continue
 			}
 			if err != nil {
@@ -262,55 +264,93 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 	return nil
 }
 
-// fillWhite sets every pixel of img to opaque white: all channel bytes 0xFF
-// (RGB, and RGBA's alpha too). Bytes past each row's pixels (Stride
-// padding) are left alone. It fills with doubling copies (memmove speed):
-// the per-byte loop it replaces took ~0.2 s per 40 MB strip (#14).
+// fillWhite sets every pixel of img to opaque white: all sample bytes 0xFF
+// (alpha too). Bytes past each row's pixels (Stride padding) are left
+// alone. It fills with doubling copies (memmove speed): the per-byte loop
+// it replaces took ~0.2 s per 40 MB strip (#14).
 func fillWhite(img *decoder.Image) {
-	bpp := 3
-	if img.Format == decoder.RGBA8 {
-		bpp = 4
-	}
-	rowBytes := img.Width * bpp
-	if rowBytes <= 0 || img.Height <= 0 {
-		return
-	}
-	if img.Stride == rowBytes {
-		fill0xFF(img.Pix[:rowBytes*img.Height])
-		return
-	}
-	fill0xFF(img.Pix[:rowBytes])
-	for y := 1; y < img.Height; y++ {
-		copy(img.Pix[y*img.Stride:y*img.Stride+rowBytes], img.Pix[:rowBytes])
-	}
+	fillPixels(img, whitePixel(img.Format))
 }
 
-// fillWhiteRect fills the w×h rectangle of img at (x, y) with opaque white.
-func fillWhiteRect(img *decoder.Image, x, y, w, h int) {
-	bpp := 3
-	if img.Format == decoder.RGBA8 {
-		bpp = 4
-	}
+// fillBackground fills img with the background of a plane whose native
+// format is native: what an area outside the image, or an empty sparse
+// cell, reads as. See backgroundPixel.
+func fillBackground(img *decoder.Image, native decoder.PixelFormat) {
+	fillPixels(img, backgroundPixel(native, img.Format))
+}
+
+// fillBackgroundRect fills the w×h rectangle of img at (x, y) with the
+// background of a plane whose native format is native.
+func fillBackgroundRect(img *decoder.Image, native decoder.PixelFormat, x, y, w, h int) {
+	px := backgroundPixel(native, img.Format)
+	bpp := len(px)
 	rowBytes := w * bpp
 	if rowBytes <= 0 || h <= 0 {
 		return
 	}
 	first := y*img.Stride + x*bpp
-	fill0xFF(img.Pix[first : first+rowBytes])
+	fillPattern(img.Pix[first:first+rowBytes], px)
 	for r := 1; r < h; r++ {
 		o := (y+r)*img.Stride + x*bpp
 		copy(img.Pix[o:o+rowBytes], img.Pix[first:first+rowBytes])
 	}
 }
 
-// fill0xFF sets every byte of b to 0xFF.
-func fill0xFF(b []byte) {
-	if len(b) == 0 {
+// backgroundPixel is one background pixel, in format f, of a plane whose
+// native format is native. An RGB plane's background is white (every byte
+// 0xFF, alpha included), the glass of a brightfield slide. A single-sample
+// plane (a fluorescence channel) has 0 there, no signal, widened to f as
+// decoder.ConvertInto widens it: an RGBA8 read is opaque black, the same
+// as a Gray8 read converted afterwards.
+func backgroundPixel(native, f decoder.PixelFormat) []byte {
+	if native.Samples != 1 {
+		return whitePixel(f)
+	}
+	px := make([]byte, f.BytesPerPixel())
+	if f.Samples == 4 {
+		// The alpha sample is the last one; opaque is all ones.
+		for i := len(px) - int(f.Bits)/8; i < len(px); i++ {
+			px[i] = 0xFF
+		}
+	}
+	return px
+}
+
+// whitePixel is one opaque white pixel in format f: every byte 0xFF.
+func whitePixel(f decoder.PixelFormat) []byte {
+	px := make([]byte, f.BytesPerPixel())
+	for i := range px {
+		px[i] = 0xFF
+	}
+	return px
+}
+
+// fillPixels sets every pixel of img to px (one pixel in img's format).
+// Bytes past each row's pixels (Stride padding) are left alone.
+func fillPixels(img *decoder.Image, px []byte) {
+	rowBytes := img.Width * len(px)
+	if rowBytes <= 0 || img.Height <= 0 {
 		return
 	}
-	b[0] = 0xFF
-	for n := 1; n < len(b); n *= 2 {
-		copy(b[n:], b[:n])
+	if img.Stride == rowBytes {
+		fillPattern(img.Pix[:rowBytes*img.Height], px)
+		return
+	}
+	fillPattern(img.Pix[:rowBytes], px)
+	for y := 1; y < img.Height; y++ {
+		copy(img.Pix[y*img.Stride:y*img.Stride+rowBytes], img.Pix[:rowBytes])
+	}
+}
+
+// fillPattern repeats px over b, whose length is a multiple of len(px),
+// with doubling copies.
+func fillPattern(b, px []byte) {
+	if len(px) == 0 {
+		return
+	}
+	n := copy(b, px)
+	for n < len(b) {
+		n += copy(b[n:], b[:n])
 	}
 }
 

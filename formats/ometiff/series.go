@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
 // omeClassification names which OME Image indices map to which series
@@ -31,27 +32,29 @@ var errNoLevelImages = errors.New("ome: no main pyramid Images in OME document")
 
 // classifyImages applies upstream's `_is_*_series` predicates
 // (philips_tiff_tiler.py:77-91) — each strips surrounding whitespace
-// from the OME Image's Name attribute and exact-matches against
-// "label" / "macro" / "thumbnail". Anything else (including empty
-// Name) classifies as a main pyramid.
+// from the OME Image's Name attribute and matches "label" / "macro" /
+// "thumbnail". Anything else (including empty Name) classifies as a main
+// pyramid.
 //
-// Behavior deviates from upstream for multi-image OME files: rather
-// than overwriting `level_series_index` on each match (last wins),
-// we collect every main-pyramid Image index in LevelImages. The
-// associated types (Macro / Label / Thumbnail) preserve last-wins
-// semantics since by convention an OME file carries at most one of
-// each, and upstream's behavior is well-defined when more than one
-// appears.
+// Two deviations. Names match case-insensitively, and "overview" is a
+// macro: Bio-Formats names LuCa-7color's associated images "thumbnail",
+// "Overview" and "Label" (#42), which an exact match would have read as
+// main pyramids. And for multi-image OME files, rather than overwriting
+// `level_series_index` on each match (last wins), we collect every
+// main-pyramid Image index in LevelImages. The associated types (Macro /
+// Label / Thumbnail) preserve last-wins semantics since by convention an
+// OME file carries at most one of each, and upstream's behavior is
+// well-defined when more than one appears.
 func classifyImages(metas []OMEImage) (omeClassification, error) {
 	if len(metas) == 0 {
 		return omeClassification{}, errors.New("ome: empty Image list")
 	}
 	c := omeClassification{Macro: -1, Label: -1, Thumbnail: -1}
 	for i, m := range metas {
-		switch strings.TrimSpace(m.Name) {
+		switch strings.ToLower(strings.TrimSpace(m.Name)) {
 		case "label":
 			c.Label = i
-		case "macro":
+		case "macro", "overview":
 			c.Macro = i
 		case "thumbnail":
 			c.Thumbnail = i
@@ -75,42 +78,192 @@ func pageOf(metas []OMEImage, i int) int {
 	return i
 }
 
-// checkSinglePlane refuses a main-pyramid Image whose pixels are stored as
-// more than one plane: channels in separate grayscale directories
-// (fluorescence), several focal planes (SizeZ) or time points (SizeT). The
-// reader reads one directory per pyramid, so such a file would otherwise
-// fail with an unrelated error or show one channel as the slide.
+// planeCounts returns how many planes a main Image stores along C, Z and T.
 //
 // Channel planes are counted from the base directory, not the <Channel>
 // list: SizeC over the directory's samples per pixel (spp). Brightfield RGB
 // is 3 channels in one 3-sample directory, though writers describe it
 // either way: CMU-1-Small-Region.ome.tiff lists three 1-sample Channels for
-// one interleaved RGB directory. Measured on LuCa-7color (SizeC 5, spp 1)
-// and retina_large (SizeC 2, spp 1, 64 Z); see #42. The error wraps
-// wsireader.ErrUnsupportedFormat.
-func checkSinglePlane(m OMEImage, i, spp int) error {
+// one interleaved RGB directory. Measured on LuCa-7color (SizeC 5, spp 1),
+// XT375 (SizeC 22, spp 1) and retina_large (SizeC 2, spp 1, 64 Z); see #42.
+func planeCounts(m OMEImage, spp int) (c, z, t int) {
 	sizeC := m.SizeC
 	if sizeC <= 0 {
 		sizeC = m.Channels
 	}
-	c := 1
+	c = 1
 	if spp > 0 && sizeC > spp {
 		c = (sizeC + spp - 1) / spp
 	}
-	z, t := max(m.SizeZ, 1), max(m.SizeT, 1)
-	if c*z*t == 1 {
-		return nil
+	return c, max(m.SizeZ, 1), max(m.SizeT, 1)
+}
+
+// channelDirs maps the channel planes of a multi-plane main Image (c > 1
+// planes along C, or any Z or T) to the top-level TIFF directory holding
+// each: dirs[k] is channel k's. Only channels in separate 1-sample 8-bit
+// directories, at one focal plane and one time point, are read; anything
+// else is refused with an error wrapping wsireader.ErrUnsupportedFormat
+// that names what is missing and the #42 step that brings it.
+//
+// i is the Image's index, spp its base directory's samples per pixel and
+// rootUUID the <OME UUID>.
+func channelDirs(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]int, error) {
+	refuse := func(parts ...string) error {
+		return fmt.Errorf("ome: image %d (%q): %s: %w", i, m.Name, strings.Join(parts, "; "), wsireader.ErrUnsupportedFormat)
 	}
 	var parts []string
-	if c > 1 {
-		parts = append(parts, fmt.Sprintf("%d channels stored as separate planes", c))
-	}
 	if z > 1 {
-		parts = append(parts, fmt.Sprintf("%d focal planes", z))
+		parts = append(parts, fmt.Sprintf("%d focal planes: not yet supported, #42 step 5", z))
 	}
 	if t > 1 {
-		parts = append(parts, fmt.Sprintf("%d time points", t))
+		parts = append(parts, fmt.Sprintf("%d time points: wsireader has no time axis", t))
 	}
-	return fmt.Errorf("ome: image %d (%q) has %s; multichannel, Z-stack and time-series OME-TIFF aren't supported yet (#42): %w",
-		i, m.Name, strings.Join(parts, ", "), wsireader.ErrUnsupportedFormat)
+	switch typ := strings.ToLower(strings.TrimSpace(m.Type)); typ {
+	case "", "uint8":
+	case "uint16":
+		parts = append(parts, fmt.Sprintf("16-bit channels (%s): not yet supported, #42 step 2", typ))
+	default:
+		parts = append(parts, fmt.Sprintf("%s channels: pixel type not supported", typ))
+	}
+	if spp != 1 {
+		parts = append(parts, fmt.Sprintf("%d channels of %d samples each stored as separate planes: not supported", c, spp))
+	}
+	if len(parts) > 0 {
+		return nil, refuse(parts...)
+	}
+
+	planes, err := planeDirs(m, c, z, t)
+	if err != nil {
+		return nil, refuse(err.Error())
+	}
+	root := uuidKey(rootUUID)
+	for _, td := range m.TiffData {
+		if td.UUID != "" && root != "" && uuidKey(td.UUID) != root {
+			return nil, refuse(fmt.Sprintf("planes stored in another file (UUID %s): multi-file OME-TIFF not supported", td.UUID))
+		}
+	}
+	for k, d := range planes {
+		if d < 0 {
+			return nil, refuse(fmt.Sprintf("no <TiffData> gives channel %d's directory", k))
+		}
+	}
+	return planes, nil
+}
+
+// uuidKey normalizes a UUID for comparison, as tifffile does.
+func uuidKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// planeDirs maps every plane of an Image to the top-level TIFF directory
+// that stores it, by the OME-TIFF TiffData rules as tifffile applies them:
+// planes are numbered in DimensionOrder after X and Y (first letter
+// fastest); a TiffData maps PlaneCount planes, from the one at (FirstC,
+// FirstZ, FirstT), to consecutive directories from IFD, and with no count
+// (PlaneCount 0) every plane from there on; a later TiffData overrides an
+// earlier one. dirs[n] is plane n's directory, -1 when no TiffData maps it.
+func planeDirs(m OMEImage, c, z, t int) ([]int, error) {
+	order := m.DimensionOrder
+	if order == "" {
+		order = "XYCZT" // required by the schema; any order numbers planes alike when only C > 1
+	}
+	if len(order) != 5 || order[:2] != "XY" || !isPermutation(order[2:], "CZT") {
+		return nil, fmt.Errorf("DimensionOrder %q isn't XY followed by C, Z and T", m.DimensionOrder)
+	}
+	size := map[byte]int{'C': c, 'Z': z, 'T': t}
+	n := c * z * t
+	dirs := make([]int, n)
+	for k := range dirs {
+		dirs[k] = -1
+	}
+	for _, td := range m.TiffData {
+		first := map[byte]int{'C': td.FirstC, 'Z': td.FirstZ, 'T': td.FirstT}
+		start, stride := 0, 1
+		for _, ax := range []byte(order[2:]) {
+			if first[ax] < 0 || first[ax] >= size[ax] {
+				return nil, fmt.Errorf("<TiffData First%c=%d> outside the image's %d", ax, first[ax], size[ax])
+			}
+			start += first[ax] * stride
+			stride *= size[ax]
+		}
+		if td.IFD < 0 || td.PlaneCount < 0 {
+			return nil, fmt.Errorf("<TiffData IFD=%d PlaneCount=%d> is negative", td.IFD, td.PlaneCount)
+		}
+		count := td.PlaneCount
+		if count == 0 {
+			count = n - start
+		}
+		// Planes past the image's last are dropped, as tifffile truncates.
+		for k := 0; k < count && start+k < n; k++ {
+			dirs[start+k] = td.IFD + k
+		}
+	}
+	return dirs, nil
+}
+
+func isPermutation(s, of string) bool {
+	if len(s) != len(of) {
+		return false
+	}
+	for i := 0; i < len(of); i++ {
+		if strings.Count(s, of[i:i+1]) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// isRawCompression reports whether a TIFF Compression value is one whose
+// decoded bytes are the stored samples verbatim (uncompressed, LZW,
+// Deflate): the codecs that decode any stored layout, Gray8 included.
+func isRawCompression(c uint32) bool {
+	return c == 1 || c == 5 || c == 8 || c == 32946
+}
+
+// checkSingleGrayPage refuses a single-directory Image that stores one
+// sample per pixel with a raw codec. Without channel information the plane
+// would be taken as RGB, so its tiled levels fail every read and its
+// stripped levels would serve gray tiles under an RGB plane. No sample of
+// this kind is at hand to say how it should display (a gray brightfield
+// image or one fluorescence channel), so it is refused clearly instead. A
+// 1-sample JPEG still opens: the JPEG codec decodes it to RGB.
+func checkSingleGrayPage(p *tiff.Page) error {
+	spp, ok := p.SamplesPerPixel()
+	if !ok || spp != 1 {
+		return nil
+	}
+	if c, _ := p.Compression(); isRawCompression(c) {
+		return fmt.Errorf("one gray sample per pixel (compression %d): single-channel gray images aren't supported yet (#42)", c)
+	}
+	return nil
+}
+
+// checkChannelPage refuses a channel plane's directory (any level) that
+// isn't one 8-bit unsigned sample with black as zero: what a Gray8 plane
+// reads. The OME-XML says the same for the Image; the directories are what
+// is decoded.
+func checkChannelPage(p *tiff.Page) error {
+	// Gray8 decodes only from the raw codecs so far; a JPEG or JPEG 2000
+	// channel would open and then fail every default read. Those come with
+	// the samples that use them (Leica SCN, DICOM; #42 steps 3 and 4).
+	if c, _ := p.Compression(); !isRawCompression(c) {
+		return fmt.Errorf("compression %d: channels are read from LZW, Deflate or uncompressed data only so far (#42)", c)
+	}
+	if spp, ok := p.SamplesPerPixel(); ok && spp != 1 {
+		return fmt.Errorf("%d samples per pixel, want 1", spp)
+	}
+	if bps, ok := p.BitsPerSample(); ok && bps != 8 {
+		return fmt.Errorf("%d bits per sample, want 8", bps)
+	}
+	if sf, ok := p.ScalarU32(339); ok && sf != 1 { // SampleFormat
+		return fmt.Errorf("SampleFormat %d, want 1 (unsigned)", sf)
+	}
+	ph, ok := p.Photometric()
+	switch {
+	case !ok:
+		return errors.New("no PhotometricInterpretation, want 1 (BlackIsZero)")
+	case ph == 3:
+		return errors.New("palette (PhotometricInterpretation 3): not supported")
+	case ph != 1:
+		return fmt.Errorf("PhotometricInterpretation %d, want 1 (BlackIsZero)", ph)
+	}
+	return nil
 }

@@ -87,7 +87,8 @@ type slideColor struct {
 }
 
 // checkFormat accepts the pixel formats a transform converts: RGB8 and
-// RGBA8, and the zero (native) format, which is RGB8 for every plane today.
+// RGBA8, and the zero format, taken as RGB8 (the native format of every
+// plane the slide's profile describes, and of associated images).
 func checkFormat(f decoder.PixelFormat) error {
 	if f = decoder.Resolve(f, decoder.RGB8); f == decoder.RGB8 || f == decoder.RGBA8 {
 		return nil
@@ -226,7 +227,12 @@ func (s *Slide) ToSRGB(img *decoder.Image) bool {
 // reads, whose pixels come from the pyramid, and by
 // [Slide.DecodeAssociated], which applies an associated image's own
 // profile instead (see [Slide.AssociatedColor]). The returned image's
-// ColorManaged field reports whether a conversion was applied.
+// ColorManaged field reports whether a conversion was applied. It is a
+// no-op on a single-sample plane (a fluorescence channel), whatever the
+// output format: its samples are signal, not colors the profile
+// describes. For the same reason it is a no-op on a composite thumbnail
+// (Pyramid.RenderThumbnail of fluorescence channels); RenderComposite
+// takes no options.
 //
 // A slide without an ICC profile is not an error: its pixels are taken as
 // sRGB and returned as decoded, with ColorManaged false. A slide whose
@@ -239,9 +245,15 @@ func WithSRGB() DecodeOption {
 	return func(c *decodeConfig) { c.srgb = true }
 }
 
-// finishSRGB applies WithSRGB to a public read's result.
-func (s *Slide) finishSRGB(img *decoder.Image, opts []DecodeOption) error {
-	if img == nil || img.ColorManaged || !newDecodeConfig(opts).srgb {
+// srgbApplies reports whether WithSRGB converts reads of a plane whose
+// native format is native: RGB planes, whose pixels the slide's ICC
+// profile describes. A single-sample plane holds signal, not color.
+func srgbApplies(native decoder.PixelFormat) bool { return native.Samples != 1 }
+
+// finishSRGB applies WithSRGB to the result of a public read of plane
+// image.
+func (s *Slide) finishSRGB(image int, img *decoder.Image, opts []DecodeOption) error {
+	if img == nil || img.ColorManaged || !applyDecodeOptions(opts).srgb || !srgbApplies(s.planeFormat(image)) {
 		return nil
 	}
 	t, err := s.srgbTransformFor(img.Format)

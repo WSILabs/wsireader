@@ -2,6 +2,7 @@ package ometiff
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,14 +11,16 @@ import (
 
 // lucaXML has the shape of LuCa-7color_Scan1.ome.tiff's OME-XML (Bio-Formats
 // 6.0.0-rc1): a 5-channel image whose planes take IFDs 0-4, then RGB
-// associated images at IFDs 5-7, named as that file names them.
+// associated images at IFDs 5-7, named as that file names them. The Label
+// Image's TiffData deliberately has no IFD.
 const lucaXML = `<?xml version="1.0" encoding="UTF-8"?>
-<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" Creator="OME Bio-Formats 6.0.0-rc1">
- <Image ID="Image:0" Name="resolution #1"><Pixels SizeX="24960" SizeY="34560" SizeC="5" SizeZ="1" SizeT="1" Type="uint8" DimensionOrder="XYCZT">
-  <Channel ID="Channel:0:0" Name="DAPI" SamplesPerPixel="1"/><Channel ID="Channel:0:1" Name="FITC" SamplesPerPixel="1"/>
-  <Channel ID="Channel:0:2" Name="CY3" SamplesPerPixel="1"/><Channel ID="Channel:0:3" Name="Texas Red" SamplesPerPixel="1"/>
-  <Channel ID="Channel:0:4" Name="CY5" SamplesPerPixel="1"/>
-  <TiffData FirstC="0" IFD="0" PlaneCount="1"/><TiffData FirstC="1" IFD="1" PlaneCount="1"/><TiffData FirstC="2" IFD="2" PlaneCount="1"/>
+<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06" Creator="OME Bio-Formats 6.0.0-rc1" UUID="urn:uuid:911813b9-df1a-51a7-8f06-1c215e3a49d4">
+ <Image ID="Image:0" Name="resolution #1"><Pixels SizeX="24960" SizeY="34560" SizeC="5" SizeZ="1" SizeT="1" Type="uint8" DimensionOrder="XYCZT" SignificantBits="8">
+  <Channel ID="Channel:0:0" Name="DAPI" Color="65535" SamplesPerPixel="1"/><Channel ID="Channel:0:1" Name="FITC" Color="16711935" SamplesPerPixel="1"/>
+  <Channel ID="Channel:0:2" Name="CY3" Color="-65281" SamplesPerPixel="1"/><Channel ID="Channel:0:3" Name="Texas Red" Color="-8388353" SamplesPerPixel="1"/>
+  <Channel ID="Channel:0:4" Name="CY5" Color="-16776961" SamplesPerPixel="1"/>
+  <TiffData FirstC="0" FirstT="0" FirstZ="0" IFD="0" PlaneCount="1"><UUID FileName="LuCa-7color_Scan1.ome.tiff">urn:uuid:911813B9-df1a-51a7-8f06-1c215e3a49d4</UUID></TiffData>
+  <TiffData FirstC="1" IFD="1" PlaneCount="1"/><TiffData FirstC="2" IFD="2" PlaneCount="1"/>
   <TiffData FirstC="3" IFD="3" PlaneCount="1"/><TiffData FirstC="4" IFD="4" PlaneCount="1"/></Pixels></Image>
  <Image ID="Image:1" Name="thumbnail"><Pixels SizeX="195" SizeY="270" SizeC="3" SizeZ="1" SizeT="1" Type="uint8" DimensionOrder="XYCZT">
   <Channel ID="Channel:1:0" SamplesPerPixel="3"/><TiffData IFD="5" PlaneCount="1"/></Pixels></Image>
@@ -50,31 +53,142 @@ func TestPageOfTiffData(t *testing.T) {
 	}
 }
 
-// A main image stored as more than one plane is refused with
-// ErrUnsupportedFormat and a message naming what it has. Channel planes
-// come from the base directory's samples per pixel (spp): brightfield RGB
-// is one 3-sample directory however the <Channel> list describes it.
-func TestCheckSinglePlane(t *testing.T) {
+// <Channel Color> is RGBA, red in the top byte, written as a signed int;
+// <TiffData> attributes take the OME-TIFF defaults; "Overview" and "Label"
+// classify as associated images whatever their case.
+func TestParseLuCaChannels(t *testing.T) {
+	md, err := parseOMEMetadata(lucaXML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := md.Images[0]
+	want := []wsireader.RGB{{R: 0, G: 0, B: 255}, {R: 0, G: 255, B: 0}, {R: 255, G: 255, B: 0}, {R: 255, G: 128, B: 0}, {R: 255, G: 0, B: 0}}
+	for c, w := range want {
+		if got := m.ChannelColors[c]; got == nil || *got != w {
+			t.Errorf("channel %d (%s) color %v, want %v", c, m.ChannelNames[c], got, w)
+		}
+	}
+	if md.Images[1].ChannelColors[0] != nil {
+		t.Errorf("thumbnail channel color %v, want nil (no Color attribute)", md.Images[1].ChannelColors[0])
+	}
+	if m.DimensionOrder != "XYCZT" || m.SignificantBits != 8 {
+		t.Errorf("DimensionOrder %q SignificantBits %d", m.DimensionOrder, m.SignificantBits)
+	}
+	if got, w := m.TiffData[0], (OMETiffData{IFD: 0, PlaneCount: 1, UUID: "urn:uuid:911813B9-df1a-51a7-8f06-1c215e3a49d4"}); got != w {
+		t.Errorf("TiffData[0] = %+v, want %+v", got, w)
+	}
+	if got, w := m.TiffData[3], (OMETiffData{IFD: 3, FirstC: 3, PlaneCount: 1}); got != w {
+		t.Errorf("TiffData[3] = %+v, want %+v", got, w)
+	}
+	cls, err := classifyImages(md.Images)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := (omeClassification{LevelImages: []int{0}, Thumbnail: 1, Macro: 2, Label: 3}); !reflect.DeepEqual(cls, w) {
+		t.Errorf("classification %+v, want %+v", cls, w)
+	}
+	for in, w := range map[string]*wsireader.RGB{
+		"4278190335": {R: 255, G: 0, B: 0}, // the same red, written unsigned
+		"-1":         {R: 255, G: 255, B: 255},
+		"":           nil,
+		"red":        nil,
+		"4294967296": nil,
+	} {
+		got := parseOMEColor(in)
+		if (got == nil) != (w == nil) || (got != nil && *got != *w) {
+			t.Errorf("parseOMEColor(%q) = %v, want %v", in, got, w)
+		}
+	}
+}
+
+// planeCounts counts channel planes from the base directory's samples per
+// pixel; brightfield RGB is one plane however <Channel> describes it.
+func TestPlaneCounts(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		m       OMEImage
+		spp     int
+		c, z, t int
+	}{
+		{"brightfield RGB, one 3-sample Channel", OMEImage{SizeC: 3, SizeZ: 1, SizeT: 1, Channels: 1}, 3, 1, 1, 1},
+		{"CMU-1-Small-Region: three 1-sample Channels, one RGB directory", OMEImage{SizeC: 3, SizeZ: 1, SizeT: 1, Channels: 3}, 3, 1, 1, 1},
+		{"no Channel elements", OMEImage{SizeC: 3}, 3, 1, 1, 1},
+		{"LuCa-7color", OMEImage{SizeC: 5, SizeZ: 1, SizeT: 1, Channels: 5}, 1, 5, 1, 1},
+		{"retina_large", OMEImage{SizeC: 2, SizeZ: 64, SizeT: 1, Channels: 2}, 1, 2, 64, 1},
+		{"two RGB channel planes", OMEImage{SizeC: 6, Channels: 2}, 3, 2, 1, 1},
+	} {
+		if gc, gz, gt := planeCounts(c.m, c.spp); gc != c.c || gz != c.z || gt != c.t {
+			t.Errorf("%s: planeCounts = %d, %d, %d; want %d, %d, %d", c.name, gc, gz, gt, c.c, c.z, c.t)
+		}
+	}
+}
+
+// channelDirs maps channel planes to directories through TiffData, and
+// refuses what wsireader can't read yet with ErrUnsupportedFormat and a
+// message naming it (and the #42 step that brings it).
+func TestChannelDirs(t *testing.T) {
+	const root = "urn:uuid:911813b9-df1a-51a7-8f06-1c215e3a49d4"
+	luca, err := parseOMEMetadata(lucaXML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	td := func(tds ...OMETiffData) []OMETiffData { return tds }
 	for _, c := range []struct {
 		name string
 		m    OMEImage
 		spp  int
-		want string // "" = accepted
+		want []int  // nil: refused
+		msg  string // the refusal names this
 	}{
-		{"brightfield RGB, one 3-sample Channel", OMEImage{SizeC: 3, SizeZ: 1, SizeT: 1, Channels: 1, ChannelSamples: []int{3}}, 3, ""},
-		{"CMU-1-Small-Region: three 1-sample Channels, one RGB directory", OMEImage{SizeC: 3, SizeZ: 1, SizeT: 1, Channels: 3, ChannelSamples: []int{1, 1, 1}}, 3, ""},
-		{"no Channel elements", OMEImage{SizeC: 3}, 3, ""},
-		{"LuCa-7color", OMEImage{Name: "resolution #1", SizeC: 5, SizeZ: 1, SizeT: 1, Channels: 5}, 1, "5 channels stored as separate planes"},
-		{"retina_large", OMEImage{SizeC: 2, SizeZ: 64, SizeT: 1, Channels: 2}, 1, "2 channels stored as separate planes, 64 focal planes"},
-		{"RGB Z-stack", OMEImage{SizeC: 3, SizeZ: 5, Channels: 1}, 3, "5 focal planes"},
-		{"time series", OMEImage{SizeC: 1, SizeT: 3, Channels: 1}, 1, "3 time points"},
+		{"LuCa-7color", luca.Images[0], 1, []int{0, 1, 2, 3, 4}, ""},
+		{"one TiffData with a PlaneCount (XT375's layout)", OMEImage{SizeC: 3, Type: "uint8", TiffData: td(OMETiffData{IFD: 2, PlaneCount: 3})}, 1, []int{2, 3, 4}, ""},
+		{"a lone TiffData without IFD or PlaneCount covers every plane", OMEImage{SizeC: 3, TiffData: td(OMETiffData{})}, 1, []int{0, 1, 2}, ""},
+		{"an IFD without PlaneCount is one plane", OMEImage{SizeC: 3, TiffData: td(OMETiffData{IFD: 0, PlaneCount: 1})}, 1, nil, "no <TiffData> gives channel 1's directory"},
+		{"retina_large (Z)", OMEImage{Name: "retina", SizeC: 2, SizeZ: 64, SizeT: 1, Type: "uint8"}, 1, nil, "64 focal planes: not yet supported, #42 step 5"},
+		{"XT375 (uint16)", OMEImage{Name: "Image0", SizeC: 22, SizeZ: 1, SizeT: 1, Type: "uint16", TiffData: td(OMETiffData{PlaneCount: 22})}, 1, nil, "16-bit channels (uint16): not yet supported, #42 step 2"},
+		{"time series", OMEImage{SizeC: 2, SizeT: 3, Type: "uint8"}, 1, nil, "3 time points: wsireader has no time axis"},
+		{"float channels", OMEImage{SizeC: 2, Type: "float"}, 1, nil, "float channels: pixel type not supported"},
+		{"two RGB channel planes", OMEImage{SizeC: 6, Type: "uint8"}, 3, nil, "2 channels of 3 samples each"},
+		{"planes in another file", OMEImage{SizeC: 2, TiffData: td(OMETiffData{UUID: "urn:uuid:other"})}, 1, nil, "multi-file OME-TIFF not supported"},
+		{"FirstC past SizeC", OMEImage{SizeC: 2, TiffData: td(OMETiffData{FirstC: 2})}, 1, nil, "FirstC=2"},
+		{"bad DimensionOrder", OMEImage{SizeC: 2, DimensionOrder: "XYCCT", TiffData: td(OMETiffData{})}, 1, nil, "DimensionOrder"},
 	} {
-		err := checkSinglePlane(c.m, 0, c.spp)
+		c.m.SizeZ, c.m.SizeT = max(c.m.SizeZ, 1), max(c.m.SizeT, 1)
+		nc, nz, nt := planeCounts(c.m, c.spp)
+		got, err := channelDirs(c.m, 0, c.spp, nc, nz, nt, root)
 		switch {
-		case c.want == "" && err != nil:
+		case c.want != nil && err != nil:
 			t.Errorf("%s: refused: %v", c.name, err)
-		case c.want != "" && (err == nil || !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), c.want)):
-			t.Errorf("%s: err = %v, want an ErrUnsupportedFormat naming %q", c.name, err, c.want)
+		case c.want != nil && !reflect.DeepEqual(got, c.want):
+			t.Errorf("%s: dirs %v, want %v", c.name, got, c.want)
+		case c.want == nil && (err == nil || !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), c.msg)):
+			t.Errorf("%s: err = %v, want an ErrUnsupportedFormat naming %q", c.name, err, c.msg)
 		}
+	}
+}
+
+// planeDirs numbers planes in DimensionOrder after X and Y, first letter
+// fastest, so the same TiffData lands on different planes in XYCZT and
+// XYZCT.
+func TestPlaneDirsOrder(t *testing.T) {
+	td := []OMETiffData{{FirstC: 1, IFD: 10, PlaneCount: 2}}
+	for order, want := range map[string][]int{
+		// plane = c + 2·z: (c1,z0) is plane 1, (c0,z1) plane 2.
+		"XYCZT": {-1, 10, 11, -1, -1, -1},
+		// plane = z + 3·c: (c1,z0) is plane 3.
+		"XYZCT": {-1, -1, -1, 10, 11, -1},
+	} {
+		got, err := planeDirs(OMEImage{DimensionOrder: order, TiffData: td}, 2, 3, 1)
+		if err != nil {
+			t.Fatalf("%s: %v", order, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: dirs %v, want %v", order, got, want)
+		}
+	}
+	// A later TiffData overrides an earlier one, as tifffile assigns them.
+	got, err := planeDirs(OMEImage{TiffData: []OMETiffData{{PlaneCount: 0}, {FirstC: 1, IFD: 7, PlaneCount: 1}}}, 3, 1, 1)
+	if err != nil || !reflect.DeepEqual(got, []int{0, 7, 2}) {
+		t.Errorf("override: dirs %v, %v; want [0 7 2]", got, err)
 	}
 }

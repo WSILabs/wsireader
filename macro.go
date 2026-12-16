@@ -36,7 +36,8 @@ const (
 // scaled down to fit, preserving aspect. For BIF the tissue render is correctly
 // stitched. opts pass through to the tissue decode (e.g. WithFormat).
 // [WithSRGB] converts the tissue with the slide's profile; the white
-// background around it is left at exactly 255.
+// background around it is left at exactly 255. (On a single-sample default
+// plane the background is 0, no signal, like any read of that plane.)
 // WithScale is ignored: the output size is fixed by bounds and the codec-domain
 // scale is chosen automatically (see ReadRegionScaled). MacroSize reports the
 // canvas size without rendering.
@@ -45,7 +46,7 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 	if p == nil {
 		return nil, ErrPyramidOutOfRange
 	}
-	if err := s.checkRead(opts); err != nil {
+	if err := s.checkRead(p.id, opts); err != nil {
 		return nil, err
 	}
 	canvas, mppX, mppY, err := s.macroGeometry(bounds)
@@ -82,13 +83,13 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.finishSRGB(tissue, opts); err != nil {
+	if err := s.finishSRGB(p.id, tissue, opts); err != nil {
 		return nil, err
 	}
 
-	cfg := newDecodeConfig(opts)
+	cfg := s.readConfig(p.id, opts)
 	out := decoder.NewImageFormat(canvas.W, canvas.H, cfg.format)
-	fillWhite(out)
+	fillBackground(out, p.Format())
 	dstX := (canvas.W - tw) / 2
 	dstY := (canvas.H - th) / 2
 	blitInto(tissue, 0, 0, tw, th, out, dstX, dstY)

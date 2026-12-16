@@ -3,6 +3,8 @@ package ometiff
 import (
 	"encoding/xml"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,38 +55,40 @@ type OMEImage struct {
 	SizeX int
 	SizeY int
 
-	// SizeZ / SizeC / SizeT from <Pixels>. Surfaced verbatim from
-	// the XML for forward-compat with multi-Z / fluorescence /
-	// time-series OME files. v0.7 NOTE: <Pixels SizeC> describes
-	// per-pixel sample count (e.g., 3 for RGB), NOT the count of
-	// separately-stored channels — `Channels` (below) is the right
-	// discriminator for Image.SizeC(). Both Leica fixtures report
-	// SizeZ=1, SizeC=3 (RGB sample count), SizeT=1.
+	// SizeZ / SizeC / SizeT from <Pixels>, verbatim. SizeC counts
+	// samples, not stored planes: brightfield RGB is SizeC 3 in one
+	// 3-sample directory (both Leica fixtures: SizeZ=1, SizeC=3,
+	// SizeT=1), while a fluorescence Image stores each of its SizeC
+	// channels as a 1-sample plane (LuCa-7color: SizeC 5). The reader
+	// counts channel planes as SizeC over the base directory's samples
+	// per pixel (#42).
 	SizeZ int
 	SizeC int
 	SizeT int
 
-	// Channels is the count of <Channel> elements within this
-	// <Image>. The right discriminator for Image.SizeC() — 1 on
-	// brightfield slides (one composite RGB channel per pixel; the
-	// underlying tile bytes are a single composite JPEG), > 1 on
-	// fluorescence imaging (each <Channel> is a separately-stored
-	// grayscale plane). v0.7 surfaces Channels via the public
-	// Image.SizeC() accessor; <Pixels SizeC> is captured for
-	// completeness but not exposed publicly.
+	// Channels is the count of <Channel> elements within this <Image>:
+	// usually 1 on brightfield slides (one RGB channel), one per channel
+	// plane on fluorescence. Writers differ (CMU-1-Small-Region.ome.tiff
+	// lists three 1-sample Channels for one RGB directory), so it isn't
+	// used to count planes.
 	Channels int
 
-	// ChannelNames mirrors each <Channel Name> attribute. Used by
-	// Image.ChannelName(c). Length == Channels; entries default to
-	// "" when the attribute is absent (which is the case on every
-	// Leica fixture). Future fluorescence support populates real
-	// names like "DAPI", "FITC", "TRITC".
+	// ChannelNames mirrors each <Channel Name> attribute, in C order.
+	// Length == Channels; entries are "" when the attribute is absent
+	// (every Leica fixture). Fluorescence files name them: "DAPI",
+	// "FITC", … (wsireader.Channel.Name).
 	ChannelNames []string
 
 	// ChannelSamples mirrors each <Channel SamplesPerPixel> (0 when
 	// absent): 3 for a brightfield RGB channel, 1 for a fluorescence
 	// channel stored as its own grayscale plane.
 	ChannelSamples []int
+
+	// ChannelColors mirrors each <Channel Color> as an RGB display color;
+	// nil where the attribute is absent or unreadable. OME stores the color
+	// as one 32-bit RGBA integer, red in the top byte, written signed
+	// (LuCa-7color's red CY5 is -16776961, 0xFF0000FF); alpha is dropped.
+	ChannelColors []*wsireader.RGB
 
 	// IFD is the first TIFF directory holding this Image, the lowest
 	// <TiffData IFD> among its TiffData elements; -1 when none gives one.
@@ -94,7 +98,35 @@ type OMEImage struct {
 	// then the thumbnail at IFD 5).
 	IFD int
 
+	// TiffData lists the <TiffData> elements in document order: which
+	// directories hold which of the Image's planes (#42).
+	TiffData []OMETiffData
+
+	// DimensionOrder is <Pixels DimensionOrder> ("XYCZT", "XYZCT", …):
+	// planes are numbered in this order after X and Y, the first letter
+	// varying fastest.
+	DimensionOrder string
+
+	// SignificantBits is <Pixels SignificantBits>; 0 when absent.
+	SignificantBits int
+
 	Type string
+}
+
+// OMETiffData is one <TiffData> element: PlaneCount planes, numbered in
+// DimensionOrder from (FirstC, FirstZ, FirstT), stored in consecutive TIFF
+// directories from IFD. Absent attributes take the OME-TIFF defaults (read
+// as tifffile reads them): First* and IFD 0; PlaneCount, else the
+// deprecated NumPlanes, else 1 when IFD is given, else every plane from the
+// first (PlaneCount 0 here).
+type OMETiffData struct {
+	IFD                    int
+	FirstC, FirstZ, FirstT int
+	PlaneCount             int // 0: every plane from the first on
+
+	// UUID is the <UUID> child's text, naming the file that holds the
+	// planes (multi-file OME-TIFF); "" when absent.
+	UUID string
 }
 
 // OMEObjective mirrors a <Objective> element under <Instrument>.
@@ -193,15 +225,19 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 	for _, im := range doc.Images {
 		channelNames := make([]string, len(im.Pixels.Channels))
 		channelSamples := make([]int, len(im.Pixels.Channels))
+		channelColors := make([]*wsireader.RGB, len(im.Pixels.Channels))
 		for i, ch := range im.Pixels.Channels {
 			channelNames[i] = ch.Name
 			channelSamples[i] = ch.SamplesPerPixel
+			channelColors[i] = parseOMEColor(ch.Color)
 		}
 		ifd := -1
+		tiffData := make([]OMETiffData, 0, len(im.Pixels.TiffData))
 		for _, td := range im.Pixels.TiffData {
 			if td.IFD != nil && *td.IFD >= 0 && (ifd < 0 || *td.IFD < ifd) {
 				ifd = *td.IFD
 			}
+			tiffData = append(tiffData, td.resolve())
 		}
 		out.Images = append(out.Images, OMEImage{
 			Name:                im.Name,
@@ -221,11 +257,48 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 			Channels:            len(im.Pixels.Channels),
 			ChannelNames:        channelNames,
 			ChannelSamples:      channelSamples,
+			ChannelColors:       channelColors,
 			IFD:                 ifd,
+			TiffData:            tiffData,
+			DimensionOrder:      strings.TrimSpace(im.Pixels.DimensionOrder),
+			SignificantBits:     im.Pixels.SignificantBits,
 			Type:                im.Pixels.Type,
 		})
 	}
 	return out, nil
+}
+
+// parseOMEColor reads a <Channel Color>: a 32-bit RGBA integer, red in the
+// top byte. The schema types it as a signed int, but unsigned values are
+// read too (same bits). Nil when s is empty or not an integer.
+func parseOMEColor(s string) *wsireader.RGB {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < math.MinInt32 || v > math.MaxUint32 {
+		return nil
+	}
+	u := uint32(v)
+	return &wsireader.RGB{R: uint8(u >> 24), G: uint8(u >> 16), B: uint8(u >> 8)}
+}
+
+// resolve applies the OME-TIFF attribute defaults (see OMETiffData). A
+// negative attribute is kept, so plane mapping can refuse it.
+func (td omeTiffData) resolve() OMETiffData {
+	out := OMETiffData{FirstC: td.FirstC, FirstZ: td.FirstZ, FirstT: td.FirstT, UUID: strings.TrimSpace(td.UUID.Text)}
+	if td.IFD != nil {
+		out.IFD = *td.IFD
+		out.PlaneCount = 1
+	}
+	switch {
+	case td.PlaneCount != nil:
+		out.PlaneCount = *td.PlaneCount
+	case td.NumPlanes != nil:
+		out.PlaneCount = *td.NumPlanes
+	}
+	return out
 }
 
 // omeDoc / omeImage / omePixels are private XML-decoding shapes. The
@@ -289,24 +362,37 @@ type omePixels struct {
 	SizeZ             int           `xml:"SizeZ,attr"`
 	SizeC             int           `xml:"SizeC,attr"`
 	SizeT             int           `xml:"SizeT,attr"`
+	DimensionOrder    string        `xml:"DimensionOrder,attr"`
+	SignificantBits   int           `xml:"SignificantBits,attr"`
 	Channels          []omeChannel  `xml:"Channel"`
 	TiffData          []omeTiffData `xml:"TiffData"`
 	Type              string        `xml:"Type,attr"`
 }
 
-// omeTiffData is a <TiffData> element: which directory holds (the first
-// of) an Image's planes.
+// omeTiffData is a <TiffData> element: which directories hold which of an
+// Image's planes. Pointers tell an absent attribute from 0 where the
+// default depends on it.
 type omeTiffData struct {
-	IFD *int `xml:"IFD,attr"`
+	IFD        *int    `xml:"IFD,attr"`
+	FirstC     int     `xml:"FirstC,attr"`
+	FirstZ     int     `xml:"FirstZ,attr"`
+	FirstT     int     `xml:"FirstT,attr"`
+	PlaneCount *int    `xml:"PlaneCount,attr"`
+	NumPlanes  *int    `xml:"NumPlanes,attr"` // PlaneCount's deprecated name
+	UUID       omeUUID `xml:"UUID"`
 }
 
-// omeChannel captures the bits of <Channel> wsireader uses today —
-// just Name (for Image.ChannelName(c)). Future fluorescence work
-// can extend with Color / ExcitationWavelength / EmissionWavelength
-// / Fluor without breaking the parser.
+// omeUUID is a <TiffData><UUID>: the holding file's UUID as text.
+type omeUUID struct {
+	Text string `xml:",chardata"`
+}
+
+// omeChannel captures the bits of <Channel> wsireader uses: Name,
+// SamplesPerPixel and Color (#42).
 type omeChannel struct {
 	Name            string `xml:"Name,attr"`
 	SamplesPerPixel int    `xml:"SamplesPerPixel,attr"`
+	Color           string `xml:"Color,attr"`
 }
 
 // crossMetadata builds a cross-format wsireader.Metadata view of the

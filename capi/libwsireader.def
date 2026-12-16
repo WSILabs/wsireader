@@ -14,6 +14,7 @@ EXPORTS
     wr_color_management_available
     wr_default_plane
     wr_dicom_list_series
+    wr_display_defaults
     wr_focal_plane_info_get
     wr_icc_profile
     wr_last_error
@@ -29,6 +30,7 @@ EXPORTS
     wr_pyramid_info_get
     wr_read_region
     wr_read_region_scaled
+    wr_render_composite
     wr_slide_info_get
     wr_source_count
     wr_source_path

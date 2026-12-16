@@ -1,7 +1,9 @@
 # Channels and focal planes: design (#42)
 
-Status: **draft for review** (2026-12-14). Nothing here is implemented. It
-builds on the discovery record,
+Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; step 1 is
+implemented on branch `feat/42-step1` (see "Step 1 decisions" under "Order
+of work"). The sketches below predate the code; where they differ, the
+code and the step notes are final. It builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
 measurements, ground rules), and keeps its rules: no examples, no
 implementation; no time axis; bit depth measured, never assumed.
@@ -422,20 +424,77 @@ with wsireader.Slide("CMU-1.svs") as s:
 
 ## Order of work
 
-| Step | What | Samples | Gate |
-|---|---|---|---|
-| 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet |
-| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level |
-| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact |
-| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) |
-| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom |
-| 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) |
-| blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved |
-| blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come |
+| Step | What | Samples | Gate | Status |
+|---|---|---|---|---|
+| 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet | **shipped, v0.81.0** |
+| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **implemented** (`feat/42-step1`) |
+| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | |
+| 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) | |
+| 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom | |
+| 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
+| blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
+| blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |
 
 Step 0 ships as its own release so the break and the new pixels are never
 debugged together. Steps 1–2 settle the plane API; it should not change
 after them.
+
+### Step 1 decisions
+
+Plan: `docs/superpowers/plans/2026-12-15-planes-step1-plan.md`. Decided
+2026-12-15, on top of open questions 1–6:
+
+- **Native format and conversions.** A read with the zero format returns
+  `Plane.Format()`: Gray8 for a channel plane. `decoder.CanConvert` is the
+  one lossless rule (Gray8 → RGB8/RGBA8, RGB8 → RGBA8, Gray16 → RGB16),
+  used by `decoder.ResolveFrom`, `decoder.ConvertInto` and
+  `Plane.ResolveFormat`. Refusals wrap `decoder.ErrUnsupportedPixelFormat`
+  (step 0's name for what this document calls `ErrUnsupportedFormat`).
+- **Out-of-image fill:** 0 (no signal) on a single-sample plane, white on
+  an RGB plane, widened like any read (an RGBA8 read of gray is opaque
+  black).
+- **Stripped OME levels** (LZW, Deflate, uncompressed) are assembled once
+  and served as virtual tiles. Raw tiles are the crop re-encoded losslessly
+  as LZW, so the level reports `CompressionLZW`; `TileLocation` returns
+  `ErrTileNotStored`.
+- **CI fixture:** a crop of LuCa-7color, every level cut from the real file
+  with its structure kept, published as `ome-tiff/LuCa-7color_crop.ome.tiff`
+  in wsi-fixtures v12 (CC BY 4.0, attribution in its `.LICENSE`). The
+  2.09 GB original stays the local gate.
+- **Composite math is final**, as `Pyramid.RenderComposite` documents it.
+  Each visible entry's plane is read with `ReadRegionScaled(src, out)`;
+  then per output pixel and component k, in float64:
+
+  ```
+  acc[k] = 0
+  for each visible entry e of d, in d's order:
+      x = the entry's plane's Gray8 value at the pixel
+      v = clamp((x − e.Start) / (e.End − e.Start), 0, 1)
+          (when e.End ≤ e.Start: v = 1 if x ≥ e.End, else 0)
+      c = v × e.Color[k]
+      CombineAdd: acc[k] = acc[k] + c
+      CombineMax: acc[k] = max(acc[k], c)
+  output[k] = uint8(min(255, floor(acc[k] + 0.5)))
+  ```
+
+  `DisplayDefaults`: the file's color, else the palette blue, green, red,
+  cyan, magenta, yellow, white (cycling); `Start`/`End` the nearest-rank
+  0.1st/99.9th percentiles of the coarsest level, `End = Start + 1` when
+  they meet; `Min`/`Max` the type's range; `Visible` true.
+  `Pyramid.RenderThumbnail(bounds, opts...)` of a multichannel pyramid is
+  that composite with `CombineAdd`, RGB8. `WithSRGB` is a no-op on
+  single-sample planes and composites.
+- **C API 2.1**, additive: `wr_channel_display`, `WR_COMBINE_ADD` /
+  `WR_COMBINE_MAX`, `wr_display_defaults(s, pyramid, z, out, cap, &count)`
+  (the sketch above lacks `count`), `wr_render_composite` as sketched;
+  `wr_thumbnail` of a fluorescence slide is the composite.
+- **Two rules, one source.** `Pyramid.CheckComposite` (every check
+  `RenderComposite` makes before reading pixels, which the C size query
+  needs) and `Pyramid.RendersComposite` (which pyramids get a composite
+  thumbnail) are exported, so the C API calls them instead of keeping
+  copies.
+- **Found, not fixed:** bilinear upscaling darkens the top and left edges
+  (#77), on `main` too; its fix changes RGB output, so it goes separately.
 
 ## Migration (step 0)
 

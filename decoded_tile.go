@@ -22,8 +22,9 @@ type decodedTiler interface {
 
 // imageDecodedTile is the logic-bearing decoded-tile read, backing
 // (*Level).DecodedTile via its (plane image id, Index) coordinates. The
-// output pixel format defaults to RGB8; override via
-// WithFormat. JPEG sources support IDCT-time scaling via WithScale.
+// output pixel format defaults to the plane's native format (Plane.Format);
+// override via WithFormat. JPEG sources support IDCT-time scaling via
+// WithScale.
 //
 // Requires that a decoder for the level's Compression is registered.
 // Blank-import github.com/wsilabs/wsireader/decoder/all or the
@@ -37,7 +38,8 @@ type decodedTiler interface {
 // Other formats and non-stripped NDPI levels keep the original RawTile +
 // fresh-decoder path, which is preserved unchanged.
 func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption) (*decoder.Image, error) {
-	cfg := newDecodeConfig(opts)
+	native := s.planeFormat(image)
+	cfg := newDecodeConfig(opts, native)
 
 	if dr, ok := s.r.(decodedTiler); ok {
 		out, err := dr.ImageDecodedTile(image, level, tx, ty, decoder.DecodeOptions{
@@ -81,11 +83,11 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	// tiled TIFF tile is always TileWidth×TileLength — even at the image edge,
 	// where it is zero-padded — so the level's TileSize is the decoded size.
 	// These codecs copy the stored samples verbatim, so they decode into the
-	// stored layout (RGB8 for every such level today) and are widened to the
+	// stored layout, the plane's native format, and are widened to the
 	// requested format afterwards; an RGBA8 Dst used to fail on size.
 	if needsExplicitTileDims(lvl.Compression) {
-		dopts.Format = storedRawFormat
-		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, storedRawFormat)
+		dopts.Format = native
+		dopts.Dst = decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, native)
 	}
 	img, err := dec.Decode(compressed, dopts)
 	if err != nil {
@@ -94,25 +96,28 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if err := undoPredictor(img, lvl); err != nil {
 		return nil, err
 	}
-	if img.Format != cfg.format {
-		out := decoder.NewImageFormat(img.Width, img.Height, cfg.format)
-		if err := copyImageInto(img, out); err != nil {
-			return nil, err
-		}
-		img = out
-	}
-	return img, nil
+	return convertTo(img, cfg.format)
 }
 
-// storedRawFormat is the layout the raw codecs (LZW, Deflate, uncompressed)
-// decode to: the stored samples, interleaved RGB for every such level today.
-var storedRawFormat = decoder.RGB8
+// convertTo returns img in format f: img itself when it already is, else a
+// new image widened from it by decoder.ConvertInto.
+func convertTo(img *decoder.Image, f decoder.PixelFormat) (*decoder.Image, error) {
+	if img.Format == f {
+		return img, nil
+	}
+	out := decoder.NewImageFormat(img.Width, img.Height, f)
+	if err := decoder.ConvertInto(img, out); err != nil {
+		return nil, fmt.Errorf("wsireader: %w", err)
+	}
+	return out, nil
+}
 
 // undoPredictor reverses a TIFF Predictor on a freshly decoded raw-codec tile
 // (wsireader#50). LZW / Deflate / uncompressed tiles decode to the stored
-// samples verbatim, so with Predictor = 2 each row holds horizontal
-// differences: sample i is stored as s[i] - s[i-spp] (mod 256). Self-describing
-// codecs (JPEG, JPEG 2000, …) never carry a predictor and are left alone.
+// samples verbatim, in the plane's native format, so with Predictor = 2 each
+// row holds horizontal differences: sample i is stored as s[i] - s[i-spp]
+// (mod 256), spp being the stored samples per pixel. Self-describing codecs
+// (JPEG, JPEG 2000, …) never carry a predictor and are left alone.
 func undoPredictor(img *decoder.Image, lvl Level) error {
 	if lvl.Predictor <= 1 || !needsExplicitTileDims(lvl.Compression) {
 		return nil
@@ -120,9 +125,13 @@ func undoPredictor(img *decoder.Image, lvl Level) error {
 	if lvl.Predictor != 2 {
 		return fmt.Errorf("wsireader: TIFF Predictor %d not supported (only 1 none, 2 horizontal): %w", lvl.Predictor, ErrUnsupportedCompression)
 	}
-	// Raw codecs write the stored interleaved RGB samples straight into Pix,
-	// so the sample stride is 3 bytes regardless of the requested format.
-	const spp = 3
+	// 16-bit differences are taken on whole samples in the file's byte
+	// order, which a byte-wise pass would corrupt.
+	if img.Format.Bits != 8 {
+		return fmt.Errorf("wsireader: TIFF Predictor 2 on %d-bit samples not supported: %w", img.Format.Bits, ErrUnsupportedCompression)
+	}
+	// Raw codecs write the stored interleaved samples straight into Pix.
+	spp := int(img.Format.Samples)
 	rowBytes := img.Width * spp
 	for y := 0; y < img.Height; y++ {
 		row := img.Pix[y*img.Stride : y*img.Stride+rowBytes]
@@ -151,7 +160,8 @@ func needsExplicitTileDims(c Compression) bool {
 // fast path succeeds, copies its output into dst. Otherwise routes
 // through the v0.26 path which decodes directly into dst.
 func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	cfg := newDecodeConfig(opts)
+	native := s.planeFormat(image)
+	cfg := newDecodeConfig(opts, native)
 
 	if dr, ok := s.r.(decodedTiler); ok {
 		// v0.29 Layer 2: pass dst as opts.Dst so the fast path can
@@ -167,7 +177,7 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 			if out == dst {
 				return nil
 			}
-			return copyImageInto(out, dst)
+			return convertInto(out, dst)
 		}
 		if !errors.Is(err, fastpath.ErrUnsupported) {
 			return err
@@ -194,16 +204,16 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	defer pool.Return(dec)
 	// Raw codecs copy the stored samples verbatim (see imageDecodedTile):
 	// decode into a stored-layout scratch when dst is wider, then widen.
-	if needsExplicitTileDims(lvl.Compression) && dst.Format != storedRawFormat {
-		scratch := decoder.NewImageFormat(dst.Width, dst.Height, storedRawFormat)
-		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: storedRawFormat, Dst: scratch})
+	if needsExplicitTileDims(lvl.Compression) && dst.Format != native {
+		scratch := decoder.NewImageFormat(dst.Width, dst.Height, native)
+		out, err := dec.Decode(compressed, decoder.DecodeOptions{Scale: cfg.scale, Format: native, Dst: scratch})
 		if err != nil {
 			return err
 		}
 		if err := undoPredictor(out, lvl); err != nil {
 			return err
 		}
-		return copyImageInto(out, dst)
+		return convertInto(out, dst)
 	}
 	out, err := dec.Decode(compressed, decoder.DecodeOptions{
 		Scale:  cfg.scale,
@@ -216,38 +226,12 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	return undoPredictor(out, lvl)
 }
 
-// copyImageInto copies src's pixels into dst. Dimensions must match;
-// formats may differ (RGB ↔ RGBA conversion via per-pixel copy).
-func copyImageInto(src, dst *decoder.Image) error {
-	if src.Width != dst.Width || src.Height != dst.Height {
-		return fmt.Errorf("wsireader: ImageDecodedTileInto: size mismatch src=%dx%d dst=%dx%d",
-			src.Width, src.Height, dst.Width, dst.Height)
-	}
-	srcBpp := 3
-	if src.Format == decoder.RGBA8 {
-		srcBpp = 4
-	}
-	dstBpp := 3
-	if dst.Format == decoder.RGBA8 {
-		dstBpp = 4
-	}
-	if srcBpp == dstBpp && src.Stride == dst.Stride {
-		copy(dst.Pix, src.Pix)
-		return nil
-	}
-	for r := 0; r < src.Height; r++ {
-		so := r * src.Stride
-		do := r * dst.Stride
-		for c := 0; c < src.Width; c++ {
-			dst.Pix[do+0] = src.Pix[so+0]
-			dst.Pix[do+1] = src.Pix[so+1]
-			dst.Pix[do+2] = src.Pix[so+2]
-			if dstBpp == 4 {
-				dst.Pix[do+3] = 0xFF
-			}
-			so += srcBpp
-			do += dstBpp
-		}
+// convertInto copies src's pixels into dst, widening src's format to dst's
+// as decoder.ConvertInto allows (gray replicated, opaque alpha).
+// Dimensions must match.
+func convertInto(src, dst *decoder.Image) error {
+	if err := decoder.ConvertInto(src, dst); err != nil {
+		return fmt.Errorf("wsireader: decoded tile: %w", err)
 	}
 	return nil
 }

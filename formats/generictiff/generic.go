@@ -258,6 +258,7 @@ func associatedSourceInfoFromClassified(p *tiff.Page, info tiff.PyramidLevelInfo
 	rps, _ := p.ScalarU32(tiff.TagRowsPerStrip)
 	pred, _ := p.Predictor()
 	photo, _ := p.Photometric()
+	planar, _ := p.ScalarU32(284) // PlanarConfiguration
 	jt, _ := p.JPEGTables()
 	stripOff, _ := p.ScalarArrayU64(tiff.TagStripOffsets)
 	stripCnt, _ := p.ScalarArrayU64(tiff.TagStripByteCounts)
@@ -270,6 +271,7 @@ func associatedSourceInfoFromClassified(p *tiff.Page, info tiff.PyramidLevelInfo
 		compression:  info.Compression,
 		predictor:    pred,
 		photometric:  photo,
+		planar:       planar,
 		jpegTables:   jt,
 		stripOffsets: stripOff,
 		stripCounts:  stripCnt,

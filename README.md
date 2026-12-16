@@ -22,6 +22,7 @@ Runs on Linux, macOS, and **Windows** (x86-64, all codecs) — see [Building on 
 - **Raw tile extraction** — `level.Tile(x, y)` returns the compressed bitstream exactly as stored on disk. Pure Go, no cgo — the zero-copy fast path for tile servers and transcoders.
 - **Decoded pixels** — `ReadRegion` (arbitrary regions), `DecodedTile` (single tiles), `StitchedTile` (clean display tiles for rendering, with caller-chosen size), `ReadRegionScaled` (downsampled output), `RenderThumbnail` (whole-slide thumbnail/overview), and `RenderMacro` (synthesized macro at true physical scale) return `*decoder.Image`, via cgo codec decoders (JPEG, JPEG 2000, HTJ2K, WebP, AVIF, JPEG XL).
 - **Scaled strips / DZI** — `ScaledStrips`, a libvips-style whole-slide region iterator with **byte-bounded** peak memory, for Deep Zoom / tile-pyramid generation.
+- **Fluorescence channels** — 8-bit OME-TIFF channels read as grayscale planes, with RGB composites (`RenderComposite`) and composite thumbnails; see [Fluorescence channels](#fluorescence-channels).
 - **13 formats, auto-detected** — Aperio SVS, Hamamatsu NDPI, Philips TIFF, OME-TIFF, Ventana BIF, Leica SCN, generic tiled TIFF, COG-WSI, [Iris IFE](https://github.com/IrisDigitalPathology/Iris-File-Extension), [SZI](https://github.com/smartinmedia/SZI-Format), multi-file **DICOM WSI**, **bare DZI**, and 3DHISTECH **MIRAX** (`.mrxs`).
 - **Associated images & metadata** — label / overview / thumbnail / macro, MPP, magnification, vendor properties, and raw per-level / per-image **TIFF-tag** access.
 - **Built for throughput** — mmap-backed reads, pool-friendly zero-alloc `TileInto`, concurrent-safe hot path; decoded-region throughput **3–14× openslide** on the in-repo benchmark ([Performance](#performance)).
@@ -61,7 +62,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 | **Aperio SVS** | `.svs` | tiled | label, overview, thumbnail | JPEG, JP2K (passthrough) | byte-parity vs. Python opentile | [docs/formats/svs.md](./docs/formats/svs.md) |
 | **Hamamatsu NDPI** | `.ndpi` | tiled (stripped + OneFrame) | overview, synthesized label\*, Map\* | JPEG | byte-parity vs. Python opentile | [docs/formats/ndpi.md](./docs/formats/ndpi.md) |
 | **Philips TIFF** | `.tiff` | tiled, with sparse-tile fill | label, overview, thumbnail | JPEG | byte-parity vs. Python opentile | [docs/formats/philipstiff.md](./docs/formats/philipstiff.md) |
-| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame | overview, label, thumbnail | JPEG (uint8 RGB only) | byte-parity vs. Python opentile + tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
+| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8-bit fluorescence channels as planes | overview, label, thumbnail | JPEG, LZW (uint8 only) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
 | **Ventana BIF** | `.bif` | tiled, row-major (`<Frame>`-declared) storage, with overlap metadata\* + ScanWhitePoint blank-tile fill | overview, synthesized label\*, probability\*, thumbnail | JPEG | tifffile (DP 200) + sampled-tile SHAs (both fixtures) | [docs/formats/bif.md](./docs/formats/bif.md) |
 | **Iris IFE\*** | `.iris` | tiled (256×256, native-first inversion) with sparse-tile sentinel | label, overview, thumbnail, macro, map, probability + free-form titles + ICC profile + free-form attribute map | JPEG, AVIF (passthrough), Iris-proprietary (passthrough) | sampled-tile SHAs + synthetic-writer + per-fixture geometry pin | [docs/formats/ife.md](./docs/formats/ife.md) |
 | **Generic TIFF\*** | `.tiff`, `.tif` | tiled pyramidal (≥1 level, geometric scale chain) | classifier-assigned: label, overview, thumbnail, or `"associated"` fallback | JPEG, JP2K, LZW, Deflate, None, WebP, JPEG XL, AVIF, HTJ2K (all passthrough) | sampled-tile SHAs + per-fixture geometry pin + cross-backing parity | [docs/formats/generictiff.md](./docs/formats/generictiff.md) |
@@ -111,8 +112,8 @@ a ctypes wrapper over a cgo `c-shared` build of this library:
 from wsireader import Slide
 
 with Slide("slide.svs") as s:
-    region = s.levels[0].read_region(0, 0, 1024, 1024)  # numpy (H, W, 3) uint8
-    raw    = s.levels[0].tile(0, 0)                      # bytes (compressed)
+    region = s.default.levels[0].read_region(0, 0, 1024, 1024)  # numpy (H, W, 3) uint8
+    raw    = s.default.levels[0].tile(0, 0)                      # bytes (compressed)
     label  = s.associated_images["label"]               # numpy
 ```
 
@@ -152,8 +153,9 @@ t, err := wsireader.Open(reader, size, opts...)
 A slide holds one or more **pyramids** (an imaged area; OME-TIFF can
 carry several). A pyramid holds one or more **planes**, one per (channel,
 focal plane) pair, all with the same **levels**. Brightfield slides have
-one plane per pyramid; `t.Default()` is the shortcut to it (pyramid 0,
-channel 0, nominal focal plane):
+one plane per pyramid, and fluorescence slides one per channel (see
+[Fluorescence channels](#fluorescence-channels)); `t.Default()` is the
+shortcut to pyramid 0, channel 0, nominal focal plane:
 
 ```go
 p := t.Default()        // *wsireader.Plane
@@ -323,6 +325,74 @@ dst := decoder.NewImage(disp.W, disp.H)
 _ = l.StitchedTileInto(tx, ty, dst)     // 512×512 display tile == ReadRegion of that rect
 ```
 
+### Fluorescence channels
+
+An OME-TIFF whose 8-bit channels are stored as separate grayscale images
+(LuCa-7color, for example) opens as one pyramid with one plane per channel.
+16-bit channels and Z-stacks are still refused at open (#42).
+
+```go
+s, err := wsireader.OpenFile("LuCa-7color_Scan1.ome.tiff")
+if err != nil { /* ... */ }
+defer s.Close()
+
+pyr, _ := s.Pyramid(0)
+for c, ch := range pyr.Channels {
+    fmt.Println(c, ch.Name, ch.Color) // 0 DAPI &{0 0 255}, 1 FITC &{0 255 0}, …
+}
+```
+
+A channel is a plane, and reads of it return its native format, Gray8 (one
+byte per pixel). Gray widens to RGB8 or RGBA8 on request, but RGB never
+narrows to gray. Pixels outside the image read 0 (no signal), and
+`WithSRGB` does nothing on a channel.
+
+```go
+z := pyr.NominalFocalPlane
+fitc, _ := pyr.Plane(1, z)
+lvl, _ := fitc.Level(0)
+r := wsireader.Region{
+    Origin: wsireader.Point{X: 10000, Y: 12000},
+    Size:   wsireader.Size{W: 512, H: 512},
+}
+gray, _ := lvl.ReadRegion(r)                                    // decoder.Gray8
+rgb, _ := lvl.ReadRegion(r, wsireader.WithFormat(decoder.RGB8)) // gray replicated
+```
+
+To see the channels together, render a **composite**. Each visible channel
+maps linearly through its display window (`Start` to `End`) onto its color,
+and the colors combine per pixel: `CombineAdd` adds them (saturating at
+255, as OMERO does) and `CombineMax` takes the largest. The exact math is
+in the `RenderComposite` doc comment. `DisplayDefaults` gives the file's
+colors (or a fixed palette) and windows from the data, the 0.1st to 99.9th
+percentile of each channel's coarsest level.
+
+```go
+d, _ := pyr.DisplayDefaults(z)
+whole := wsireader.Region{Size: pyr.Size()} // level-0 coordinates
+out := wsireader.Size{W: 1024, H: 1418}
+comp, _ := pyr.RenderComposite(z, whole, out, d, wsireader.CombineAdd) // RGB8
+
+// A custom display: change the defaults, or build the entries yourself.
+d[1].Start, d[1].End = 5, 60               // FITC's display window
+d[3].Visible = false                       // hide Texas Red
+d[4].Color = wsireader.RGB{R: 255, B: 255} // show CY5 in magenta
+comp, _ = pyr.RenderComposite(z, whole, out, d, wsireader.CombineMax)
+```
+
+**Thumbnails** of a fluorescence slide are the default composite (RGB8,
+`CombineAdd`), so a gallery needs no special case. One channel alone is a
+plane thumbnail:
+
+```go
+thumb, _ := s.RenderThumbnail(wsireader.Size{W: 512, H: 512})          // RGB8 composite
+dapi, _ := s.Default().RenderThumbnail(wsireader.Size{W: 512, H: 512}) // Gray8, channel 0
+```
+
+The C API (2.1: `wr_display_defaults`, `wr_render_composite`) and the
+Python binding (`Pyramid.display_defaults`, `Pyramid.render_composite`)
+expose the same calls.
+
 ### Associated images
 
 `s.AssociatedImages()` returns label / overview / thumbnail / map images where the format provides them:
@@ -343,7 +413,7 @@ for _, a := range t.AssociatedImages() {
 - `a.Bytes()` returns the compressed bytes in whatever codec the source carries (JPEG, LZW, …). For multi-strip **LZW** labels this is a re-encoded stream — use `Decode` if you need pixels.
 - `a.Decode(opts)` returns faithfully-decoded pixels for **any** codec (JPEG / JP2K / HTJ2K / WebP / AVIF / JPEG XL / LZW incl. Predictor=2 / Deflate / uncompressed), owning all codec / strip / predictor handling. Returns `decoder.ErrCodecUnavailable` when the codec isn't compiled in (e.g. JP2K under `nojp2k`).
 - `a.Type()` returns an `AssociatedType` — `"label"`, `"overview"`, `"thumbnail"`, `"macro"` (IFE), `"map"` (NDPI/IFE), `"probability"` (BIF/IFE), or `"associated"`. Use typed constants `wsireader.AssociatedLabel`, `AssociatedOverview`, `AssociatedThumbnail`, `AssociatedMap`, `AssociatedProbability`, `AssociatedMacro`, `AssociatedGeneric` rather than string literals.
-- `a.Encoding()` returns the **on-disk encoded strips + TIFF tags** so a consumer can re-emit the associated image into a fresh standalone single-IFD TIFF with **no re-encode** — byte-identical strip bytes plus the `Compression` / `Predictor` / `JPEGTables` / `RowsPerStrip` / `Samples` / `Photometric` tags needed to write a conforming IFD. `ok=false` for associated images with no faithful single-IFD strip form — self-contained JPEGs (use `Bytes()`), DICOM frames, OME planar pages, tiled, and synthesized labels.
+- `a.Encoding()` returns the **on-disk encoded strips + TIFF tags** so a consumer can re-emit the associated image into a fresh standalone single-IFD TIFF with **no re-encode** — byte-identical strip bytes plus the `Compression` / `Predictor` / `JPEGTables` / `RowsPerStrip` / `Samples` / `Photometric` tags needed to write a conforming IFD. `ok=false` for associated images with no faithful single-IFD strip form — self-contained JPEGs (use `Bytes()`), DICOM frames, planar (PlanarConfiguration 2) OME and generic-TIFF pages, tiled, and synthesized labels.
 
 ### Format-specific metadata
 

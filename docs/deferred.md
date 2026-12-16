@@ -99,6 +99,24 @@ README.md and per-format docs link here.
   3.x refused one of the crops ("Transform is not perfect").
 - **Parity:** the Python oracle skips these levels
   (`tests/oracle/parity_test.go`, `stripLevel`), as it skips labels (L10).
+- **Raw strips (#42):** LZW / Deflate / uncompressed strip levels (8-bit,
+  1 sample or 3 chunky; LuCa-7color's levels 3–5, one row per strip) are
+  assembled the same way, in the stored samples, and `Level.Tile`
+  re-encodes the crop losslessly as TIFF LZW (the level reports
+  `CompressionLZW`); decoded reads equal tifffile's pixels.
+
+### OME multichannel Images and associated-image names (#42)
+
+- **Upstream:** no channel model (a level is one directory), and
+  associated Images are classified by an exact match of the name against
+  "label" / "macro" / "thumbnail".
+- **wsireader:** an Image whose channels are separate 1-sample 8-bit
+  directories (SizeZ = SizeT = 1) is one pyramid with a plane per
+  channel, mapped to directories by `<TiffData>` as tifffile does. Names
+  match case-insensitively and "overview" is a macro, so LuCa-7color's
+  "Overview" and "Label" are associated images, not pyramids.
+- **Reason:** the channels are the image; the exact match read
+  Bio-Formats' capitalized names as main pyramids.
 
 ### NDPI synthesized label (since v0.2)
 

@@ -12,7 +12,8 @@ import (
 )
 
 // StripIterator yields horizontal strips of a slide scaled to a
-// target output resolution. Not safe for concurrent use; one
+// target output resolution, in the plane's native pixel format
+// (Plane.Format: RGB8 for brightfield). Not safe for concurrent use; one
 // goroutine drives Next() / Close() per iterator.
 type StripIterator struct {
 	// Construction-time constants.
@@ -22,6 +23,7 @@ type StripIterator struct {
 	outSize     image.Point
 	stripHeight int
 	cfg         stripConfig
+	format      decoder.PixelFormat // the plane's native format: tiles, strips and fill
 
 	// Resolved at init.
 	sourceLevel Level // chosen pyramid level
@@ -77,6 +79,7 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 		outSize:     outSize,
 		stripHeight: stripHeight,
 		cfg:         cfg,
+		format:      s.planeFormat(imageIdx),
 	}
 
 	if outSize.X <= 0 || outSize.Y <= 0 || stripHeight <= 0 {
@@ -130,12 +133,13 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 		countFormulaCap = 8
 	}
 	// Per-tile bytes at the decoded (post-IDCT) resolution the workers
-	// actually cache; 3 bytes/px RGB. idctScale shrinks both dims.
+	// actually cache, in the plane's native format (3 bytes/px RGB).
+	// idctScale shrinks both dims.
 	scale := it.idctScale
 	if scale < 1 {
 		scale = 1
 	}
-	bytesPerTile := int64((level.TileSize.W/scale)*(level.TileSize.H/scale)) * 3
+	bytesPerTile := int64((level.TileSize.W/scale)*(level.TileSize.H/scale)) * int64(it.format.BytesPerPixel())
 	if bytesPerTile < 1 {
 		bytesPerTile = 1
 	}
@@ -210,8 +214,8 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		outY1 = it.outSize.Y
 	}
 	stripH := outY1 - outY0
-	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, decoder.RGB8)
-	fillWhite(stripImg)
+	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
+	fillBackground(stripImg, it.format)
 
 	// Compute source-level region covering this strip, in EFFECTIVE
 	// (codec-scaled) coordinates so scaled tiles blit correctly. A resample
@@ -247,7 +251,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		cx1 = it.effLevelW
 	}
 	if cy0 >= cy1 || cx0 >= cx1 {
-		// Entirely out of bounds; strip stays all white.
+		// Entirely out of bounds; strip stays all background.
 		return stripImg, nil
 	}
 
@@ -256,8 +260,8 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	// resample to output.
 	intermediateW := cx1 - cx0
 	intermediateH := cy1 - cy0
-	intermediate := decoder.NewImageFormat(intermediateW, intermediateH, decoder.RGB8)
-	fillWhite(intermediate)
+	intermediate := decoder.NewImageFormat(intermediateW, intermediateH, it.format)
+	fillBackground(intermediate, it.format)
 
 	tileW := it.effTileW
 	tileH := it.effTileH
@@ -283,7 +287,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		}
 		tileImg, err, _ := it.cache.waitGet(k, it.cancelCtx)
 		if errors.Is(err, ErrSparseTile) {
-			return nil // empty cell: background; intermediate is already white
+			return nil // empty cell: background; intermediate is already filled
 		}
 		if err != nil {
 			return fmt.Errorf("wsireader: ScaledStrips: decode tile (%d,%d) at level %d: %w", k.tx, k.ty, it.sourceLevel.Index, err)
@@ -385,8 +389,8 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	if err := it.cancelCtx.Err(); err != nil {
 		return nil, err
 	}
-	scratch := decoder.NewImageFormat(it.outSize.X, stripH, decoder.RGB8)
-	fillWhite(scratch)
+	scratch := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
+	fillBackground(scratch, it.format)
 	if intermediate.Width > 0 && intermediate.Height > 0 {
 		if err := resampleImageIntoUsing(it.cancelCtx, intermediate, scratch, it.cfg.kernel); err != nil {
 			return nil, fmt.Errorf("wsireader: ScaledStrips: resample: %w", err)

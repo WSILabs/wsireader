@@ -21,8 +21,8 @@ var (
 	// for a PixelFormat it can't produce (DecodeOptions.Format,
 	// wsireader.WithFormat, an Into destination's Format), or when stored
 	// pixels have a layout wsireader can't decode yet (e.g. >8-bit DICOM
-	// native frames). Every codec and reader today produces RGB8 and RGBA8
-	// only.
+	// native frames). Every compressed codec and every reader today
+	// produces RGB8 and RGBA8 only.
 	ErrUnsupportedPixelFormat = errors.New("decoder: unsupported pixel format")
 
 	// ErrDestinationSize is returned by Decode when DecodeOptions.Dst

@@ -131,11 +131,27 @@ typedef struct {
     int64_t  length;
 } wr__tile_location_v2_0;
 
-/* The public structs only ever grow: each keeps its 2.0 layout as a prefix. */
+/* Added in API 2.1. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  channel;
+    uint8_t  color_rgb[3];
+    int32_t  visible;
+    double   start, end;
+    double   min, max;
+} wr__channel_display_v2_1;
+
+/* No tail padding, so a field a later version appends can't land in bytes
+ * a 2.1 caller's struct_size covers. */
+_Static_assert(sizeof(wr__channel_display_v2_1) == offsetof(wr__channel_display_v2_1, max) + sizeof(double),
+               "wr_channel_display 2.1 has tail padding");
+
+/* The public structs only ever grow: each keeps its first layout (2.0, or
+ * the version that added it) as a prefix. */
 #define WR__SAME_PREFIX(pub, frozen, last) \
     _Static_assert(sizeof(pub) >= sizeof(frozen) && \
                    offsetof(pub, last) == offsetof(frozen, last), \
-                   #pub " must keep its API 2.0 layout as a prefix")
+                   #pub " must keep its first layout as a prefix")
 WR__SAME_PREFIX(wr_open_opts, wr__open_opts_v2_0, dicom_series_uid);
 WR__SAME_PREFIX(wr_slide_info, wr__slide_info_v2_0, icc_size);
 WR__SAME_PREFIX(wr_pyramid_info, wr__pyramid_info_v2_0, height);
@@ -147,5 +163,6 @@ WR__SAME_PREFIX(wr_associated_info, wr__associated_info_v2_0, icc_size);
 WR__SAME_PREFIX(wr_decode_opts, wr__decode_opts_v2_0, kernel);
 WR__SAME_PREFIX(wr_pixels, wr__pixels_v2_0, color_managed);
 WR__SAME_PREFIX(wr_tile_location, wr__tile_location_v2_0, length);
+WR__SAME_PREFIX(wr_channel_display, wr__channel_display_v2_1, max);
 
 #endif

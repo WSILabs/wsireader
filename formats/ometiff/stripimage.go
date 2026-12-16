@@ -2,6 +2,7 @@ package ometiff
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"fmt"
 	"image"
@@ -15,32 +16,52 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/boxhalve"
 	"github.com/wsilabs/wsireader/internal/tiff"
+	"github.com/wsilabs/wsireader/internal/tifflzw"
 )
 
-// stripImage is a non-tiled OME level stored as several JPEG strips: each
-// strip a standalone JPEG of RowsPerStrip rows, of all samples (chunky) or
-// of one sample plane (PlanarConfiguration 2). Bio-Formats writes the small
-// levels of Leica-1/-2.ome.tiff this way: planar, one row per strip, one
-// 1-component JPEG per row per plane (Leica-1 level 3: 3 × 600 = 1,800
-// strips). wsireader used to read only strip 0, as upstream opentile does,
-// which gave one real row over gray (#60); this reads every strip.
+// stripImage is a non-tiled OME level stored in strips, which wsireader
+// assembles whole and serves as virtual tiles of the pyramid's tile size.
+// Two kinds:
+//
+//   - JPEG strips (#60): each strip a standalone JPEG of RowsPerStrip rows,
+//     of all samples (chunky) or of one sample plane (PlanarConfiguration
+//     2). Bio-Formats writes the small levels of Leica-1/-2.ome.tiff this
+//     way: planar, one row per strip, one 1-component JPEG per row per
+//     plane (Leica-1 level 3: 3 × 600 = 1,800 strips). wsireader used to
+//     read only strip 0, as upstream opentile does, which gave one real
+//     row over gray; this reads every strip. Assembled as RGB8.
+//   - Raw strips (#42): uncompressed, LZW or Deflate, 8-bit, one sample
+//     (BlackIsZero) or three chunky RGB samples, Predictor 1 or 2, any
+//     RowsPerStrip. LuCa-7color stores levels 3–5 of each channel this way,
+//     one row per strip (level 3: 4,320 strips). Assembled in the stored
+//     samples (Gray8 or RGB8).
 //
 // The level is decoded and assembled once, on first use. Decoded reads
 // (DecodedTile, ReadRegion, …) crop the assembled pixels exactly, through
-// tiler.ImageDecodedTile. Tile returns a crop re-encoded as a JPEG of quality
-// stripTileQuality, since the stored strips can't be cut into tiles
-// losslessly; TileLocation reports ErrTileNotStored.
+// tiler.ImageDecodedTile. The stored strips can't be cut into tiles as they
+// are, so Tile re-encodes the crop: JPEG strips as a JPEG of quality
+// stripTileQuality, raw strips losslessly as TIFF LZW (the level reports
+// CompressionLZW and decodes back to exactly the crop). TileLocation reports
+// ErrTileNotStored.
 type stripImage struct {
 	index, pyrIndex int
 	size, tileSize  wsireader.Size
 	grid            wsireader.Size
 	mpp             wsireader.MPP
 
+	// comp is the strips' TIFF Compression: 7 (JPEG), or 1, 5, 8 or 32946
+	// (raw: uncompressed, LZW, Deflate).
+	comp uint32
+	// format is the assembled pixels' format, what a decoded read returns
+	// by default: RGB8 for JPEG strips, the stored samples (Gray8 or RGB8)
+	// for raw strips.
+	format decoder.PixelFormat
+
 	page   *tiff.Page
 	reader io.ReaderAt
 
 	once   sync.Once
-	pixels *decoder.Image // RGB, size.W × size.H
+	pixels *decoder.Image // format, size.W × size.H
 	err    error
 }
 
@@ -48,20 +69,78 @@ type stripImage struct {
 // tile and other synthesized tiles).
 const stripTileQuality = 95
 
-// maxStripLevelBytes bounds an assembled level (RGB bytes), so a hostile or
-// corrupt file can't make a reader allocate without limit. The levels stored
-// this way are a pyramid's small ones (Leica-1 level 2: 16.6 MB).
+// maxStripLevelBytes bounds an assembled level, so a hostile or corrupt file
+// can't make a reader allocate without limit. The levels stored this way
+// are a pyramid's small ones (Leica-1 level 2: 16.6 MB RGB; LuCa-7color
+// level 3: 13.5 MB per channel).
 const maxStripLevelBytes = 512 << 20
+
+// TIFF Compression (259) values of the raw codecs stripImage assembles.
+const (
+	compNone         = 1
+	compLZW          = 5
+	compDeflate      = 8
+	compAdobeDeflate = 32946
+	compJPEG         = 7
+)
 
 // isMultiStripJPEG reports whether a non-tiled page is a JPEG stored in more
 // than one strip, which stripImage reads (a single strip goes to oneframe).
 func isMultiStripJPEG(p *tiff.Page) bool {
 	comp, _ := p.Compression()
-	if comp != 7 {
+	if comp != compJPEG {
 		return false
 	}
 	offs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
 	return err == nil && len(offs) > 1
+}
+
+// isRawStrips reports whether a non-tiled page is stored in strips of a raw
+// codec that stripImage assembles: uncompressed, LZW or Deflate; 8-bit
+// unsigned samples, one (BlackIsZero) or three chunky (RGB); Predictor none
+// or horizontal. Other raw pages keep the one-frame path they had before.
+func isRawStrips(p *tiff.Page) bool {
+	comp, ok := p.Compression()
+	if !ok {
+		comp = compNone // the TIFF default
+	}
+	switch comp {
+	case compNone, compLZW, compDeflate, compAdobeDeflate:
+	default:
+		return false
+	}
+	spp, ok := p.SamplesPerPixel()
+	if !ok {
+		spp = 1
+	}
+	bps, ok := p.BitsPerSample()
+	if !ok {
+		bps = 1 // the TIFF default
+	}
+	if bps != 8 {
+		return false
+	}
+	if sf, ok := p.ScalarU32(339); ok && sf != 1 { // SampleFormat: unsigned only
+		return false
+	}
+	if pred, _ := p.Predictor(); pred > 2 {
+		return false
+	}
+	ph, _ := p.Photometric()
+	switch spp {
+	case 1:
+		if ph != 1 {
+			return false
+		}
+	case 3:
+		if planar, _ := p.ScalarU32(284); planar == 2 || ph != 2 { // PlanarConfiguration
+			return false
+		}
+	default:
+		return false
+	}
+	offs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
+	return err == nil && len(offs) > 0
 }
 
 func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsireader.MPP, r io.ReaderAt) (*stripImage, error) {
@@ -71,8 +150,16 @@ func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, b
 	if size.W <= 0 || size.H <= 0 {
 		return nil, fmt.Errorf("strip level: size %v", size)
 	}
-	if int64(size.W)*int64(size.H)*3 > maxStripLevelBytes {
-		return nil, fmt.Errorf("strip level %v: %d bytes decoded exceeds the %d-byte limit", size, int64(size.W)*int64(size.H)*3, maxStripLevelBytes)
+	comp, ok := p.Compression()
+	if !ok {
+		comp = compNone
+	}
+	format := decoder.RGB8
+	if spp, _ := p.SamplesPerPixel(); comp != compJPEG && spp <= 1 {
+		format = decoder.Gray8
+	}
+	if n := int64(size.W) * int64(size.H) * int64(format.BytesPerPixel()); n > maxStripLevelBytes {
+		return nil, fmt.Errorf("strip level %v: %d bytes decoded exceeds the %d-byte limit", size, n, maxStripLevelBytes)
 	}
 	pyr := 0
 	if baseSize.W > 0 {
@@ -81,25 +168,53 @@ func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, b
 	return &stripImage{
 		index: index, pyrIndex: pyr,
 		size: size, tileSize: tileSize,
-		grid: wsireader.Size{W: (size.W + tileSize.W - 1) / tileSize.W, H: (size.H + tileSize.H - 1) / tileSize.H},
-		mpp:  scaleMPP(baseMPP, baseSize, size),
-		page: p, reader: r,
+		grid:   wsireader.Size{W: (size.W + tileSize.W - 1) / tileSize.W, H: (size.H + tileSize.H - 1) / tileSize.H},
+		mpp:    scaleMPP(baseMPP, baseSize, size),
+		comp:   comp,
+		format: format,
+		page:   p, reader: r,
 	}, nil
 }
 
-// assembled decodes every strip into the level's RGB pixels, once.
+// compression is what the level reports: what Tile returns.
+func (l *stripImage) compression() wsireader.Compression {
+	if l.comp == compJPEG {
+		return wsireader.CompressionJPEG
+	}
+	return wsireader.CompressionLZW
+}
+
+// assembled decodes every strip into the level's pixels, once.
 func (l *stripImage) assembled() (*decoder.Image, error) {
-	l.once.Do(func() { l.pixels, l.err = l.assemble() })
+	l.once.Do(func() {
+		if l.comp == compJPEG {
+			l.pixels, l.err = l.assembleJPEG()
+		} else {
+			l.pixels, l.err = l.assembleRaw()
+		}
+	})
 	return l.pixels, l.err
 }
 
-func (l *stripImage) assemble() (*decoder.Image, error) {
+// stripLayout reads the strip offsets, byte counts and rows per strip.
+func (l *stripImage) stripLayout() (offs, counts []uint64, rps int, err error) {
 	p := l.page
-	offs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
-	if err != nil {
-		return nil, err
+	if offs, err = p.ScalarArrayU64(tiff.TagStripOffsets); err != nil {
+		return nil, nil, 0, err
 	}
-	counts, err := p.ScalarArrayU64(tiff.TagStripByteCounts)
+	if counts, err = p.ScalarArrayU64(tiff.TagStripByteCounts); err != nil {
+		return nil, nil, 0, err
+	}
+	r, ok := p.ScalarU32(tiff.TagRowsPerStrip)
+	if !ok || r == 0 || int(r) > l.size.H {
+		r = uint32(l.size.H)
+	}
+	return offs, counts, int(r), nil
+}
+
+func (l *stripImage) assembleJPEG() (*decoder.Image, error) {
+	p := l.page
+	offs, counts, rps, err := l.stripLayout()
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +223,6 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 		spp = 1
 	}
 	planar, _ := p.ScalarU32(284) // PlanarConfiguration
-	rps, ok := p.ScalarU32(tiff.TagRowsPerStrip)
-	if !ok || rps == 0 || int(rps) > l.size.H {
-		rps = uint32(l.size.H)
-	}
 	if spp != 1 && spp != 3 {
 		return nil, fmt.Errorf("strip level: %d samples per pixel (want 1 or 3)", spp)
 	}
@@ -119,7 +230,7 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 	if planar == 2 && spp > 1 {
 		planes = int(spp)
 	}
-	perPlane := (l.size.H + int(rps) - 1) / int(rps)
+	perPlane := (l.size.H + rps - 1) / rps
 	if len(offs) != planes*perPlane || len(counts) != len(offs) {
 		return nil, fmt.Errorf("strip level: %d strips (%d counts), want %d planes × %d", len(offs), len(counts), planes, perPlane)
 	}
@@ -127,7 +238,7 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 		return nil, fmt.Errorf("strip level: shared JPEGTables aren't supported")
 	}
 
-	fac, ok := decoder.GetByCompressionTag(7)
+	fac, ok := decoder.GetByCompressionTag(compJPEG)
 	if !ok {
 		return nil, fmt.Errorf("strip level: no JPEG decoder registered: %w", decoder.ErrCodecUnavailable)
 	}
@@ -137,8 +248,8 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 	out := decoder.NewImageFormat(l.size.W, l.size.H, decoder.RGB8)
 	var buf []byte
 	for s := range offs {
-		plane, row0 := s/perPlane, (s%perPlane)*int(rps)
-		rows := min(int(rps), l.size.H-row0)
+		plane, row0 := s/perPlane, (s%perPlane)*rps
+		rows := min(rps, l.size.H-row0)
 		if uint64(cap(buf)) < counts[s] {
 			buf = make([]byte, counts[s])
 		}
@@ -169,21 +280,105 @@ func (l *stripImage) assemble() (*decoder.Image, error) {
 	return out, nil
 }
 
-// crop returns tile (x, y) as RGB pixels of tileSize, outside the level
-// white.
+// assembleRaw decodes raw-codec strips into the stored samples, reversing a
+// horizontal predictor (it differences within a row, so strips don't
+// matter).
+func (l *stripImage) assembleRaw() (*decoder.Image, error) {
+	offs, counts, rps, err := l.stripLayout()
+	if err != nil {
+		return nil, err
+	}
+	perImage := (l.size.H + rps - 1) / rps
+	if len(offs) != perImage || len(counts) != len(offs) {
+		return nil, fmt.Errorf("strip level: %d strips (%d counts), want %d", len(offs), len(counts), perImage)
+	}
+	out := decoder.NewImageFormat(l.size.W, l.size.H, l.format)
+	rowBytes := out.Stride // tightly packed
+	var buf []byte
+	for s := range offs {
+		row0 := s * rps
+		rows := min(rps, l.size.H-row0)
+		if uint64(cap(buf)) < counts[s] {
+			buf = make([]byte, counts[s])
+		}
+		b := buf[:counts[s]]
+		if err := tiff.ReadAtFull(l.reader, b, int64(offs[s])); err != nil {
+			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
+		}
+		if err := inflateStrip(l.comp, b, out.Pix[row0*rowBytes:(row0+rows)*rowBytes]); err != nil {
+			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
+		}
+	}
+	if pred, _ := l.page.Predictor(); pred == 2 {
+		spp := int(l.format.Samples)
+		for y := 0; y < l.size.H; y++ {
+			row := out.Pix[y*rowBytes : (y+1)*rowBytes]
+			for i := spp; i < len(row); i++ {
+				row[i] += row[i-spp]
+			}
+		}
+	}
+	return out, nil
+}
+
+// inflateStrip decompresses one raw-codec strip into dst, which it must fill:
+// a strip may decode to more (padding), never to less.
+func inflateStrip(comp uint32, src, dst []byte) error {
+	var r io.Reader
+	switch comp {
+	case compNone:
+		if len(src) < len(dst) {
+			return fmt.Errorf("%d bytes, want %d", len(src), len(dst))
+		}
+		copy(dst, src)
+		return nil
+	case compLZW:
+		lr := tifflzw.NewReader(bytes.NewReader(src), tifflzw.MSB, 8)
+		defer lr.Close()
+		r = lr
+	case compDeflate, compAdobeDeflate:
+		zr, err := zlib.NewReader(bytes.NewReader(src))
+		if err != nil {
+			return err
+		}
+		defer zr.Close()
+		r = zr
+	default:
+		return fmt.Errorf("compression %d not supported", comp)
+	}
+	if _, err := io.ReadFull(r, dst); err != nil {
+		return fmt.Errorf("decompressed short of %d bytes: %w", len(dst), err)
+	}
+	return nil
+}
+
+// background is the fill past the level's edge: white for RGB, 0 (no
+// signal) for one sample, as the rest of wsireader fills outside an image.
+func (l *stripImage) background() byte {
+	if l.format.Samples == 1 {
+		return 0
+	}
+	return 0xFF
+}
+
+// crop returns tile (x, y) as the level's pixels at tileSize, filled with
+// the background past the level's edge.
 func (l *stripImage) crop(x, y int) (*decoder.Image, error) {
 	px, err := l.assembled()
 	if err != nil {
 		return nil, err
 	}
-	t := decoder.NewImageFormat(l.tileSize.W, l.tileSize.H, decoder.RGB8)
-	for i := range t.Pix {
-		t.Pix[i] = 0xFF
+	t := decoder.NewImageFormat(l.tileSize.W, l.tileSize.H, l.format)
+	if bg := l.background(); bg != 0 {
+		for i := range t.Pix {
+			t.Pix[i] = bg
+		}
 	}
+	bpp := l.format.BytesPerPixel()
 	x0, y0 := x*l.tileSize.W, y*l.tileSize.H
 	w, h := min(l.tileSize.W, l.size.W-x0), min(l.tileSize.H, l.size.H-y0)
 	for r := 0; r < h; r++ {
-		copy(t.Pix[r*t.Stride:r*t.Stride+3*w], px.Pix[(y0+r)*px.Stride+3*x0:])
+		copy(t.Pix[r*t.Stride:r*t.Stride+bpp*w], px.Pix[(y0+r)*px.Stride+bpp*x0:])
 	}
 	return t, nil
 }
@@ -192,13 +387,15 @@ func (l *stripImage) inGrid(x, y int) bool {
 	return x >= 0 && y >= 0 && x < l.grid.W && y < l.grid.H
 }
 
-// decodedTile is tile (x, y) in opts.Format, downscaled by opts.Scale (1,
-// 2, 4 or 8, box-filtered like the PNG path).
+// decodedTile is tile (x, y) in opts.Format (zero: the level's format, which
+// widens as decoder.ConvertInto allows), downscaled by opts.Scale (1, 2, 4
+// or 8, box-filtered like the PNG path). It writes into opts.Dst when that
+// has the result's size and format.
 func (l *stripImage) decodedTile(x, y int, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if !l.inGrid(x, y) {
 		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
-	format, err := decoder.ResolveRGB8(opts.Format)
+	format, err := decoder.ResolveFrom(opts.Format, l.format)
 	if err != nil {
 		return nil, fmt.Errorf("ome: strip level: %w", err)
 	}
@@ -217,21 +414,26 @@ func (l *stripImage) decodedTile(x, y int, opts decoder.DecodeOptions) (*decoder
 	default:
 		return nil, decoder.ErrUnsupportedScale
 	}
-	if format != decoder.RGBA8 {
-		return t, nil
-	}
-	o := decoder.NewImageFormat(t.Width, t.Height, decoder.RGBA8)
-	for r := 0; r < t.Height; r++ {
-		s, d := t.Pix[r*t.Stride:], o.Pix[r*o.Stride:]
-		for c := 0; c < t.Width; c++ {
-			d[4*c], d[4*c+1], d[4*c+2], d[4*c+3] = s[3*c], s[3*c+1], s[3*c+2], 0xFF
+	dst := opts.Dst
+	if dst == nil || dst.Width != t.Width || dst.Height != t.Height || dst.Format != format {
+		if format == t.Format {
+			return t, nil
 		}
+		dst = decoder.NewImageFormat(t.Width, t.Height, format)
 	}
-	return o, nil
+	if err := decoder.ConvertInto(t, dst); err != nil {
+		return nil, fmt.Errorf("ome: strip level: %w", err)
+	}
+	return dst, nil
 }
 
-// Tile returns tile (x, y) re-encoded as a JPEG.
+// Tile returns tile (x, y) re-encoded: a JPEG for JPEG strips, TIFF LZW of
+// the tile's stored samples (row-major, padded to the tile size) for raw
+// strips.
 func (l *stripImage) Tile(x, y int) ([]byte, error) {
+	if l.comp != compJPEG {
+		return l.lzwTile(x, y)
+	}
 	t, err := l.decodedTile(x, y, decoder.DecodeOptions{})
 	if err != nil {
 		return nil, err
@@ -250,6 +452,28 @@ func (l *stripImage) Tile(x, y int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// lzwTile is a raw-strip level's tile: the crop's samples, LZW-encoded as a
+// TIFF tile is, so decoder/lzw decodes it to exactly those pixels.
+func (l *stripImage) lzwTile(x, y int) ([]byte, error) {
+	if !l.inGrid(x, y) {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
+	}
+	t, err := l.crop(x, y)
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(t.Pix) / 2)
+	w := tifflzw.NewWriter(&buf, tifflzw.MSB, 8)
+	if _, err := w.Write(t.Pix); err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	if err := w.Close(); err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	return buf.Bytes(), nil
+}
+
 func (l *stripImage) TileInto(x, y int, dst []byte) (int, error) {
 	b, err := l.Tile(x, y)
 	if err != nil {
@@ -261,9 +485,18 @@ func (l *stripImage) TileInto(x, y int, dst []byte) (int, error) {
 	return copy(dst, b), nil
 }
 
-// TileMaxSize bounds a re-encoded tile: a baseline JPEG of q95 stays well
-// under 3 bytes per pixel plus headers.
-func (l *stripImage) TileMaxSize() int                               { return 3*l.tileSize.W*l.tileSize.H + 4096 }
+// TileMaxSize bounds a re-encoded tile. A baseline JPEG of q95 stays well
+// under 3 bytes per pixel plus headers. LZW emits at most one code of at
+// most 12 bits per input byte, plus a clear code each time its table fills
+// (every ~3,800 codes) and the end codes.
+func (l *stripImage) TileMaxSize() int {
+	if l.comp == compJPEG {
+		return 3*l.tileSize.W*l.tileSize.H + 4096
+	}
+	n := l.tileSize.W * l.tileSize.H * l.format.BytesPerPixel()
+	return n + n/2 + n/1024 + 64
+}
+
 func (l *stripImage) TilePrefix() []byte                             { return nil }
 func (l *stripImage) TileBodyMaxSize() int                           { return l.TileMaxSize() }
 func (l *stripImage) TileBodyInto(x, y int, dst []byte) (int, error) { return l.TileInto(x, y, dst) }

@@ -29,9 +29,18 @@ func (d *noneDecoder) Decode(compressed []byte, opts decoder.DecodeOptions) (*de
 	if opts.Dst == nil {
 		return nil, fmt.Errorf("decoder/none: Dst is required (uncompressed bytes carry no dimensions): %w", decoder.ErrDestinationSize)
 	}
-	// The stored samples are copied verbatim; the format only has to be
-	// one an RGB8 source can produce.
-	format, err := decoder.ResolveRGB8(opts.Format)
+	// The stored samples are copied verbatim, so Dst's Format is the stored
+	// layout, any known format (a zero one is taken as RGB8 and then set to
+	// the resolved request). The requested format only has to be one that
+	// layout converts to; the caller converts afterwards.
+	stored := opts.Dst.Format
+	if stored.IsZero() {
+		stored = decoder.RGB8
+	}
+	if !decoder.CanConvert(stored, stored) { // identity holds for known formats only
+		return nil, fmt.Errorf("decoder/none: %w: Dst %v", decoder.ErrUnsupportedPixelFormat, stored)
+	}
+	format, err := decoder.ResolveFrom(opts.Format, stored)
 	if err != nil {
 		return nil, fmt.Errorf("decoder/none: %w", err)
 	}

@@ -159,6 +159,15 @@ func TestHeaderConstants(t *testing.T) {
 	for c, v := range colorSourceCodes {
 		wantDefine(t, d, "WR_COLOR_SOURCE_"+strings.ToUpper(c.String()), int64(v))
 	}
+	for c, v := range combineCodes {
+		wantDefine(t, d, "WR_COMBINE_"+strings.ToUpper(c.String()), int64(v))
+	}
+	// Every combine mode up to the last known one must have a code.
+	for c := wsireader.CombineAdd; c <= wsireader.CombineMax; c++ {
+		if _, ok := combineCodes[c]; !ok {
+			t.Errorf("combine mode %v has no WR_COMBINE_ code", c)
+		}
+	}
 	kernelNames := map[int32]string{1: "NEAREST", 2: "BILINEAR", 3: "LANCZOS", 4: "BOX"}
 	for v := range kernelCodes {
 		wantDefine(t, d, "WR_KERNEL_"+kernelNames[v], int64(v))

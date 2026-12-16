@@ -8,8 +8,9 @@ import (
 	_ "github.com/wsilabs/wsireader/decoder/all"
 )
 
-// TestDecoderRejectsUnsupportedPixelFormat: every registered decoder
-// produces RGB8 and RGBA8 only, so asking for any other format fails with
+// TestDecoderRejectsUnsupportedPixelFormat: every compressed codec
+// produces RGB8 and RGBA8 only, and a raw codec given an RGB8 Dst accepts
+// only what RGB8 converts to, so asking for any other format fails with
 // decoder.ErrUnsupportedPixelFormat — before the input is parsed, so the
 // (garbage) bytes don't matter. A stub decoder (codec left out of this
 // build) answers ErrCodecUnavailable instead.

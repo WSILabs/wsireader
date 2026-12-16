@@ -18,6 +18,15 @@ a pyramid holds a plane per channel and focal plane
 pyramid 0's plane of channel 0 at the nominal focal plane: for a
 brightfield slide, its only plane.
 
+A fluorescence pyramid has one gray plane per channel; combine them into RGB
+with display settings::
+
+    pyr = s.pyramids[0]
+    dapi = pyr.plane(c=0).levels[0].read_region(0, 0, 512, 512)  # (512, 512) uint8
+    d = pyr.display_defaults()                                    # list[ChannelDisplay]
+    d[1].end = 60                                                 # brighten channel 1
+    rgb = pyr.render_composite(0, 0, *pyr.size, out_w=1024, out_h=768, display=d)
+
 A folder of DICOM files can hold several slides (series); list them and open
 one by UID::
 
@@ -28,10 +37,10 @@ one by UID::
             ...
 
 Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
-:class:`Channel`, :class:`FocalPlane`, :class:`WSIReaderError`,
-:func:`color_management_available`, :func:`dicom_list_series` and
-:func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
-shadow the builtin ``open``).
+:class:`Channel`, :class:`FocalPlane`, :class:`ChannelDisplay`,
+:class:`WSIReaderError`, :func:`color_management_available`,
+:func:`dicom_list_series` and :func:`open` (not in ``__all__``, so
+``from wsireader import *`` doesn't shadow the builtin ``open``).
 """
 
 __version__ = "0.1.0.dev0"
@@ -45,7 +54,7 @@ class WSIReaderError(Exception):
     """
 
 
-from .slide import Slide, Pyramid, Plane, Level, Channel, FocalPlane  # noqa: E402
+from .slide import Slide, Pyramid, Plane, Level, Channel, FocalPlane, ChannelDisplay  # noqa: E402
 from . import _ffi  # noqa: E402
 
 
@@ -97,6 +106,6 @@ def dicom_list_series(path):
     return _ffi.dicom_list_series(path)
 
 
-__all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane",
+__all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "ChannelDisplay",
            "WSIReaderError", "color_management_available", "dicom_list_series",
            "__version__"]

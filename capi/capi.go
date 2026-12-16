@@ -17,6 +17,7 @@ import "C"
 
 import (
 	"fmt"
+	"math"
 	"unsafe"
 
 	"github.com/wsilabs/wsireader"
@@ -84,7 +85,8 @@ func childHandle(e *entry, k handleKind, p *wsireader.Plane, l *wsireader.Level)
 
 // ---- struct / buffer helpers ----
 
-// Smallest struct_size accepted for each struct: its API 2.0 sizeof, from
+// Smallest struct_size accepted for each struct: its API 2.0 sizeof (or,
+// for a struct added later, its sizeof in the version that added it), from
 // the frozen layouts in internal.h. A caller built against an older 2.x
 // header passes a smaller struct than this library's; it is accepted down to
 // the 2.0 size (design §7). API 2.0 reset these minimums: 1.x layouts differ.
@@ -100,6 +102,7 @@ const (
 	minDecodeOpts     = uintptr(C.sizeof_wr__decode_opts_v2_0)
 	minPixels         = uintptr(C.sizeof_wr__pixels_v2_0)
 	minTileLocation   = uintptr(C.sizeof_wr__tile_location_v2_0)
+	minChannelDisplay = uintptr(C.sizeof_wr__channel_display_v2_1) // added in 2.1
 )
 
 // checkStruct validates a caller struct's leading struct_size: at least the
@@ -107,13 +110,39 @@ const (
 // caller's header) and so is smaller than this library's sizeof (a newer
 // library than the caller's header).
 func checkStruct(p unsafe.Pointer, minSize uintptr, name string) C.int {
+	return checkStructSince(p, minSize, name, "2.0")
+}
+
+// checkStructSince is checkStruct for a struct whose smallest layout is
+// that of API version since (a struct added after 2.0).
+func checkStructSince(p unsafe.Pointer, minSize uintptr, name, since string) C.int {
 	if p == nil {
 		return fail(errArg, "wsireader: "+name+" is NULL")
 	}
 	if uintptr(*(*C.uint32_t)(p)) < minSize {
-		return fail(errArg, "wsireader: "+name+".struct_size is smaller than its API 2.0 size")
+		return fail(errArg, "wsireader: "+name+".struct_size is smaller than its API "+since+" size")
 	}
 	return statusOK
+}
+
+// structArray validates an array of n caller structs of one type, added in
+// API version since with size minSize, and returns its element stride: the
+// caller's sizeof, which element 0's struct_size gives and every other
+// element's must equal.
+func structArray(p unsafe.Pointer, n int, minSize uintptr, name, since string) (stride uintptr, st C.int) {
+	if n == 0 {
+		return 0, statusOK
+	}
+	if st := checkStructSince(p, minSize, name+"[0]", since); st != statusOK {
+		return 0, st
+	}
+	stride = uintptr(*(*C.uint32_t)(p))
+	for i := 1; i < n; i++ {
+		if got := uintptr(*(*C.uint32_t)(unsafe.Add(p, uintptr(i)*stride))); got != stride {
+			return 0, fail(errArg, fmt.Sprintf("wsireader: %s[%d].struct_size is %d, element 0's is %d", name, i, got, stride))
+		}
+	}
+	return stride, statusOK
 }
 
 // readIn copies the prefix of the caller's input struct src that both sides
@@ -216,14 +245,41 @@ func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
 }
 
 // resolve is the pixel format the call returns for a source whose native
-// format is native (resolveFormat), failing with WR_ERR_UNSUPPORTED for one
-// the source can't produce.
+// format is native: the rule every wsireader read follows
+// (decoder.ResolveFrom; Plane.ResolveFormat for a plane), so a size query,
+// which answers from it without decoding, and the read, which is then
+// asked for exactly this format, always agree. A format the source can't
+// produce fails with WR_ERR_UNSUPPORTED.
 func (d decodeOpts) resolve(native decoder.PixelFormat) (decoder.PixelFormat, C.int) {
-	f, err := resolveFormat(d.format, native)
+	f, err := decoder.ResolveFrom(d.format, native)
+	if err != nil {
+		return f, failErr(fmt.Errorf("wsireader: %w", err))
+	}
+	return f, statusOK
+}
+
+// resolvePlane is resolve for a read of plane p (Plane.ResolveFormat).
+func (d decodeOpts) resolvePlane(p *wsireader.Plane) (decoder.PixelFormat, C.int) {
+	f, err := p.ResolveFormat(d.format)
 	if err != nil {
 		return f, failErr(err)
 	}
 	return f, statusOK
+}
+
+// profiled reports whether the slide's ICC profile describes the pixels of
+// a plane whose native format is native, as the core's WithSRGB decides: a
+// single-sample plane (a fluorescence channel) holds signal, not color.
+func profiled(native decoder.PixelFormat) bool { return native.Samples != 1 }
+
+// forSource drops WR_DECODE_SRGB when the slide's profile doesn't describe
+// the source's pixels (profiled false): as in the core, the flag is then a
+// no-op, neither checked nor applied, even to gray widened to RGB.
+func (d decodeOpts) forSource(profiled bool) decodeOpts {
+	if !profiled {
+		d.srgb = false
+	}
+	return d
 }
 
 // options are the wsireader options for a read in format f (resolved).
@@ -927,10 +983,11 @@ func levelPixels(h C.wr_level, opts *C.wr_decode_opts, px *C.wr_pixels,
 		return st
 	}
 	defer e.release()
-	f, st := d.resolve(l.Plane().Format())
+	f, st := d.resolvePlane(l.Plane())
 	if st != statusOK {
 		return st
 	}
+	d = d.forSource(profiled(l.Plane().Format()))
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
@@ -961,10 +1018,11 @@ func wr_read_region_scaled(h C.wr_plane, x, y, w, ht C.int64_t, outW, outH C.int
 		return st
 	}
 	defer e.release()
-	f, st := d.resolve(p.Format())
+	f, st := d.resolvePlane(p)
 	if st != statusOK {
 		return st
 	}
+	d = d.forSource(profiled(p.Format()))
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
@@ -979,6 +1037,137 @@ func wr_read_region_scaled(h C.wr_plane, x, y, w, ht C.int64_t, outW, outH C.int
 	return emit(e, out, d, px)
 }
 
+// ---- channels: display settings and composites (API 2.1) ----
+
+//export wr_display_defaults
+func wr_display_defaults(h C.wr_slide, index, z C.int32_t, out *C.wr_channel_display, capacity C.int32_t, count *C.int32_t) C.int {
+	if count == nil {
+		return fail(errArg, "wsireader: wr_display_defaults: count is NULL")
+	}
+	if capacity < 0 {
+		return fail(errArg, "wsireader: wr_display_defaults: cap is negative")
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	d, err := p.DisplayDefaults(int(z))
+	if err != nil {
+		return failErr(err)
+	}
+	*count = C.int32_t(len(d))
+	if out == nil {
+		return statusOK
+	}
+	if int(capacity) < len(d) {
+		return fail(errBuffer, fmt.Sprintf("wsireader: wr_display_defaults: cap %d is less than the %d channels", capacity, len(d)))
+	}
+	stride, st := structArray(unsafe.Pointer(out), len(d), minChannelDisplay, "wr_channel_display", "2.1")
+	if st != statusOK {
+		return st
+	}
+	for i, cd := range d {
+		v := cDisplay(cd)
+		writeOut(unsafe.Add(unsafe.Pointer(out), uintptr(i)*stride), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	}
+	return statusOK
+}
+
+//export wr_render_composite
+func wr_render_composite(h C.wr_slide, index, z C.int32_t, x, y, w, ht C.int64_t, outW, outH C.int32_t,
+	d *C.wr_channel_display, n, mode C.int32_t, px *C.wr_pixels) C.int {
+	if w <= 0 || ht <= 0 || outW <= 0 || outH <= 0 {
+		return fail(errArg, "wsireader: wr_render_composite: sizes must be positive")
+	}
+	if st := checkPixels(px); st != statusOK {
+		return st
+	}
+	cm, ok := combineFromCode(int32(mode))
+	if !ok {
+		return fail(errArg, fmt.Sprintf("wsireader: wr_render_composite: unknown mode %d", mode))
+	}
+	disp, st := readDisplays(d, n)
+	if st != statusOK {
+		return st
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	src := wsireader.Region{Origin: wsireader.Point{X: int(x), Y: int(y)}, Size: wsireader.Size{W: int(w), H: int(ht)}}
+	out := wsireader.Size{W: int(outW), H: int(outH)}
+	// The core's own checks, so a size query fails exactly where the
+	// render would.
+	if err := p.CheckComposite(int(z), src, out, disp, cm); err != nil {
+		return failErr(err)
+	}
+	if px.data == nil {
+		return query(px, int(outW), int(outH), decoder.RGB8)
+	}
+	img, err := p.RenderComposite(int(z), src, out, disp, cm)
+	if err != nil {
+		return failErr(err)
+	}
+	return emit(e, img, decodeOpts{}, px) // not color: no WR_DECODE_SRGB
+}
+
+// cDisplay is cd as a wr_channel_display, struct_size set.
+func cDisplay(cd wsireader.ChannelDisplay) C.wr_channel_display {
+	var v C.wr_channel_display
+	v.struct_size = C.uint32_t(unsafe.Sizeof(v))
+	v.channel = C.int32_t(cd.Channel)
+	v.color_rgb = [3]C.uint8_t{C.uint8_t(cd.Color.R), C.uint8_t(cd.Color.G), C.uint8_t(cd.Color.B)}
+	v.visible = cbool(cd.Visible)
+	v.start, v.end = C.double(cd.Start), C.double(cd.End)
+	v.min, v.max = C.double(cd.Min), C.double(cd.Max)
+	return v
+}
+
+// readDisplays reads the caller's n display entries at d. A visible
+// entry's window must be finite (WR_ERR_ARG); channels are checked against
+// the pyramid by checkComposite.
+func readDisplays(d *C.wr_channel_display, n C.int32_t) ([]wsireader.ChannelDisplay, C.int) {
+	if n < 0 {
+		return nil, fail(errArg, "wsireader: wr_render_composite: n is negative")
+	}
+	if n > 0 && d == nil {
+		return nil, fail(errArg, "wsireader: wr_render_composite: d is NULL")
+	}
+	stride, st := structArray(unsafe.Pointer(d), int(n), minChannelDisplay, "wr_channel_display", "2.1")
+	if st != statusOK {
+		return nil, st
+	}
+	out := make([]wsireader.ChannelDisplay, n)
+	for i := range out {
+		var v C.wr_channel_display
+		readIn(unsafe.Pointer(&v), unsafe.Add(unsafe.Pointer(d), uintptr(i)*stride), unsafe.Sizeof(v))
+		cd := wsireader.ChannelDisplay{
+			Channel: int(v.channel),
+			Color:   wsireader.RGB{R: uint8(v.color_rgb[0]), G: uint8(v.color_rgb[1]), B: uint8(v.color_rgb[2])},
+			Start:   float64(v.start), End: float64(v.end),
+			Min: float64(v.min), Max: float64(v.max),
+			Visible: v.visible != 0,
+		}
+		if cd.Visible && (!finite(cd.Start) || !finite(cd.End)) {
+			return nil, fail(errArg, fmt.Sprintf("wsireader: wr_channel_display[%d]: start and end must be finite", i))
+		}
+		out[i] = cd
+	}
+	return out, statusOK
+}
+
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
 // ---- rendered & associated images ----
 
 // checkFitBounds validates a thumbnail/macro fit box. As in RenderThumbnail
@@ -990,14 +1179,16 @@ func checkFitBounds(maxW, maxH C.int32_t, fn string) C.int {
 	return statusOK
 }
 
-// slidePixels is the shared body of the slide-scoped pixel calls. native
-// is the source's native format (what samples = bits = 0 asks for). size
-// reports the output size without rendering, so a size query (data ==
-// NULL) answers from it instead of running render (opentile-go#146); it
-// fails exactly where render's sizing would. The output size does not
-// depend on wr_decode_opts.scale, which these calls ignore.
+// slidePixels is the shared body of the slide-scoped pixel calls. source
+// gives the output's native format (what samples = bits = 0 asks for) and
+// whether the slide's ICC profile describes its pixels (if not,
+// WR_DECODE_SRGB is a no-op). size reports the output size without
+// rendering, so a size query (data == NULL) answers from it instead of
+// running render (opentile-go#146); it fails exactly where render's sizing
+// would. The output size does not depend on wr_decode_opts.scale, which
+// these calls ignore.
 func slidePixels(h C.wr_slide, opts *C.wr_decode_opts, px *C.wr_pixels,
-	native func(*wsireader.Slide) decoder.PixelFormat,
+	source func(*wsireader.Slide) (native decoder.PixelFormat, profiled bool),
 	size func(*wsireader.Slide) (wsireader.Size, error),
 	render func(*wsireader.Slide, decodeOpts, decoder.PixelFormat) (*decoder.Image, error)) C.int {
 	if st := checkPixels(px); st != statusOK {
@@ -1012,10 +1203,12 @@ func slidePixels(h C.wr_slide, opts *C.wr_decode_opts, px *C.wr_pixels,
 		return st
 	}
 	defer e.release()
-	f, st := d.resolve(native(e.slide))
+	native, prof := source(e.slide)
+	f, st := d.resolve(native)
 	if st != statusOK {
 		return st
 	}
+	d = d.forSource(prof)
 	if st := checkSRGB(e, d); st != statusOK {
 		return st
 	}
@@ -1033,8 +1226,27 @@ func slidePixels(h C.wr_slide, opts *C.wr_decode_opts, px *C.wr_pixels,
 	return emit(e, out, d, px)
 }
 
-// rgb8 is the native format of macros and associated images.
-func rgb8(*wsireader.Slide) decoder.PixelFormat { return decoder.RGB8 }
+// compositeThumbnail reports whether s.RenderThumbnail renders the
+// composite of pyramid 0's channels (Pyramid.RenderThumbnail's rule: more
+// than one channel, or a 1-sample one) rather than the default plane.
+func compositeThumbnail(s *wsireader.Slide) bool {
+	return s.Default().Pyramid().RendersComposite()
+}
+
+// thumbnailSource is wr_thumbnail's source: a composite is RGB8 and holds
+// signal, not colors the profile describes; otherwise the default plane.
+func thumbnailSource(s *wsireader.Slide) (decoder.PixelFormat, bool) {
+	if compositeThumbnail(s) {
+		return decoder.RGB8, false
+	}
+	f := s.Default().Format()
+	return f, profiled(f)
+}
+
+// macroSource is wr_macro's: RGB8, the tissue from the default plane.
+func macroSource(s *wsireader.Slide) (decoder.PixelFormat, bool) {
+	return decoder.RGB8, profiled(s.Default().Format())
+}
 
 //export wr_thumbnail
 func wr_thumbnail(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, px *C.wr_pixels) C.int {
@@ -1042,8 +1254,7 @@ func wr_thumbnail(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, px
 		return st
 	}
 	bounds := wsireader.Size{W: int(maxW), H: int(maxH)}
-	return slidePixels(h, opts, px,
-		func(s *wsireader.Slide) decoder.PixelFormat { return s.Default().Format() },
+	return slidePixels(h, opts, px, thumbnailSource,
 		func(s *wsireader.Slide) (wsireader.Size, error) { return s.ThumbnailSize(bounds) },
 		func(s *wsireader.Slide, d decodeOpts, f decoder.PixelFormat) (*decoder.Image, error) {
 			return s.RenderThumbnail(bounds, d.options(f)...)
@@ -1056,7 +1267,7 @@ func wr_macro(h C.wr_slide, maxW, maxH C.int32_t, opts *C.wr_decode_opts, px *C.
 		return st
 	}
 	bounds := wsireader.Size{W: int(maxW), H: int(maxH)}
-	return slidePixels(h, opts, px, rgb8,
+	return slidePixels(h, opts, px, macroSource,
 		func(s *wsireader.Slide) (wsireader.Size, error) { return s.MacroSize(bounds) },
 		func(s *wsireader.Slide, d decodeOpts, f decoder.PixelFormat) (*decoder.Image, error) {
 			// The core converts only the tissue under WithSRGB, leaving the

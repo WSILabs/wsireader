@@ -18,7 +18,7 @@ func TestPixelFormat(t *testing.T) {
 		{3, 8, decoder.RGB8, true},
 		{4, 8, decoder.RGBA8, true},
 		{1, 16, decoder.Gray16, true},
-		{2, 12, decoder.PixelFormat{Samples: 2, Bits: 12}, true}, // well-formed; resolveFormat refuses it
+		{2, 12, decoder.PixelFormat{Samples: 2, Bits: 12}, true}, // well-formed; resolve refuses it
 		{3, 0, decoder.PixelFormat{}, false},
 		{0, 8, decoder.PixelFormat{}, false},
 		{-1, 8, decoder.PixelFormat{}, false},
@@ -31,6 +31,8 @@ func TestPixelFormat(t *testing.T) {
 	}
 }
 
+// TestResolveFormat: decodeOpts.resolve follows decoder.ResolveFrom, the
+// rule every wsireader read uses, and maps a refusal to WR_ERR_UNSUPPORTED.
 func TestResolveFormat(t *testing.T) {
 	for _, c := range []struct {
 		req, native, want decoder.PixelFormat
@@ -42,22 +44,30 @@ func TestResolveFormat(t *testing.T) {
 		{decoder.Gray8, decoder.RGB8, decoder.PixelFormat{}, false},
 		{decoder.RGB16, decoder.RGB8, decoder.PixelFormat{}, false},
 		{decoder.PixelFormat{Samples: 2, Bits: 12}, decoder.RGB8, decoder.PixelFormat{}, false},
-		// A plane that isn't RGB8 (none yet) reads in its own format only.
+		// A plane that isn't RGB8 reads in its own format and the formats
+		// it widens to without loss.
 		{decoder.PixelFormat{}, decoder.Gray16, decoder.Gray16, true},
 		{decoder.Gray16, decoder.Gray16, decoder.Gray16, true},
 		{decoder.RGB8, decoder.Gray16, decoder.PixelFormat{}, false},
+		{decoder.PixelFormat{}, decoder.Gray8, decoder.Gray8, true},
+		{decoder.RGB8, decoder.Gray8, decoder.RGB8, true},
+		{decoder.RGBA8, decoder.Gray8, decoder.RGBA8, true},
+		{decoder.Gray16, decoder.Gray8, decoder.PixelFormat{}, false},
 	} {
-		got, err := resolveFormat(c.req, c.native)
+		got, st := decodeOpts{format: c.req}.resolve(c.native)
 		if c.ok {
-			if err != nil || got != c.want {
-				t.Errorf("resolveFormat(%v, %v) = %v, %v; want %v", c.req, c.native, got, err, c.want)
+			if st != statusOK || got != c.want {
+				t.Errorf("resolve(%v, %v) = %v, status %d; want %v", c.req, c.native, got, st, c.want)
 			}
 			continue
 		}
-		if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
-			t.Errorf("resolveFormat(%v, %v) = %v, %v; want ErrUnsupportedPixelFormat", c.req, c.native, got, err)
-		} else if codeOf(err) != errUnsupported {
-			t.Errorf("resolveFormat(%v, %v) error maps to %d, want WR_ERR_UNSUPPORTED", c.req, c.native, codeOf(err))
+		if st != errUnsupported {
+			t.Errorf("resolve(%v, %v) = %v, status %d; want WR_ERR_UNSUPPORTED", c.req, c.native, got, st)
+		}
+		// The error is the core's, wrapped as the reads wrap it.
+		_, err := decoder.ResolveFrom(c.req, c.native)
+		if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) || codeOf(err) != errUnsupported {
+			t.Errorf("ResolveFrom(%v, %v) = %v; want ErrUnsupportedPixelFormat (WR_ERR_UNSUPPORTED)", c.req, c.native, err)
 		}
 	}
 }

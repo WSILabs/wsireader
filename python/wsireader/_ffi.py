@@ -15,6 +15,9 @@ C API conventions this module relies on (API 2.x):
     provide, and a too-small one fails with WR_ERR_BUFFER and the needed size;
   - pixel reads fill a wr_pixels (samples x bits per pixel); structs start
     with struct_size.
+
+Any 2.x library loads; the channel display calls (wr_display_defaults,
+wr_render_composite) need 2.1 and raise WSIReaderError on a 2.0 library.
 """
 
 import ctypes
@@ -36,6 +39,7 @@ WR_ERR_SPARSE = -11
 WR_ERR_NOT_STORED = -12
 WR_DECODE_SRGB = 1 << 0
 KERNELS = {"default": 0, "nearest": 1, "bilinear": 2, "lanczos": 3, "box": 4}  # WR_KERNEL_*
+COMBINE = {"add": 0, "max": 1}  # WR_COMBINE_* (API 2.1)
 _API_MAJOR = 2
 _api_minor = 0  # the loaded library's minor version; set by _check_api()
 
@@ -134,6 +138,19 @@ class _AssociatedInfo(ctypes.Structure):
     ]
 
 
+class _ChannelDisplay(ctypes.Structure):  # API 2.1; 48 bytes
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("channel", ctypes.c_int32),
+        ("color_rgb", ctypes.c_uint8 * 3),
+        ("visible", ctypes.c_int32),
+        ("start", ctypes.c_double),
+        ("end", ctypes.c_double),
+        ("min", ctypes.c_double),
+        ("max", ctypes.c_double),
+    ]
+
+
 # ---- loading --------------------------------------------------------------------
 def _load():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -216,6 +233,23 @@ _wr_macro = _decl("wr_macro", _u64, _i32, _i32, *_px_args)
 _wr_associated_info_get = _decl("wr_associated_info_get", _u64, _i32, ctypes.POINTER(_AssociatedInfo))
 _wr_associated_decode = _decl("wr_associated_decode", _u64, _i32, *_px_args)
 _wr_associated_srgb_check = _decl("wr_associated_srgb_check", _u64, _i32)
+# channels (API 2.1; a 2.0 library lacks them, see _require)
+_wr_display_defaults = _wr_render_composite = None
+if _api_minor >= 1:
+    _wr_display_defaults = _decl("wr_display_defaults", _u64, _i32, _i32,
+                                 ctypes.POINTER(_ChannelDisplay), _i32, _i32p)
+    _wr_render_composite = _decl("wr_render_composite", _u64, _i32, _i32,
+                                 _i64, _i64, _i64, _i64, _i32, _i32,
+                                 ctypes.POINTER(_ChannelDisplay), _i32, _i32,
+                                 ctypes.POINTER(_Pixels))
+
+
+def _require(minor, what):
+    """Fail clearly when the loaded library predates API 2.<minor>."""
+    if _api_minor < minor:
+        raise WSIReaderError(
+            f"wsireader: {what} needs libwsireader API {_API_MAJOR}.{minor} or later, "
+            f"found {_API_MAJOR}.{_api_minor}")
 
 
 # ---- errors and buffers ---------------------------------------------------------
@@ -259,7 +293,8 @@ def _bytes_call(fn, args, guess=0, as_string=False):
 
 def _format(rgba):
     """(samples, bits) to ask for: RGBA (4 x 8), or (0, 0) = the source's
-    native format (RGB, 3 x 8, for every plane today)."""
+    native format (RGB, 3 x 8, for brightfield; gray, 1 x 8, for a
+    fluorescence channel, which RGBA widens by replicating the value)."""
     return (4, 8) if rgba else (0, 0)
 
 
@@ -280,7 +315,7 @@ def _dtype(bits):
     raise WSIReaderError(f"wsireader: unsupported bits per sample {bits}")
 
 
-def _pixels_call(fn, args, fmt, native, guess=None, srgb=False, kernel=0):
+def _pixels_call(fn, args, fmt, native, guess=None, srgb=False, kernel=0, decode_opts=True):
     """Call a wr_pixels-filling function; return a numpy array.
 
     fmt is the (samples, bits) asked for, (0, 0) for the source's native
@@ -291,12 +326,15 @@ def _pixels_call(fn, args, fmt, native, guess=None, srgb=False, kernel=0):
     guess is an upper bound (w, h) on the output size. With it the pixels
     decode straight into a numpy buffer in one call; otherwise (or if the
     guess is too small) a size query or WR_ERR_BUFFER gives the exact size.
+
+    fn takes (*args, opts, px), or (*args, px) with decode_opts=False (then
+    fmt must be (0, 0) and srgb, kernel are unused).
     """
-    opts = _decode_opts(fmt, srgb, kernel)
+    tail = (ctypes.byref(_decode_opts(fmt, srgb, kernel)),) if decode_opts else ()
     px = _Pixels()
     px.struct_size = ctypes.sizeof(_Pixels)
     if guess is None or guess[0] <= 0 or guess[1] <= 0:
-        rc = fn(*args, ctypes.byref(opts), ctypes.byref(px))  # data = NULL: size query
+        rc = fn(*args, *tail, ctypes.byref(px))  # data = NULL: size query
         if rc != WR_OK:
             _raise(rc, fn.__name__)
         guess = (px.width, px.height)
@@ -309,7 +347,7 @@ def _pixels_call(fn, args, fmt, native, guess=None, srgb=False, kernel=0):
         px.data = arr.ctypes.data
         px.capacity = arr.nbytes
         px.stride = 0  # tight rows
-        rc = fn(*args, ctypes.byref(opts), ctypes.byref(px))
+        rc = fn(*args, *tail, ctypes.byref(px))
         if rc == WR_OK:
             ow, oh, samples = px.width, px.height, px.samples
             need = ow * oh * samples * px.bits // 8
@@ -489,13 +527,67 @@ def read_region_scaled(plane, x, y, w, h, out_w, out_h, native, rgba=False, srgb
                         kernel=KERNELS[kernel])
 
 
+# ---- channels: display settings and composites (API 2.1) ----------------------------
+_RGB8 = (3, 8)  # native format of composites, the macro and associated images
+
+
+def combine_code(mode):
+    """The WR_COMBINE_* code of mode ("add" or "max"); ValueError otherwise."""
+    if mode not in COMBINE:
+        raise ValueError(f"wsireader: unknown mode {mode!r} (one of {', '.join(COMBINE)})")
+    return COMBINE[mode]
+
+
+def display_defaults(handle, pyramid, z):
+    """The default wr_channel_display of each channel of focal plane z, in
+    channel order."""
+    _require(1, "display_defaults")
+    n = _i32()
+    rc = _wr_display_defaults(handle, pyramid, z, None, 0, ctypes.byref(n))  # size query
+    if rc != WR_OK:
+        _raise(rc, "wr_display_defaults")
+    for _ in range(2):
+        arr = (_ChannelDisplay * max(n.value, 1))()
+        for e in arr:
+            e.struct_size = ctypes.sizeof(_ChannelDisplay)
+        rc = _wr_display_defaults(handle, pyramid, z, arr, len(arr), ctypes.byref(n))
+        if rc == WR_OK:
+            return list(arr[: n.value])
+        if rc != WR_ERR_BUFFER:
+            break
+    _raise(rc, "wr_display_defaults")
+
+
+def _display_array(display):
+    """display (objects with channel, color, visible, start, end, min, max)
+    as a wr_channel_display array."""
+    arr = (_ChannelDisplay * max(len(display), 1))()
+    for e, d in zip(arr, display):
+        color = tuple(int(v) for v in d.color)
+        if len(color) != 3 or not all(0 <= v <= 255 for v in color):
+            raise ValueError(f"wsireader: color must be (r, g, b) in 0..255, got {d.color!r}")
+        e.struct_size = ctypes.sizeof(_ChannelDisplay)
+        e.channel = d.channel
+        e.color_rgb[:] = color
+        e.visible = 1 if d.visible else 0
+        e.start, e.end, e.min, e.max = d.start, d.end, d.min, d.max
+    return arr
+
+
+def render_composite(handle, pyramid, z, x, y, w, h, out_w, out_h, display, mode):
+    """RGB (out_h, out_w, 3) uint8 composite of the level-0 region (x, y, w, h)."""
+    _require(1, "render_composite")
+    code = combine_code(mode)
+    arr = _display_array(display)
+    return _pixels_call(_wr_render_composite,
+                        (handle, pyramid, z, x, y, w, h, out_w, out_h, arr, len(display), code),
+                        (0, 0), _RGB8, guess=(out_w, out_h), decode_opts=False)
+
+
 # ---- slide-level images -------------------------------------------------------------
-_RGB8 = (3, 8)  # native format of the macro and of associated images
-
-
 def thumbnail(handle, max_w, max_h, native, base, srgb=False):
-    """Thumbnail of the default plane; native is that plane's (samples, bits)
-    and base its level-0 (width, height)."""
+    """Thumbnail of the slide; native is its (samples, bits), RGB for a
+    composite (see wr_thumbnail), and base the level-0 (width, height)."""
     # Upper bound on the fitted size, so the decode goes straight into the
     # array. With one axis given, the other follows level 0's aspect ratio
     # (+2 covers rounding); a too-small guess just costs a retry.

@@ -137,8 +137,8 @@ func (s *Slide) DecodeAssociated(a AssociatedImage, opts ...DecodeOption) (*deco
 	if a == nil {
 		return nil, errors.New("wsireader: DecodeAssociated: nil associated image")
 	}
-	cfg := newDecodeConfig(opts)
 	// Associated images are RGB8, readable as RGB8 or RGBA8.
+	cfg := newDecodeConfig(opts, decoder.RGB8)
 	if _, err := decoder.ResolveRGB8(cfg.format); err != nil {
 		return nil, fmt.Errorf("wsireader: DecodeAssociated: %w", err)
 	}

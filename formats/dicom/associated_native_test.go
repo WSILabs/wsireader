@@ -97,3 +97,43 @@ func TestNativeAssociatedMonochrome(t *testing.T) {
 		}
 	}
 }
+
+// TestNativeAssociatedRGBPlanar: Planar Configuration 1 (color-by-plane,
+// all R then all G then all B) decodes like the same image color-by-pixel,
+// pad byte included. The native tile path already honored it.
+func TestNativeAssociatedRGBPlanar(t *testing.T) {
+	const w, h = 3, 5 // odd w*h*3 → one pad byte
+	raw := rgbRaster(w, h)
+	n := w * h
+	planar := make([]byte, 0, 3*n+1)
+	for c := 0; c < 3; c++ {
+		for i := 0; i < n; i++ {
+			planar = append(planar, raw[i*3+c])
+		}
+	}
+	planar = append(planar, 0x00)
+	for _, format := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
+		a := &associatedImage{
+			typ:         "thumbnail",
+			size:        wsireader.Size{W: w, H: h},
+			compression: wsireader.CompressionNone,
+			data:        planar,
+			samples:     3,
+			photometric: "RGB",
+			planar:      1,
+		}
+		img, err := a.Decode(decoder.DecodeOptions{Format: format})
+		if err != nil {
+			t.Fatalf("Decode %v: %v", format, err)
+		}
+		bpp := format.BytesPerPixel()
+		for i := 0; i < n; i++ {
+			do := (i/w)*img.Stride + (i%w)*bpp
+			for c := 0; c < 3; c++ {
+				if img.Pix[do+c] != raw[i*3+c] {
+					t.Fatalf("%v pixel %d chan %d: got %d, want %d", format, i, c, img.Pix[do+c], raw[i*3+c])
+				}
+			}
+		}
+	}
+}

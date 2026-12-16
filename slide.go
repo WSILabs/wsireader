@@ -106,6 +106,9 @@ type Slide struct {
 	// Level.TileOrder results, keyed by levelKey. Measured lazily, once
 	// per level.
 	tileOrders sync.Map
+
+	// Pyramid.DisplayDefaults results: displayKey → *displayEntry.
+	displays sync.Map
 }
 
 // newSlide wraps an opened format reader in a Slide and builds its

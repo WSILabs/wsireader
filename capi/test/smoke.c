@@ -1,9 +1,12 @@
-/* C smoke test for libwsireader (API 2.0): exercises every entry point
+/* C smoke test for libwsireader (API 2.1): exercises every entry point
  * against one slide, walks its navigation (pyramids, channels, focal
  * planes, planes, levels) and prints a checksum of the pixels of a region, a
  * scaled read and a decoded tile, and of raw tile bytes.
  * Usage: smoke <slide-path> [dicom-folder]. Exit 0 on success.
  * With a DICOM folder, also lists its series and opens each one by UID.
+ * The slide is brightfield. When $WSIREADER_TESTDIR holds
+ * ome-tiff/LuCa-7color_crop.ome.tiff, the channel calls (display defaults,
+ * composites, gray reads) also run on that fluorescence sample.
  * Builds as C99 with gcc/clang/MSVC; links against libwsireader. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -208,6 +211,157 @@ static int do_region(wr_pixels* px, void* c) { ctx_t* x = c; return wr_read_regi
 static int do_scaled(wr_pixels* px, void* c) { ctx_t* x = c; return wr_read_region_scaled(x->pl, 0, 0, 4000, 4000, 250, 250, x->o, px); }
 static int do_thumb(wr_pixels* px, void* c) { ctx_t* x = c; return wr_thumbnail(x->s, 256, 256, x->o, px); }
 static int do_macro(wr_pixels* px, void* c) { ctx_t* x = c; return wr_macro(x->s, 400, 0, x->o, px); }
+
+/* wr_render_composite of the whole level-0 area into 200 x 150. */
+typedef struct { wr_slide s; int32_t z, w, h; const wr_channel_display* d; int32_t n, mode; } comp_t;
+static int do_composite(wr_pixels* px, void* c) {
+    comp_t* x = c;
+    return wr_render_composite(x->s, 0, x->z, 0, 0, x->w, x->h, 200, 150, x->d, x->n, x->mode, px);
+}
+
+/* API 2.1 on a brightfield slide: its RGB plane has no display window and
+ * isn't a channel to composite; a composite of no channels is black. */
+static void composite_brightfield(wr_slide s, const wr_pyramid_info* pi) {
+    int32_t count = -7;
+    int rc = wr_display_defaults(s, 0, pi->nominal_focal_plane, NULL, 0, &count);
+    CHECK(rc == WR_ERR_UNSUPPORTED && count == -7, "brightfield display defaults: rc %d, count %d", rc, count);
+    CHECK(wr_display_defaults(s, 0, 0, NULL, 0, NULL) == WR_ERR_ARG, "display defaults NULL count");
+
+    comp_t c = {s, pi->nominal_focal_plane, pi->width, pi->height, NULL, 0, WR_COMBINE_ADD};
+    wr_pixels img;
+    if (decode_two_step("composite (none)", do_composite, &c, &img) == WR_OK) {
+        CHECK(img.samples == 3 && img.bits == 8 && img.width == 200 && img.height == 150 && !img.color_managed,
+              "composite %dx%d %dx%d-bit cm %d", img.width, img.height, img.samples, img.bits, img.color_managed);
+        int black = 1;
+        for (size_t i = 0; i < pixel_bytes(&img); i++) black &= img.data[i] == 0;
+        CHECK(black, "composite of no channels is not black");
+    }
+    free(img.data);
+
+    wr_channel_display cd;
+    memset(&cd, 0, sizeof cd);
+    cd.struct_size = sizeof cd;
+    cd.channel = 0;
+    cd.color_rgb[0] = 255;
+    cd.visible = 1;
+    cd.end = 255;
+    wr_pixels q = {sizeof q};
+    rc = wr_render_composite(s, 0, pi->nominal_focal_plane, 0, 0, 100, 100, 10, 10, &cd, 1, WR_COMBINE_ADD, &q);
+    CHECK(rc == WR_ERR_UNSUPPORTED, "composite of an RGB channel: rc %d", rc);
+    rc = wr_render_composite(s, 0, pi->nominal_focal_plane, 0, 0, 100, 100, 10, 10, &cd, 1, WR_COMBINE_MAX + 1, &q);
+    CHECK(rc == WR_ERR_ARG, "unknown combine mode: rc %d", rc);
+    rc = wr_render_composite(s, 0, pi->focal_plane_count, 0, 0, 100, 100, 10, 10, NULL, 0, WR_COMBINE_ADD, &q);
+    CHECK(rc == WR_ERR_RANGE, "composite z out of range: rc %d", rc);
+    cd.channel = pi->channel_count;
+    cd.visible = 0;
+    rc = wr_render_composite(s, 0, pi->nominal_focal_plane, 0, 0, 100, 100, 10, 10, &cd, 1, WR_COMBINE_ADD, &q);
+    CHECK(rc == WR_ERR_RANGE, "composite channel out of range: rc %d", rc);
+    cd.channel = 0;
+    cd.struct_size = 8;
+    rc = wr_render_composite(s, 0, pi->nominal_focal_plane, 0, 0, 100, 100, 10, 10, &cd, 1, WR_COMBINE_ADD, &q);
+    CHECK(rc == WR_ERR_ARG, "wr_channel_display below its 2.1 size: rc %d", rc);
+}
+
+/* API 2.1 on a fluorescence slide, the LuCa-7color crop from the test
+ * fixtures (5 gray channels): display defaults, composites, the composite
+ * thumbnail and gray reads. Skipped without $WSIREADER_TESTDIR or the
+ * file. */
+static void channel_slide(void) {
+    const char* dir = getenv("WSIREADER_TESTDIR");
+    if (!dir || !*dir) { printf("channels: skipped (WSIREADER_TESTDIR not set)\n"); return; }
+    char path[4096];
+    snprintf(path, sizeof path, "%s/ome-tiff/LuCa-7color_crop.ome.tiff", dir);
+    FILE* f = fopen(path, "rb");
+    if (!f) { printf("channels: skipped (%s missing)\n", path); return; }
+    fclose(f);
+
+    wr_slide s = 0;
+    OK(wr_open(path, NULL, &s));
+    if (!s) return;
+    wr_pyramid_info pi = {sizeof pi};
+    OK(wr_pyramid_info_get(s, 0, &pi));
+    printf("channels: %s, %d channel(s)\n", path, pi.channel_count);
+    CHECK(pi.channel_count > 1, "fluorescence sample has %d channel(s)", pi.channel_count);
+
+    /* Display defaults: a size query, too small, then one per channel. */
+    int32_t n = -1;
+    OK(wr_display_defaults(s, 0, pi.nominal_focal_plane, NULL, 0, &n));
+    CHECK(n == pi.channel_count, "display defaults count %d, %d channels", n, pi.channel_count);
+    if (n <= 0) { OK(wr_close(s)); return; }
+    wr_channel_display* cd = calloc((size_t)n, sizeof *cd);
+    for (int32_t i = 0; i < n; i++) cd[i].struct_size = sizeof *cd;
+    int32_t got = -1;
+    int rc = wr_display_defaults(s, 0, pi.nominal_focal_plane, cd, n - 1, &got);
+    CHECK(rc == WR_ERR_BUFFER && got == n, "display defaults, cap %d: rc %d, count %d", n - 1, rc, got);
+    OK(wr_display_defaults(s, 0, pi.nominal_focal_plane, cd, n, &got));
+    for (int32_t i = 0; i < n; i++) {
+        printf("  display %d: channel %d color %d,%d,%d window %.0f..%.0f range %.0f..%.0f visible %d\n", i,
+               cd[i].channel, cd[i].color_rgb[0], cd[i].color_rgb[1], cd[i].color_rgb[2], cd[i].start, cd[i].end,
+               cd[i].min, cd[i].max, cd[i].visible);
+        CHECK(cd[i].struct_size == sizeof *cd && cd[i].channel == i && cd[i].visible == 1 && cd[i].end > cd[i].start &&
+                  cd[i].min == 0 && cd[i].max == 255,
+              "display defaults entry %d", i);
+    }
+    CHECK(wr_display_defaults(s, 0, pi.focal_plane_count, NULL, 0, &got) == WR_ERR_RANGE, "display defaults z OOR");
+
+    /* Composites, both modes. */
+    comp_t c = {s, pi.nominal_focal_plane, pi.width, pi.height, cd, n, WR_COMBINE_ADD};
+    wr_pixels img;
+    if (decode_two_step("composite add", do_composite, &c, &img) == WR_OK)
+        CHECK(img.samples == 3 && img.bits == 8 && !img.color_managed, "composite add format");
+    free(img.data);
+    c.mode = WR_COMBINE_MAX;
+    decode_two_step("composite max", do_composite, &c, &img);
+    free(img.data);
+    cd[1].visible = 0;
+    cd[0].end = cd[0].start + 1;
+    c.mode = WR_COMBINE_ADD;
+    decode_two_step("composite custom", do_composite, &c, &img);
+    free(img.data);
+    cd[1].struct_size = 8;
+    wr_pixels q = {sizeof q};
+    CHECK(wr_render_composite(s, 0, c.z, 0, 0, c.w, c.h, 200, 150, cd, n, WR_COMBINE_ADD, &q) == WR_ERR_ARG,
+          "composite with a mixed struct_size");
+    free(cd);
+
+    /* The thumbnail is the composite, RGB; gray isn't offered. */
+    wr_decode_opts gray = {sizeof gray, 1, 8};
+    ctx_t t = {0, 0, s, NULL};
+    if (decode_two_step("composite thumbnail", do_thumb, &t, &img) == WR_OK)
+        CHECK(img.samples == 3 && img.bits == 8, "composite thumbnail %dx%d-bit", img.samples, img.bits);
+    free(img.data);
+    CHECK(wr_thumbnail(s, 64, 64, &gray, &q) == WR_ERR_UNSUPPORTED, "gray composite thumbnail");
+
+    /* A channel plane reads as gray natively, and as RGB replicated. */
+    wr_plane pl = 0;
+    wr_level lv = 0;
+    OK(wr_plane_get(s, 0, 1, pi.nominal_focal_plane, &pl));
+    OK(wr_level_get(pl, 0, &lv));
+    wr_plane_info pli = {sizeof pli};
+    OK(wr_plane_info_get(pl, &pli));
+    CHECK(pli.samples == 1 && pli.bits == 8, "channel plane is %d x %d-bit", pli.samples, pli.bits);
+    t.lv = lv;
+    t.pl = pl;
+    t.o = NULL;
+    wr_pixels g, rgbimg;
+    int grc = decode_two_step("gray region", do_region, &t, &g);
+    if (grc == WR_OK) CHECK(g.samples == 1 && g.bits == 8 && g.stride == 300, "gray region %dx%d-bit stride %d", g.samples, g.bits, g.stride);
+    wr_decode_opts rgb = {sizeof rgb, 3, 8, WR_DECODE_SRGB}; /* a no-op on gray */
+    t.o = &rgb;
+    if (decode_two_step("gray region as rgb", do_region, &t, &rgbimg) == WR_OK && grc == WR_OK) {
+        CHECK(!rgbimg.color_managed, "srgb applied to a gray plane");
+        int same = 1;
+        for (int32_t i = 0; i < g.width * g.height; i++)
+            same &= rgbimg.data[3 * i] == g.data[i] && rgbimg.data[3 * i + 1] == g.data[i] && rgbimg.data[3 * i + 2] == g.data[i];
+        CHECK(same, "rgb read of a gray plane doesn't replicate it");
+    }
+    free(g.data);
+    free(rgbimg.data);
+    t.o = NULL;
+    decode_two_step("gray scaled", do_scaled, &t, &img);
+    free(img.data);
+    OK(wr_close(s));
+}
 
 int main(int argc, char** argv) {
     if (argc < 2) { fprintf(stderr, "usage: smoke <slide>\n"); return 2; }
@@ -510,6 +664,13 @@ int main(int argc, char** argv) {
         CHECK(buf[3] == 0xFF, "alpha not opaque");
     }
 
+    /* display settings and composites (API 2.1) */
+    {
+        wr_pyramid_info pi = {sizeof pi};
+        OK(wr_pyramid_info_get(s, 0, &pi));
+        composite_brightfield(s, &pi);
+    }
+
     /* pixels */
     wr_decode_opts rgba = {sizeof rgba, 4, 8, srgb_rc == WR_OK ? WR_DECODE_SRGB : 0};
     wr_decode_opts rgb = {sizeof rgb, 3, 8, 0};
@@ -680,6 +841,8 @@ int main(int argc, char** argv) {
         CHECK(wr_plane_info_get(plane, &pafter) == WR_ERR_HANDLE, "old plane handle valid on a new slide");
         OK(wr_close(s5));
     }
+
+    channel_slide();
 
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     printf("OK\n");
