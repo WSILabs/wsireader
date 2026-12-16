@@ -316,9 +316,9 @@ func TestGrayPlaneReadRegion(t *testing.T) {
 }
 
 // TestGrayPlaneScaledIdentity: a scaled read or strip of a gray plane at
-// scale 1 needs no resampling, so it already works: Gray8, equal to the
-// region read. A resampled gray read fails clearly until the resampler
-// handles one sample (#42 step 1, T3).
+// scale 1 needs no resampling: Gray8, equal to the region read. A
+// resampled gray read is Gray8 too (the resampler handles one sample since
+// #42 step 1, T3).
 func TestGrayPlaneScaledIdentity(t *testing.T) {
 	_, p, l := openGray(t, &grayReader{})
 	full := Region{Size: Size{W: grayW, H: grayH}}
@@ -330,8 +330,8 @@ func TestGrayPlaneScaledIdentity(t *testing.T) {
 	if img.Format != decoder.Gray8 || !bytes.Equal(img.Pix, want.Pix) {
 		t.Errorf("identity ReadRegionScaled: format %v pix %v, want %v", img.Format, img.Pix, want.Pix)
 	}
-	if _, err := p.ReadRegionScaled(full, Size{W: 3, H: 2}); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
-		t.Errorf("resampled gray read: err = %v, want ErrUnsupportedPixelFormat until the resampler handles Gray8", err)
+	if img, err := p.ReadRegionScaled(full, Size{W: 3, H: 2}); err != nil || img.Format != decoder.Gray8 || img.Width != 3 || img.Height != 2 {
+		t.Errorf("resampled gray read: %v, %v; want Gray8 3x2", img, err)
 	}
 
 	// Strips past the image edge: background 0 outside.

@@ -230,7 +230,9 @@ func (s *Slide) ToSRGB(img *decoder.Image) bool {
 // ColorManaged field reports whether a conversion was applied. It is a
 // no-op on a single-sample plane (a fluorescence channel), whatever the
 // output format: its samples are signal, not colors the profile
-// describes.
+// describes. For the same reason it is a no-op on a composite thumbnail
+// (Pyramid.RenderThumbnail of fluorescence channels); RenderComposite
+// takes no options.
 //
 // A slide without an ICC profile is not an error: its pixels are taken as
 // sRGB and returned as decoded, with ColorManaged false. A slide whose
