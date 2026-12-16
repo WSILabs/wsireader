@@ -217,7 +217,9 @@ typedef struct {
     char     name[64];
     int32_t  samples;                     /* samples per pixel: 3 brightfield RGB, 1 a
                                              fluorescence channel */
-    int32_t  bits_stored;                 /* significant bits per sample (8 brightfield) */
+    int32_t  bits_stored;                 /* significant bits per sample: 8 brightfield; for
+                                             a channel at most its plane's bits (8 or 16,
+                                             wr_plane_info) */
     int32_t  has_color;                   /* 1 if the file gives a display color */
     uint8_t  color_rgb[3];                /* that color (R, G, B) when has_color; else 0 */
     int32_t  component;                   /* -1, or the component of a shared stored image
@@ -264,12 +266,15 @@ typedef struct {
 
 /* Decode options. samples and bits choose the output pixel format: both 0
  * (the default) = the plane's native format (wr_plane_info; for
- * wr_thumbnail, wr_macro and associated images RGB, 3 x 8). Set both or
- * neither (WR_ERR_ARG otherwise). A format the source can't produce fails
- * with WR_ERR_UNSUPPORTED. Formats only widen, without loss: an RGB plane
- * (3 x 8) also reads as RGBA (4 x 8, alpha = 0xFF); a gray plane (1 x 8, a
- * fluorescence channel) also reads as RGB or RGBA, the gray value
- * replicated. RGB never reads as gray, nor 16 bits as 8. */
+ * wr_thumbnail and associated images RGB, 3 x 8; for wr_macro RGB at the
+ * default plane's bit depth, so 3 x 16 when that plane is 16-bit). Set both
+ * or neither (WR_ERR_ARG otherwise). A format the source can't produce
+ * fails with WR_ERR_UNSUPPORTED, for a size query too. Formats only widen,
+ * without loss: an RGB plane (3 x 8) also reads as RGBA (4 x 8, alpha =
+ * 0xFF); a gray plane (1 x 8, a fluorescence channel) also reads as RGB or
+ * RGBA, the gray value replicated; a 16-bit gray plane (1 x 16) also reads
+ * as RGB (3 x 16), replicated, and there is no 4 x 16. RGB never reads as
+ * gray, 16 bits never as 8, nor 8 bits as 16. */
 typedef struct {
     uint32_t struct_size;
     int32_t  samples;                     /* samples per pixel: 1 gray, 3 RGB, 4 RGBA; 0 = native */
