@@ -11,7 +11,8 @@ import (
 // rectangle whose top-left is (regionX, regionY) and whose extent is dst's
 // dimensions. fetch returns the decoded raw tile for (col,row); callers supply
 // either a fresh-decode-into-scratch fetch (ReadRegion) or a cache-backed fetch
-// (StitchedTile). dst must already be white-initialized by the caller.
+// (StitchedTile). dst must already be background-initialized by the caller
+// (fillBackground).
 //
 // Shared by imageReadRegionImpl and imageStitchedTile so the two compositing
 // paths cannot drift.
@@ -99,7 +100,7 @@ func (s *Slide) imageStitchedTile(image, level, tx, ty int, opts ...DecodeOption
 	if err != nil {
 		return nil, err
 	}
-	dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, newDecodeConfig(opts).format)
+	dst := decoder.NewImageFormat(lvl.TileSize.W, lvl.TileSize.H, s.readConfig(image, opts).format)
 	if err := s.imageStitchedTileInto(image, level, tx, ty, dst, opts...); err != nil {
 		return nil, err
 	}
@@ -108,10 +109,11 @@ func (s *Slide) imageStitchedTile(image, level, tx, ty int, opts ...DecodeOption
 
 // imageStitchedTileInto is the allocation-free form of imageStitchedTile: it
 // composites the display tile (tx,ty) into the caller-provided dst, which must
-// be exactly the level's TileSize. dst is white-filled before compositing
-// (overlaps/gaps and out-of-hull remainders stay white). The cache, scale, and
-// no-layout-delegation semantics are identical to imageStitchedTile; the
-// composite is done in dst's own pixel format.
+// be exactly the level's TileSize. dst is filled with the plane's background
+// before compositing (overlaps/gaps and out-of-hull remainders stay
+// background: white on an RGB plane, 0 on a single-sample plane). The cache,
+// scale, and no-layout-delegation semantics are identical to
+// imageStitchedTile; the composite is done in dst's own pixel format.
 func (s *Slide) imageStitchedTileInto(image, level, tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
 	if dst == nil {
 		return fmt.Errorf("wsireader: StitchedTileInto: dst is nil")
@@ -124,7 +126,7 @@ func (s *Slide) imageStitchedTileInto(image, level, tx, ty int, dst *decoder.Ima
 	if err != nil {
 		return err
 	}
-	if newDecodeConfig(opts).scale > 1 {
+	if applyDecodeOptions(opts).scale > 1 {
 		return decoder.ErrUnsupportedScale
 	}
 	// The display tile size is dst's own dimensions — the composite is
@@ -146,9 +148,9 @@ func (s *Slide) imageStitchedTileInto(image, level, tx, ty int, dst *decoder.Ima
 			y1 = sh
 		}
 	}
-	fillWhite(dst)
+	fillBackground(dst, s.planeFormat(image))
 	if x0 >= x1 || y0 >= y1 {
-		return nil // fully outside the stitched hull → white tile
+		return nil // fully outside the stitched hull → background tile
 	}
 	return compositeStitchedLoop(rl, level, x0, y0, x0, y0, x1, y1, lvl.TileSize.W, lvl.TileSize.H, dst,
 		s.cachedFrameFetch(image, level, dst.Format, opts))

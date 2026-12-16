@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"unicode/utf8"
 
 	"github.com/wsilabs/wsireader"
@@ -89,34 +88,12 @@ func colorSourceCode(c wsireader.ColorSource) int32 { return colorSourceCodes[c]
 // pixelFormat is the format wr_decode_opts' samples and bits ask for: the
 // zero value (the source's native format) when both are 0. ok is false when
 // only one is set or either is outside 0..255; whether the source can
-// produce the format is resolveFormat's question.
+// produce the format is decodeOpts.resolve's question.
 func pixelFormat(samples, bits int32) (f decoder.PixelFormat, ok bool) {
 	if (samples == 0) != (bits == 0) || samples < 0 || bits < 0 || samples > 255 || bits > 255 {
 		return decoder.PixelFormat{}, false
 	}
 	return decoder.PixelFormat{Samples: uint8(samples), Bits: uint8(bits)}, true
-}
-
-// resolveFormat is the format a read of a source whose native format is
-// native returns when req is asked for: native for the zero value, or req
-// itself when the source can produce it (its native format; an RGB8 source
-// also RGBA8, as in wsireader's own check). Anything else fails with an
-// error wrapping decoder.ErrUnsupportedPixelFormat (WR_ERR_UNSUPPORTED). A
-// size query answers from it without decoding, and the read is then asked
-// for exactly this format, so the two always agree.
-func resolveFormat(req, native decoder.PixelFormat) (decoder.PixelFormat, error) {
-	f := decoder.Resolve(req, native)
-	if f == native {
-		return f, nil
-	}
-	if native == decoder.RGB8 {
-		f, err := decoder.ResolveRGB8(f)
-		if err != nil {
-			return f, fmt.Errorf("wsireader: %w", err)
-		}
-		return f, nil
-	}
-	return decoder.PixelFormat{}, fmt.Errorf("wsireader: %w: %v from a %v plane", decoder.ErrUnsupportedPixelFormat, f, native)
 }
 
 // truncateUTF8 cuts s to at most n bytes, at a UTF-8 character boundary.

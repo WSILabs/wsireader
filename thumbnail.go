@@ -29,7 +29,7 @@ import (
 // scale is chosen automatically (see ReadRegionScaled). ThumbnailSize reports
 // the output size without rendering.
 func (p *Plane) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := p.slide.checkRead(opts); err != nil {
+	if err := p.slide.checkRead(p.id, opts); err != nil {
 		return nil, err
 	}
 	out, err := p.ThumbnailSize(bounds)
@@ -39,7 +39,7 @@ func (p *Plane) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.Ima
 	src := Region{Origin: Point{X: 0, Y: 0}, Size: p.Levels[0].Size}
 	img, err := p.slide.imageReadRegionScaled(p.id, src, out, opts...)
 	if err == nil {
-		err = p.slide.finishSRGB(img, opts)
+		err = p.slide.finishSRGB(p.id, img, opts)
 	}
 	return img, err
 }

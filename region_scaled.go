@@ -24,9 +24,10 @@ import (
 // automatically from the residual downsample (the strip fast path below).
 //
 // Out-of-bounds: the L0 rectangle is auto-clipped against the slide
-// dimensions before level selection. Out-of-bounds output pixels are
-// white-filled. Returns ErrRegionEmpty if the L0 rectangle has no
-// in-bounds pixels.
+// dimensions before level selection. Out-of-bounds output pixels read as
+// the plane's background (white on an RGB plane, 0 on a single-sample
+// plane). Returns ErrRegionEmpty if the L0 rectangle has no in-bounds
+// pixels.
 func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
 	l0x, l0y, l0w, l0h := src.Origin.X, src.Origin.Y, src.Size.W, src.Size.H
 	outW, outH := out.W, out.H
@@ -41,7 +42,8 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// forwarded scale used to skip the strip fast path and decode tiles at a
 	// reduced size that the compositor placed at full-resolution origins (opentile-go#146).
 	opts = append(opts[:len(opts):len(opts)], WithScale(1))
-	cfg := newDecodeConfig(opts)
+	native := s.planeFormat(image)
+	cfg := newDecodeConfig(opts, native)
 
 	downsampleX := float64(l0w) / float64(outW)
 	downsampleY := float64(l0h) / float64(outH)
@@ -60,16 +62,17 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	}
 
 	// Fast path: route through the codec-scaling strip machinery when it
-	// applies — RGB or RGBA output and the source level's codec can
-	// downscale in the codec domain with a residual > 1. This decodes part of
-	// the residual in the codec (faster + anti-aliased) instead of
-	// full-decode + spatial resample. The strips are RGB; RGBA output is
-	// that plus opaque alpha, as every decoder's RGBA is. (RGBA used to fall
-	// through: a 64-px RGBA thumbnail of CMU-2 took ~300 ms vs 11 ms, #53.)
-	// Other cases fall through.
+	// applies — an output format the plane's native format widens to, and
+	// the source level's codec can downscale in the codec domain with a
+	// residual > 1. This decodes part of the residual in the codec (faster +
+	// anti-aliased) instead of full-decode + spatial resample. The strips
+	// are in the native format; a wider output is that widened, as every
+	// decoder's RGBA is RGB plus opaque alpha. (RGBA used to fall through: a
+	// 64-px RGBA thumbnail of CMU-2 took ~300 ms vs 11 ms, #53.) Other
+	// cases fall through.
 	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
 	outSize := imagelib.Pt(outW, outH)
-	if (cfg.format == decoder.RGB8 || cfg.format == decoder.RGBA8) &&
+	if decoder.CanConvert(native, cfg.format) &&
 		scaleCapable(lvl.Compression) && autoIDCTScale(lvl, l0Rect, outSize) > 1 {
 		sc := newStripConfig([]StripOption{WithStripKernel(cfg.kernel)})
 		it := newStripIterator(s, image, l0Rect, outSize, outH, sc)
@@ -81,10 +84,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 			}
 			return nil, err
 		}
-		if cfg.format == decoder.RGBA8 {
-			return rgbToRGBA(strip), nil
-		}
-		return strip, nil
+		return convertTo(strip, cfg.format)
 	}
 
 	// Translate L0 rect to level rect via the chosen level's Downsample.
@@ -142,17 +142,4 @@ func (s *Slide) imageReadRegionScaledInto(image int, src Region, dst *decoder.Im
 	}
 	copy(dst.Pix, out.Pix)
 	return nil
-}
-
-// rgbToRGBA returns an RGB image as RGBA with opaque alpha.
-func rgbToRGBA(src *decoder.Image) *decoder.Image {
-	dst := decoder.NewImageFormat(src.Width, src.Height, decoder.RGBA8)
-	for y := 0; y < src.Height; y++ {
-		s := src.Pix[y*src.Stride : y*src.Stride+3*src.Width]
-		d := dst.Pix[y*dst.Stride : y*dst.Stride+4*src.Width]
-		for i, j := 0, 0; i < len(s); i, j = i+3, j+4 {
-			d[j], d[j+1], d[j+2], d[j+3] = s[i], s[i+1], s[i+2], 0xff
-		}
-	}
-	return dst
 }

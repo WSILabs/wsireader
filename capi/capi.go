@@ -216,10 +216,22 @@ func parseDecodeOpts(p *C.wr_decode_opts) (decodeOpts, C.int) {
 }
 
 // resolve is the pixel format the call returns for a source whose native
-// format is native (resolveFormat), failing with WR_ERR_UNSUPPORTED for one
-// the source can't produce.
+// format is native: the rule every wsireader read follows
+// (decoder.ResolveFrom; Plane.ResolveFormat for a plane), so a size query,
+// which answers from it without decoding, and the read, which is then
+// asked for exactly this format, always agree. A format the source can't
+// produce fails with WR_ERR_UNSUPPORTED.
 func (d decodeOpts) resolve(native decoder.PixelFormat) (decoder.PixelFormat, C.int) {
-	f, err := resolveFormat(d.format, native)
+	f, err := decoder.ResolveFrom(d.format, native)
+	if err != nil {
+		return f, failErr(fmt.Errorf("wsireader: %w", err))
+	}
+	return f, statusOK
+}
+
+// resolvePlane is resolve for a read of plane p (Plane.ResolveFormat).
+func (d decodeOpts) resolvePlane(p *wsireader.Plane) (decoder.PixelFormat, C.int) {
+	f, err := p.ResolveFormat(d.format)
 	if err != nil {
 		return f, failErr(err)
 	}
@@ -927,7 +939,7 @@ func levelPixels(h C.wr_level, opts *C.wr_decode_opts, px *C.wr_pixels,
 		return st
 	}
 	defer e.release()
-	f, st := d.resolve(l.Plane().Format())
+	f, st := d.resolvePlane(l.Plane())
 	if st != statusOK {
 		return st
 	}
@@ -961,7 +973,7 @@ func wr_read_region_scaled(h C.wr_plane, x, y, w, ht C.int64_t, outW, outH C.int
 		return st
 	}
 	defer e.release()
-	f, st := d.resolve(p.Format())
+	f, st := d.resolvePlane(p)
 	if st != statusOK {
 		return st
 	}

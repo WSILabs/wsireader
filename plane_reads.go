@@ -28,12 +28,12 @@ func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
 // the output size is fixed by out and the codec-domain scale is chosen
 // automatically.
 func (p *Plane) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := p.slide.checkRead(opts); err != nil {
+	if err := p.slide.checkRead(p.id, opts); err != nil {
 		return nil, err
 	}
 	img, err := p.slide.imageReadRegionScaled(p.id, src, out, opts...)
 	if err == nil {
-		err = p.slide.finishSRGB(img, opts)
+		err = p.slide.finishSRGB(p.id, img, opts)
 	}
 	return img, err
 }
@@ -42,24 +42,24 @@ func (p *Plane) ReadRegionScaled(src Region, out Size, opts ...DecodeOption) (*d
 // L0-coord rectangle within this plane. As with ReadRegionScaled,
 // WithScale is ignored.
 func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...DecodeOption) error {
-	opts, err := prepareInto(dst, opts)
+	opts, err := prepareInto(dst, p.Format(), opts)
 	if err != nil {
 		return err
 	}
-	if err := p.slide.checkRead(opts); err != nil {
+	if err := p.slide.checkRead(p.id, opts); err != nil {
 		return err
 	}
 	err = p.slide.imageReadRegionScaledInto(p.id, src, dst, opts...)
 	if err == nil {
-		err = p.slide.finishSRGB(dst, opts)
+		err = p.slide.finishSRGB(p.id, dst, opts)
 	}
 	return err
 }
 
 // ScaledStrips returns a scaled-strip iterator over this plane's L0
-// rectangle: horizontal strips of stripHeight rows of src scaled to out.
-// See StripIterator for the iteration API; the caller must Close the
-// returned iterator.
+// rectangle: horizontal strips of stripHeight rows of src scaled to out,
+// in the plane's native format (Format). See StripIterator for the
+// iteration API; the caller must Close the returned iterator.
 func (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator {
 	return p.slide.imageScaledStrips(p.id, src, out, stripHeight, opts...)
 }

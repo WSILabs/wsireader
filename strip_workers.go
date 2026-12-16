@@ -1,9 +1,5 @@
 package wsireader
 
-import (
-	"github.com/wsilabs/wsireader/decoder"
-)
-
 // decodeWorker pulls tileKey requests from tileReqs, decodes via
 // imageDecodedTile(WithScale), and stores into the cache.
 //
@@ -27,7 +23,7 @@ func (it *StripIterator) decodeWorker() {
 // any error). The caller (lookahead) has already reserve()'d the
 // key, so this is unconditional put.
 func (it *StripIterator) decodeAndStore(k tileKey) {
-	opts := []DecodeOption{WithFormat(decoder.RGB8)}
+	opts := []DecodeOption{WithFormat(it.format)}
 	if it.idctScale > 1 {
 		opts = append(opts, WithScale(it.idctScale))
 	}

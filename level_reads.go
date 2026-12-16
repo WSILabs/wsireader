@@ -62,12 +62,12 @@ func (l *Level) TileBodyMaxSize() int {
 
 // DecodedTile returns the decoded pixels for the tile at (tx, ty).
 func (l *Level) DecodedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return nil, err
 	}
 	img, err := l.slide.imageDecodedTile(l.image(), l.Index, tx, ty, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(img, opts)
+		err = l.slide.finishSRGB(l.image(), img, opts)
 	}
 	return img, err
 }
@@ -75,16 +75,16 @@ func (l *Level) DecodedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, e
 // DecodedTileInto decodes the tile at (tx, ty) into the caller-provided
 // dst.
 func (l *Level) DecodedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	opts, err := prepareInto(dst, opts)
+	opts, err := prepareInto(dst, l.plane.Format(), opts)
 	if err != nil {
 		return err
 	}
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return err
 	}
 	err = l.slide.imageDecodedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(dst, opts)
+		err = l.slide.finishSRGB(l.image(), dst, opts)
 	}
 	return err
 }
@@ -94,12 +94,12 @@ func (l *Level) DecodedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOp
 // decoder.ErrUnsupportedScale, as with StitchedTile; use the Plane's
 // ReadRegionScaled for scaled reads.
 func (l *Level) ReadRegion(r Region, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return nil, err
 	}
 	img, err := l.slide.imageReadRegion(l.image(), l.Index, r, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(img, opts)
+		err = l.slide.finishSRGB(l.image(), img, opts)
 	}
 	return img, err
 }
@@ -108,16 +108,16 @@ func (l *Level) ReadRegion(r Region, opts ...DecodeOption) (*decoder.Image, erro
 // at this level's resolution; the region size is taken from dst. Scale
 // handling is as for ReadRegion.
 func (l *Level) ReadRegionInto(origin Point, dst *decoder.Image, opts ...DecodeOption) error {
-	opts, err := prepareInto(dst, opts)
+	opts, err := prepareInto(dst, l.plane.Format(), opts)
 	if err != nil {
 		return err
 	}
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return err
 	}
 	err = l.slide.imageReadRegionInto(l.image(), l.Index, origin, dst, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(dst, opts)
+		err = l.slide.finishSRGB(l.image(), dst, opts)
 	}
 	return err
 }
@@ -150,19 +150,20 @@ func (l *Level) TIFFTags() (TIFFTags, bool) {
 // faithful transcoding. Scale > 1 is unsupported on overlapping levels (use the
 // Plane's ReadRegionScaled / ScaledStrips); it returns ErrUnsupportedScale.
 func (l *Level) StitchedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, error) {
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return nil, err
 	}
 	img, err := l.slide.imageStitchedTile(l.image(), l.Index, tx, ty, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(img, opts)
+		err = l.slide.finishSRGB(l.image(), img, opts)
 	}
 	return img, err
 }
 
 // StitchedTileInto is the allocation-free form of StitchedTile: it composites
 // the display tile (tx, ty) into the caller-provided dst. The composite is done
-// in dst's own pixel format, and dst is white-filled before compositing. Reuse
+// in dst's own pixel format, and dst is filled with the plane's background
+// (white on an RGB plane, 0 on a single-sample plane) before compositing. Reuse
 // one dst across a display-grid traversal to avoid a per-tile allocation.
 //
 // The DISPLAY TILE SIZE is dst's own dimensions: for an OVERLAPPING level
@@ -175,16 +176,16 @@ func (l *Level) StitchedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, 
 // level's TileSize (retiling other formats to a custom size is not in scope —
 // they store square tiles; use ReadRegion for an arbitrary rectangle).
 func (l *Level) StitchedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	opts, err := prepareInto(dst, opts)
+	opts, err := prepareInto(dst, l.plane.Format(), opts)
 	if err != nil {
 		return err
 	}
-	if err := l.slide.checkRead(opts); err != nil {
+	if err := l.slide.checkRead(l.image(), opts); err != nil {
 		return err
 	}
 	err = l.slide.imageStitchedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
-		err = l.slide.finishSRGB(dst, opts)
+		err = l.slide.finishSRGB(l.image(), dst, opts)
 	}
 	return err
 }
