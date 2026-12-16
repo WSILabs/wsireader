@@ -122,8 +122,9 @@ func pageDims(p *tiff.Page) (wsireader.Size, error) {
 // *tiff.Page slice in the same order (used by the TIFF-tag provider to
 // capture dirSpecs at Open time).
 // Dispatches per-page on TileWidth: tiled pages → tiledImage,
-// non-tiled JPEG pages in several strips → stripImage (#60), other
-// non-tiled pages → oneframe.Image.
+// non-tiled JPEG pages in several strips (#60) and LZW / Deflate /
+// uncompressed strips (#42) → stripImage, other non-tiled pages →
+// oneframe.Image.
 func buildLevels(
 	file *tiff.File,
 	basePage *tiff.Page,
@@ -161,7 +162,7 @@ func buildLevels(
 				Downsample:  float64(baseSize.W) / float64(ti.size.W),
 			})
 			engines = append(engines, ti)
-		} else if isMultiStripJPEG(p) {
+		} else if isMultiStripJPEG(p) || isRawStrips(p) {
 			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
@@ -171,7 +172,7 @@ func buildLevels(
 				Size:        si.size,
 				TileSize:    si.tileSize,
 				Grid:        si.grid,
-				Compression: wsireader.CompressionJPEG,
+				Compression: si.compression(),
 				MPP:         si.mpp,
 				Downsample:  float64(baseSize.W) / float64(si.size.W),
 			})
@@ -200,11 +201,11 @@ func buildLevels(
 // omeDirSpec captures the *tiff.Page pointer and semantic role of one IFD,
 // recorded at Open time so TIFFDirectories() can build the public view lazily.
 // OME levels are base page + SubIFD pages returned by buildLevels; image is the
-// pyramid index (k) in the cls.LevelImages loop — NOT always 0.
+// plane's image id (pyramid order, then channel order) — NOT always 0.
 type omeDirSpec struct {
 	page  *tiff.Page
 	typ   wsireader.DirectoryType
-	image int                      // valid when typ==DirLevel; equals pyramid index k
+	image int                      // valid when typ==DirLevel; the plane's image id
 	level int                      // valid when typ==DirLevel
 	assoc wsireader.AssociatedType // valid when typ==DirAssociated; matches AssociatedImage.Type()
 }
@@ -213,14 +214,18 @@ type omeDirSpec struct {
 //
 // images holds the value-type wsireader.Pyramid slice (public surface).
 // levels holds the per-(image, level) tile-read engines (private
-// dispatch table): levels[imageIdx][levelIdx] → omeLevel.
+// dispatch table), image being a plane's image id: its position in the
+// flattened plane list (pyramid order, then channel order), which is the
+// pyramid index for brightfield. planeLevels holds each plane's levels in
+// the same order.
 type tiler struct {
-	md         OMEMetadata
-	cross      wsireader.Metadata // v0.17 cross-format view; populated from md at Open time
-	images     []wsireader.Pyramid
-	levels     [][]omeLevel // [imageIdx][levelIdx]
-	associated []wsireader.AssociatedImage
-	icc        []byte
+	md          OMEMetadata
+	cross       wsireader.Metadata // v0.17 cross-format view; populated from md at Open time
+	images      []wsireader.Pyramid
+	levels      [][]omeLevel        // [imageID][levelIdx]
+	planeLevels [][]wsireader.Level // [imageID][levelIdx]
+	associated  []wsireader.AssociatedImage
+	icc         []byte
 
 	// dirSpecs captures the page→role mapping for every IFD, recorded
 	// at Open time so TIFFDirectories() can build the public view lazily.
@@ -240,8 +245,8 @@ func (t *tiler) Close() error                                  { return nil }
 // TIFFDirectories exposes the raw TIFF tags per IFD, lazily decoded.
 // Implements wsireader's (unexported) tiffTagProvider.
 //
-// OME is multi-image: each main pyramid has its own image index (the k
-// counter from the cls.LevelImages loop, not always 0). Level 0 is the
+// OME is multi-image and multichannel: each plane has its own image id
+// (pyramid order, then channel order; not always 0). Level 0 is the
 // base page; L1..Ln are SubIFD pages read by buildLevels. Associated
 // images (macro/label/thumbnail) are stored at their OME page with the
 // type string ("overview", "label", "thumbnail") that matches Type().
@@ -263,10 +268,10 @@ func (t *tiler) TIFFDirectories() []wsireader.TIFFDirectory {
 }
 
 func (t *tiler) Level(image, level int) (wsireader.Level, error) {
-	if image < 0 || image >= len(t.images) {
+	if image < 0 || image >= len(t.planeLevels) {
 		return wsireader.Level{}, wsireader.ErrImageIndexOutOfRange
 	}
-	lvls := t.images[image].Planes[0].Levels
+	lvls := t.planeLevels[image]
 	if level < 0 || level >= len(lvls) {
 		return wsireader.Level{}, wsireader.ErrLevelOutOfRange
 	}
@@ -361,8 +366,8 @@ func (t *tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 }
 
 // ImageTileLocation reports where a tile's stored bytes live in the slide
-// file (#24); see wsireader.Level.TileLocation. One-frame levels are cropped
-// by wsireader, so only tiled levels have locations.
+// file (#24); see wsireader.Level.TileLocation. One-frame and strip levels
+// are cropped by wsireader, so only tiled levels have locations.
 func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
 	eng, err := t.engine(image, level)
 	if err != nil {
@@ -370,7 +375,7 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	}
 	tl, ok := eng.(*tiledImage)
 	if !ok {
-		lv := t.images[image].Planes[0].Levels[level]
+		lv := t.planeLevels[image][level]
 		if tx < 0 || ty < 0 || tx >= lv.Grid.W || ty >= lv.Grid.H {
 			return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrTileOutOfBounds}
 		}

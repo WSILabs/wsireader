@@ -71,61 +71,97 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	if err != nil {
 		return nil, err
 	}
-	levelPages := make([]int, len(cls.LevelImages))
+	// The top-level page of each main Image's planes: its one directory, or
+	// one per channel for a multichannel Image (#42).
+	planePages := make([][]int, len(cls.LevelImages))
 	for k, i := range cls.LevelImages {
-		levelPages[k] = pageOf(md.Images, i)
-		if levelPages[k] >= len(pages) {
-			return nil, fmt.Errorf("ome: OME Image %d is at TIFF page %d, but there are only %d top-level pages", i, levelPages[k], len(pages))
+		base := pageOf(md.Images, i)
+		if base >= len(pages) {
+			return nil, fmt.Errorf("ome: OME Image %d is at TIFF page %d, but there are only %d top-level pages", i, base, len(pages))
 		}
-		spp, ok := pages[levelPages[k]].SamplesPerPixel()
+		spp, ok := pages[base].SamplesPerPixel()
 		if !ok {
 			spp = 1 // the TIFF default
 		}
-		if err := checkSinglePlane(md.Images[i], i, int(spp)); err != nil {
+		c, z, t := planeCounts(md.Images[i], int(spp))
+		if c*z*t == 1 {
+			planePages[k] = []int{base}
+			continue
+		}
+		dirs, err := channelDirs(md.Images[i], i, int(spp), c, z, t, md.UUID)
+		if err != nil {
 			return nil, err
 		}
+		for ch, d := range dirs {
+			if d >= len(pages) {
+				return nil, fmt.Errorf("ome: OME Image %d channel %d is at TIFF page %d, but there are only %d top-level pages", i, ch, d, len(pages))
+			}
+		}
+		planePages[k] = dirs
 	}
 
 	// Default OneFrame tile size: derive from first main pyramid's base page.
 	// cfg is ignored for OME (mirrors upstream Python opentile behavior).
-	oneFrameTileSize, err := defaultOneFrameTileSizeFromFile(pages, levelPages)
+	oneFrameTileSize, err := defaultOneFrameTileSizeFromFile(pages, []int{planePages[0][0]})
 	if err != nil {
 		return nil, err
 	}
 
+	// Planes are numbered in pyramid order, then channel order: the image id
+	// the (image, level) read methods take, and the index into engines.
 	images := make([]wsireader.Pyramid, 0, len(cls.LevelImages))
-	allEngines := make([][]omeLevel, 0, len(cls.LevelImages))
+	var engines [][]omeLevel
+	var planeLevels [][]wsireader.Level
 	var dirSpecs []omeDirSpec
 	for k, omeIdx := range cls.LevelImages {
-		if levelPages[k] >= len(pages) {
-			return nil, fmt.Errorf("ome: OME Image %d is at TIFF page %d, but there are only %d top-level pages", omeIdx, levelPages[k], len(pages))
-		}
-		basePage := pages[levelPages[k]]
-		baseSize, err := pageDims(basePage)
-		if err != nil {
-			return nil, fmt.Errorf("ome: image %d base page: %w", omeIdx, err)
-		}
+		m := md.Images[omeIdx]
+		multi := len(planePages[k]) > 1
 		// PhysicalSizeX/Y are already in µm (converted by crossMetadata/convertToMicrons).
-		baseMPP := wsireader.MPP{
-			X: md.Images[omeIdx].PhysicalSizeX,
-			Y: md.Images[omeIdx].PhysicalSizeY,
+		baseMPP := wsireader.MPP{X: m.PhysicalSizeX, Y: m.PhysicalSizeY}
+		pyr := wsireader.Pyramid{Index: k, Name: m.Name}
+		for ch, pi := range planePages[k] {
+			where := fmt.Sprintf("image %d", omeIdx)
+			if multi {
+				where = fmt.Sprintf("image %d (%q) channel %d", omeIdx, m.Name, ch)
+			}
+			basePage := pages[pi]
+			if multi {
+				if err := checkChannelPage(basePage); err != nil {
+					return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
+				}
+			}
+			baseSize, err := pageDims(basePage)
+			if err != nil {
+				return nil, fmt.Errorf("ome: %s base page: %w", where, err)
+			}
+			valueLevels, levelEngines, levelPages, err := buildLevels(file, basePage, baseSize, baseMPP, oneFrameTileSize)
+			if err != nil {
+				return nil, fmt.Errorf("ome: %s: %w", where, err)
+			}
+			if multi {
+				for li, lp := range levelPages[1:] {
+					if err := checkChannelPage(lp); err != nil {
+						return nil, fmt.Errorf("ome: %s level %d: %v: %w", where, li+1, err, wsireader.ErrUnsupportedFormat)
+					}
+				}
+			}
+			id := len(engines)
+			pyr.Planes = append(pyr.Planes, wsireader.Plane{C: ch, Levels: valueLevels})
+			engines = append(engines, levelEngines)
+			planeLevels = append(planeLevels, valueLevels)
+			// levelPages[li] is the level's *tiff.Page (the base page for
+			// li == 0, a SubIFD after), keyed by the plane's image id.
+			for li, lp := range levelPages {
+				dirSpecs = append(dirSpecs, omeDirSpec{page: lp, typ: wsireader.DirLevel, image: id, level: li})
+			}
 		}
-		valueLevels, engines, levelPages, err := buildLevels(file, basePage, baseSize, baseMPP, oneFrameTileSize)
-		if err != nil {
-			return nil, fmt.Errorf("ome: image %d: %w", omeIdx, err)
+		// A brightfield pyramid leaves Channels and FocalPlanes to the
+		// Slide's defaults (one RGB channel, one focal plane).
+		if multi {
+			pyr.Channels = channelsOf(m, len(planePages[k]))
+			pyr.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
 		}
-		images = append(images, wsireader.Pyramid{
-			Index:  k,
-			Name:   md.Images[omeIdx].Name,
-			Planes: []wsireader.Plane{{Levels: valueLevels}},
-		})
-		allEngines = append(allEngines, engines)
-		// Capture per-(image k, level li) dirSpecs. k is the pyramid index
-		// (matches ImageRawTile's image parameter); levelPages[li] is the
-		// actual *tiff.Page (base page for li==0, SubIFD page for li>0).
-		for li, lp := range levelPages {
-			dirSpecs = append(dirSpecs, omeDirSpec{page: lp, typ: wsireader.DirLevel, image: k, level: li})
-		}
+		images = append(images, pyr)
 	}
 
 	var associated []wsireader.AssociatedImage
@@ -156,15 +192,38 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	icc, _ := pages[0].ICCProfile()
 	cross := crossMetadata(md, cls)
 	return &tiler{
-		md:         md,
-		cross:      cross,
-		images:     images,
-		levels:     allEngines,
-		associated: associated,
-		icc:        icc,
-		dirSpecs:   dirSpecs,
-		file:       file,
+		md:          md,
+		cross:       cross,
+		images:      images,
+		levels:      engines,
+		planeLevels: planeLevels,
+		associated:  associated,
+		icc:         icc,
+		dirSpecs:    dirSpecs,
+		file:        file,
 	}, nil
+}
+
+// channelsOf lists a multichannel Image's n channels, one 8-bit sample
+// each, with the name and color its <Channel> elements give (in C order).
+func channelsOf(m OMEImage, n int) []wsireader.Channel {
+	bits := 8
+	if m.SignificantBits >= 1 && m.SignificantBits <= 8 {
+		bits = m.SignificantBits
+	}
+	out := make([]wsireader.Channel, n)
+	for c := range out {
+		ch := wsireader.Channel{Samples: 1, BitsStored: bits, Component: -1}
+		if c < len(m.ChannelNames) {
+			ch.Name = m.ChannelNames[c]
+		}
+		if c < len(m.ChannelColors) && m.ChannelColors[c] != nil {
+			col := *m.ChannelColors[c]
+			ch.Color = &col
+		}
+		out[c] = ch
+	}
+	return out
 }
 
 // defaultOneFrameTileSizeFromFile picks the tile size for non-tiled

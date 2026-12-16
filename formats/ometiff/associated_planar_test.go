@@ -14,8 +14,9 @@ import (
 
 // TestLuCaPlanarAssociated decodes LuCa-7color's three associated images —
 // RGB, PlanarConfiguration 2, LZW, one row per strip (#42) — and compares
-// them with tifffile. The file is refused at open (multichannel), so the
-// images are built from the parsed pages the way openFromTIFFFile does.
+// them with tifffile. The images are built from the parsed pages the way
+// openFromTIFFFile does, so the strip layout can be checked too; the tests
+// in luca_test.go open the file.
 //
 // Expected: tifffile 2026.12.12 page.asarray() on IFDs 5, 6 and 7 (3×H×W),
 // transposed to H×W×3, SHA-256 of the bytes. The crop and the full
