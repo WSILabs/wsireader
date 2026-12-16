@@ -1104,14 +1104,17 @@ func wr_render_composite(h C.wr_slide, index, z C.int32_t, x, y, w, ht C.int64_t
 	if st != statusOK {
 		return st
 	}
-	if st := checkComposite(p, int(z), disp); st != statusOK {
-		return st
+	src := wsireader.Region{Origin: wsireader.Point{X: int(x), Y: int(y)}, Size: wsireader.Size{W: int(w), H: int(ht)}}
+	out := wsireader.Size{W: int(outW), H: int(outH)}
+	// The core's own checks, so a size query fails exactly where the
+	// render would.
+	if err := p.CheckComposite(int(z), src, out, disp, cm); err != nil {
+		return failErr(err)
 	}
 	if px.data == nil {
 		return query(px, int(outW), int(outH), decoder.RGB8)
 	}
-	src := wsireader.Region{Origin: wsireader.Point{X: int(x), Y: int(y)}, Size: wsireader.Size{W: int(w), H: int(ht)}}
-	img, err := p.RenderComposite(int(z), src, wsireader.Size{W: int(outW), H: int(outH)}, disp, cm)
+	img, err := p.RenderComposite(int(z), src, out, disp, cm)
 	if err != nil {
 		return failErr(err)
 	}
@@ -1164,34 +1167,6 @@ func readDisplays(d *C.wr_channel_display, n C.int32_t) ([]wsireader.ChannelDisp
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
-
-// checkComposite fails where Pyramid.RenderComposite would before reading
-// any pixels, so a size query fails as the render does: z out of range or an
-// entry's channel out of range (WR_ERR_RANGE), or a visible channel without
-// a plane at z (WR_ERR_RANGE) or not Gray8 (WR_ERR_UNSUPPORTED).
-func checkComposite(p *wsireader.Pyramid, z int, d []wsireader.ChannelDisplay) C.int {
-	if z < 0 || z >= len(p.FocalPlanes) {
-		return failErr(fmt.Errorf("%w: focal plane %d of %d", wsireader.ErrPlaneOutOfRange, z, len(p.FocalPlanes)))
-	}
-	for i, cd := range d {
-		if cd.Channel < 0 || cd.Channel >= len(p.Channels) {
-			return failErr(fmt.Errorf("%w: wr_channel_display[%d]: channel %d of %d",
-				wsireader.ErrPlaneOutOfRange, i, cd.Channel, len(p.Channels)))
-		}
-		if !cd.Visible {
-			continue
-		}
-		pl, err := p.Plane(cd.Channel, z)
-		if err != nil {
-			return failErr(err)
-		}
-		if f := pl.Format(); f != decoder.Gray8 {
-			return failErr(fmt.Errorf("wsireader: channel %d is %v: %w (channels must be Gray8)",
-				cd.Channel, f, decoder.ErrUnsupportedPixelFormat))
-		}
-	}
-	return statusOK
-}
 
 // ---- rendered & associated images ----
 
@@ -1255,8 +1230,7 @@ func slidePixels(h C.wr_slide, opts *C.wr_decode_opts, px *C.wr_pixels,
 // composite of pyramid 0's channels (Pyramid.RenderThumbnail's rule: more
 // than one channel, or a 1-sample one) rather than the default plane.
 func compositeThumbnail(s *wsireader.Slide) bool {
-	pl := s.Default()
-	return len(pl.Pyramid().Channels) > 1 || pl.Channel.Samples == 1
+	return s.Default().Pyramid().RendersComposite()
 }
 
 // thumbnailSource is wr_thumbnail's source: a composite is RGB8 and holds

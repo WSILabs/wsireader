@@ -106,22 +106,50 @@ func (pyr *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisp
 	return pyr.renderComposite(z, src, out, d, mode, resample.Lanczos)
 }
 
-// renderComposite is RenderComposite with the channels resampled by
-// kernel (RenderThumbnail passes its caller's WithResampleKernel).
-func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine, kernel resample.Kernel) (*decoder.Image, error) {
+// CheckComposite runs every check RenderComposite makes before it reads any
+// pixels, with the same errors in the same order, so a caller (the C API's
+// size query) can refuse a render exactly where RenderComposite would
+// without rendering: z in range, a known mode, a non-empty src and positive
+// out, every entry's Channel in range, and every visible entry's window
+// finite and its plane Gray8.
+func (pyr *Pyramid) CheckComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) error {
 	if err := pyr.checkFocalPlane(z); err != nil {
-		return nil, err
+		return err
 	}
 	if mode != CombineAdd && mode != CombineMax {
-		return nil, fmt.Errorf("wsireader: RenderComposite: unknown combine mode %d", int(mode))
+		return fmt.Errorf("wsireader: RenderComposite: unknown combine mode %d", int(mode))
 	}
 	// The same checks, in the same order, as ReadRegionScaled, so an
 	// empty d fails where a channel read would.
 	if src.Size.W <= 0 || src.Size.H <= 0 {
-		return nil, ErrRegionEmpty
+		return ErrRegionEmpty
 	}
 	if out.W <= 0 || out.H <= 0 {
-		return nil, fmt.Errorf("wsireader: RenderComposite: out dims must be positive")
+		return fmt.Errorf("wsireader: RenderComposite: out dims must be positive")
+	}
+	for i, e := range d {
+		if e.Channel < 0 || e.Channel >= len(pyr.Channels) {
+			return fmt.Errorf("%w: RenderComposite: entry %d: channel %d (pyramid %d has %d channels)",
+				ErrPlaneOutOfRange, i, e.Channel, pyr.Index, len(pyr.Channels))
+		}
+		if !e.Visible {
+			continue
+		}
+		if !isFinite(e.Start) || !isFinite(e.End) {
+			return fmt.Errorf("wsireader: RenderComposite: entry %d: window [%v, %v] isn't finite", i, e.Start, e.End)
+		}
+		if _, err := pyr.compositePlane(e.Channel, z); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renderComposite is RenderComposite with the channels resampled by
+// kernel (RenderThumbnail passes its caller's WithResampleKernel).
+func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine, kernel resample.Kernel) (*decoder.Image, error) {
+	if err := pyr.CheckComposite(z, src, out, d, mode); err != nil {
+		return nil, err
 	}
 
 	// slot[i] is the read entry i uses, -1 for an invisible entry; a
@@ -131,21 +159,14 @@ func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisp
 	read := make(map[int]int)
 	for i, e := range d {
 		slot[i] = -1
-		if e.Channel < 0 || e.Channel >= len(pyr.Channels) {
-			return nil, fmt.Errorf("%w: RenderComposite: entry %d: channel %d (pyramid %d has %d channels)",
-				ErrPlaneOutOfRange, i, e.Channel, pyr.Index, len(pyr.Channels))
-		}
 		if !e.Visible {
 			continue
-		}
-		if !isFinite(e.Start) || !isFinite(e.End) {
-			return nil, fmt.Errorf("wsireader: RenderComposite: entry %d: window [%v, %v] isn't finite", i, e.Start, e.End)
 		}
 		if j, ok := read[e.Channel]; ok {
 			slot[i] = j
 			continue
 		}
-		pl, err := pyr.compositePlane(e.Channel, z)
+		pl, err := pyr.compositePlane(e.Channel, z) // checked by CheckComposite
 		if err != nil {
 			return nil, err
 		}

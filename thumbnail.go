@@ -81,7 +81,7 @@ func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.I
 	if err != nil {
 		return nil, err
 	}
-	if !p.thumbnailIsComposite(pl) {
+	if !p.RendersComposite() {
 		return pl.RenderThumbnail(bounds, opts...)
 	}
 	cfg := applyDecodeOptions(opts)
@@ -105,11 +105,16 @@ func (p *Pyramid) RenderThumbnail(bounds Size, opts ...DecodeOption) (*decoder.I
 	return convertTo(img, f)
 }
 
-// thumbnailIsComposite reports whether RenderThumbnail renders the
-// pyramid's composite rather than its nominal plane pl: when the pyramid
-// has several channels, or its one channel is a 1-sample (fluorescence)
+// RendersComposite reports whether RenderThumbnail renders the pyramid's
+// channels as a composite (DisplayDefaults at the nominal focal plane,
+// CombineAdd, RGB8) rather than its nominal plane: when the pyramid has
+// several channels, or its one channel is a 1-sample (fluorescence)
 // channel. A brightfield pyramid renders its RGB plane.
-func (p *Pyramid) thumbnailIsComposite(pl *Plane) bool {
+func (p *Pyramid) RendersComposite() bool {
+	pl, err := p.nominalPlane()
+	if err != nil {
+		return false
+	}
 	return len(p.Channels) > 1 || pl.Channel.Samples == 1
 }
 
