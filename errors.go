@@ -108,6 +108,12 @@ var (
 	// Added in v0.25 alongside the ReadRegion family.
 	ErrRegionEmpty = errors.New("wsireader: region has no in-bounds pixels")
 
+	// ErrFormatMismatch fails a read into a caller's image (DecodedTileInto,
+	// ReadRegionInto, StitchedTileInto, ReadRegionScaledInto) whose
+	// WithFormat differs from the destination's Format. With no WithFormat
+	// the destination's Format decides (#69).
+	ErrFormatMismatch = errors.New("wsireader: WithFormat differs from the destination image's format")
+
 	// ErrColorManagementUnavailable fails a WithSRGB read of a slide that
 	// has an ICC profile when the build has no color management (no lcms2:
 	// -tags nolcms2, nocgo, or decoder/all not imported). See

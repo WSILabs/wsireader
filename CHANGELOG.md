@@ -15,6 +15,30 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Reads into an RGBA destination on JPEG levels** (#69).
+  - **Before:** `DecodedTileInto`, `ReadRegionInto` and `StitchedTileInto`
+    with an RGBA8 destination and no `WithFormat` returned scrambled pixels
+    on JPEG levels. The JPEG codec followed the requested format (RGB8 by
+    default) and packed 3-byte pixels into the 4-byte buffer, while JPEG
+    2000 followed the destination. `ReadRegionScaledInto` failed with an
+    internal error instead, and a `WithFormat` that contradicted the
+    destination was accepted.
+  - **Now:** with no `WithFormat`, the destination's `Format` decides. A
+    zero `Format` still means the plane's native format, RGB8. A
+    `WithFormat` that differs from the destination's `Format` fails before
+    decoding with the new `ErrFormatMismatch`.
+  - **Unchanged:** reads that pass a matching `WithFormat`, or none with an
+    RGB8 or zero-format destination, return the same pixels as before.
+- **RGBA8 reads of LZW, Deflate and uncompressed levels.**
+  - **Before:** they failed with a destination-size error, for example
+    `DecodedTile(…, WithFormat(RGBA8))` on an ImageScope LZW export. These
+    codecs copy the stored RGB samples verbatim, and the read allocated
+    their destination in the requested format.
+  - **Now:** they decode into the stored layout and add alpha, matching
+    the RGB8 read.
+
 ## [0.81.0] — 2026-12-15
 
 ### Changed (breaking)

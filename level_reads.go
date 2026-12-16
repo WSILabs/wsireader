@@ -75,13 +75,14 @@ func (l *Level) DecodedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, e
 // DecodedTileInto decodes the tile at (tx, ty) into the caller-provided
 // dst.
 func (l *Level) DecodedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	if err := prepareInto(dst); err != nil {
+	opts, err := prepareInto(dst, opts)
+	if err != nil {
 		return err
 	}
 	if err := l.slide.checkRead(opts); err != nil {
 		return err
 	}
-	err := l.slide.imageDecodedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
+	err = l.slide.imageDecodedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}
@@ -107,13 +108,14 @@ func (l *Level) ReadRegion(r Region, opts ...DecodeOption) (*decoder.Image, erro
 // at this level's resolution; the region size is taken from dst. Scale
 // handling is as for ReadRegion.
 func (l *Level) ReadRegionInto(origin Point, dst *decoder.Image, opts ...DecodeOption) error {
-	if err := prepareInto(dst); err != nil {
+	opts, err := prepareInto(dst, opts)
+	if err != nil {
 		return err
 	}
 	if err := l.slide.checkRead(opts); err != nil {
 		return err
 	}
-	err := l.slide.imageReadRegionInto(l.image(), l.Index, origin, dst, opts...)
+	err = l.slide.imageReadRegionInto(l.image(), l.Index, origin, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}
@@ -173,13 +175,14 @@ func (l *Level) StitchedTile(tx, ty int, opts ...DecodeOption) (*decoder.Image, 
 // level's TileSize (retiling other formats to a custom size is not in scope —
 // they store square tiles; use ReadRegion for an arbitrary rectangle).
 func (l *Level) StitchedTileInto(tx, ty int, dst *decoder.Image, opts ...DecodeOption) error {
-	if err := prepareInto(dst); err != nil {
+	opts, err := prepareInto(dst, opts)
+	if err != nil {
 		return err
 	}
 	if err := l.slide.checkRead(opts); err != nil {
 		return err
 	}
-	err := l.slide.imageStitchedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
+	err = l.slide.imageStitchedTileInto(l.image(), l.Index, tx, ty, dst, opts...)
 	if err == nil {
 		err = l.slide.finishSRGB(dst, opts)
 	}
