@@ -1243,9 +1243,19 @@ func thumbnailSource(s *wsireader.Slide) (decoder.PixelFormat, bool) {
 	return f, profiled(f)
 }
 
-// macroSource is wr_macro's: RGB8, the tissue from the default plane.
+// macroSource is wr_macro's: the tissue from the default plane, as RGB at
+// that plane's bit depth (16 bits never narrow to 8).
 func macroSource(s *wsireader.Slide) (decoder.PixelFormat, bool) {
-	return decoder.RGB8, profiled(s.Default().Format())
+	f := s.Default().Format()
+	return rgbOf(f), profiled(f)
+}
+
+// rgbOf is RGB at f's bit depth: RGB16 for 16-bit samples, else RGB8.
+func rgbOf(f decoder.PixelFormat) decoder.PixelFormat {
+	if f.Bits == 16 {
+		return decoder.RGB16
+	}
+	return decoder.RGB8
 }
 
 //export wr_thumbnail

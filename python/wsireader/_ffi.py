@@ -291,11 +291,20 @@ def _bytes_call(fn, args, guess=0, as_string=False):
     _raise(rc, fn.__name__)
 
 
-def _format(rgba):
+def _format(rgba, native):
     """(samples, bits) to ask for: RGBA (4 x 8), or (0, 0) = the source's
-    native format (RGB, 3 x 8, for brightfield; gray, 1 x 8, for a
-    fluorescence channel, which RGBA widens by replicating the value)."""
-    return (4, 8) if rgba else (0, 0)
+    native format native (RGB, 3 x 8, for brightfield; gray, 1 x 8 or 1 x 16,
+    for a fluorescence channel, which RGBA widens by replicating the value).
+    RGBA of a 16-bit source fails here, clearly: there is no 16-bit RGBA,
+    and 16 bits don't narrow to 8."""
+    if not rgba:
+        return (0, 0)
+    if native[1] != 8:
+        raise WSIReaderError(
+            f"wsireader: rgba=True reads 8-bit RGBA, and this plane is {native[1]}-bit "
+            "(no 16-bit RGBA exists, and 16 bits don't narrow to 8): read it without rgba, "
+            "as uint16")
+    return (4, 8)
 
 
 def _decode_opts(fmt, srgb=False, kernel=0):
@@ -501,19 +510,21 @@ def tile_prefix(level):
 
 
 def decoded_tile(level, x, y, native, rgba=False, srgb=False):
+    fmt = _format(rgba, native)
     info = level_info(level)
-    return _pixels_call(_wr_tile_decoded, (level, x, y), _format(rgba), native,
+    return _pixels_call(_wr_tile_decoded, (level, x, y), fmt, native,
                         guess=(info.tile_w, info.tile_h), srgb=srgb)
 
 
 def stitched_tile(level, x, y, native, rgba=False, srgb=False):
+    fmt = _format(rgba, native)
     info = level_info(level)
-    return _pixels_call(_wr_tile_stitched, (level, x, y), _format(rgba), native,
+    return _pixels_call(_wr_tile_stitched, (level, x, y), fmt, native,
                         guess=(info.tile_w, info.tile_h), srgb=srgb)
 
 
 def read_region(level, x, y, w, h, native, rgba=False, srgb=False):
-    return _pixels_call(_wr_read_region, (level, x, y, w, h), _format(rgba), native,
+    return _pixels_call(_wr_read_region, (level, x, y, w, h), _format(rgba, native), native,
                         guess=(w, h), srgb=srgb)
 
 
@@ -523,12 +534,12 @@ def read_region_scaled(plane, x, y, w, h, out_w, out_h, native, rgba=False, srgb
         raise WSIReaderError(
             f"wsireader: unknown kernel {kernel!r} (one of {', '.join(KERNELS)})")
     return _pixels_call(_wr_read_region_scaled, (plane, x, y, w, h, out_w, out_h),
-                        _format(rgba), native, guess=(out_w, out_h), srgb=srgb,
+                        _format(rgba, native), native, guess=(out_w, out_h), srgb=srgb,
                         kernel=KERNELS[kernel])
 
 
 # ---- channels: display settings and composites (API 2.1) ----------------------------
-_RGB8 = (3, 8)  # native format of composites, the macro and associated images
+_RGB8 = (3, 8)  # native format of composites, thumbnails and associated images
 
 
 def combine_code(mode):
@@ -602,10 +613,12 @@ def thumbnail(handle, max_w, max_h, native, base, srgb=False):
                         guess=guess, srgb=srgb)
 
 
-def macro(handle, max_w, max_h, srgb=False):
+def macro(handle, max_w, max_h, native=_RGB8, srgb=False):
+    """The pseudo-macro; native is its (samples, bits): RGB at the default
+    plane's bit depth (see wr_macro)."""
     # The macro canvas has its own aspect ratio; with one axis given, ask.
     guess = (max_w, max_h) if max_w > 0 and max_h > 0 else None
-    return _pixels_call(_wr_macro, (handle, max_w, max_h), (0, 0), _RGB8,
+    return _pixels_call(_wr_macro, (handle, max_w, max_h), (0, 0), native,
                         guess=guess, srgb=srgb)
 
 
@@ -629,7 +642,7 @@ def associated(handle, name, rgba=False, srgb=False):
     """Decode the first associated image whose type is name. srgb converts
     only an image an ICC profile describes (see wr_associated_info.color_source)."""
     i, info = _associated_index(handle, name)
-    return _pixels_call(_wr_associated_decode, (handle, i), _format(rgba), _RGB8,
+    return _pixels_call(_wr_associated_decode, (handle, i), _format(rgba, _RGB8), _RGB8,
                         guess=(info.width, info.height), srgb=srgb)
 
 

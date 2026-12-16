@@ -12,8 +12,10 @@ Decoded pixels come back as ``numpy`` arrays: ``uint8`` for 8-bit samples,
 little-endian ``uint16`` for 16-bit ones, shaped ``(H, W)`` for one sample
 per pixel and ``(H, W, samples)`` otherwise, so ``(H, W, 3)`` for every
 brightfield read and ``(H, W)`` for a fluorescence channel (``(H, W, 4)``
-with ``rgba=True`` for both; a gray value is replicated). Raw tiles come
-back as compressed ``bytes``.
+with ``rgba=True`` for both; a gray value is replicated). A 16-bit channel
+reads only as ``(H, W)`` ``uint16``: ``rgba=True`` raises
+:class:`WSIReaderError` there, since there is no 16-bit RGBA and 16 bits
+don't narrow to 8. Raw tiles come back as compressed ``bytes``.
 """
 
 from collections.abc import Mapping
@@ -61,7 +63,8 @@ class Channel:
         Samples per pixel: 3 for brightfield RGB, 1 for a fluorescence
         channel.
     bits_stored : int
-        Significant bits per sample (8 for brightfield).
+        Significant bits per sample: 8 for brightfield; for a fluorescence
+        channel, at most its plane's :attr:`Plane.bits` (8 or 16).
     color : tuple[int, int, int] or None
         The display color the file gives the channel, ``(r, g, b)``, or
         ``None``.
@@ -233,9 +236,9 @@ class Level:
             Tile column and row in the level's tile grid.
         rgba : bool, optional
             If ``True`` return RGBA, ``(H, W, 4)`` ``uint8`` (a gray value
-            replicated, alpha 255); otherwise the plane's native format:
-            ``(H, W, 3)`` RGB for brightfield, ``(H, W)`` gray for a
-            fluorescence channel.
+            replicated, alpha 255; 8-bit planes only); otherwise the plane's
+            native format: ``(H, W, 3)`` RGB for brightfield, ``(H, W)`` gray
+            (``uint8`` or ``uint16``) for a fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the tissue from the slide's ICC profile to
             sRGB; the white background around it stays exactly white. A
@@ -253,8 +256,8 @@ class Level:
         Raises
         ------
         WSIReaderError
-            If the slide is closed, the tile is out of range, or the codec is
-            unavailable in this build.
+            If the slide is closed, the tile is out of range, the codec is
+            unavailable in this build, or ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.decoded_tile(self._handle(), x, y, self.plane._native,
                                  rgba=rgba, srgb=srgb)
@@ -291,9 +294,9 @@ class Level:
             Region width and height in pixels.
         rgba : bool, optional
             If ``True`` return RGBA, ``(h, w, 4)`` ``uint8`` (a gray value
-            replicated, alpha 255); otherwise the plane's native format:
-            ``(h, w, 3)`` RGB for brightfield, ``(h, w)`` gray for a
-            fluorescence channel.
+            replicated, alpha 255; 8-bit planes only); otherwise the plane's
+            native format: ``(h, w, 3)`` RGB for brightfield, ``(h, w)`` gray
+            (``uint8`` or ``uint16``) for a fluorescence channel.
         srgb : bool, optional
             If ``True`` convert the pixels from the slide's ICC profile to
             sRGB. A slide without a profile is returned as decoded (taken as
@@ -309,7 +312,8 @@ class Level:
         Raises
         ------
         WSIReaderError
-            If the slide is closed or the region cannot be read.
+            If the slide is closed, the region cannot be read, or
+            ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.read_region(self._handle(), x, y, w, h, self.plane._native,
                                 rgba=rgba, srgb=srgb)
@@ -349,8 +353,9 @@ class Plane:
         The plane's focal plane, an index into ``pyramid.focal_planes``.
     samples, bits : int
         The native pixel format: samples per pixel and bits per sample (3
-        and 8 for brightfield, 1 and 8 for a fluorescence channel). Reads
-        without ``rgba=True`` return it.
+        and 8 for brightfield, 1 and 8 or 16 for a fluorescence channel).
+        Reads without ``rgba=True`` return it: ``(H, W)`` ``uint16`` for a
+        16-bit channel, which ``rgba=True`` refuses.
     levels : list[Level]
         The plane's levels, finest first (``levels[0]`` is full resolution).
     """
@@ -426,8 +431,8 @@ class Plane:
         Raises
         ------
         WSIReaderError
-            If the slide is closed, a size isn't positive, or the kernel is
-            unknown.
+            If the slide is closed, a size isn't positive, the kernel is
+            unknown, or ``rgba=True`` on a 16-bit plane.
         """
         return _ffi.read_region_scaled(self._handle(), x, y, w, h, out_w, out_h,
                                        self._native, rgba=rgba, srgb=srgb, kernel=kernel)
@@ -834,7 +839,9 @@ class Slide:
         Returns
         -------
         numpy.ndarray
-            ``uint8`` array of shape ``(H, W, 3)``.
+            Array of shape ``(H, W, 3)``: ``uint8``, or ``uint16`` when the
+            :attr:`default` plane is 16-bit (a gray plane's value is
+            replicated).
 
         Raises
         ------
@@ -843,7 +850,8 @@ class Slide:
         """
         if not width and not height:
             width = 1024
-        return _ffi.macro(self._handle(), width or 0, height or 0, srgb=srgb)
+        native = (3, self._default.bits)  # RGB at the default plane's bit depth
+        return _ffi.macro(self._handle(), width or 0, height or 0, native, srgb=srgb)
 
     def close(self):
         """Release the native slide handle. Idempotent; called automatically on

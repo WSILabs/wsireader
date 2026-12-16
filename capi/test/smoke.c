@@ -6,7 +6,8 @@
  * With a DICOM folder, also lists its series and opens each one by UID.
  * The slide is brightfield. When $WSIREADER_TESTDIR holds
  * ome-tiff/LuCa-7color_crop.ome.tiff, the channel calls (display defaults,
- * composites, gray reads) also run on that fluorescence sample.
+ * composites, gray reads) also run on that fluorescence sample, and with
+ * ome-tiff/XT375_crop.ome.tif the 16-bit channel reads.
  * Builds as C99 with gcc/clang/MSVC; links against libwsireader. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -359,6 +360,83 @@ static void channel_slide(void) {
     free(rgbimg.data);
     t.o = NULL;
     decode_two_step("gray scaled", do_scaled, &t, &img);
+    free(img.data);
+    OK(wr_close(s));
+}
+
+/* 16-bit channels (#42 step 2) on the XT375 crop (22 channels): a channel
+ * plane is 1 x 16, little-endian, also readable as RGB 3 x 16; 8-bit
+ * requests are refused; the macro is 3 x 16. Skipped without
+ * $WSIREADER_TESTDIR or the file. */
+static void gray16_slide(void) {
+    const char* dir = getenv("WSIREADER_TESTDIR");
+    if (!dir || !*dir) { printf("gray16: skipped (WSIREADER_TESTDIR not set)\n"); return; }
+    char path[4096];
+    snprintf(path, sizeof path, "%s/ome-tiff/XT375_crop.ome.tif", dir);
+    FILE* f = fopen(path, "rb");
+    if (!f) { printf("gray16: skipped (%s missing)\n", path); return; }
+    fclose(f);
+
+    wr_slide s = 0;
+    OK(wr_open(path, NULL, &s));
+    if (!s) return;
+    printf("gray16: %s\n", path);
+    wr_channel_info ci = {sizeof ci};
+    OK(wr_channel_info_get(s, 0, 3, &ci));
+    CHECK(ci.samples == 1 && ci.bits_stored == 16, "16-bit channel: %d sample(s) x %d bits", ci.samples, ci.bits_stored);
+    wr_plane pl = 0;
+    wr_level lv = 0;
+    OK(wr_plane_get(s, 0, 3, 0, &pl));
+    OK(wr_level_get(pl, 0, &lv));
+    wr_plane_info pli = {sizeof pli};
+    OK(wr_plane_info_get(pl, &pli));
+    CHECK(pli.samples == 1 && pli.bits == 16, "16-bit plane is %d x %d-bit", pli.samples, pli.bits);
+
+    ctx_t t = {lv, pl, s, NULL};
+    wr_pixels g, rgbimg, img;
+    int grc = decode_two_step("gray16 region", do_region, &t, &g);
+    if (grc == WR_OK) {
+        CHECK(g.samples == 1 && g.bits == 16 && g.stride == 600, "gray16 region %dx%d-bit stride %d", g.samples, g.bits, g.stride);
+        unsigned maxv = 0;
+        for (int32_t i = 0; i < g.width * g.height; i++) {
+            unsigned v = g.data[2 * i] | (unsigned)g.data[2 * i + 1] << 8; /* little-endian */
+            if (v > maxv) maxv = v;
+        }
+        printf("  gray16 region max %u\n", maxv);
+        CHECK(maxv > 255, "gray16 region max %u: no high bytes", maxv);
+    }
+    wr_decode_opts rgb16 = {sizeof rgb16, 3, 16};
+    t.o = &rgb16;
+    if (decode_two_step("gray16 region as rgb16", do_region, &t, &rgbimg) == WR_OK && grc == WR_OK) {
+        CHECK(rgbimg.samples == 3 && rgbimg.bits == 16 && rgbimg.stride == 1800, "rgb16 region %dx%d-bit stride %d",
+              rgbimg.samples, rgbimg.bits, rgbimg.stride);
+        int same = 1;
+        for (int32_t i = 0; i < g.width * g.height; i++)
+            for (int k = 0; k < 3; k++)
+                same &= rgbimg.data[6 * i + 2 * k] == g.data[2 * i] && rgbimg.data[6 * i + 2 * k + 1] == g.data[2 * i + 1];
+        CHECK(same, "rgb16 read of a gray16 plane doesn't replicate it");
+    }
+    free(g.data);
+    free(rgbimg.data);
+
+    /* 16 bits never narrow to 8, and there is no 4 x 16: size queries too. */
+    wr_decode_opts refused[] = {{sizeof(wr_decode_opts), 1, 8}, {sizeof(wr_decode_opts), 3, 8},
+                                {sizeof(wr_decode_opts), 4, 16}};
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        wr_pixels q = {sizeof q};
+        int rc = wr_read_region(lv, 0, 0, 16, 16, &refused[i], &q);
+        CHECK(rc == WR_ERR_UNSUPPORTED, "%d x %d read of a 16-bit plane: rc %d", refused[i].samples, refused[i].bits, rc);
+    }
+
+    t.o = NULL;
+    if (decode_two_step("gray16 tile", do_tile, &t, &img) == WR_OK)
+        CHECK(img.samples == 1 && img.bits == 16, "gray16 tile %dx%d-bit", img.samples, img.bits);
+    free(img.data);
+    if (decode_two_step("gray16 scaled", do_scaled, &t, &img) == WR_OK)
+        CHECK(img.samples == 1 && img.bits == 16, "gray16 scaled %dx%d-bit", img.samples, img.bits);
+    free(img.data);
+    if (decode_two_step("gray16 macro", do_macro, &t, &img) == WR_OK)
+        CHECK(img.samples == 3 && img.bits == 16, "gray16 macro %dx%d-bit", img.samples, img.bits);
     free(img.data);
     OK(wr_close(s));
 }
@@ -843,6 +921,7 @@ int main(int argc, char** argv) {
     }
 
     channel_slide();
+    gray16_slide();
 
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     printf("OK\n");

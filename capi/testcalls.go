@@ -79,7 +79,12 @@ func testLevelGet(pl uint64, level int32) (uint64, int) {
 }
 
 func testReadRegion(lv uint64, x, y int64, w, h int32, o *testOpts, capacity int) testPixels {
-	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+	return testReadRegionStride(lv, x, y, w, h, o, capacity, 0)
+}
+
+// testReadRegionStride is testReadRegion with a caller row pitch.
+func testReadRegionStride(lv uint64, x, y int64, w, h int32, o *testOpts, capacity, stride int) testPixels {
+	return callPixels(o, capacity, stride, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
 		return wr_read_region(C.wr_level(lv), C.int64_t(x), C.int64_t(y), C.int32_t(w), C.int32_t(h), op, px)
 	})
 }
@@ -88,6 +93,32 @@ func testTileDecoded(lv uint64, x, y int32, o *testOpts, capacity int) testPixel
 	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
 		return wr_tile_decoded(C.wr_level(lv), C.int32_t(x), C.int32_t(y), op, px)
 	})
+}
+
+func testTileStitched(lv uint64, x, y int32, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_tile_stitched(C.wr_level(lv), C.int32_t(x), C.int32_t(y), op, px)
+	})
+}
+
+func testMacro(s uint64, maxW, maxH int32, o *testOpts, capacity int) testPixels {
+	return callPixels(o, capacity, 0, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_macro(C.wr_slide(s), C.int32_t(maxW), C.int32_t(maxH), op, px)
+	})
+}
+
+// testChannelInfo is wr_channel_info_get's samples and bits_stored.
+func testChannelInfo(s uint64, pyramid, c int32) (samples, bitsStored, status int) {
+	v := C.wr_channel_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_channel_info{}))}
+	st := wr_channel_info_get(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(c), &v)
+	return int(v.samples), int(v.bits_stored), int(st)
+}
+
+// testPlaneInfo is wr_plane_info_get's samples and bits.
+func testPlaneInfo(pl uint64) (samples, bits, status int) {
+	v := C.wr_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_plane_info{}))}
+	st := wr_plane_info_get(C.wr_plane(pl), &v)
+	return int(v.samples), int(v.bits), int(st)
 }
 
 func testReadRegionScaled(pl uint64, src wsireader.Region, out wsireader.Size, o *testOpts, capacity int) testPixels {
