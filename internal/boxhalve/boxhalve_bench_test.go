@@ -15,6 +15,8 @@ func benchHalve(b *testing.B, f decoder.PixelFormat) {
 	}
 }
 
-func BenchmarkHalveRGB8(b *testing.B)  { benchHalve(b, decoder.RGB8) }
-func BenchmarkHalveRGBA8(b *testing.B) { benchHalve(b, decoder.RGBA8) }
-func BenchmarkHalveGray8(b *testing.B) { benchHalve(b, decoder.Gray8) }
+func BenchmarkHalveRGB8(b *testing.B)   { benchHalve(b, decoder.RGB8) }
+func BenchmarkHalveRGBA8(b *testing.B)  { benchHalve(b, decoder.RGBA8) }
+func BenchmarkHalveGray8(b *testing.B)  { benchHalve(b, decoder.Gray8) }
+func BenchmarkHalveGray16(b *testing.B) { benchHalve(b, decoder.Gray16) }
+func BenchmarkHalveRGB16(b *testing.B)  { benchHalve(b, decoder.RGB16) }

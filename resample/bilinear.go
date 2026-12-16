@@ -2,6 +2,10 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
+// bilinearInto resamples 8-bit formats; imageInto sends 16-bit ones to
+// bilinear16. It rounds half up (v+0.5, truncated) but doesn't clamp, so
+// where an upsample extrapolates past 0 or 255 (the first row and column)
+// the byte wraps; bilinear16 clamps.
 func bilinearInto(src, dst *decoder.Image, done func() error) error {
 	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
 	sx := float64(src.Width) / float64(dst.Width)
