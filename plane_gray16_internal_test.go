@@ -431,26 +431,13 @@ func resamplerTakes(f decoder.PixelFormat) bool {
 }
 
 // TestGray16PlaneResampled: scaled reads, strips and thumbnails that
-// resample read and resample in Gray16 (RGB16 when asked). Until the
-// resampler takes 16-bit samples (#42 step 2, U1) each fails clearly with
-// decoder.ErrUnsupportedPixelFormat, and the rest is skipped.
+// resample read and resample in Gray16 (RGB16 when asked).
 func TestGray16PlaneResampled(t *testing.T) {
 	_, p, _ := openGray16(t, &grayReader{})
 	full := Region{Size: Size{W: grayW, H: grayH}}
 	out := Size{W: 3, H: 2}
 	if !resamplerTakes(decoder.Gray16) || !resamplerTakes(decoder.RGB16) {
-		for name, err := range map[string]error{
-			"ReadRegionScaled":       second(p.ReadRegionScaled(full, out)),
-			"ReadRegionScaled RGB16": second(p.ReadRegionScaled(full, out, WithFormat(decoder.RGB16))),
-			"ReadRegionScaledInto":   p.ReadRegionScaledInto(full, decoder.NewImageFormat(out.W, out.H, decoder.Gray16)),
-			"RenderThumbnail":        second(p.RenderThumbnail(Size{W: 3})),
-			"ScaledStrips":           firstStripErr(p, full, out),
-		} {
-			if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
-				t.Errorf("%s before 16-bit resampling: err = %v, want ErrUnsupportedPixelFormat", name, err)
-			}
-		}
-		t.Skip("pending #42 step 2 U1: the resampler doesn't take Gray16 / RGB16 yet")
+		t.Fatal("the resampler doesn't take Gray16 / RGB16")
 	}
 
 	g, err := p.ReadRegionScaled(full, out)
