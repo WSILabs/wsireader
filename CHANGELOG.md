@@ -109,6 +109,28 @@ is archived.
   - **Now:** only "not a DICOM WSM file or folder" falls through to the other
     formats; everything else is reported as the DICOM reader says it, and
     still wraps `ErrUnsupportedFormat`.
+- **Bilinear upscaling no longer darkens or wraps the top and left edges**
+  (#77).
+  - **Before:** an upsample's first row and column sample the source at
+    −0.25. The kernel took a weight of 1.25 on the edge pixel and −0.25
+    on its neighbor, extrapolating. 8-bit values then wrapped: a white top
+    row came out 63, and `[0, 255]` upscaled to 4 pixels came out
+    `193 64 191 255`. The 16-bit kernel clamped only the extremes, so
+    `[100, 200]` gave 75 at the edge.
+  - **Now:** sample coordinates are clamped to the image, so the edge
+    takes the edge pixel (`0 64 191 255`).
+  - **Who sees it:** upscaled bilinear reads only (`WithResampleKernel(
+    resample.Bilinear)` past level 0). Downscaling never sampled outside
+    the image and is byte-identical, and so are the other kernels.
+- **Box covers every source pixel** (#79).
+  - **Before:** box edges were computed in floating point, and at some
+    fractional ratios the last box stopped one pixel short. At 15 → 11,
+    11 × (15/11) came out just under 15, so the last source column (or
+    row) was dropped.
+  - **Now:** the edges are ⌊d·n/out⌋ in exact integers, in every Box
+    kernel (RGB, gray, 16-bit).
+  - **Who sees it:** Box reads at the ratios where the float edges were
+    off. Integer ratios, such as Box's usual 2× and 4×, are unchanged.
 - **`DecodedTileInto` into a destination with padded rows on JPEG, JPEG 2000
   and the other compressed codecs.** Found during #42 step 3.
   - **Before:** the codecs wrote packed rows over the padding, so every row

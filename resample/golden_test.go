@@ -110,6 +110,9 @@ func TestResampleGolden(t *testing.T) {
 
 // resampleGolden holds the SHA-256 of dst.Pix for every kernel, format and
 // case of TestResampleGolden, recorded on the code before Gray8 support.
+// The six Bilinear cases with an upscaled axis (up2x_odd, up_frac_padded,
+// mixed) were re-recorded when bilinear stopped extrapolating past the
+// first row and column (#77); every other hash is unchanged.
 var resampleGolden = map[string]string{
 	"Nearest/RGB8/down2x":                 "1bf871e3f670284f456f30df4a28e1f10fde28f2ba3badb3bc4c460479c72e82",
 	"Nearest/RGB8/down4x":                 "7a71ab97fe7ef0b20cfd2ac0058fc2817be6ba59389b630629a40e40ff1374c9",
@@ -135,9 +138,9 @@ var resampleGolden = map[string]string{
 	"Bilinear/RGB8/down4x":                "5d657d9bc2a1c6b7a2dc5e6d29daf1b27f3bf1a797b71110227d78dc09d664e8",
 	"Bilinear/RGB8/down_frac_odd":         "6a910b13e47ff9c73b751953c88eadf9df3e007a688b97d7b45e706e45830a94",
 	"Bilinear/RGB8/down_frac_padded":      "9d4ac31cf771d44cefce41a0231044515deac1ce8bf6aa4342cdccd314ed510b",
-	"Bilinear/RGB8/up2x_odd":              "995548c5e6626a88df69ddb371c2a29e514a745fd9991258459ff14a424cff7b",
-	"Bilinear/RGB8/up_frac_padded":        "baff540a833fa69ac3baf82495629711a6118b8d9ab9b5c6d633d9a034e7eeb2",
-	"Bilinear/RGB8/mixed":                 "e607240399ee80b5e3a64c964893c2e552297a3ff7b22eb3b02deb710d449f5d",
+	"Bilinear/RGB8/up2x_odd":              "3484e0bbf4eb07a50a346c882a8d9e7e0b49f27c08aefafa9190e8dd4380182b",
+	"Bilinear/RGB8/up_frac_padded":        "39d38691bb60e5067204c7c39e4ee96aabc3ef0c56c7ded37818a742dbf1dd6b",
+	"Bilinear/RGB8/mixed":                 "6355e62149248061bd1a848eba7bc2331c8bf257ecc670fabff2d83ba44e6339",
 	"Bilinear/RGB8/identity":              "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
 	"Bilinear/RGB8/to1x1":                 "3fa8e46ba9ae8cb16f3159b8c8eeac1aa26da36160d9e6ace3d2c95d0b0a5e46",
 	"Bilinear/RGB8/from1x1":               "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
@@ -145,9 +148,9 @@ var resampleGolden = map[string]string{
 	"Bilinear/RGBA8/down4x":               "2f5fcb60e971ed2ea6348ea125c95ba3112b15daa04be35c1861fa3f0544d675",
 	"Bilinear/RGBA8/down_frac_odd":        "724eb5cbca550922a87cca88c3af8c79140ec2f0e54db1eb98569c5b2ec3511a",
 	"Bilinear/RGBA8/down_frac_padded":     "70d6eff2a0321fc56d651405a209966e24cf43aa9cac6bc93254c2559f41b7b3",
-	"Bilinear/RGBA8/up2x_odd":             "8ff43cfb1f6cc0bb382fe92d071d72f84f479c2fd02cf1e24472e12b4390a6fa",
-	"Bilinear/RGBA8/up_frac_padded":       "e0b0a8331d97751edef711b57bc6bbe2df99272a41d85787343793319517f149",
-	"Bilinear/RGBA8/mixed":                "a78e5452116f7f44b2e8c5bad780d4e569bf6a38cbce85ee0e6175025b1f3e9f",
+	"Bilinear/RGBA8/up2x_odd":             "e4830b9b0e38b4ae207e619a2d07dbb10a74cd4ef97d0c7f0da50d7b44f5cd81",
+	"Bilinear/RGBA8/up_frac_padded":       "10443eefebe31602ee1ff55e5683abd26282722a9da494e0add2cf0dcdd17c06",
+	"Bilinear/RGBA8/mixed":                "f40b2a7e853a7d3b3d1b98133a4c1e74ff81631b4de4147fc77413fa7ae2dd30",
 	"Bilinear/RGBA8/identity":             "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
 	"Bilinear/RGBA8/to1x1":                "c40cdb52bece6619c70946df831c569472ceb84481e0e80802fbc24eb0bf9015",
 	"Bilinear/RGBA8/from1x1":              "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",

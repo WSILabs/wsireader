@@ -11,11 +11,11 @@ import (
 // rounds the same way, with 65,535 as the top of the range:
 //
 //   - Nearest copies whole pixels (nearestInto handles every depth).
-//   - Bilinear blends in float64 and rounds half up (v+0.5, truncated),
-//     clamped to [0, 65535]: upsampling extrapolates at the top and left
-//     edges, so v can leave the range. (The 8-bit kernel doesn't clamp.)
-//   - Box sums the box in uint64 and rounds half up, (sum + n/2) / n. An
-//     average stays in range.
+//   - Bilinear blends in float64 and rounds half up (v+0.5, truncated). Its
+//     sample coordinates are clamped to the image (#77), so the weights are
+//     in [0, 1] and v stays in range; the clamp to [0, 65535] is a guard.
+//   - Box sums the box in uint64 and rounds half up, (sum + n/2) / n, over
+//     the exact integer span of boxSpan (#79). An average stays in range.
 //   - Lanczos runs the same separable float64 passes with the same weights
 //     and rounds half up once at the end, clamped to [0, 65535]: the
 //     negative lobes overshoot at edges.
@@ -56,11 +56,8 @@ func bilinear16(src, dst *decoder.Image, done func() error) error {
 		if err := checkDone(done, dy); err != nil {
 			return err
 		}
-		fy := (float64(dy)+0.5)*sy - 0.5
+		fy := max((float64(dy)+0.5)*sy-0.5, 0) // clamp to the first row (#77)
 		y0 := int(fy)
-		if y0 < 0 {
-			y0 = 0
-		}
 		y1 := y0 + 1
 		if y1 >= src.Height {
 			y1 = src.Height - 1
@@ -70,11 +67,8 @@ func bilinear16(src, dst *decoder.Image, done func() error) error {
 		r1 := src.Pix[y1*src.Stride:]
 		d := dst.Pix[dy*dst.Stride:]
 		for dx := 0; dx < dst.Width; dx++ {
-			fx := (float64(dx)+0.5)*sx - 0.5
+			fx := max((float64(dx)+0.5)*sx-0.5, 0) // clamp to the first column (#77)
 			x0 := int(fx)
-			if x0 < 0 {
-				x0 = 0
-			}
 			x1 := x0 + 1
 			if x1 >= src.Width {
 				x1 = src.Width - 1
@@ -95,14 +89,14 @@ func bilinear16(src, dst *decoder.Image, done func() error) error {
 	return nil
 }
 
-// boxSpan is the source range [s0, s1) that box output position d covers,
-// computed as boxInto computes it.
-func boxSpan(d int, scale float64, n int) (s0, s1 int) {
-	s0 = int(float64(d) * scale)
-	s1 = int(float64(d+1) * scale)
-	if s1 > n {
-		s1 = n
-	}
+// boxSpan is the source range [s0, s1) that box output position d (of
+// out) covers in a source of n: [⌊d·n/out⌋, ⌊(d+1)·n/out⌋), at least one
+// pixel wide. Computed in integers, so the last box ends exactly at n;
+// in floating point, 11·(15/11) came out just under 15 and the last source
+// column was dropped (#79). Every Box kernel uses it.
+func boxSpan(d, n, out int) (s0, s1 int) {
+	s0 = int(int64(d) * int64(n) / int64(out))
+	s1 = int(int64(d+1) * int64(n) / int64(out))
 	if s1 == s0 {
 		s1 = s0 + 1
 	}
@@ -114,18 +108,16 @@ func boxSpan(d int, scale float64, n int) (s0, s1 int) {
 
 func box16(src, dst *decoder.Image, done func() error) error {
 	spp := int(src.Format.Samples) // 1 or 3, checked by imageInto
-	scaleX := float64(src.Width) / float64(dst.Width)
-	scaleY := float64(src.Height) / float64(dst.Height)
 	xs := make([][2]int, dst.Width)
 	for dx := range xs {
-		xs[dx][0], xs[dx][1] = boxSpan(dx, scaleX, src.Width)
+		xs[dx][0], xs[dx][1] = boxSpan(dx, src.Width, dst.Width)
 	}
 	for c := 0; c < spp; c++ {
 		for dy := 0; dy < dst.Height; dy++ {
 			if err := checkDone(done, dy); err != nil {
 				return err
 			}
-			y0, y1 := boxSpan(dy, scaleY, src.Height)
+			y0, y1 := boxSpan(dy, src.Height, dst.Height)
 			d := dst.Pix[dy*dst.Stride:]
 			for dx, x := range xs {
 				var acc uint64

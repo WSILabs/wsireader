@@ -12,36 +12,14 @@ import "github.com/wsilabs/wsireader/decoder"
 // through their shared kernels.
 
 func boxGray(src, dst *decoder.Image, done func() error) error {
-	scaleX := float64(src.Width) / float64(dst.Width)
-	scaleY := float64(src.Height) / float64(dst.Height)
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err
 		}
-		srcY0 := int(float64(dy) * scaleY)
-		srcY1 := int(float64(dy+1) * scaleY)
-		if srcY1 > src.Height {
-			srcY1 = src.Height
-		}
-		if srcY1 == srcY0 {
-			srcY1 = srcY0 + 1
-		}
-		if srcY1 > src.Height {
-			srcY1 = src.Height
-		}
+		srcY0, srcY1 := boxSpan(dy, src.Height, dst.Height)
 		d := dst.Pix[dy*dst.Stride : dy*dst.Stride+dst.Width]
 		for dx := range d {
-			srcX0 := int(float64(dx) * scaleX)
-			srcX1 := int(float64(dx+1) * scaleX)
-			if srcX1 > src.Width {
-				srcX1 = src.Width
-			}
-			if srcX1 == srcX0 {
-				srcX1 = srcX0 + 1
-			}
-			if srcX1 > src.Width {
-				srcX1 = src.Width
-			}
+			srcX0, srcX1 := boxSpan(dx, src.Width, dst.Width)
 			var acc uint
 			n := uint((srcY1 - srcY0) * (srcX1 - srcX0))
 			for sy := srcY0; sy < srcY1; sy++ {
