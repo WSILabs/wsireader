@@ -190,8 +190,8 @@ func refNearest(src *decoder.Image, dw, dh int) []float64 {
 // it falls between and the weight of the second. On the first row or column
 // of an upsample f < 0, so the weight is negative: the kernel extrapolates.
 func refBilinearAxis(d, srcLen, dstLen int) (i0, i1 int, w float64) {
-	f := (float64(d)+0.5)*(float64(srcLen)/float64(dstLen)) - 0.5
-	i0 = max(int(f), 0)
+	f := max((float64(d)+0.5)*(float64(srcLen)/float64(dstLen))-0.5, 0) // inside the image (#77)
+	i0 = int(f)
 	i1 = min(i0+1, srcLen-1)
 	return i0, i1, f - float64(i0)
 }
@@ -217,11 +217,10 @@ func refBilinear(src *decoder.Image, dw, dh int) []float64 {
 }
 
 // refBoxSpan is the source range [s0, s1) that output position d averages:
-// from ⌊d·scale⌋ to ⌊(d+1)·scale⌋, scale = srcLen/dstLen in float64 as the
-// kernel computes it, at least one pixel wide and inside the image.
+// from ⌊d·srcLen/dstLen⌋ to ⌊(d+1)·srcLen/dstLen⌋ exactly (#79), at least
+// one pixel wide and inside the image.
 func refBoxSpan(d, srcLen, dstLen int) (s0, s1 int) {
-	scale := float64(srcLen) / float64(dstLen)
-	s0, s1 = int(float64(d)*scale), int(float64(d+1)*scale)
+	s0, s1 = d*srcLen/dstLen, (d+1)*srcLen/dstLen
 	return s0, min(max(s1, s0+1), srcLen)
 }
 
@@ -337,8 +336,9 @@ var wideRefs = []struct {
 
 // Every kernel's 16-bit output equals its reference, sample for sample, for
 // Gray16 and RGB16 at every geometry. The inputs are full of values near 0
-// and 65,535, so Lanczos overshoots and Bilinear extrapolates past the
-// range; the test checks that happens, and the reference clamps.
+// and 65,535, so Lanczos overshoots the range; the test checks that
+// happens, and the reference clamps. Bilinear never leaves the range: its
+// coordinates are clamped to the image (#77), so its weights are in [0, 1].
 //
 // The float kernels are compared exactly where the golden hashes are
 // (pinFloatGolden, no fused multiply-add); elsewhere the compiler may fuse
@@ -377,8 +377,11 @@ func TestWideReference(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d reference samples out of range, clamped", r.name, clamped)
-		if (r.k == Lanczos || r.k == Bilinear) && clamped == 0 {
+		if r.k == Lanczos && clamped == 0 {
 			t.Errorf("%s: no sample left the 16-bit range; clamping not exercised", r.name)
+		}
+		if r.k == Bilinear && clamped != 0 {
+			t.Errorf("%s: %d samples left the 16-bit range; bilinear weights must stay in [0, 1]", r.name, clamped)
 		}
 	}
 }
@@ -422,15 +425,23 @@ func abs(v int) int {
 }
 
 // Lanczos's negative lobes overshoot a step from 0 to 65,535 on both
-// sides, and Bilinear extrapolates the first column of an upsample: the
-// samples past the range are clamped to 0 and 65,535, not wrapped.
+// sides: the samples past the range are clamped to 0 and 65,535, not
+// wrapped. Bilinear doesn't overshoot (its coordinates stay inside the
+// image, #77): an upsample's first sample is the edge pixel.
 func TestWideClamps(t *testing.T) {
 	src := decoder.NewImageFormat(8, 1, decoder.Gray16)
 	for x, v := range []uint16{65535, 0, 0, 0, 65535, 65535, 0, 0} {
 		binary.LittleEndian.PutUint16(src.Pix[2*x:], v)
 	}
+	bl := decoder.NewImageFormat(29, 1, decoder.Gray16)
+	if err := ImageInto(src, bl, Bilinear); err != nil {
+		t.Fatal(err)
+	}
+	if got := get16(bl, 0, 0, 0); got != 65535 {
+		t.Errorf("Bilinear: first sample %d, want the edge pixel 65535", got)
+	}
 	for _, r := range wideRefs {
-		if r.k != Lanczos && r.k != Bilinear {
+		if r.k != Lanczos {
 			continue
 		}
 		dst := decoder.NewImageFormat(29, 1, decoder.Gray16)
@@ -453,7 +464,7 @@ func TestWideClamps(t *testing.T) {
 				}
 			}
 		}
-		if high == 0 || (r.k == Lanczos && low == 0) {
+		if high == 0 || low == 0 {
 			t.Errorf("%s: %d samples below 0 and %d above 65,535 before rounding; the step should overshoot", r.name, low, high)
 		}
 	}
@@ -464,14 +475,12 @@ func TestWideClamps(t *testing.T) {
 // kernel rounds its value x half up to r8, so x − r8 lies in [−½, ½) and
 // 257x in [257·r8 − 128.5, 257·r8 + 128.5); the 16-bit kernel rounds 257x
 // half up, which lands within 128 of 257·r8. Nearest copies, so it matches
-// exactly.
-//
-// Bilinear's 8-bit kernel doesn't clamp: where an upsample extrapolates
-// past 0 or 255 its byte wraps, while the 16-bit kernel clamps. Those
-// samples (clamped to 0 or 65,535 at 16 bits) are skipped for Bilinear.
+// exactly. Every sample is compared: since #77 neither bilinear kernel
+// extrapolates, so the 8-bit one no longer wraps where the 16-bit one
+// clamped.
 func TestWideMatches8Bit(t *testing.T) {
 	for _, k := range testKernels {
-		worst, skipped := 0, 0
+		worst := 0
 		for i, c := range resampleCases {
 			g8 := randImage(c.sw, c.sh, decoder.Gray8, c.pad, uint64(9000+i))
 			g16 := newPadded(c.sw, c.sh, decoder.Gray16, c.pad)
@@ -491,15 +500,11 @@ func TestWideMatches8Bit(t *testing.T) {
 			for y := 0; y < c.dh; y++ {
 				for x := 0; x < c.dw; x++ {
 					v16 := int(get16(d16, x, y, 0))
-					if k.name == "Bilinear" && (v16 == 0 || v16 == 65535) {
-						skipped++
-						continue
-					}
 					worst = max(worst, abs(v16-257*int(d8.Pix[y*d8.Stride+x])))
 				}
 			}
 		}
-		t.Logf("%s: max |Gray16 - 257*Gray8| = %d (%d clamped samples skipped)", k.name, worst, skipped)
+		t.Logf("%s: max |Gray16 - 257*Gray8| = %d", k.name, worst)
 		bound := 128
 		if k.name == "Nearest" {
 			bound = 0
