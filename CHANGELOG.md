@@ -15,6 +15,169 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Fluorescence OME-TIFF: 8-bit channels as planes** (#42 step 1). An OME
+  Image whose channels are stored as separate 1-sample 8-bit directories,
+  with one focal plane and one time point, opens as one pyramid with one
+  plane per channel. LuCa-7color (5 channels, 2.09 GB) was refused at open
+  before.
+  - **Channels:** `Pyramid.Channels` gives each channel's OME name and
+    color (`Channel.Color`, from the signed RGBA `Color` int), `Samples` 1
+    and `BitsStored` 8. `pyr.Plane(c, pyr.NominalFocalPlane)` is channel
+    `c`, with its own levels; `s.Default()` is channel 0.
+  - **Mapping:** planes are numbered in `DimensionOrder` and mapped to
+    directories through `<TiffData>` (`IFD`, `FirstC`/`FirstZ`/`FirstT`,
+    `PlaneCount`), as tifffile does.
+  - **Still refused** at open, with an error wrapping `ErrUnsupportedFormat`
+    that names what is missing: 16-bit channels (#42 step 2), more than one
+    focal plane (#42 step 5), more than one time point (wsireader has no time
+    axis), other pixel types, palette directories, and planes stored in
+    another file.
+- **OME-TIFF stripped levels in LZW, Deflate or no compression** (#42).
+  LuCa-7color stores levels 3–5 of each channel in strips of one row each
+  (level 3: 4,320 strips).
+  - **Assembled once:** such a level (8-bit, 1 sample or 3 interleaved,
+    Predictor 1 or 2, any rows per strip) is assembled and served as virtual
+    tiles at the pyramid's tile size (512 px on LuCa). Decoded reads crop it
+    exactly.
+  - **Raw tiles:** `Level.Tile` returns the crop, padded to the full tile
+    (0 on a gray level, white on RGB), re-encoded losslessly as TIFF LZW. The
+    level reports `CompressionLZW`, and a tile decodes to exactly that.
+    `TileLocation` returns `ErrTileNotStored`.
+  - **Unchanged:** JPEG strip levels (Leica-1/-2, v0.78.0) are
+    byte-identical.
+- **Gray8 pixels.** A fluorescence channel plane's native format is
+  `decoder.Gray8` (`Plane.Format()`), and every read of it returns Gray8
+  unless asked for another format.
+  - **Conversions** are lossless only. `decoder.CanConvert(from, to)` is the
+    rule: Gray8 → RGB8 or RGBA8 (gray replicated), RGB8 → RGBA8 (alpha
+    0xFF), Gray16 → RGB16, and the identity. RGB → gray and 16 → 8 bits
+    fail with `decoder.ErrUnsupportedPixelFormat`.
+  - **New:** `decoder.CanConvert`, `decoder.ResolveFrom(requested, native)`
+    (zero means native), `decoder.ConvertInto(src, dst)`, and
+    `Plane.ResolveFormat(f)`, the format a read of that plane returns when
+    `f` is asked for.
+  - **Resampling:** the `resample` kernels (and the internal box halver)
+    take Gray8 images, so scaled reads, `ScaledStrips` and
+    `Plane.RenderThumbnail` work on channel planes. Source and destination
+    must have the same format. RGB8 and RGBA8 output is byte-identical.
+- **Composites of channels.** `Pyramid.RenderComposite(z, src, out, d,
+  mode)` renders the channels at focal plane `z` as one RGB8 image: the
+  level-0 rectangle `src`, resampled to `out`, each visible channel tinted
+  through its display window.
+  - **Display settings:** `ChannelDisplay` (`Channel`, `Color`, the window
+    `Start`/`End` in stored units, the data range `Min`/`Max`, `Visible`)
+    and `Combine` (`CombineAdd`, OMERO's sum; `CombineMax`, "lighten").
+  - **Math:** each visible entry's plane is read with
+    `Plane.ReadRegionScaled(src, out)` (Lanczos, 0 outside the image). Then
+    for each output pixel and component k (R, G, B), in float64:
+
+    ```
+    acc[k] = 0
+    for each visible entry e of d, in d's order:
+        x = the entry's plane's Gray8 value at the pixel
+        v = clamp((x − e.Start) / (e.End − e.Start), 0, 1)
+            (when e.End ≤ e.Start: v = 1 if x ≥ e.End, else 0)
+        c = v × e.Color[k]
+        CombineAdd: acc[k] = acc[k] + c
+        CombineMax: acc[k] = max(acc[k], c)
+    output[k] = uint8(min(255, floor(acc[k] + 0.5)))
+    ```
+
+    An empty or all-invisible `d` renders black. The window is linear, `Min`
+    and `Max` aren't used, and the slide's ICC profile doesn't apply.
+  - **Defaults:** `Pyramid.DisplayDefaults(z)` gives one entry per channel.
+    `Color` is the file's color, else a fixed palette by channel index
+    (blue, green, red, cyan, magenta, yellow, white, cycling). `Start` and
+    `End` are the 0.1st and 99.9th percentiles (nearest rank) of the
+    channel's coarsest level, with `End = Start + 1` when they meet. `Min`
+    and `Max` are the type's range (0 and 255), and `Visible` is true. The
+    result is cached per pyramid and focal plane.
+  - **Checks:** `Pyramid.CheckComposite` runs every check `RenderComposite`
+    makes before it reads pixels, with the same errors.
+  - **Thumbnails:** `Pyramid.RenderThumbnail`, and so
+    `Slide.RenderThumbnail`, renders the default composite (`CombineAdd`)
+    of a pyramid with more than one channel or a 1-sample channel. It is
+    RGB8, or RGBA8 on request. `Pyramid.RendersComposite` reports which
+    pyramids do. `Plane.RenderThumbnail` still renders one plane (Gray8 for
+    a channel), and brightfield thumbnails are unchanged.
+- **C API 2.1** (additive; no struct layout changes).
+  - **`wr_channel_display`** (48 bytes, `struct_size` first): `channel`,
+    `color_rgb[3]`, `visible`, `start`, `end`, `min`, `max`. In an array,
+    every element carries the same `struct_size`.
+  - **`WR_COMBINE_ADD`** (0) and **`WR_COMBINE_MAX`** (1).
+  - **`wr_display_defaults(s, pyramid, z, out, cap, &count)`**:
+    `Pyramid.DisplayDefaults`. `out == NULL` is a size query, and
+    `cap < count` is `WR_ERR_BUFFER` with `count` set.
+  - **`wr_render_composite(s, pyramid, z, x, y, w, h, out_w, out_h, d, n,
+    mode, &px)`**: `Pyramid.RenderComposite` into an RGB `wr_pixels`, with
+    the size query and capacity rules of `wr_read_region_scaled`.
+  - **Gray reads:** a channel plane reads through `wr_pixels` as `samples`
+    1, `bits` 8, or widened to RGB or RGBA when asked.
+  - **`wr_thumbnail`** of a fluorescence slide is the default composite,
+    RGB. **`WR_DECODE_SRGB`** is a no-op on gray planes and composites
+    (`color_managed` 0, no error).
+  - `wr_api_version` reports 2.1; the metadata and DICOM-series JSON report
+    `"api_version": [2, 1]`.
+- **Python:**
+  - **`Pyramid.display_defaults(z=None)`** returns a list of
+    `ChannelDisplay` (`channel`, `color`, `start`, `end`, `min`, `max`,
+    `visible`), one per channel.
+  - **`Pyramid.render_composite(x, y, w, h, *, out_w, out_h, display=None,
+    mode="add", z=None)`** returns an `(out_h, out_w, 3)` `uint8` array.
+    `display=None` uses the defaults, `mode` is `"add"` or `"max"`, and
+    `z=None` is the nominal focal plane.
+  - **Reads:** channel planes read as `(H, W)` `uint8` arrays, and
+    `Slide.thumbnail` of a fluorescence slide is the RGB composite.
+  - **Library:** any 2.x library still loads; the two new calls need 2.1
+    and raise `WSIReaderError` on 2.0.
+
+### Changed
+
+- **Reads default to the plane's native format.**
+  - **Before:** a read with no `WithFormat`, or into a destination with a
+    zero `Format`, returned RGB8.
+  - **Now:** it returns the plane's native format, `Plane.Format()`: RGB8
+    for brightfield, as before, and Gray8 for a fluorescence channel. This
+    covers `DecodedTile`, `ReadRegion`, `StitchedTile`, `ReadRegionScaled`
+    (and their `Into` forms), `ScaledStrips`, `Plane.RenderThumbnail` and
+    `RenderMacro`. Associated images stay RGB8.
+- **Out-of-image pixels follow the plane.** Areas outside the image,
+  stitched gaps and empty sparse cells read white on RGB planes, as before,
+  and 0 (no signal) on a single-sample plane. A widened read widens the 0:
+  an RGBA8 read of a gray plane is opaque black there. `RenderMacro` of a
+  fluorescence slide draws channel 0 on a 0 background.
+- **`WithSRGB` is a no-op on single-sample planes**, whatever the output
+  format, and on composite thumbnails. A channel's samples are signal, not
+  colors the slide's ICC profile describes, so nothing is converted and
+  nothing fails (`ColorManaged` is false). `RenderComposite` takes no
+  options.
+- **Planar strip images decode** (PlanarConfiguration 2: every strip of
+  sample plane 0, then plane 1, and so on).
+  - **Before:** strip images were always decoded as interleaved. DICOM
+    native associated images with Planar Configuration 1 (color by plane)
+    came out with the planes read as interleaved pixels.
+  - **Now:** each plane's strips are decoded in turn, the predictor
+    reversed per plane, and the planes interleaved. LuCa-7color's
+    thumbnail, Overview and Label (RGB, planar, LZW, one row per strip)
+    match tifffile. OME's `Bytes()` on planar pages still returns strip 0,
+    as upstream opentile does.
+- **Generic TIFF: planar strip images open.**
+  - **Before:** a multi-strip LZW associated image with PlanarConfiguration
+    2 failed the open.
+  - **Now:** the file opens and `Decode` returns the image. `Bytes()` is
+    one LZW stream of the planes back to back, and `Encoding` reports
+    `ok=false`, since `AssociatedEncoding` has no PlanarConfiguration (as for
+    OME).
+- **OME associated-image names match case-insensitively**, and "overview"
+  is the overview type.
+  - **Before:** only an exact "label", "macro" or "thumbnail" was an
+    associated image, so LuCa-7color's "Overview" and "Label" would have
+    been read as main pyramids.
+  - **Now:** the trimmed name is matched case-insensitively, and "macro" or
+    "overview" gives `AssociatedOverview`.
+
 ### Fixed
 
 - **Reads into an RGBA destination on JPEG levels** (#69).
@@ -38,6 +201,30 @@ is archived.
     their destination in the requested format.
   - **Now:** they decode into the stored layout and add alpha, matching
     the RGB8 read.
+
+### Tests
+
+- **LuCa-7color against tifffile:** every plane and every level of
+  LuCa-7color (2.09 GB, 5 channels) matches tifffile exactly: the public
+  crop in full, the original sampled (local only).
+- **Composites against NumPy:** `RenderComposite` and `DisplayDefaults`
+  match a NumPy reference computed from tifffile's planes with the math
+  above, byte for byte: on the crop at two levels (one tiled, one stripped),
+  add and max, default and custom displays; on the original at level 4.
+- **Brightfield is byte-identical:** every read, hashed on 147 local
+  samples, is the same before and after this work.
+- **New public fixture:** `ome-tiff/LuCa-7color_crop.ome.tiff`
+  (wsi-fixtures v12, CC BY 4.0), cut from every level of LuCa-7color with
+  its structure kept: 5 LZW channels, tiled and one-row-strip levels,
+  SubIFDs, and the planar RGB associated images.
+
+### Notes
+
+- **Bilinear upscaling darkens the top and left edges** (#77). Found while
+  adding Gray8 to the resamplers. It is on `main` too, and the Gray8 path
+  shares the kernel. It is tracked separately and not fixed here, since the
+  fix changes RGB output of upscaled bilinear reads. Downscaling, which
+  nearly every scaled read, strip and thumbnail does, isn't affected.
 
 ## [0.81.0] — 2026-12-15
 

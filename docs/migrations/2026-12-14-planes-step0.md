@@ -122,3 +122,26 @@ Arrays keep their shapes and dtypes for brightfield (`uint8`, `(H, W, 3)` or
 `(H, W, 4)`). They follow the plane's samples and bits: `(H, W)` for one
 sample, `uint16` (little-endian) for 16-bit, once readers produce them.
 Planes and levels belong to their slide; after `close()` they raise.
+
+## After step 1
+
+#42 step 1 (fluorescence OME-TIFF channels, Gray8, composites; C API 2.1)
+adds to this API and breaks nothing for brightfield: every brightfield read
+returns the same bytes as before. What is new to plan for:
+
+- **Channel planes read as Gray8 by default.** An OME-TIFF whose 8-bit
+  channels are separate images now opens, with one plane per channel, and
+  its planes' native format is `decoder.Gray8`. `s.Default()` is channel 0.
+  Code that assumes every plane is RGB should check `p.Format()` or ask for
+  `WithFormat(decoder.RGB8)`, which replicates the gray. RGB never converts
+  to gray. Pixels outside a gray plane read 0, not white.
+- **Thumbnails of such slides are composites.** `Slide.RenderThumbnail` and
+  `Pyramid.RenderThumbnail` return RGB8, the channels combined with
+  `DisplayDefaults`; `Plane.RenderThumbnail` still renders one plane.
+- **C:** API 2.1 is additive (no struct changes). `wr_thumbnail` of a
+  fluorescence slide is the RGB composite, a channel plane reads through
+  `wr_pixels` as `samples` 1, `bits` 8, and `WR_DECODE_SRGB` is a no-op on
+  gray planes.
+- **Python:** channel planes read as `(H, W)` `uint8` arrays.
+
+See the CHANGELOG and the README's "Fluorescence channels".

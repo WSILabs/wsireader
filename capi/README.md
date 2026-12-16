@@ -157,8 +157,8 @@ display window onto a color, and the colors combine per pixel.
   out-of-range channel or `z` is `WR_ERR_RANGE`, a visible channel that isn't
   1 × 8 `WR_ERR_UNSUPPORTED`; no visible entry renders black.
 - **`wr_thumbnail`** of a fluorescence slide is the composite of pyramid 0's
-  channels with `wr_display_defaults` and `WR_COMBINE_ADD`, RGB (it was the
-  default plane's gray in 2.0, which the composite can't produce). Brightfield
+  channels with `wr_display_defaults` and `WR_COMBINE_ADD`, RGB (also
+  readable as RGBA). A 2.0 library refuses such slides at open. Brightfield
   thumbnails are unchanged.
 - **`WR_DECODE_SRGB`** is a no-op on gray planes (read in any format) and on
   composites: their samples are signal, not colors the slide's ICC profile
