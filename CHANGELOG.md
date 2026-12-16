@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.82.0] — 2026-12-16
+
 ### Added
 
 - **Fluorescence OME-TIFF: 8-bit channels as planes** (#42 step 1). An OME
@@ -307,7 +309,8 @@ is archived.
   above, byte for byte: on the crop at two levels (one tiled, one stripped),
   add and max, default and custom displays; on the original at level 4.
 - **Brightfield is byte-identical:** every read, hashed on 147 local
-  samples, is the same before and after this work.
+  samples after step 1 and 149 after step 2, is the same before and after
+  this work.
 - **New public fixture:** `ome-tiff/LuCa-7color_crop.ome.tiff`
   (wsi-fixtures v12, CC BY 4.0), cut from every level of LuCa-7color with
   its structure kept: 5 LZW channels, tiled and one-row-strip levels,

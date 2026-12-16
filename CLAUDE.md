@@ -259,6 +259,32 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   2026-12-14 tools linked MSYS2's lcms2 2.20 DLL, today's vcpkg's 2.19: 15
   sRGB hashes moved on both sides). Never `t.Skip` inside a load another
   goroutine waits on.
+- **v0.82.0 (2026-12-16):** **Fluorescence OME-TIFF channels, 8- and
+  16-bit** (#42 steps 1–2). An OME Image stored as one 1-sample directory
+  per channel opens as one pyramid with a plane per channel: LuCa-7color
+  (5 × 8-bit) and XT375 (22 × 16-bit). Z, T, JPEG/JPEG 2000 channels,
+  big-endian 16-bit, 16-bit Predictor 2 and 16-bit stripped levels stay
+  refused until a sample needs them. Native formats `Gray8`/`Gray16`: reads
+  default to `Plane.Format()`, conversions are lossless only
+  (`decoder.CanConvert`; 16 → 8 bits refused, the composite is the path to
+  display pixels). `resample` takes gray and 16-bit (wide, rounded half up,
+  clamped; 8-bit output unchanged). Composites: `Pyramid.RenderComposite`,
+  `DisplayDefaults` (0.1/99.9 percentile windows of the coarsest level;
+  16-bit Min/Max = its data range), add/max; composite thumbnails add up to
+  7 channels and take the max beyond (`ThumbnailCombine`; 22 channels added
+  were 98% white). Stripped LZW/Deflate/raw OME levels are assembled once,
+  raw tiles re-encoded as LZW. **C API 2.1** (`wr_display_defaults`,
+  `wr_render_composite`, 16-bit `wr_pixels`); Python `(H, W)` `uint8`/
+  `<u2` arrays. Fixes: #69 (RGBA destination on JPEG levels), RGBA reads of
+  raw codecs, padded-stride `Into` reads. Gates: every plane and level
+  bit-exact vs tifffile (all 968 XT375 tiles), composites vs a NumPy
+  reference, brightfield byte-identical (149 samples). wsi-fixtures v12/v13
+  add the LuCa and XT375 crops. Found, not fixed (they change 8-bit
+  output): #77 bilinear edges/wrap, #79 Box drops a column. Lessons: a hash
+  gate fed by Python on Windows needs `\r` stripped (CRLF stdout showed
+  1,936 false diffs); packing wsi-fixtures on Windows, the local
+  `fixtures/` lacks most binaries and autocrlf makes sidecars CRLF (take
+  them from `git cat-file`).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

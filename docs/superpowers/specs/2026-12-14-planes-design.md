@@ -1,9 +1,8 @@
 # Channels and focal planes: design (#42)
 
-Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; step 1 is
-merged into `main`, unreleased (see "Step 1 decisions" under "Order of
-work"); step 2 is implemented on branch `feat/42-step2` (see "Step 2
-decisions"). Steps 1–2 settle the plane API. The sketches below predate
+Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0; steps 1 and 2
+shipped in v0.82.0 (see "Step 1 decisions" and "Step 2 decisions" under
+"Order of work"). Steps 1–2 settle the plane API. The sketches below predate
 the code; where they differ, the code and the step notes are final. It
 builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
@@ -429,8 +428,8 @@ with wsireader.Slide("CMU-1.svs") as s:
 | Step | What | Samples | Gate | Status |
 |---|---|---|---|---|
 | 0 | **The break, brightfield only:** Pyramid/Plane/Level, `PixelFormat` samples × bits, C API 2.0, Python Pyramid/Plane, migration guide; legacy `TileCoord`/`ErrDimensionUnavailable` removed | every existing fixture | **every snapshot byte-identical**; no fluorescence yet | **shipped, v0.81.0** |
-| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **merged** (`main`, unreleased) |
-| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **implemented** (`feat/42-step2`) |
+| 1 | OME-TIFF channels, 8-bit; Gray8; composite | LuCa-7color | tifffile, every plane and level | **shipped, v0.82.0** |
+| 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories; internal per-channel reads exist (`tileIntoChannel`) | |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11) | wsidicom | |
 | 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
@@ -522,7 +521,7 @@ Plan: `docs/superpowers/plans/2026-12-15-planes-step2-plan.md`. Decided
   levels; also mixed bit depths, and `SignificantBits` ≤ 8 in 16-bit
   channels. A missing `BitsPerSample` counts as 1 (the TIFF default) and is
   refused.
-- **C API** stays 2.1 (unreleased): 16-bit pixels through `wr_pixels`
+- **C API** stays 2.1: 16-bit pixels through `wr_pixels`
   (`bits` 16); `wr_macro` is RGB at the default plane's bit depth. Python
   returns `(H, W)` `<u2` arrays.
 - **CI fixture:** a crop of XT375, every level cut from the real file, as
