@@ -22,7 +22,10 @@ plane `z`, which share one level geometry; a plane holds **levels**
 (resolutions). A brightfield pyramid has one RGB plane, and `s.default` is
 pyramid 0's: `s.pyramids[i].plane()` reaches the others. A fluorescence
 pyramid has one gray plane per channel (see
-[Channels and composites](#channels-and-composites)).
+[Channels and composites](#channels-and-composites)), and an OME-TIFF
+Z-stack one per (channel, focal plane): `pyr.plane(c, z)`, with
+`pyr.focal_planes[z].offset_microns` from the nominal plane, the middle one
+(OME marks none in focus).
 
 Decoded pixels are `numpy` arrays in the plane's native format: dtype `uint8`
 for 8-bit samples and little-endian `uint16` for 16-bit ones, shaped `(H, W)`

@@ -52,6 +52,10 @@ type OMEImage struct {
 	PhysicalSizeXUnit string
 	PhysicalSizeYUnit string
 
+	// PhysicalSizeZ is the distance between focal planes, in microns
+	// (converted from PhysicalSizeZUnit); 0 when absent (#42 step 5).
+	PhysicalSizeZ float64
+
 	SizeX int
 	SizeY int
 
@@ -249,6 +253,7 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 			PhysicalSizeY:       im.Pixels.PhysicalSizeY,
 			PhysicalSizeXUnit:   im.Pixels.PhysicalSizeXUnit,
 			PhysicalSizeYUnit:   im.Pixels.PhysicalSizeYUnit,
+			PhysicalSizeZ:       convertToMicrons(im.Pixels.PhysicalSizeZ, im.Pixels.PhysicalSizeZUnit),
 			SizeX:               im.Pixels.SizeX,
 			SizeY:               im.Pixels.SizeY,
 			SizeZ:               im.Pixels.SizeZ,
@@ -357,6 +362,8 @@ type omePixels struct {
 	PhysicalSizeY     float64       `xml:"PhysicalSizeY,attr"`
 	PhysicalSizeXUnit string        `xml:"PhysicalSizeXUnit,attr"`
 	PhysicalSizeYUnit string        `xml:"PhysicalSizeYUnit,attr"`
+	PhysicalSizeZ     float64       `xml:"PhysicalSizeZ,attr"`
+	PhysicalSizeZUnit string        `xml:"PhysicalSizeZUnit,attr"`
 	SizeX             int           `xml:"SizeX,attr"`
 	SizeY             int           `xml:"SizeY,attr"`
 	SizeZ             int           `xml:"SizeZ,attr"`

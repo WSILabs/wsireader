@@ -36,7 +36,7 @@ func TestRefuses16BitLayouts(t *testing.T) {
 		{"testdata/be16-channels.ome.tif", "channel 0: 16-bit samples in a big-endian file: not supported until a sample needs it (#42)"},
 		{"testdata/predictor16-channels.ome.tif", "channel 0: Predictor 2 on 16-bit samples: not supported until a sample needs it (#42)"},
 		{"testdata/stripped16-level.ome.tif", "channel 0 level 1: 16-bit stripped level: not supported until a sample needs it (#42)"},
-		{"testdata/mixed-bits-channels.ome.tif", "channel 1: 16 bits per sample where channel 0 has 8: channels of different bit depths aren't supported"},
+		{"testdata/mixed-bits-channels.ome.tif", "channel 1: 16 bits per sample where the first plane has 8: planes of different bit depths aren't supported"},
 	} {
 		_, err := wsireader.OpenFile(tc.file)
 		if !errors.Is(err, wsireader.ErrUnsupportedFormat) || err == nil || !strings.Contains(err.Error(), tc.want) {

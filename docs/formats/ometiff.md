@@ -28,9 +28,11 @@ Distilled from the [OME-TIFF specification](https://ome-model.readthedocs.io/en/
 | Tiled pyramid levels | ✅ | Tile bytes are self-contained — OME doesn't carry shared JPEGTables on either of our fixtures, so no splice needed (verified per the v0.6 T5 audit) |
 | OneFrame (non-tiled) levels | ✅ | Mixed tiled/non-tiled within a pyramid. L0/L1 typically tiled; L2+ typically OneFrame. A single-strip JPEG level goes through the shared `internal/oneframe` package (factored from NDPI in v0.6) |
 | Non-tiled levels in several JPEG strips | ✅ since v0.78 (#60) | Bio-Formats' small levels in Leica-1/-2: planar, one 1-component JPEG per row per plane. Every strip is decoded and the level assembled (pixel-identical to tifffile on every such level); `Tile` re-encodes JPEG q95, `TileLocation` reports `ErrTileNotStored`. Upstream opentile reads strip 0 only — one row over gray — and so did wsireader before (deviation: `docs/deferred.md` §1a) |
-| Non-tiled levels in LZW / Deflate / uncompressed strips | ✅ (#42) | LuCa-7color's levels 3–5, one row per strip. Assembled once and served as virtual tiles; `Tile` re-encodes the crop losslessly as LZW. See [Stripped raw levels](#stripped-raw-levels) |
+| Non-tiled levels in LZW / Deflate / uncompressed strips | ✅ (#42) | LuCa-7color's levels 3–5 and every level of retina_large, one row per strip. Assembled on first use, kept in a cache within the memory budget, and served as virtual tiles; `Tile` re-encodes the crop losslessly as LZW. See [Stripped raw levels](#stripped-raw-levels) |
 | Fluorescence channels, 8-bit, one directory per channel | ✅ (#42 step 1) | One pyramid, one Gray8 plane per channel, with the channel's name and color. Every plane and level of LuCa-7color equals tifffile. See [Channels as planes](#channels-as-planes) |
 | Fluorescence channels, 16-bit, one directory per channel | ✅ (#42 step 2) | One pyramid, one Gray16 plane per channel (little-endian `uint16`). Tiled levels in LZW, Deflate or uncompressed, in a little-endian file, without a predictor. Every tile of every channel and level of XT375 (968) equals tifffile. See [16-bit channels](#16-bit-channels) |
+| Focal planes (Z), one directory per (channel, focal plane) | ✅ (#42 step 5) | One pyramid, one plane per (channel, focal plane), offsets from `PhysicalSizeZ`, the middle plane nominal. Every plane and level of retina_large (2 × 64 planes, and Imaris' 2 × 32 second Image) equals tifffile. See [Focal planes](#focal-planes) |
+| Palette channel directories whose ColorMap is an intensity ramp | ✅ (#42 step 5) | Read as Gray8 indices; the palette only tints the channel. See [Focal planes](#focal-planes) |
 | SubIFD-based pyramid traversal | ✅ via `internal/tiff.Page.SubIFDOffsets()` + `tiff.File.PageAtOffset()` (added in v0.6) |
 | Multi-image files | ✅ | All main pyramids exposed via `s.Pyramids()`. Single-image files (Leica-1) return a one-element slice; multi-image files (Leica-2) return N |
 | OME Image → TIFF directory | ✅ by `<TiffData IFD>` (#42) | Each Image is read from its lowest `<TiffData IFD>`, falling back to its position when no TiffData gives one. Upstream opentile maps by position, which is the same on every brightfield file we hold (IFD = position), but wrong once an Image takes several directories: LuCa-7color's five channel planes are IFDs 0–4, so its thumbnail is IFD 5, not 1 |
@@ -41,9 +43,11 @@ Distilled from the [OME-TIFF specification](https://ome-model.readthedocs.io/en/
 ## Channels as planes
 
 Since #42 step 1, an OME Image whose channels are stored as separate
-1-sample 8-bit directories, with `SizeZ` = `SizeT` = 1, opens as **one
-pyramid with one plane per channel**; since #42 step 2, 16-bit directories
-do too (see [16-bit channels](#16-bit-channels)). The 8-bit sample is
+1-sample 8-bit directories, with `SizeT` = 1, opens as **one pyramid with
+one plane per channel**; since #42 step 2, 16-bit directories do too (see
+[16-bit channels](#16-bit-channels)), and since step 5, an Image of several
+focal planes opens with one plane per (channel, focal plane) (see
+[Focal planes](#focal-planes)). The 8-bit sample is
 LuCa-7color (2.09 GB, CC BY 4.0): five channels (DAPI, FITC, CY3, Texas
 Red, CY5), each a top-level IFD of 512 × 512 LZW tiles with levels 1–5 in
 its SubIFDs.
@@ -56,8 +60,8 @@ its SubIFDs.
 - **Channels.** `pyr.Channels[c]` carries the `<Channel Name>` and `Color`,
   `Samples` 1, `BitsStored` (the directories' bits, 8 or 16, or
   `SignificantBits` when the OME gives one that fits) and `Component` -1.
-  `pyr.FocalPlanes` holds one plane at offset 0. `pyr.Plane(c, 0)` is
-  channel `c`, with that channel's IFD and SubIFDs as its levels, and
+  Without Z, `pyr.FocalPlanes` holds one plane at offset 0. `pyr.Plane(c,
+  0)` is channel `c`, with that channel's IFD and SubIFDs as its levels, and
   `s.Default()` is channel 0.
 - **Color.** `<Channel Color>` is a signed 32-bit RGBA integer with red in
   the top byte; the alpha byte is ignored. LuCa's 65535 is blue (0, 0,
@@ -70,14 +74,15 @@ its SubIFDs.
   directories from `IFD`. Without `PlaneCount` (or the older `NumPlanes`),
   it maps one plane when it gives an `IFD`, else every plane from its
   first. A later `<TiffData>` overrides an earlier one. These are tifffile's
-  rules. A channel that no `<TiffData>` maps refuses the open.
+  rules. A plane that no `<TiffData>` maps refuses the open.
 - **Every directory is checked.** Each channel's base directory and every
   SubIFD level must hold one 8- or 16-bit unsigned sample with black as
-  zero (PhotometricInterpretation 1), every channel and level of an Image
+  zero (PhotometricInterpretation 1), or an 8-bit palette of intensities
+  (see [Focal planes](#focal-planes)), every plane and level of an Image
   with the same bit depth. A directory without `BitsPerSample` counts as 1,
-  the TIFF default, and is refused (step 1 took it as 8). Anything else, a
-  palette included, refuses the open. Every level is checked before any is
-  built.
+  the TIFF default, and is refused (step 1 took it as 8). Anything else, an
+  indexed-color palette included, refuses the open. Every level is checked
+  before any is built.
 - **Pixels.** An 8-bit channel plane's native format is `decoder.Gray8`,
   and it also reads as RGB8 or RGBA8 (gray replicated). Pixels outside the
   image read 0. `WithSRGB` is a no-op on it. Raw tiles are the channel's
@@ -87,8 +92,8 @@ its SubIFDs.
   the composite thumbnail work on any pyramid of Gray8 or Gray16 channels;
   see the README's "Fluorescence channels".
 - **Still refused,** with an error wrapping `ErrUnsupportedFormat` that
-  names what is missing: more than one focal plane ("not yet supported,
-  #42 step 5"), more than one time point ("wsireader has no time axis"),
+  names what is missing: more than one time point ("wsireader has no time
+  axis"), the focal-plane layouts listed under [Focal planes](#focal-planes),
   pixel types other than `uint8` and `uint16`, channels of more than one
   sample stored as separate planes, planes in another file (a
   `<TiffData><UUID>` naming another file), and the 16-bit layouts listed
@@ -141,6 +146,71 @@ Before step 2 it was refused at open.
   and display defaults against a NumPy reference, and the C API and Python
   reads against the Go library and tifffile.
 
+### Focal planes
+
+Since #42 step 5, an Image of several focal planes (`SizeZ` > 1) opens as
+one pyramid with a plane per (channel, focal plane): `pyr.Plane(c, z)`.
+The sample is retina_large (225 MB, OME sample data, CC BY 4.0): a confocal
+stack of a retina, 2 unnamed channels (OME colors red and green) × 64
+planes 0.2 µm apart, 2048 × 1567 at 0.023 µm/px, converted by Bio-Formats
+6.0.0-rc1 from an Imaris file. It is microscopy, not a slide scan, but the
+one Z sample we hold. Before step 5 it was refused at open.
+
+- **Layout.** A classic TIFF of 192 top-level directories: Image 0's 128
+  planes in `XYZCT` order (directory = 64 × channel + z), each with 2
+  SubIFD levels; then Image 1, Imaris' own second resolution level, 2 × 32
+  planes at 256 × 195 (half the planes, PhysicalSizeZ 0.4 µm), no SubIFDs.
+  Every directory and SubIFD is a **palette** image (below) in Deflate
+  strips of one row. Image 1 is a second pyramid: the file gives it as a
+  separate OME Image, and its Z sampling differs, so it can't be a level of
+  Image 0.
+- **Planes to directories.** As for channels: each `<TiffData>` maps planes
+  in `DimensionOrder` (XYZCT and XYCZT alike), and a plane no `<TiffData>`
+  maps refuses the open. `pyr.Planes` lists them channel by channel, focal
+  plane by focal plane.
+- **Focal planes.** `pyr.FocalPlanes[z].OffsetMicrons` is `(z − nominal) ×
+  PhysicalSizeZ` (in µm, converted from `PhysicalSizeZUnit`): −6.2 … +6.4
+  µm on retina_large, carrying the file's own float (0.19999999999999998).
+  `<Plane PositionZ>` isn't read; no sample has `<Plane>` elements.
+- **The nominal plane** is the middle one, `(SizeZ − 1) / 2` (31 of 64;
+  the lower middle when `SizeZ` is even). OME marks no plane in focus, so
+  this is a convention, BIF's (decided 2026-12-16): `s.Default()`, the
+  composite thumbnail and `DisplayDefaults(pyr.NominalFocalPlane)` start
+  there. Plane 0 would have been the file's order, but retina_large's red
+  channel is all zero there (its signal starts near plane 8 and peaks near
+  20).
+- **Palette planes.** A directory with PhotometricInterpretation 3 is read
+  when its samples are intensities: 8-bit, and a ColorMap that maps every
+  index to itself in each component it lights (index × 256 or index × 257,
+  which is the index again in 8 bits) and leaves the other components 0 at
+  every index. retina_large's channel 0 has red = index × 256, channel 1
+  the same in green, on every directory and SubIFD, matching the OME
+  colors. The plane reads as Gray8, the stored indices; the tint is left to
+  `Channel.Color`. Any other palette is indexed color and refused, as are
+  palettes of 16-bit samples. Bio-Formats likewise exposes such planes as
+  indices plus a lookup table.
+- **Tile size.** retina_large stores every level in strips, so it has no
+  tile size of its own: a channel or Z pyramid stored only in strips gets
+  virtual tiles of the caller's `WithTileSize`, else 512 × 512 (NDPI's
+  default). See [Stripped raw levels](#stripped-raw-levels).
+- **Display.** `DisplayDefaults(z)` computes each channel's window from the
+  coarsest level of that focal plane; at a plane where a channel is all
+  zero its window is 0–1. Composites combine the channels of one focal
+  plane; there is no projection through Z.
+- **Refused** at open, naming what is missing, until a sample needs it:
+  focal planes without `PhysicalSizeZ`, focal planes of RGB (several
+  samples per directory), channels × focal planes without a
+  `DimensionOrder`, and time points (no time axis). Tiny synthetic files
+  cover Z with gray and palette planes, palettes in tiles, and the
+  indexed-palette refusal (`testdata/make_zstack.py`).
+- **Verified:** every tile (at 512 and 200 px) and every whole level of
+  every plane of both pyramids of retina_large equals tifffile 2026.12.12
+  (3,200 and 15,680 hashes); `DisplayDefaults` and level-0 composites at 4
+  focal planes of each pyramid equal a NumPy reference. In CI, the public
+  crop `ome-tiff/retina_large_crop.ome.tiff` (wsi-fixtures v15: 576 × 384,
+  every plane and level cut from the real file with its structure kept)
+  checks the same, and the C API and Python reads.
+
 ## Edge tile semantics
 
 Tiles (in tiled SubIFD pyramids) are stored at full `TileSize` regardless of position; right-edge and bottom-edge tiles include padding bytes in the unused region (the TIFF tile format stores them this way). The OneFrame fallback path operates on full-page frames, so the same padding semantics apply when synthetic tile boundaries don't align with the underlying frame. wsireader returns the bytes verbatim per the byte-passthrough invariant. Consumers should clip rendered output to the meaningful sub-rect:
@@ -157,7 +227,7 @@ Matches upstream Python opentile. SZI/DZI is the exception — its readers retur
 The reader dispatches **per page** on `TileWidth`: a page with `TileWidth` → `tiledImage`; a page without, stored as several JPEG strips (#60) or as LZW / Deflate / uncompressed strips (#42) → `stripImage`; any other page without → `internal/oneframe.Image`. So a pyramid may mix tiled and strip-based levels, and strip-based levels read fine — within two boundaries worth knowing:
 
 - **`internal/oneframe` is JPEG-only**, and serves a tile by decoding the **entire level** to a padded full-frame JPEG (cached per level) and lossless-cropping the tile out of it. That is cheap for small upper levels (the usual OneFrame case) but **decodes the whole frame to serve one tile** — expensive for a large strip-based *base* level. It takes single-strip JPEG levels; multi-strip JPEG and raw strip levels go to `stripImage` instead.
-- **The OneFrame and strip tile size is derived from the base page's `TileWidth`** (`defaultOneFrameTileSize`, mirroring upstream). Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based OME (non-tiled base page) is rejected at `Open`** with *"first main pyramid base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure.
+- **The OneFrame and strip tile size is derived from the base page's `TileWidth`** (`defaultOneFrameTileSize`, mirroring upstream). Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based brightfield OME (non-tiled base page) is rejected at `Open`** with *"first main pyramid base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure. Since #42 step 5 a **channel or Z pyramid** stored only in strips (retina_large) opens instead, with the caller's `WithTileSize` or 512 × 512: its levels are all raw strips, which `stripImage` assembles, and no brightfield sample of this kind exists to say how one should open.
 
 Both paths are covered end-to-end by a synthetic in-tree fixture in `ometiff_strip_oneframe_test.go` (`TestOMEStripBasedOneFrameLevel` for the mixed/readable case, `TestOMEStripOnlyBaseRejected` for the boundary).
 
@@ -169,16 +239,23 @@ LuCa-7color stores levels 3–5 of each channel as LZW strips of one row each
 (level 3: 4,320 strips). Since #42 step 1, a non-tiled level stored as
 uncompressed, LZW or Deflate strips goes through `stripImage`, as JPEG strip
 levels do (#60). It takes 8-bit unsigned samples, either one (black as
-zero) or three interleaved RGB, with Predictor 1 or 2 and any
-`RowsPerStrip`. Other raw strip pages, such as planar RGB or other bit
+zero, or a palette of intensities as in [Focal planes](#focal-planes)) or
+three interleaved RGB, with Predictor 1 or 2 and any `RowsPerStrip`. Other raw strip pages, such as planar RGB or other bit
 depths, keep the one-frame path, which reads only JPEG. A 16-bit channel
 level in strips is refused at open (#42 step 2; no sample has one).
 
-- **Assembled once.** The level is decoded and assembled on first use, in
-  its stored samples (Gray8 or RGB8), and served as virtual tiles at the
-  pyramid's tile size (512 × 512 on LuCa). Decoded reads crop the
-  assembled pixels exactly. An assembled level is capped at 512 MiB, so a
-  corrupt file can't make the reader allocate without limit.
+- **Assembled on first use, cached.** The level is decoded and assembled
+  on first use, in its stored samples (Gray8 or RGB8), and served as
+  virtual tiles at the pyramid's tile size (512 × 512 on LuCa). Decoded
+  reads crop the assembled pixels exactly. An assembled level is capped at
+  512 MiB, so a corrupt file can't make the reader allocate without limit.
+- **Within the memory budget.** A slide's assembled levels share one
+  least-recently-used cache of 1/8 of `WithMemoryBudget` (128 MiB at the
+  default 1 GiB); an evicted level is assembled again when next read, and a
+  level larger than the cache is kept alone. Until step 5 each level kept
+  its pixels while the slide was open, fine for LuCa's stripped levels (88
+  MB over 5 channels, which still fit whole) but 538 MB for retina_large's
+  128 planes.
 - **Raw tiles are re-encoded losslessly.** The stored strips can't be cut
   into tiles as they are, so `Level.Tile` returns the tile as TIFF LZW: the
   crop, padded to the full tile with 0 on a gray level and white on an RGB
@@ -211,12 +288,13 @@ row per strip.
 | Capability | Status | Why |
 |---|---|---|
 | 16-bit channels in a big-endian file, with Predictor 2, or in stripped levels | ❌ refused | No sample has them (XT375 is little-endian, predictor 1, tiled). Each fails at open with an error wrapping `ErrUnsupportedFormat` that names it ("16-bit samples in a big-endian file", "Predictor 2 on 16-bit samples", "16-bit stripped level": "not supported until a sample needs it (#42)") |
-| Channels of different bit depths | ❌ refused | Every channel and level of an Image must have the same bit depth ("16 bits per sample where channel 0 has 8") |
+| Channels of different bit depths | ❌ refused | Every plane and level of an Image must have the same bit depth ("16 bits per sample where the first plane has 8") |
 | `SignificantBits` ≤ 8 in 16-bit channels | ❌ refused | The plane would read as Gray8 from 16-bit samples; no sample needs it |
 | Pixel types other than uint8 and uint16 | ❌ refused for channel Images | Float and signed types are valid OME-XML; no sample needs them. Our brightfield fixtures are all uint8 |
-| Focal planes (Z) | ❌ refused, until #42 step 5 | retina_large (2 channels × 64 Z) fails at open ("64 focal planes: not yet supported, #42 step 5"). Its planes are palette strips (PhotometricInterpretation 3); the palette is to be measured first |
+| Focal planes without `PhysicalSizeZ`, of RGB, or across channels without a `DimensionOrder` | ❌ refused | No sample has them; each fails at open naming it (#42). See [Focal planes](#focal-planes) |
+| `<Plane PositionZ>` | ❌ not read | Offsets come from `PhysicalSizeZ`; no sample has `<Plane>` elements |
 | Time points (T) | ❌ refused | "wsireader has no time axis" (#42) |
-| Palette (PhotometricInterpretation 3) channel directories | ❌ refused | See focal planes above |
+| Indexed-color palettes; palettes of 16-bit samples | ❌ refused | A palette is read only when its ColorMap is an 8-bit intensity ramp (retina_large's). Other palettes' indices aren't intensities |
 | JPEG or JPEG 2000 channels | ❌ refused | A 1-component JPEG decodes to Gray8 since #42 step 3 (Leica SCN stores its channels so), but no OME sample has JPEG channels, so they stay refused until one does. JPEG 2000 channels come with DICOM (step 4) |
 | One gray sample per pixel in a single-directory Image (LZW, Deflate or uncompressed) | ❌ refused | Without channel information it would be read as RGB: tiled levels failed every read before step 1. No sample says whether it is gray brightfield or one fluorescence channel, so it is refused until one does. A single 1-sample JPEG image still opens, as RGB |
 | Per-image pyramid for macro/label | ❌ ignored | Macro pages have their own SubIFDs (the macro pyramid). We expose only macro L0 as the AssociatedImage, matching upstream |
@@ -227,9 +305,10 @@ row per strip.
 > **Historical.** The v0.7 multi-dimensional API below (`Level.TileAt`,
 > `Image.SizeZ/SizeC/…`) was removed from the public surface in v0.41.
 > Since v0.81.0 channels and focal planes are planes (`Pyramid.Plane(c, z)`),
-> and since #42 steps 1 and 2, 8- and 16-bit channel Images read that way
-> (see [Channels as planes](#channels-as-planes)); Z is #42 step 5. Kept as a
-> record of the OME plane-addressing notes, which still apply.
+> and since #42 steps 1, 2 and 5, 8- and 16-bit channel Images and Z-stacks
+> read that way (see [Channels as planes](#channels-as-planes) and
+> [Focal planes](#focal-planes)). Kept as a record of the OME
+> plane-addressing notes, which still apply.
 
 wsireader's v0.7 multi-dim closeout introduced cross-format
 `Level.TileAt(TileCoord)` + `Image.SizeZ/SizeC/SizeT/ChannelName/
@@ -374,6 +453,6 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 - **PlanarConfiguration=2 indexing** (v0.6): tile-offset arrays carry plane_count × grid entries; relaxed our strict `len(offsets) == gx*gy` check to `>= gx*gy`.
 - **Multi-strip OneFrame** (v0.6): added `oneframe.Options.FirstStripOnly` so OME can pass it without changing NDPI behavior (NDPI still errors on multi-strip).
 - **`tjTransform` warning vs fatal** (v0.6): cgo wrapper now treats `TJERR_WARNING` as success when `*dst` is populated. NDPI parity preserved.
-- **Tile size for OneFrame**: hard-coded to base page's TileWidth/TileLength, ignoring `cfg.TileSize`. Mirrors upstream's `Size(self._base_page.tilewidth, self._base_page.tilelength)` in `OmeTiffTiler.get_level`.
+- **Tile size for OneFrame**: hard-coded to base page's TileWidth/TileLength, ignoring `cfg.TileSize`. Mirrors upstream's `Size(self._base_page.tilewidth, self._base_page.tilelength)` in `OmeTiffTiler.get_level`. Exception (#42 step 5): a channel or Z pyramid stored only in strips takes `cfg.TileSize`, else 512 × 512.
 
 See [`docs/deferred.md`](../deferred.md) for the full reasoning + commit references.

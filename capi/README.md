@@ -78,7 +78,10 @@ wr_close(s);                                   /* pl and lv become invalid */
   whose 8- or 16-bit channels are stored as separate images, a
   fluorescence Leica SCN, or a fluorescence DICOM series (one plane per
   optical path) has one gray plane per channel (see API 2.1 and
-  [16-bit channels](#16-bit-channels) below).
+  [16-bit channels](#16-bit-channels) below). An OME-TIFF Z-stack has one
+  per (channel, focal plane): `wr_focal_plane_info_get` gives each focal
+  plane's `offset_microns` from the nominal plane, which is the middle one
+  (OME marks none in focus; #42 step 5).
 - **Handles.** Plane and level handles belong to their slide: there is no
   function to free them; they stay valid until `wr_close` of the slide, which
   waits for calls in flight through them, and any use after that returns

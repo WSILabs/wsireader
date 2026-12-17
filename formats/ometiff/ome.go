@@ -146,6 +146,7 @@ func buildLevels(
 	baseSize wsireader.Size,
 	baseMPP wsireader.MPP,
 	oneFrameTileSize wsireader.Size,
+	strips *stripCache,
 ) ([]wsireader.Level, []omeLevel, error) {
 	valueLevels := make([]wsireader.Level, 0, len(pages))
 	engines := make([]omeLevel, 0, len(pages))
@@ -168,7 +169,7 @@ func buildLevels(
 			})
 			engines = append(engines, ti)
 		} else if isMultiStripJPEG(p) || isRawStrips(p) {
-			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
+			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), strips)
 			if err != nil {
 				return nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
 			}
@@ -220,8 +221,8 @@ type omeDirSpec struct {
 // images holds the value-type wsireader.Pyramid slice (public surface).
 // levels holds the per-(image, level) tile-read engines (private
 // dispatch table), image being a plane's image id: its position in the
-// flattened plane list (pyramid order, then channel order), which is the
-// pyramid index for brightfield. planeLevels holds each plane's levels in
+// flattened plane list (pyramid order, then channel and focal-plane
+// order), which is the pyramid index for brightfield. planeLevels holds each plane's levels in
 // the same order.
 type tiler struct {
 	md          OMEMetadata
@@ -238,6 +239,19 @@ type tiler struct {
 
 	// file is retained for Validate; may be nil for unit-test tilers.
 	file *tiff.File
+
+	// strips is the cache of assembled strip levels the stripImage levels
+	// share; nil for unit-test tilers.
+	strips *stripCache
+}
+
+// SetReadBudget sizes the cache of assembled strip levels to
+// 1/stripCacheShare of the Slide's read memory budget
+// (wsireader.WithMemoryBudget). The Slide calls it once at open.
+func (t *tiler) SetReadBudget(bytes int64) {
+	if t.strips != nil && bytes > 0 {
+		t.strips.setMaxBytes(bytes / stripCacheShare)
+	}
 }
 
 func (t *tiler) Format() wsireader.Format                      { return wsireader.FormatOMETIFF }

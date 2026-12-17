@@ -276,18 +276,20 @@ jobs:
           set -euo pipefail
           python -m pip install numpy pytest setuptools
           python/build_dev.sh
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v14/svs.tar" -o "$RUNNER_TEMP/svs.tar"
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v15/svs.tar" -o "$RUNNER_TEMP/svs.tar"
           mkdir -p "$RUNNER_TEMP/fixtures" && tar xf "$RUNNER_TEMP/svs.tar" -C "$RUNNER_TEMP/fixtures"
           # test_dicom.py needs only 3DHISTECH-JP2K (2.7 MB); stream the DICOM
           # tarball and extract just that folder, so nothing else hits disk.
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v14/dicom.tar" \
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v15/dicom.tar" \
             | tar x -C "$RUNNER_TEMP/fixtures" dicom/3DHISTECH-JP2K
           ls "$RUNNER_TEMP/fixtures/dicom/3DHISTECH-JP2K"
-          # test_channels.py and test_channels16.py need only the LuCa-7color
-          # crop (53 MB, 5 8-bit channels) and the XT375 crop (64 MB, 22 16-bit
-          # channels): stream ome-tiff.tar, extract those two.
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v14/ome-tiff.tar" \
-            | tar x -C "$RUNNER_TEMP/fixtures" ome-tiff/LuCa-7color_crop.ome.tiff ome-tiff/XT375_crop.ome.tif
+          # test_channels.py, test_channels16.py and test_zstack.py need only
+          # the LuCa-7color crop (53 MB, 5 8-bit channels), the XT375 crop
+          # (64 MB, 22 16-bit channels) and the retina_large crop (14 MB, 2
+          # channels x 64 focal planes): stream ome-tiff.tar, extract those.
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v15/ome-tiff.tar" \
+            | tar x -C "$RUNNER_TEMP/fixtures" ome-tiff/LuCa-7color_crop.ome.tiff ome-tiff/XT375_crop.ome.tif \
+              ome-tiff/retina_large_crop.ome.tiff
           ls -la "$RUNNER_TEMP/fixtures/ome-tiff"
           cd python
           WSIREADER_TESTDIR="$RUNNER_TEMP/fixtures" python -m pytest tests -p no:cacheprovider -v

@@ -114,6 +114,35 @@ func testChannelInfo(s uint64, pyramid, c int32) (samples, bitsStored, status in
 	return int(v.samples), int(v.bits_stored), int(st)
 }
 
+// testPyramidInfo is wr_pyramid_info_get's focal plane count and nominal
+// focal plane.
+func testPyramidInfo(s uint64, pyramid int32) (focalPlanes, nominal, status int) {
+	v := C.wr_pyramid_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_pyramid_info{}))}
+	st := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &v)
+	return int(v.focal_plane_count), int(v.nominal_focal_plane), int(st)
+}
+
+// testFocalPlaneInfo is wr_focal_plane_info_get's offset.
+func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int) {
+	v := C.wr_focal_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_focal_plane_info{}))}
+	st := wr_focal_plane_info_get(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(z), &v)
+	return float64(v.offset_microns), int(st)
+}
+
+// testDefaultPlane is wr_default_plane.
+func testDefaultPlane(s uint64) (uint64, int) {
+	var pl C.wr_plane
+	st := wr_default_plane(C.wr_slide(s), &pl)
+	return uint64(pl), int(st)
+}
+
+// testPlaneZ is wr_plane_info_get's channel and focal plane.
+func testPlaneZ(pl uint64) (c, z, status int) {
+	v := C.wr_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_plane_info{}))}
+	st := wr_plane_info_get(C.wr_plane(pl), &v)
+	return int(v.c), int(v.z), int(st)
+}
+
 // testPlaneInfo is wr_plane_info_get's samples and bits.
 func testPlaneInfo(pl uint64) (samples, bits, status int) {
 	v := C.wr_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_plane_info{}))}

@@ -203,3 +203,21 @@ refused:
   Description.
 - **The JPEG 2000 codec gives Gray8 or Gray16** from a 1-component
   codestream, which used to fail.
+
+## After step 5
+
+#42 step 5 (OME-TIFF focal planes; no API change) opens files that used to
+be refused:
+
+- **An OME-TIFF Z-stack opens with one plane per (channel, focal plane).**
+  `len(pyr.FocalPlanes)` can now be above 1 and `pyr.NominalFocalPlane`
+  above 0: code that took channel `c` as `pyr.Plane(c, 0)` should pass
+  `pyr.NominalFocalPlane` (or iterate the focal planes). The nominal plane
+  is the middle one; offsets are signed.
+- **Palette channel planes** (an intensity-ramp ColorMap) read as Gray8.
+- **A channel or Z pyramid stored only in strips** gets tiles of
+  `WithTileSize`, else 512 × 512.
+- **Assembled strip levels** live in a cache bounded by 1/8 of
+  `WithMemoryBudget`; reads are unchanged.
+- **One refusal message changed:** "planes of different bit depths"
+  (was "channels of different bit depths").

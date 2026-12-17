@@ -98,24 +98,24 @@ func planeCounts(m OMEImage, spp int) (c, z, t int) {
 	return c, max(m.SizeZ, 1), max(m.SizeT, 1)
 }
 
-// channelDirs maps the channel planes of a multi-plane main Image (c > 1
-// planes along C, or any Z or T) to the top-level TIFF directory holding
-// each: dirs[k] is channel k's. Only channels in separate 1-sample 8- or
-// 16-bit directories, at one focal plane and one time point, are read;
-// anything else is refused with an error wrapping
-// wsireader.ErrUnsupportedFormat that names what is missing and the #42
-// step that brings it.
+// planeDir is one stored plane of a main Image: channel c at focal plane z,
+// held by top-level TIFF directory dir.
+type planeDir struct{ c, z, dir int }
+
+// imagePlanes maps the planes of a multi-plane main Image (c > 1 planes
+// along C, or z > 1 along Z) to the top-level TIFF directory holding each,
+// in channel order, then focal-plane order. Only planes in separate
+// 1-sample 8- or 16-bit directories at one time point are read; anything
+// else is refused with an error wrapping wsireader.ErrUnsupportedFormat
+// that names what is missing.
 //
 // i is the Image's index, spp its base directory's samples per pixel and
 // rootUUID the <OME UUID>.
-func channelDirs(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]int, error) {
+func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]planeDir, error) {
 	refuse := func(parts ...string) error {
 		return fmt.Errorf("ome: image %d (%q): %s: %w", i, m.Name, strings.Join(parts, "; "), wsireader.ErrUnsupportedFormat)
 	}
 	var parts []string
-	if z > 1 {
-		parts = append(parts, fmt.Sprintf("%d focal planes: not yet supported, #42 step 5", z))
-	}
 	if t > 1 {
 		parts = append(parts, fmt.Sprintf("%d time points: wsireader has no time axis", t))
 	}
@@ -124,14 +124,27 @@ func channelDirs(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]int, error
 	default:
 		parts = append(parts, fmt.Sprintf("%s channels: pixel type not supported", typ))
 	}
-	if spp != 1 {
+	switch {
+	case spp != 1 && c > 1:
 		parts = append(parts, fmt.Sprintf("%d channels of %d samples each stored as separate planes: not supported", c, spp))
+	case spp != 1:
+		parts = append(parts, fmt.Sprintf("%d focal planes of %d samples each: not supported until a sample needs it (#42)", z, spp))
+	}
+	// Focal plane offsets come from PhysicalSizeZ: retina_large, the one Z
+	// sample, gives it and no <Plane PositionZ>.
+	if z > 1 && m.PhysicalSizeZ <= 0 {
+		parts = append(parts, fmt.Sprintf("%d focal planes without PhysicalSizeZ: not supported until a sample needs it (#42)", z))
+	}
+	// Without a DimensionOrder, which directory holds which (C, Z) pair is
+	// unknown (the schema requires the attribute).
+	if c > 1 && z > 1 && m.DimensionOrder == "" {
+		parts = append(parts, fmt.Sprintf("%d channels × %d focal planes without a DimensionOrder", c, z))
 	}
 	if len(parts) > 0 {
 		return nil, refuse(parts...)
 	}
 
-	planes, err := planeDirs(m, c, z, t)
+	dirs, err := planeDirs(m, c, z, t)
 	if err != nil {
 		return nil, refuse(err.Error())
 	}
@@ -141,12 +154,55 @@ func channelDirs(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]int, error
 			return nil, refuse(fmt.Sprintf("planes stored in another file (UUID %s): multi-file OME-TIFF not supported", td.UUID))
 		}
 	}
-	for k, d := range planes {
-		if d < 0 {
-			return nil, refuse(fmt.Sprintf("no <TiffData> gives channel %d's directory", k))
+	// planeDirs numbers the planes in DimensionOrder (first letter
+	// fastest); list them by (c, z) instead. T is 1 here.
+	size := map[byte]int{'C': c, 'Z': z, 'T': t}
+	stride := map[byte]int{}
+	n := 1
+	for _, ax := range []byte(m.dimensionOrder()[2:]) {
+		stride[ax] = n
+		n *= size[ax]
+	}
+	planes := make([]planeDir, 0, c*z)
+	for ci := 0; ci < c; ci++ {
+		for zi := 0; zi < z; zi++ {
+			d := dirs[ci*stride['C']+zi*stride['Z']]
+			if d < 0 {
+				return nil, refuse(planeMissing(c, z, ci, zi))
+			}
+			planes = append(planes, planeDir{c: ci, z: zi, dir: d})
 		}
 	}
 	return planes, nil
+}
+
+// planeMissing names the plane no <TiffData> maps.
+func planeMissing(c, z, ci, zi int) string {
+	switch {
+	case z == 1:
+		return fmt.Sprintf("no <TiffData> gives channel %d's directory", ci)
+	case c == 1:
+		return fmt.Sprintf("no <TiffData> gives focal plane %d's directory", zi)
+	}
+	return fmt.Sprintf("no <TiffData> gives channel %d focal plane %d's directory", ci, zi)
+}
+
+// nominalFocalPlane is the plane taken as nominal in a stack of z: the
+// middle one, the lower of the two middles when z is even. OME marks no
+// plane in focus. The middle follows BIF's convention, and on retina_large
+// (2 channels × 64 planes) both channels are lit there, where plane 0's
+// red channel is empty (#42 step 5, decided 2026-12-16).
+func nominalFocalPlane(z int) int { return (z - 1) / 2 }
+
+// focalPlanes lists an Image's z focal planes, each PhysicalSizeZ from the
+// next, offset from the nominal plane.
+func focalPlanes(m OMEImage, z int) []wsireader.FocalPlane {
+	nominal := nominalFocalPlane(z)
+	out := make([]wsireader.FocalPlane, z)
+	for zi := range out {
+		out[zi].OffsetMicrons = float64(zi-nominal) * m.PhysicalSizeZ
+	}
+	return out
 }
 
 // uuidKey normalizes a UUID for comparison, as tifffile does.
@@ -160,10 +216,7 @@ func uuidKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 // (PlaneCount 0) every plane from there on; a later TiffData overrides an
 // earlier one. dirs[n] is plane n's directory, -1 when no TiffData maps it.
 func planeDirs(m OMEImage, c, z, t int) ([]int, error) {
-	order := m.DimensionOrder
-	if order == "" {
-		order = "XYCZT" // required by the schema; any order numbers planes alike when only C > 1
-	}
+	order := m.dimensionOrder()
 	if len(order) != 5 || order[:2] != "XY" || !isPermutation(order[2:], "CZT") {
 		return nil, fmt.Errorf("DimensionOrder %q isn't XY followed by C, Z and T", m.DimensionOrder)
 	}
@@ -196,6 +249,16 @@ func planeDirs(m OMEImage, c, z, t int) ([]int, error) {
 		}
 	}
 	return dirs, nil
+}
+
+// dimensionOrder is the Image's DimensionOrder, or XYCZT when it has none:
+// the schema requires the attribute, and any order numbers the planes alike
+// when only one of C and Z is above 1 (imagePlanes refuses the rest).
+func (m OMEImage) dimensionOrder() string {
+	if m.DimensionOrder == "" {
+		return "XYCZT"
+	}
+	return m.DimensionOrder
 }
 
 func isPermutation(s, of string) bool {
@@ -269,7 +332,9 @@ func checkChannelPage(p *tiff.Page, littleEndian bool) (int, error) {
 	case !ok:
 		return 0, errors.New("no PhotometricInterpretation, want 1 (BlackIsZero)")
 	case ph == 3:
-		return 0, errors.New("palette (PhotometricInterpretation 3): not supported")
+		if err := checkIntensityPalette(p); err != nil {
+			return 0, err
+		}
 	case ph != 1:
 		return 0, fmt.Errorf("PhotometricInterpretation %d, want 1 (BlackIsZero)", ph)
 	}
@@ -285,4 +350,55 @@ func checkChannelPage(p *tiff.Page, littleEndian bool) (int, error) {
 		}
 	}
 	return int(bps), nil
+}
+
+// tagColorMap is the TIFF ColorMap tag (320): 3 × 2^BitsPerSample 16-bit
+// red, then green, then blue values.
+const tagColorMap = 320
+
+// checkIntensityPalette accepts a palette directory (PhotometricInterpretation
+// 3) whose samples are intensities: 8-bit, with a ColorMap that maps every
+// index to itself in each component it lights (index × 256 or × 257, which
+// is the index again in 8 bits) and leaves the other components 0 at every
+// index. Such a palette only tints a gray channel, so the stored indices
+// are read as Gray8 and the tint is left to the channel's color.
+//
+// Measured on retina_large.ome.tiff (#42 step 5), written by Bio-Formats:
+// every directory and SubIFD of channel 0 has red = index × 256 with green
+// and blue 0, channel 1 the same ramp in green, matching the OME channel
+// colors. Any other palette is refused: its indices aren't intensities.
+func checkIntensityPalette(p *tiff.Page) error {
+	bps, ok := p.BitsPerSample()
+	if !ok {
+		bps = 1 // the TIFF default
+	}
+	if bps != 8 {
+		return fmt.Errorf("palette (PhotometricInterpretation 3) with %d bits per sample: only 8-bit intensity palettes are read (#42)", bps)
+	}
+	cm, err := p.ScalarArrayU64(tagColorMap)
+	if err != nil {
+		return fmt.Errorf("palette (PhotometricInterpretation 3) without a readable ColorMap: %v", err)
+	}
+	if len(cm) != 3*256 {
+		return fmt.Errorf("palette ColorMap has %d values, want 768", len(cm))
+	}
+	lit := 0
+	for comp := 0; comp < 3; comp++ {
+		vals := cm[comp*256 : (comp+1)*256]
+		zero, ramp := true, true
+		for i, v := range vals {
+			zero = zero && v == 0
+			ramp = ramp && v>>8 == uint64(i)
+		}
+		switch {
+		case ramp && !zero:
+			lit++
+		case !zero:
+			return errors.New("palette (PhotometricInterpretation 3) whose ColorMap isn't an intensity ramp: indexed color isn't supported")
+		}
+	}
+	if lit == 0 {
+		return errors.New("palette (PhotometricInterpretation 3) whose ColorMap is all zero")
+	}
+	return nil
 }
