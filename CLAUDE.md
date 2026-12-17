@@ -333,6 +333,33 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   are now bounded by the directory count before allocating. #42 has no
   remaining step with a sample: MIRAX (channel mapping unresolved) and
   BIF/NDPI/DICOM Z (no samples) stay blocked.
+- **v0.85.0 (2026-12-17):** **DICOM focal planes (Z) + EDF pyramids**
+  (#85, #42 step 6). The wsitools session found a sample: a 3DHISTECH
+  Pannoramic MIDI scan from the DICOM WG-26 2025 Connectathon, every level
+  stored twice in one series, as a 5-plane TILED_FULL Z-stack 1 µm apart
+  and as its extended-depth-of-field image. They open as two pyramids, EDF
+  first (`Default()`, the thumbnail); the series splits only where EDF and
+  other levels share a size. New `Pyramid.ExtendedDepthOfField`, **C API
+  2.2** (`wr_pyramid_info.extended_depth_of_field`, appended at the 2.0
+  size, so no tail padding). Frame order measured and matched to PS3.3
+  C.7.6.17.3: along the row, down the columns, then through Z from the
+  glass toward the coverslip; plane z = frames [z·n, (z+1)·n) across
+  concatenation parts. Nominal = `(Z − 1) / 2` (the sharpest on the
+  sample); offsets `(z − nominal) × SpacingBetweenSlices`. Refused until a
+  sample needs them: TILED_SPARSE Z, differing plane counts, frames ≠
+  planes × tiles, missing/differing spacing, several optical paths,
+  fluorescence Z. Series selection counts EDF and Z levels apart (the
+  folder's partial copy no longer wins a tie). Review found a TILED_FULL
+  concatenation missing its **last** part opened with blank tiles
+  (3DHISTECH writes no In-concatenation Total Number): now refused by frame
+  count. Gates: all 25,494 tiles of each complete series vs pydicom frames
+  (item offsets), hash gate changed only the Z-stack sample.
+  wsi-fixtures v16 adds a reproducible crop (8192 × 4096, every plane and
+  level, both images, 294 tiles) that keeps the two-part concatenation
+  split inside a plane and 3DHISTECH's canned blank tile — a progressive
+  4:2:0 JPEG under the baseline transfer syntax. Found, not fixed: the
+  swapped thumbnail reports its Total Pixel Matrix size (2024 × 896 for an
+  896 × 2024 frame); DICOM `Level.MPP` is 0 everywhere.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.85.0] — 2026-12-17
+
 ### Added
 
 - **DICOM focal planes (Z) and extended-depth-of-field images** (#85, #42
@@ -70,9 +72,8 @@ is archived.
 - **The 3DHISTECH Z-stack against pydicom** (local only, 6.8 GB): all
   25,494 raw tiles of each complete series (50,988 in all), every plane
   and level of both pyramids, equal the frames pydicom reads from each
-  instance's items,
-  placed by the TILED_FULL order; that includes level 0's Z-stack, split
-  across two instances inside plane 3. At level 3 the EDF image and the
+  instance's items, placed by the TILED_FULL order; that includes level
+  0's Z-stack, split across two instances inside plane 3. At level 3 the EDF image and the
   middle plane show the same place.
 - **Synthetic Z-stack series** cover the two-pyramid layout, a
   concatenation splitting a plane, shared open files, each refusal, and
