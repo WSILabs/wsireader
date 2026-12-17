@@ -29,8 +29,8 @@ import (
 // directly via type-assertion on s.r (*Tiler is stored unwrapped in the
 // Slide for DICOM, with no fileCloser/mmapCloser wrapper).
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
-	for _, m := range t.notLevels {
-		p.Flag(wsireader.CheckInconsistentPyramid, 0, -1, m)
+	for _, n := range t.notLevels {
+		p.Flag(wsireader.CheckInconsistentPyramid, n.pyr, -1, n.msg)
 	}
 	// A Z-stack's focal planes share their levels' frames: check each
 	// level's frames once.

@@ -632,8 +632,10 @@ EDF image is sharper than any plane. No other local DICOM sample has an
 EDF instance. Decided 2026-12-17:
 
 - **Two pyramids, the EDF image first:** pyramid 0 (`Default()`, the
-  thumbnail) is the EDF image, pyramid 1 the Z-stack. A series that is all
-  EDF, or none, is one pyramid as before.
+  thumbnail) is the EDF image, pyramid 1 the Z-stack. The series splits
+  only where EDF and other levels share a size (found by the independent
+  review: an unconditional split would have cut a mixed pyramid in two);
+  otherwise it is one pyramid as before.
 - **A typed marker:** `Pyramid.ExtendedDepthOfField`, C API 2.2
   `wr_pyramid_info.extended_depth_of_field` and the metadata JSON key,
   Python `Pyramid.extended_depth_of_field`.
@@ -641,7 +643,9 @@ EDF instance. Decided 2026-12-17:
   offsets `(z − nominal) × Spacing Between Slices`, growing toward the
   coverslip (TILED_FULL's frame order, PS3.3 C.7.6.17.3).
 - **Series selection** counts EDF and other levels apart and skips a
-  concatenation missing a part, so the folder opens a complete series
+  concatenation missing a part (for TILED_FULL, its frame count: 3DHISTECH
+  writes no In-concatenation Total Number, so a missing last part showed
+  nowhere else; found by the review), so the folder opens a complete series
   (`LevelCount` 20) rather than the partial one (17).
 - **Refused until a sample exists:** TILED_SPARSE Z (per-frame Z
   offsets), levels with different plane counts, frames that aren't planes

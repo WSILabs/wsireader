@@ -155,9 +155,16 @@ type series struct {
 	// Z-stack second when a scanner stores both (#85).
 	pyrs       []pyramidInfo
 	associated []assocInfo
-	// notLevels describes VOLUME instances left out of the pyramid because
-	// they cover a different extent than level 0 (reported by Validate).
-	notLevels []string
+	// notLevels describes VOLUME instances left out of a pyramid because
+	// they cover a different extent than its level 0 (reported by
+	// Validate).
+	notLevels []notLevel
+}
+
+// notLevel is a VOLUME instance left out of pyramid pyr, and why.
+type notLevel struct {
+	pyr int
+	msg string
 }
 
 // levels returns pyramid 0's first plane: the levels metadata and the ICC
@@ -168,12 +175,13 @@ func (s series) levels() []levelInfo { return s.pyrs[0].planes[0] }
 // sorts VOLUME instances into pyramids of levels (largest first), and
 // classifies LABEL/OVERVIEW/THUMBNAIL as associated images.
 //
-// A series whose VOLUME instances are partly extended depth of field
-// (EDF) and partly not stores two images of the slide: 3DHISTECH writes
-// each level twice, as a Z-stack and as its EDF composite, at the same
-// size (#85). They open as two pyramids, the EDF one first (pyramid 0,
-// what Default() shows). A series that is all one or the other is one
-// pyramid.
+// A series whose extended-depth-of-field (EDF) and other VOLUME instances
+// share a level size stores two images of the slide: 3DHISTECH writes each
+// level twice, as a Z-stack and as its EDF composite (#85). They open as
+// two pyramids, the EDF one first (pyramid 0, what Default() shows).
+// Otherwise the series is one pyramid, as before #85, marked EDF when
+// every level is: no sample mixes EDF and other levels of different sizes,
+// and splitting them would leave pyramids without their larger levels.
 func assembleSeries(insts []idicom.Instance) (series, error) {
 	var s series
 	var edf, other []idicom.Instance
@@ -195,29 +203,63 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 	if len(edf)+len(other) == 0 {
 		return series{}, fmt.Errorf("dicom: no VOLUME level in series")
 	}
-	for _, g := range []struct {
+	type group struct {
 		vols []idicom.Instance
 		edf  bool
-	}{{edf, true}, {other, false}} {
-		if len(g.vols) == 0 {
-			continue
-		}
+	}
+	groups := []group{{append(edf, other...), len(other) == 0}}
+	split := sharesSize(edf, other)
+	if split {
+		groups = []group{{edf, true}, {other, false}}
+	}
+	for _, g := range groups {
 		p, dropped, err := assemblePyramid(g.vols)
 		if err != nil {
-			if len(edf) > 0 && len(other) > 0 {
-				kind := "Z-stack"
-				if g.edf {
-					kind = "extended-depth-of-field"
+			if split {
+				kind := "extended-depth-of-field"
+				if !g.edf {
+					kind = "Z-stack"
+					if !hasFocalPlanes(levelsOf(g.vols)) {
+						kind = "non-EDF"
+					}
 				}
 				return series{}, fmt.Errorf("%s pyramid: %w", kind, err)
 			}
 			return series{}, err
 		}
 		p.edf = g.edf
+		for _, m := range dropped {
+			s.notLevels = append(s.notLevels, notLevel{pyr: len(s.pyrs), msg: m})
+		}
 		s.pyrs = append(s.pyrs, p)
-		s.notLevels = append(s.notLevels, dropped...)
 	}
 	return s, nil
+}
+
+// sharesSize reports whether an instance of a and one of b have the same
+// total pixel matrix size.
+func sharesSize(a, b []idicom.Instance) bool {
+	type size struct{ w, h int }
+	seen := map[size]bool{}
+	for _, in := range a {
+		seen[size{in.TotalCols, in.TotalRows}] = true
+	}
+	for _, in := range b {
+		if seen[size{in.TotalCols, in.TotalRows}] {
+			return true
+		}
+	}
+	return false
+}
+
+// levelsOf wraps instances as levels, for checks that look at one
+// instance at a time.
+func levelsOf(insts []idicom.Instance) []levelInfo {
+	out := make([]levelInfo, len(insts))
+	for i, in := range insts {
+		out[i] = levelInfo{inst: in}
+	}
+	return out
 }
 
 // assemblePyramid sorts one pyramid's VOLUME instances into levels,
@@ -435,6 +477,17 @@ func mergeConcatenation(parts []idicom.Instance) (levelInfo, error) {
 		}
 		merged.NumFrames += p.NumFrames
 		merged.FramePositions = append(merged.FramePositions, p.FramePositions...)
+	}
+	// A TILED_FULL image is every tile of every focal plane (PS3.3
+	// C.7.6.17.3), so its frames are counted: without In-concatenation
+	// Total Number (3DHISTECH writes none), a missing last part shows only
+	// here, and its tiles would otherwise read blank.
+	if !first.Sparse() {
+		tiles := ceilDiv(first.TotalCols, first.TileCols) * ceilDiv(first.TotalRows, first.TileRows)
+		if want := max(first.FocalPlanes, 1) * tiles; merged.NumFrames != want {
+			return fail("its %d parts hold %d frames, not %d focal plane(s) × %d tiles (a part is missing?)",
+				len(parts), merged.NumFrames, max(first.FocalPlanes, 1), tiles)
+		}
 	}
 	return levelInfo{inst: merged, parts: parts}, nil
 }

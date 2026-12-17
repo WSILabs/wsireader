@@ -26,8 +26,9 @@ is archived.
   - **Two pyramids:** 3DHISTECH stores every level twice, as the Z-stack
     and as its extended-depth-of-field (EDF) image, at the same size. The
     EDF image opens as pyramid 0 (what `Default()` and the thumbnail show;
-    sharper than any single plane), the Z-stack as pyramid 1. A series
-    with no EDF instance, or only EDF ones, is one pyramid as before.
+    sharper than any single plane), the Z-stack as pyramid 1. The series
+    splits only where EDF and other levels share a size; otherwise it is
+    one pyramid as before, marked EDF when every level is.
   - **`Pyramid.ExtendedDepthOfField`** marks an EDF image. **C API 2.2**
     (additive) adds `wr_pyramid_info.extended_depth_of_field` and the
     metadata JSON key `extended_depth_of_field`; Python adds
@@ -55,11 +56,21 @@ is archived.
   levels and was opened, then refused. The complete series now wins, 20
   to 17. Brightfield and fluorescence series count as before.
 
+### Fixed
+
+- **A TILED_FULL DICOM concatenation missing its last part is refused**
+  (#85). Without In-concatenation Total Number, which 3DHISTECH doesn't
+  write, only the frame count shows the loss. Such a level used to open
+  with its last tiles reading blank; now it fails to open, wrapping
+  `ErrUnsupportedFormat` ("a part is missing?"), and doesn't count in
+  series selection. Sparse concatenations were already checked.
+
 ### Tests
 
 - **The 3DHISTECH Z-stack against pydicom** (local only, 6.8 GB): all
-  25,494 raw tiles of both complete series, every plane and level of both
-  pyramids, equal the frames pydicom reads from each instance's items,
+  25,494 raw tiles of each complete series (50,988 in all), every plane
+  and level of both pyramids, equal the frames pydicom reads from each
+  instance's items,
   placed by the TILED_FULL order; that includes level 0's Z-stack, split
   across two instances inside plane 3. At level 3 the EDF image and the
   middle plane show the same place.

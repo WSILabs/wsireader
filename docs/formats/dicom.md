@@ -117,13 +117,14 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   then through the focal planes from the glass toward the coverslip (PS3.3
   C.7.6.17.3). Plane z of a level is frames [z·n, (z+1)·n) of its n tiles,
   counted across the parts of a concatenation.
-- **Pyramids:** a series whose VOLUME instances are partly EDF opens as two
-  pyramids: the EDF image first (pyramid 0, what `Default()` and the
+- **Pyramids:** a series whose EDF and other VOLUME instances share a
+  level size opens as two pyramids: the EDF image first (pyramid 0, what `Default()` and the
   thumbnail show; it is sharper than any single plane), then the Z-stack,
   with one plane per focal plane (`Plane(0, z)`). `Pyramid.ExtendedDepthOfField`
-  marks the EDF pyramid. A series that is all EDF, or all not, is one
-  pyramid as before; an all-EDF one is marked. No other local DICOM
-  sample has an EDF instance.
+  marks the EDF pyramid. Otherwise the series is one pyramid as before,
+  marked EDF when every level is: no sample mixes EDF and other levels of
+  different sizes, and splitting them would leave pyramids without their
+  larger levels. No other local DICOM sample has an EDF instance.
 - **Focal planes:** `FocalPlanes[z].OffsetMicrons` is (z − nominal) × the
   spacing, growing toward the coverslip. The file marks no plane in focus,
   so the nominal plane is the middle one, (Z − 1) / 2, as for OME-TIFF:
@@ -138,13 +139,15 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   tiles, a missing, non-positive or differing Spacing Between Slices, Z
   with several optical paths, and fluorescence focal planes (even one
   path, which would otherwise open as brightfield).
-- **Checked:** all 25,494 raw tiles of both complete series (every plane
-  and level of both pyramids) equal pydicom's frames, read from each
+- **Checked:** all 25,494 raw tiles of each complete series (50,988 in
+  all; every plane and level of both pyramids) equal pydicom's frames, read from each
   instance's items and placed by the TILED_FULL order; at level 3 the EDF
   image and the middle plane register (mean absolute difference 3.4,
   against 33.7 shifted by 512 px).
 - **Series in the sample's folder:** 5 Series Instance UIDs from one scan.
-  Two are complete (22 VOLUME instances each, identical frames). One is a
+  Two are complete (21 VOLUME instances each, 10 EDF and 11 Z-stack, as
+  level 0's Z-stack is in two parts, plus a label, an overview and a
+  thumbnail; identical frames). One is a
   partial copy: it holds only the second part of level 0's Z-stack
   concatenation and lacks two Z-stack levels, so it doesn't open (a
   missing part is refused, as always), and its UID sorts first. The others
@@ -217,7 +220,7 @@ when it has no VOLUME instance.
 | `SeriesDescription` | `series_description` | Series Description `(0008,103E)` |
 | `SeriesNumber` + `HasSeriesNumber` | `series_number` (`null` when absent, empty or not an integer) | Series Number `(0020,0011)` |
 | `InstanceCount` | `instance_count` | WSM instances in the series (all roles) |
-| `LevelCount` | `volume_level_count` | pyramid levels over the series' pyramids: distinct VOLUME sizes, EDF and other instances counted apart (a concatenation's parts and a fluorescence series' optical paths count once, #42 step 4; a concatenation missing a part doesn't count, #85) |
+| `LevelCount` | `volume_level_count` | pyramid levels over the series' pyramids: distinct VOLUME sizes, EDF and other instances counted apart (a concatenation's parts and a fluorescence series' optical paths count once, #42 step 4; a concatenation missing a part doesn't count, #85, when the loss shows: a gap in the frame offsets, fewer parts than In-concatenation Total Number, or a TILED_FULL frame count short of every tile) |
 | `Roles` | `roles` | ImageType roles present, in the order VOLUME, LABEL, OVERVIEW, THUMBNAIL |
 | `OpenPath` | `open_path` | Absolute path of the level-0 VOLUME file (else the first file); opening it opens this series |
 | `Dominant` | `dominant` | The series `OpenFile(folder)` opens |

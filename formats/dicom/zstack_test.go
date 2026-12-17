@@ -217,4 +217,65 @@ func TestLevelCountZStack(t *testing.T) {
 	if uid := dominantSeriesUID(append(partial, insts...)); uid != "S" {
 		t.Errorf("dominant = %q, want the complete series", uid)
 	}
+
+	// Without In-concatenation Total Number (3DHISTECH writes none), a
+	// missing last part shows only in the frame count: it doesn't count as
+	// a level, and the series doesn't open (its tiles would read blank).
+	var noLast []idicom.Instance
+	for _, in := range insts {
+		if in.Path != "z0b" {
+			in.SeriesUID = "A"
+			noLast = append(noLast, in)
+		}
+	}
+	if n := levelCount(noLast); n != 3 {
+		t.Errorf("series missing its last part: %d levels, want 3", n)
+	}
+	if uid := dominantSeriesUID(append(noLast, insts...)); uid != "S" {
+		t.Errorf("dominant = %q, want the complete series", uid)
+	}
+	_, blobs := zSeries(t)
+	if _, err := openSeriesFromInstances(noLast, blobOpener(blobs, nil)); err == nil ||
+		!strings.Contains(err.Error(), "3 frames, not 3 focal plane(s) × 2 tiles (a part is missing?)") || !errors.Is(err, wsireader.ErrUnsupportedFormat) {
+		t.Errorf("open without the last part: %v", err)
+	}
+}
+
+// EDF and other levels split into two pyramids only when they share a
+// size (the 3DHISTECH layout); otherwise the series is one pyramid, as
+// before #85, marked EDF only when every level is.
+func TestEDFSplitOnlyOnSharedSize(t *testing.T) {
+	_, blobs := zSeries(t)
+	e0 := zInst("e0", 4, 2, 1, true)
+	e0.PixelData = locate(t, blobs["e0"])
+	z1 := zInst("z1", 2, 1, 1, false) // single-plane, 2×1
+	z1.NumFrames = 1
+	z1.PixelData = locate(t, blobs["z1"])
+	tl, err := openSeriesFromInstances([]idicom.Instance{z1, e0}, blobOpener(blobs, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tl.Close()
+	p := tl.Pyramids()
+	if len(p) != 1 || p[0].ExtendedDepthOfField || len(p[0].Planes[0].Levels) != 2 {
+		t.Errorf("EDF level 0 + other level 1: %d pyramids, EDF %v; want one 2-level pyramid, not marked", len(p), p[0].ExtendedDepthOfField)
+	}
+}
+
+// A VOLUME instance left out of the Z-stack pyramid (a different extent)
+// is reported under pyramid 1.
+func TestNotLevelPyramid(t *testing.T) {
+	insts, _ := zSeries(t)
+	for i := range insts {
+		insts[i].ImagedVolumeWidth, insts[i].ImagedVolumeHeight = 1, 0.5
+	}
+	odd := zInst("zx", 1, 1, 3, false)
+	odd.ImagedVolumeWidth, odd.ImagedVolumeHeight = 0.5, 0.5
+	s, err := assembleSeries(append(insts, odd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.notLevels) != 1 || s.notLevels[0].pyr != 1 || !strings.Contains(s.notLevels[0].msg, "zx") {
+		t.Errorf("left out: %+v, want zx under pyramid 1", s.notLevels)
+	}
 }

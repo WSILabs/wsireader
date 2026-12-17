@@ -81,7 +81,7 @@ func TestZStack3DHISTECH(t *testing.T) {
 
 	// Raw tiles against pydicom: each instance's frames read from its items
 	// and placed by the TILED_FULL order (row, column, then focal plane from
-	// the glass; PS3.3 C.7.6.17.3). All 25,494 tiles of both complete series
+	// the glass; PS3.3 C.7.6.17.3). All 25,494 tiles of each complete series
 	// matched when this was written; these are pinned. Plane 3's tiles
 	// (29,44) and (30,44) are level 0's frames 11544 and 11545: the last of
 	// the concatenation's first part and the first of its second.

@@ -366,8 +366,9 @@ WR_API int wr_close(wr_slide s);
  * series wr_open(folder) opens, the one with the most levels.
  * volume_level_count counts the levels of every pyramid of the series: an
  * extended-depth-of-field pyramid and a Z-stack of 10 levels each count 20
- * (API 2.2), and a level split across instances with one missing doesn't
- * count. A folder without WSM instances lists no
+ * (API 2.2), and a level split across instances doesn't count when one is
+ * found missing (a gap in its frames, fewer parts than its stated total, or
+ * a TILED_FULL level short of tiles). A folder without WSM instances lists no
  * series. Unreadable path -> WR_ERR_IO; a file that isn't a DICOM WSM
  * instance -> WR_ERR_FORMAT.
  *

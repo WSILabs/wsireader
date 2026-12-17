@@ -48,7 +48,7 @@ type Tiler struct {
 	meta       wsireader.Metadata
 	dmeta      Metadata // format-specific (Task 8)
 	icc        []byte
-	notLevels  []string // VOLUME instances left out of the pyramid (Validate)
+	notLevels  []notLevel // VOLUME instances left out of a pyramid (Validate)
 	closers    []func() error
 	sources    []string // level instance files, as opened; frameIndex.source indexes it
 }
