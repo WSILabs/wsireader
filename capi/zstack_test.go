@@ -69,11 +69,11 @@ func TestFocalPlanes(t *testing.T) {
 	}
 }
 
-// API 2.2's extended_depth_of_field on the DICOM Z-stack of #85 (local
-// only): an EDF pyramid, then a Z-stack of 5 planes 1 µm apart, nominal
-// z = 2. A 2.0-sized wr_pyramid_info doesn't get the field.
+// API 2.2's extended_depth_of_field on the DICOM Z-stack of #85, as cropped
+// in wsi-fixtures v16: an EDF pyramid, then a Z-stack of 5 planes 1 µm
+// apart, nominal z = 2. A 2.0-sized wr_pyramid_info doesn't get the field.
 func TestDICOMZStack(t *testing.T) {
-	_, h := openSlide(t, "dicom/3DHISTECH-ZSTACK")
+	_, h := openSlide(t, "dicom/3DHISTECH-ZSTACK-crop")
 	for pi, want := range []struct{ edf, z, nominal int }{{1, 1, 0}, {0, 5, 2}} {
 		edf, old, st := testPyramidEDF(h, int32(pi))
 		if st != statusOK || edf != want.edf || old != 7 {

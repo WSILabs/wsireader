@@ -112,7 +112,12 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   EDF image: `YES`, one plane, Number of Focal Planes (0048,0013) 5 and
   Distance Between Focal Planes (0048,0014) 1 µm. No instance gives a
   plane's Z offset (no Plane Position (Slide) under TILED_FULL). The label,
-  overview and thumbnail are single images; the thumbnail is EDF.
+  overview and thumbnail are single images; the thumbnail is EDF and
+  pictures the whole slide area (about 22 × 50 mm), not the scanned
+  region, with its Total Pixel Matrix columns and rows swapped against its
+  frame. Blank tiles at levels 0–3 are one canned JPEG, progressive 4:2:0,
+  under the baseline transfer syntax (every other frame is baseline 4:2:2);
+  it decodes.
 - **Frame order:** TILED_FULL frames run along each row, down the rows,
   then through the focal planes from the glass toward the coverslip (PS3.3
   C.7.6.17.3). Plane z of a level is frames [z·n, (z+1)·n) of its n tiles,
@@ -144,6 +149,12 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   instance's items and placed by the TILED_FULL order; at level 3 the EDF
   image and the middle plane register (mean absolute difference 3.4,
   against 33.7 shifted by 512 px).
+- **CI fixture:** `dicom/3DHISTECH-ZSTACK-crop` (wsi-fixtures v16):
+  8192 × 4096 px of level 0 at (0, 16384), every focal plane of every
+  level, the series' structure kept (level 0's Z-stack in two parts, the
+  canned blank tiles in column 0, the label, overview and thumbnail).
+  Levels 0–4 keep the source's frames; levels 5–9 are re-encoded. All 294
+  raw tiles equal pydicom's frames.
 - **Series in the sample's folder:** 5 Series Instance UIDs from one scan.
   Two are complete (21 VOLUME instances each, 10 EDF and 11 Z-stack, as
   level 0's Z-stack is in two parts, plus a label, an overview and a

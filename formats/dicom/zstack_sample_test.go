@@ -140,3 +140,96 @@ func TestZStack3DHISTECH(t *testing.T) {
 		t.Errorf("Validate: %v %+v", err, r)
 	}
 }
+
+// 3DHISTECH-ZSTACK-crop (wsi-fixtures v16, CC BY 4.0): the same series cut
+// to 8192×4096 px of level 0 at (0, 16384), every focal plane of every
+// level, structure kept (scripts/make_dicom_zstack_crop.py). Levels 0–4
+// keep the source's frames, including 3DHISTECH's canned blank tile (a
+// progressive JPEG under the baseline transfer syntax) in column 0 of level
+// 0; levels 5–9 are re-encoded. Level 0's Z-stack is a two-part
+// concatenation (117 + 43 frames) split inside focal plane 3, without
+// In-concatenation Total Number.
+func TestZStackCrop(t *testing.T) {
+	base := os.Getenv("WSIREADER_TESTDIR")
+	if base == "" {
+		t.Skip("WSIREADER_TESTDIR not set")
+	}
+	dir := filepath.Join(base, "dicom", "3DHISTECH-ZSTACK-crop")
+	if _, err := os.Stat(dir); err != nil {
+		t.Skipf("fixture absent: %v", err)
+	}
+	s, err := wsireader.OpenFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pyrs := s.Pyramids()
+	if len(pyrs) != 2 || !pyrs[0].ExtendedDepthOfField || pyrs[1].ExtendedDepthOfField {
+		t.Fatalf("%d pyramids; want the EDF pyramid, then the Z-stack", len(pyrs))
+	}
+	z := pyrs[1]
+	wantZ := []wsireader.FocalPlane{{OffsetMicrons: -2}, {OffsetMicrons: -1}, {OffsetMicrons: 0}, {OffsetMicrons: 1}, {OffsetMicrons: 2}}
+	if !reflect.DeepEqual(z.FocalPlanes, wantZ) || z.NominalFocalPlane != 2 || len(z.Planes) != 5 {
+		t.Errorf("Z-stack: focal planes %v, nominal %d, %d planes", z.FocalPlanes, z.NominalFocalPlane, len(z.Planes))
+	}
+	for _, p := range pyrs {
+		if n := p.LevelCount(); n != 10 || p.Size() != (wsireader.Size{W: 8192, H: 4096}) {
+			t.Errorf("pyramid %d: %d levels, %v", p.Index, n, p.Size())
+		}
+	}
+	if d := s.Default(); d.Pyramid().Index != 0 {
+		t.Errorf("Default() is in pyramid %d, want the EDF pyramid", d.Pyramid().Index)
+	}
+
+	// Raw tiles against pydicom's frames placed in TILED_FULL order (all
+	// 294 matched when this was written). Plane 3's tiles (4,2) and (5,2)
+	// are level 0's frames 116 and 117, either side of the concatenation
+	// split; (0,0) at level 0 is the canned blank tile, in every plane.
+	const canned = "4ae5c657f85e7949c45c07e6dc3e6d0d90f8b7359b7cfdadd82feb32bb969b57"
+	for _, c := range []struct {
+		pyr, z, level, tx, ty int
+		sha                   string
+	}{
+		{0, 0, 0, 0, 0, canned},
+		{1, 0, 0, 0, 3, canned},
+		{0, 0, 0, 7, 1, "19c4d92632713898dd10f1a32b1228e3c482ad46ae9a92a03b7dcf6ea9a00eca"},
+		{1, 3, 0, 4, 2, "c2b74443f20eb6708bb1d2949b4a766490faad77aa768387cc5468a122762a9d"},
+		{1, 3, 0, 5, 2, "c19b77a258bcca9caf04c13d5eef6728defcd5b02cd76840d5f5250dacbb8d1d"},
+		{1, 2, 1, 3, 1, "adf391836b19a8436a2308dc8f468e288674a3d2fcd4351ebf79133816d7f13f"},
+		{1, 4, 5, 0, 0, "ae4f22e149900bb35539c4afa451f65ee9f5ade52efd4098cbb0b5e65364badd"},
+		{0, 0, 9, 0, 0, "ddea6067303de23786e5d56fbdba09a9c9013c62765ecb3483d7e487d19b7037"},
+		{1, 0, 9, 0, 0, "a85c704315607f8dbde787ba7b428d0c2bade32c1f7f963d604074bebfba41ce"},
+	} {
+		q, err := pyrs[c.pyr].Plane(0, c.z)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := q.Levels[c.level].Tile(c.tx, c.ty)
+		if err != nil {
+			t.Errorf("pyramid %d z %d level %d (%d,%d): %v", c.pyr, c.z, c.level, c.tx, c.ty, err)
+			continue
+		}
+		if h := sha256.Sum256(b); hex.EncodeToString(h[:]) != c.sha {
+			t.Errorf("pyramid %d z %d level %d (%d,%d): sha256 %x, want %s", c.pyr, c.z, c.level, c.tx, c.ty, h, c.sha)
+		}
+	}
+
+	// The canned blank tile decodes (progressive, though the transfer syntax
+	// says baseline) to white.
+	q, _ := z.Plane(0, 0)
+	img, err := q.Levels[0].DecodedTile(0, 0)
+	if err != nil {
+		testutil.SkipIfNoDecode(t, err)
+		t.Fatal(err)
+	}
+	for i, v := range img.Pix {
+		if v < 250 {
+			t.Fatalf("canned blank tile: byte %d is %d, want white", i, v)
+		}
+	}
+
+	r, err := wsireader.ValidateFile(dir)
+	if err != nil || !r.OK() || len(r.Findings) != 0 {
+		t.Errorf("Validate: %v %+v", err, r)
+	}
+}

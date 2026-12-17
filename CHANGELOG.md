@@ -77,6 +77,13 @@ is archived.
 - **Synthetic Z-stack series** cover the two-pyramid layout, a
   concatenation splitting a plane, shared open files, each refusal, and
   series ranking with a partial copy.
+- **New public fixture:** `dicom/3DHISTECH-ZSTACK-crop` (wsi-fixtures v16,
+  CC BY 4.0): 8192 × 4096 px of level 0, every focal plane of every level
+  of both images, structure kept: level 0's Z-stack in two parts split
+  inside a plane, and 3DHISTECH's canned blank tile (a progressive JPEG
+  under the baseline transfer syntax). Levels 0–4 keep the source's
+  frames; levels 5–9 are re-encoded. All 294 raw tiles equal pydicom's
+  frames; Go, C API and Python tests pin them in CI.
 
 ## [0.84.0] — 2026-12-16
 

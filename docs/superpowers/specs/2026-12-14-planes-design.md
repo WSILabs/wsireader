@@ -434,7 +434,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **shipped, v0.83.0** |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **shipped, v0.83.0** |
 | 5 | OME-TIFF Z | retina_large (crop in wsi-fixtures v15) | tifffile, bit-exact; the palette measured first (a ramp: indices are intensities) | **shipped, v0.84.0** |
-| 6 | DICOM Z (TILED_FULL, every plane in one instance) and its EDF image as a second pyramid (#85) | 3DHISTECH WG-26 Connectathon Z-stack (local; a crop for wsi-fixtures to follow) | pydicom frames by the TILED_FULL order, bit-exact | **implemented** (`feat/42-step6`) |
+| 6 | DICOM Z (TILED_FULL, every plane in one instance) and its EDF image as a second pyramid (#85) | 3DHISTECH WG-26 Connectathon Z-stack (local; crop in wsi-fixtures v16) | pydicom frames by the TILED_FULL order, bit-exact | **implemented** (`feat/42-step6`) |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
 | blocked | BIF, NDPI Z; DICOM TILED_SPARSE Z | none | no samples; the API takes them when they come | |
 
@@ -651,9 +651,15 @@ EDF instance. Decided 2026-12-17:
   offsets), levels with different plane counts, frames that aren't planes
   × tiles, a missing or differing Spacing Between Slices, Z with channels,
   and fluorescence focal planes.
-- **CI fixture:** a crop of this file, everything else preserved and the
-  thumbnail regenerated, to come in wsi-fixtures; until then the sample
-  is local and CI runs synthetic series.
+- **CI fixture (wsi-fixtures v16):** a crop of one complete series,
+  8192 × 4096 px of level 0 at (0, 16384), everything else preserved.
+  Levels 0–4 keep the source's frames (the crop's corner falls on a tile
+  corner there), including 3DHISTECH's canned blank tile, a progressive
+  JPEG under the baseline transfer syntax; levels 5–9 are re-encoded into
+  1024 × 1024 frames (decided 2026-12-17, over a lossless crop into smaller
+  frames). The thumbnail is kept as scanned (decided 2026-12-17): it
+  pictures the whole slide, not the scanned region, so the crop doesn't
+  change it, and it keeps its swapped matrix size.
 
 ## Migration (step 0)
 

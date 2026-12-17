@@ -1,7 +1,8 @@
 """A DICOM Z-stack (#85): 3DHISTECH stores each level twice, as a 5-plane
 Z-stack 1 um apart and as its extended-depth-of-field (EDF) image. They open
-as two pyramids, the EDF one first. Local only (6.8 GB); the raw tile hash is
-pydicom's frame (TILED_FULL order, PS3.3 C.7.6.17.3)."""
+as two pyramids, the EDF one first. The fixture is the wsi-fixtures v16 crop
+(8192 x 4096 of level 0); the raw tile hash is pydicom's frame (TILED_FULL
+order, PS3.3 C.7.6.17.3)."""
 import hashlib
 import os
 import pathlib
@@ -10,7 +11,7 @@ import pytest
 
 from wsireader import FocalPlane, Slide
 
-ZSTACK = "dicom/3DHISTECH-ZSTACK"
+ZSTACK = "dicom/3DHISTECH-ZSTACK-crop"
 
 
 @pytest.fixture(scope="module")
@@ -36,7 +37,8 @@ def test_pyramids(zstack):
 
 
 def test_plane_tile(zstack):
-    # Focal plane 3, level 0, tile (30, 44): frame 11545, the first of the
+    # Focal plane 3, level 0, tile (5, 2): frame 117, the first of the
     # level's second concatenation part.
-    tile = zstack.pyramids[1].plane(0, 3).levels[0].tile(30, 44)
-    assert hashlib.sha256(tile).hexdigest() == "4218af334649c160523127b92ff79fc75762b3cd9a244587b93d06d1e1c44a3d"
+    tile = zstack.pyramids[1].plane(0, 3).levels[0].tile(5, 2)
+    assert hashlib.sha256(tile).hexdigest() == "c19b77a258bcca9caf04c13d5eef6728defcd5b02cd76840d5f5250dacbb8d1d"
+    assert zstack.pyramids[1].size == zstack.pyramids[0].size == (8192, 4096)
