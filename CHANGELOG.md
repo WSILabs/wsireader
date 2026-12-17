@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.84.0] — 2026-12-16
+
 ### Added
 
 - **OME-TIFF focal planes (Z)** (#42 step 5). An OME Image stored as one
@@ -48,14 +50,6 @@ is archived.
     and palettes of 16-bit samples. Time points stay refused (no time
     axis).
 
-### Fixed
-
-- **An OME Image claiming more planes than the file has directories** is
-  refused at open. A tiny file with a huge `SizeC` (since step 1) or
-  `SizeZ` made the reader allocate a plane table of that size: a panic
-  (`makeslice: len out of range`) that ended a C or Python caller's
-  process, or gigabytes before a refusal.
-
 ### Changed
 
 - **Assembled strip levels are cached within the memory budget.** An OME
@@ -66,6 +60,33 @@ is archived.
   planes (538 MB assembled) stays within it; an evicted level is assembled
   again when next read. Every other sample's stripped levels still fit
   whole (LuCa-7color 88 MB, Leica-2 48.5 MB).
+
+### Fixed
+
+- **An OME Image claiming more planes than the file has directories** is
+  refused at open. A tiny file with a huge `SizeC` (since step 1) or
+  `SizeZ` made the reader allocate a plane table of that size: a panic
+  (`makeslice: len out of range`) that ended a C or Python caller's
+  process, or gigabytes before a refusal.
+
+### Tests
+
+- **retina_large against tifffile** (local): every decoded tile and every
+  whole level of all 192 planes (both pyramids) matches tifffile bit for
+  bit, at 512- and 200-pixel tiles (3,200 and 15,680 hashes).
+  `DisplayDefaults` and level-0 composites (add and max) at four focal
+  planes of each pyramid match a NumPy reference, including plane 0, where
+  the red channel is empty.
+- **Synthetic Z-stacks** (`formats/ometiff/testdata/make_zstack.py`) cover
+  gray and palette stacks, both `DimensionOrder` mappings, palettes in
+  tiles, `WithTileSize`, a strip-only Z pyramid after a tiled one, and the
+  indexed-palette and too-many-planes refusals. The strip cache has unit
+  tests, including that `WithMemoryBudget` reaches it.
+- **New public fixture:** `ome-tiff/retina_large_crop.ome.tiff`
+  (wsi-fixtures v15, CC BY 4.0): a 576 × 384 crop of every plane and level
+  of retina_large, reproducible from the full file. Per-level digests over
+  all planes, composites, the C API and the Python binding are pinned to
+  tifffile and NumPy on it.
 
 ## [0.83.0] — 2026-12-16
 

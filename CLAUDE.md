@@ -311,6 +311,28 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   every time (an `OpenFile` fall-through that swallowed DICOM messages, a
   single-path regression, NDPI's padded fallback); `go test -race ./...`
   can exhaust this machine's memory, so use `-p 2`.
+- **v0.84.0 (2026-12-16):** **OME-TIFF focal planes (Z)** (#42 step 5).
+  An OME Image stored as one 1-sample directory per (channel, focal plane)
+  opens as one pyramid with a plane per pair, mapped from `<TiffData>` in
+  `DimensionOrder`: retina_large (2 ch × 64 planes, plus Imaris' 2 × 32
+  second level as a second pyramid). Nominal plane = the middle one,
+  `(Z − 1) / 2`; offsets `(z − nominal) × PhysicalSizeZ`. Palette
+  directories read as Gray8 indices only when the ColorMap is an intensity
+  ramp in the components it lights (measured first: red/green index × 256);
+  any other palette is refused. Channel/Z pyramids stored only in strips get
+  virtual tiles of `WithTileSize`, else 512 × 512, per pyramid (brightfield
+  strip-only OME stays refused). Assembled strip levels now share a
+  byte-bounded LRU of 1/4 of `WithMemoryBudget` (focusing through retina
+  would have held 538 MB). Refused until a sample needs them: Z without a
+  finite positive µm-convertible `PhysicalSizeZ`, RGB focal planes, C × Z
+  without `DimensionOrder`, 16-bit palettes, T. Gates: every tile and level
+  of all 192 planes vs tifffile, composites vs NumPy, hash gate changed only
+  the two retina files. wsi-fixtures v15 adds a reproducible crop. Review
+  found a crash at open — an Image claiming a huge `SizeC`/`SizeZ` made a
+  plane table of that size (`makeslice` panic, since step 1 for C); planes
+  are now bounded by the directory count before allocating. #42 has no
+  remaining step with a sample: MIRAX (channel mapping unresolved) and
+  BIF/NDPI/DICOM Z (no samples) stay blocked.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

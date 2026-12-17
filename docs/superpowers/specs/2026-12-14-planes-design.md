@@ -1,10 +1,10 @@
 # Channels and focal planes: design (#42)
 
 Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0, steps 1 and 2
-in v0.82.0, steps 3 and 4 in v0.83.0 (see the step decisions under "Order
-of work"). Steps 1–2 settle the plane API. The sketches below predate
-the code; where they differ, the code and the step notes are final. It
-builds on the discovery record,
+in v0.82.0, steps 3 and 4 in v0.83.0, step 5 in v0.84.0 (see the step
+decisions under "Order of work"). Steps 1–2 settle the plane API. The
+sketches below predate the code; where they differ, the code and the
+step notes are final. It builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
 measurements, ground rules), and keeps its rules: no examples, no
 implementation; no time axis; bit depth measured, never assumed.
@@ -432,7 +432,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **shipped, v0.83.0** |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **shipped, v0.83.0** |
-| 5 | OME-TIFF Z | retina_large (crop in wsi-fixtures v15) | tifffile, bit-exact; the palette measured first (a ramp: indices are intensities) | **implemented** (`feat/42-step5`) |
+| 5 | OME-TIFF Z | retina_large (crop in wsi-fixtures v15) | tifffile, bit-exact; the palette measured first (a ramp: indices are intensities) | **shipped, v0.84.0** |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
 | blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |
 
