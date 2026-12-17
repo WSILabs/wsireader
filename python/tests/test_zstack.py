@@ -49,6 +49,8 @@ def test_stack(retina):
     pyr = retina.pyramids[0]
     stack = np.stack([pyr.plane(1, z).levels[2].read_region(0, 0, 144, 96) for z in range(64)])
     assert stack.dtype == np.uint8 and stack.shape == (64, 96, 144)
+    want = "c0111ec799ae5c4af786b7ea0bd8d84c2c3482134501a2e4e07d10ec4fa6c7a5"  # all 64 planes
+    assert hashlib.sha256(stack.tobytes()).hexdigest() == want
     want = "a2309b9abef9d1744aecd4e9f712976e4fd1b1d0d8a7afddc77881d7bb2b3cf2"
     assert hashlib.sha256(stack[63].tobytes()).hexdigest() == want
     nominal = pyr.plane(1, 31).levels[0].read_region(0, 0, 576, 384)

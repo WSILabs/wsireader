@@ -421,8 +421,7 @@ the channels of one focal plane.
 ```go
 pyr, _ := s.Pyramid(0)
 for z, fp := range pyr.FocalPlanes {
-    fmt.Printf("z=%d %+.1f µm
-", z, fp.OffsetMicrons) // z=0 -6.2 µm … z=63 +6.4 µm
+    fmt.Printf("z=%d %+.1f µm\n", z, fp.OffsetMicrons) // z=0 -6.2 µm … z=63 +6.4 µm
 }
 for z := range pyr.FocalPlanes { // focus through the stack
     green, _ := pyr.Plane(1, z)

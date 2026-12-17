@@ -602,11 +602,13 @@ both channels peak near plane 20. Decided 2026-12-16:
   differs from Image 0's).
 - **A channel or Z pyramid stored only in strips** takes `WithTileSize`,
   else 512 × 512; brightfield keeps its pinned refusal (no sample).
-- **Assembled strip levels share a cache of 1/8 of the memory budget**
+- **Assembled strip levels share a cache of 1/4 of the memory budget**
   (retina_large's 128 planes are 538 MB assembled).
-- **Refused until a sample exists:** Z without PhysicalSizeZ, RGB focal
-  planes, C × Z without DimensionOrder, `<Plane PositionZ>` (not read),
-  16-bit palettes.
+- **Refused until a sample exists:** Z without a finite PhysicalSizeZ or in
+  a unit not converted to µm, RGB focal planes, C × Z without
+  DimensionOrder, `<Plane PositionZ>` (not read), 16-bit palettes. An
+  Image claiming more planes than the file has directories is refused
+  before allocating (found by the independent review: a panic).
 - **CI fixture (wsi-fixtures v15):** a 576 × 384 crop of every plane and
   level, structure kept (13.7 MB).
 

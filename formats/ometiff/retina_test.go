@@ -219,10 +219,18 @@ func TestRetinaCropComposite(t *testing.T) {
 		if got := hex.EncodeToString(h.Sum(nil)); got != want.sha {
 			t.Errorf("pyramid %d z %d composite %s, want %s", want.p, want.z, got, want.sha)
 		}
-		// The thumbnail renders the nominal plane's composite.
+		// The thumbnail is the nominal plane's default composite (added: 2
+		// channels), here at full size, so the same pixels.
 		th, err := pyr.RenderThumbnail(size)
-		if err != nil || th.Width != want.thumbW {
-			t.Errorf("pyramid %d RenderThumbnail: %v, %dx%d", want.p, err, th.Width, th.Height)
+		if err != nil || th.Width != want.thumbW || th.Format != decoder.RGB8 {
+			t.Fatalf("pyramid %d RenderThumbnail: %v, %+v", want.p, err, th)
+		}
+		h = sha256.New()
+		for r := 0; r < th.Height; r++ {
+			h.Write(th.Pix[r*th.Stride : r*th.Stride+3*th.Width])
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); got != want.sha {
+			t.Errorf("pyramid %d thumbnail %s, want the composite's %s", want.p, got, want.sha)
 		}
 	}
 }

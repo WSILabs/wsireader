@@ -9,17 +9,24 @@ import (
 
 // stripCacheShare is the share of the Slide's read memory budget
 // (wsireader.WithMemoryBudget) that a slide's assembled strip levels may
-// hold: 1/8, 128 MiB at the default 1 GiB.
+// hold: 1/4, 256 MiB at the default 1 GiB.
 //
 // A level stored in strips is assembled whole before any tile of it is
 // served. Each level used to keep its pixels for the slide's lifetime,
 // which was fine for the few small levels brightfield and channel files
-// store this way (LuCa-7color: 88 MB over its 5 channels). retina_large
-// stores all 128 planes' levels in strips, 538 MB if a viewer focuses
-// through the stack (#42 step 5), so the levels share one byte-bounded
-// cache. 128 MiB holds LuCa's stripped levels whole and 40 of retina's
-// 3.2 MB full-resolution planes.
-const stripCacheShare = 8
+// store this way (Leica-2: 48.5 MB; LuCa-7color: 88 MB over its 5
+// channels). retina_large stores all 128 planes' levels in strips, 538 MB
+// if a viewer focuses through the stack (#42 step 5), so the levels share
+// one byte-bounded cache.
+//
+// The share is sized so that every sample's working set still fits: a
+// composite reads every channel's level at once, and once those don't fit,
+// least-recently-used order evicts each level before it is needed again (a
+// review measured a 6.5x slowdown on retina at a 6 MiB cache). 256 MiB holds
+// all of LuCa's stripped levels and 80 of retina's 3.2 MB full-resolution
+// planes; LuCa's 5 level-3 channels (67.5 MB) fit down to a budget of about
+// 260 MiB.
+const stripCacheShare = 4
 
 // stripCacheBytes is the cache size until SetReadBudget is called, as when
 // the reader is used without a wsireader.Slide.
@@ -32,7 +39,9 @@ const stripCacheBytes = (1 << 30) / stripCacheShare
 //
 // Evicting a level only drops the cache's reference: a read still using its
 // pixels keeps them alive. A level larger than the whole cache is kept
-// alone, so reading it doesn't assemble it again for every tile.
+// alone, so reading it doesn't assemble it again for every tile. Levels
+// still being assembled aren't counted, so a composite's concurrent loads
+// can hold more than maxBytes until they finish.
 type stripCache struct {
 	mu       sync.Mutex
 	maxBytes int64

@@ -15,6 +15,17 @@
                            index i to 255 - i (indexed color, refused).
   gray-zstack.ome.tif      1 channel x 4 focal planes, BlackIsZero, 32 x 32 in
                            16 x 16 LZW tiles; PhysicalSizeZ 1500 nm.
+  xyczt-zstack.ome.tif     2 channels x 3 focal planes, XYCZT, one <TiffData/>
+                           for all planes, so the directories (channel
+                           fastest) map through DimensionOrder alone; 24 x 16
+                           gray Deflate strips.
+  huge-z.ome.tif           one 8 x 8 directory whose OME-XML claims 2**46
+                           focal planes (refused before allocating them).
+  tiled-then-strips.ome.tif  Image 0: 2 channels, 32 x 32 gray LZW in 16 x 16
+                           tiles; Image 1: 1 channel x 2 focal planes, 20 x 10
+                           palette Deflate strips, PhysicalSizeZ 2. Image 1
+                           takes its own tile size (512, or WithTileSize), not
+                           Image 0's.
 
 Sample values are v(x, y, c, z) = (7x + 13y + 50c + 20z) mod 256 at level 0,
 and level 1 is level 0 at every second row and column.
@@ -76,6 +87,18 @@ def image(idx, name, w, h, c, z, ifd0, order="XYZCT", size_z=None, colors=(), ex
     )
 
 
+def image_one_tiffdata(idx, name, w, h, c, z, order, size_z):
+    """An Image whose planes one bare <TiffData/> maps: every plane, in
+    order, from directory 0."""
+    chans = "".join('<Channel ID="Channel:%d:%d" SamplesPerPixel="1"/>' % (idx, k) for k in range(c))
+    return (
+        '<Image ID="Image:%d" Name="%s"><Pixels ID="Pixels:%d" DimensionOrder="%s" Type="uint8"'
+        ' SizeX="%d" SizeY="%d" SizeC="%d" SizeZ="%s" SizeT="1" PhysicalSizeZ="%s">%s'
+        '<TiffData/></Pixels></Image>'
+        % (idx, name, idx, order, w, h, c, z, size_z, chans)
+    )
+
+
 def ome(*images):
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -127,3 +150,27 @@ with tifffile.TiffWriter(path("gray-zstack.ome.tif")) as tw:
     for zi in range(4):
         tw.write(plane(32, 32, 0, zi), photometric="minisblack", compression="lzw", tile=(16, 16),
                  description=xml if zi == 0 else None, metadata=None)
+
+# xyczt-zstack: channel fastest; a single TiffData maps every plane in order.
+xml = ome(image_one_tiffdata(0, "xyczt", 24, 16, 2, 3, "XYCZT", "1"))
+with tifffile.TiffWriter(path("xyczt-zstack.ome.tif")) as tw:
+    for k, (ci, zi) in enumerate(planes_in_order(2, 3, "XYCZT")):
+        tw.write(plane(24, 16, ci, zi), photometric="minisblack", compression="zlib", rowsperstrip=4,
+                 description=xml if k == 0 else None, metadata=None)
+
+# huge-z: a header claiming 2**46 focal planes over one directory.
+xml = ome(image_one_tiffdata(0, "huge", 8, 8, 1, 2 ** 46, "XYZCT", "1"))
+tifffile.imwrite(path("huge-z.ome.tif"), plane(8, 8, 0, 0), photometric="minisblack", description=xml, metadata=None)
+
+# tiled-then-strips: a tiled channel pyramid, then a strip-only Z pyramid.
+xml = ome(
+    image(0, "tiled channels", 32, 32, 2, 1, 0, order="XYCZT"),
+    image(1, "strip stack", 20, 10, 1, 2, 2, size_z=("2", "µm")),
+)
+with tifffile.TiffWriter(path("tiled-then-strips.ome.tif")) as tw:
+    for ci in range(2):
+        tw.write(plane(32, 32, ci, 0), photometric="minisblack", compression="lzw", tile=(16, 16),
+                 description=xml.encode() if ci == 0 else None, metadata=None)
+    for zi in range(2):
+        tw.write(plane(20, 10, 0, zi), photometric="palette", colormap=ramp([1]), compression="zlib",
+                 rowsperstrip=1, metadata=None)

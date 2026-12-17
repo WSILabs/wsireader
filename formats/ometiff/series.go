@@ -3,6 +3,7 @@ package ometiff
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/wsilabs/wsireader"
@@ -109,13 +110,18 @@ type planeDir struct{ c, z, dir int }
 // else is refused with an error wrapping wsireader.ErrUnsupportedFormat
 // that names what is missing.
 //
-// i is the Image's index, spp its base directory's samples per pixel and
-// rootUUID the <OME UUID>.
-func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]planeDir, error) {
+// i is the Image's index, spp its base directory's samples per pixel,
+// rootUUID the <OME UUID> and ndirs the number of top-level directories in
+// the file: every plane needs one, so an Image claiming more planes than
+// that is refused before anything is allocated for them.
+func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string, ndirs int) ([]planeDir, error) {
 	refuse := func(parts ...string) error {
 		return fmt.Errorf("ome: image %d (%q): %s: %w", i, m.Name, strings.Join(parts, "; "), wsireader.ErrUnsupportedFormat)
 	}
 	var parts []string
+	if !planesFit(ndirs, c, z, t) {
+		parts = append(parts, fmt.Sprintf("%d channels × %d focal planes × %d time points, but the file has %d directories", c, z, t, ndirs))
+	}
 	if t > 1 {
 		parts = append(parts, fmt.Sprintf("%d time points: wsireader has no time axis", t))
 	}
@@ -127,13 +133,20 @@ func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]planeDir, 
 	switch {
 	case spp != 1 && c > 1:
 		parts = append(parts, fmt.Sprintf("%d channels of %d samples each stored as separate planes: not supported", c, spp))
-	case spp != 1:
+	case spp != 1 && z > 1:
 		parts = append(parts, fmt.Sprintf("%d focal planes of %d samples each: not supported until a sample needs it (#42)", z, spp))
 	}
 	// Focal plane offsets come from PhysicalSizeZ: retina_large, the one Z
-	// sample, gives it and no <Plane PositionZ>.
-	if z > 1 && m.PhysicalSizeZ <= 0 {
-		parts = append(parts, fmt.Sprintf("%d focal planes without PhysicalSizeZ: not supported until a sample needs it (#42)", z))
+	// sample, gives it (in µm) and no <Plane PositionZ>. A unit
+	// convertToMicrons doesn't know (pixel, Å, …) would be taken as µm, so
+	// it is refused here rather than give wrong offsets.
+	if z > 1 {
+		switch _, known := toMicrons(1, m.PhysicalSizeZUnit); {
+		case !(m.PhysicalSizeZ > 0) || math.IsInf(m.PhysicalSizeZ, 0):
+			parts = append(parts, fmt.Sprintf("%d focal planes without a finite, positive PhysicalSizeZ: not supported until a sample needs it (#42)", z))
+		case !known:
+			parts = append(parts, fmt.Sprintf("%d focal planes with PhysicalSizeZUnit %q: not supported until a sample needs it (#42)", z, m.PhysicalSizeZUnit))
+		}
 	}
 	// Without a DimensionOrder, which directory holds which (C, Z) pair is
 	// unknown (the schema requires the attribute).
@@ -174,6 +187,19 @@ func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string) ([]planeDir, 
 		}
 	}
 	return planes, nil
+}
+
+// planesFit reports whether the product of dims is at most max, without
+// overflowing.
+func planesFit(max int, dims ...int) bool {
+	n := 1
+	for _, d := range dims {
+		if d < 1 || d > max/n {
+			return false
+		}
+		n *= d
+	}
+	return true
 }
 
 // planeMissing names the plane no <TiffData> maps.

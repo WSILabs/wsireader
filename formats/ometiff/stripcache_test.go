@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/format"
 	"github.com/wsilabs/wsireader/internal/tiff"
@@ -100,10 +101,10 @@ func TestStripCacheSharedLoadAndErrors(t *testing.T) {
 	}
 }
 
-// SetReadBudget bounds the reader's assembled strip levels: reading every
-// plane of palette-zstack.ome.tif (6 level-0 planes of 1,200 bytes) keeps
-// at most the budget's share.
-func TestStripCacheFollowsReadBudget(t *testing.T) {
+// openZStackTiler opens palette-zstack.ome.tif (every level in strips) as
+// the OME reader itself.
+func openZStackTiler(t *testing.T) *tiler {
+	t.Helper()
 	b, err := os.ReadFile("testdata/palette-zstack.ome.tif")
 	if err != nil {
 		t.Fatal(err)
@@ -116,16 +117,84 @@ func TestStripCacheFollowsReadBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tl := r.(*tiler)
+	return r.(*tiler)
+}
+
+// Strip levels read through the slide's cache: a level is assembled once
+// and its entry reused by later reads.
+func TestStripLevelsUseCache(t *testing.T) {
+	tl := openZStackTiler(t)
+	si, ok := tl.levels[0][0].(*stripImage)
+	if !ok || si.cache != tl.strips {
+		t.Fatalf("plane 0 level 0 is %T, not a stripImage on the tiler's cache", tl.levels[0][0])
+	}
+	read := func() {
+		if _, err := tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	tl.strips.mu.Lock()
+	e := tl.strips.entries[si]
+	tl.strips.mu.Unlock()
+	if e == nil || e.pixels == nil || tl.strips.residentBytes() != 40*30 {
+		t.Fatalf("after one read: entry %v, %d bytes resident; want the 40 × 30 level cached", e, tl.strips.residentBytes())
+	}
+	read()
+	tl.strips.mu.Lock()
+	again := tl.strips.entries[si]
+	tl.strips.mu.Unlock()
+	if again != e {
+		t.Error("a second read assembled the level again")
+	}
+}
+
+// SetReadBudget bounds the reader's assembled strip levels: reading every
+// plane of palette-zstack.ome.tif (6 level-0 planes of 1,200 bytes) keeps
+// at most the budget's share, and the cache holds the latest levels.
+func TestStripCacheFollowsReadBudget(t *testing.T) {
+	tl := openZStackTiler(t)
 	tl.SetReadBudget(2500 * stripCacheShare)
 	for id := range tl.levels {
 		for lv := range tl.levels[id] {
 			if _, err := tl.ImageDecodedTile(id, lv, 0, 0, decoder.DecodeOptions{}); err != nil {
 				t.Fatalf("plane %d level %d: %v", id, lv, err)
 			}
-			if got := tl.strips.residentBytes(); got > 2500 {
-				t.Fatalf("after plane %d level %d: %d bytes resident, want ≤ 2500", id, lv, got)
+			if got := tl.strips.residentBytes(); got > 2500 || got == 0 {
+				t.Fatalf("after plane %d level %d: %d bytes resident, want 1–2500", id, lv, got)
 			}
 		}
+	}
+}
+
+// The Slide's WithMemoryBudget reaches the cache through SetReadBudget.
+func TestReadBudgetReachesStripCache(t *testing.T) {
+	const budget = 80 << 20
+	s, err := wsireader.OpenFile("testdata/palette-zstack.ome.tif", wsireader.WithMemoryBudget(budget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var v any = s
+	var tl *tiler
+	for i := 0; v != nil && tl == nil && i <= maxUnwrapHops; i++ {
+		if x, ok := v.(*tiler); ok {
+			tl = x
+			break
+		}
+		u, ok := v.(interface{ UnwrapReader() any })
+		if !ok {
+			break
+		}
+		v = u.UnwrapReader()
+	}
+	if tl == nil {
+		t.Fatal("no OME tiler behind the slide")
+	}
+	tl.strips.mu.Lock()
+	got := tl.strips.maxBytes
+	tl.strips.mu.Unlock()
+	if got != budget/stripCacheShare {
+		t.Errorf("cache holds %d bytes, want %d (1/%d of the budget)", got, budget/stripCacheShare, stripCacheShare)
 	}
 }

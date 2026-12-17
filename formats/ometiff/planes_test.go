@@ -2,6 +2,7 @@ package ometiff
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -149,10 +150,15 @@ func TestImagePlanes(t *testing.T) {
 		// plane = c + 2·z, so channel 0's planes are directories 0, 2, 4.
 		{"C fastest (XYCZT)", OMEImage{SizeC: 2, SizeZ: 3, PhysicalSizeZ: 0.2, DimensionOrder: "XYCZT", TiffData: td(OMETiffData{})}, 1, []int{0, 2, 4, 1, 3, 5}, ""},
 		{"one channel, Z only, no DimensionOrder", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, TiffData: td(OMETiffData{IFD: 4})}, 1, []int{4, 5, 6}, ""},
-		{"Z without PhysicalSizeZ", OMEImage{SizeC: 2, SizeZ: 64, DimensionOrder: "XYZCT", Type: "uint8"}, 1, nil, "64 focal planes without PhysicalSizeZ"},
+		{"Z without PhysicalSizeZ", OMEImage{SizeC: 2, SizeZ: 64, DimensionOrder: "XYZCT", Type: "uint8"}, 1, nil, "64 focal planes without a finite, positive PhysicalSizeZ"},
 		{"C × Z without DimensionOrder", OMEImage{SizeC: 2, SizeZ: 3, PhysicalSizeZ: 0.2, TiffData: td(OMETiffData{})}, 1, nil, "2 channels × 3 focal planes without a DimensionOrder"},
 		{"RGB focal planes", OMEImage{SizeC: 3, SizeZ: 4, PhysicalSizeZ: 1, TiffData: td(OMETiffData{})}, 3, nil, "4 focal planes of 3 samples each"},
 		{"a focal plane without a directory", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, TiffData: td(OMETiffData{IFD: 0, PlaneCount: 1})}, 1, nil, "no <TiffData> gives focal plane 1's directory"},
+		{"Z without a finite PhysicalSizeZ", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: math.NaN(), TiffData: td(OMETiffData{})}, 1, nil, "3 focal planes without a finite, positive PhysicalSizeZ"},
+		{"Z in a unit not converted", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, PhysicalSizeZUnit: "pixel", TiffData: td(OMETiffData{})}, 1, nil, `3 focal planes with PhysicalSizeZUnit "pixel"`},
+		{"more planes than directories", OMEImage{SizeC: 2, SizeZ: 501, PhysicalSizeZ: 1, DimensionOrder: "XYZCT", TiffData: td(OMETiffData{})}, 1, nil, "2 channels × 501 focal planes × 1 time points, but the file has 1000 directories"},
+		{"a plane count that overflows", OMEImage{SizeC: 1 << 40, SizeZ: 1 << 40, PhysicalSizeZ: 1, DimensionOrder: "XYZCT", TiffData: td(OMETiffData{})}, 1, nil, "but the file has 1000 directories"},
+		{"an RGB time series names no focal planes", OMEImage{SizeC: 3, SizeT: 2}, 3, nil, "2 time points: wsireader has no time axis"},
 		{"a (C, Z) plane without a directory", OMEImage{SizeC: 2, SizeZ: 2, PhysicalSizeZ: 1, DimensionOrder: "XYZCT", TiffData: td(OMETiffData{IFD: 0, PlaneCount: 3})}, 1, nil, "no <TiffData> gives channel 1 focal plane 1's directory"},
 		{"XT375 (uint16)", OMEImage{Name: "Image0", SizeC: 22, SizeZ: 1, SizeT: 1, Type: "uint16", TiffData: td(OMETiffData{PlaneCount: 22})}, 1, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}, ""},
 		{"time series", OMEImage{SizeC: 2, SizeT: 3, Type: "uint8"}, 1, nil, "3 time points: wsireader has no time axis"},
@@ -164,7 +170,7 @@ func TestImagePlanes(t *testing.T) {
 	} {
 		c.m.SizeZ, c.m.SizeT = max(c.m.SizeZ, 1), max(c.m.SizeT, 1)
 		nc, nz, nt := planeCounts(c.m, c.spp)
-		planes, err := imagePlanes(c.m, 0, c.spp, nc, nz, nt, root)
+		planes, err := imagePlanes(c.m, 0, c.spp, nc, nz, nt, root, 1000)
 		var got []int
 		for k, pd := range planes {
 			got = append(got, pd.dir)

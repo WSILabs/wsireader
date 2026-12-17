@@ -217,7 +217,7 @@ be refused:
 - **Palette channel planes** (an intensity-ramp ColorMap) read as Gray8.
 - **A channel or Z pyramid stored only in strips** gets tiles of
   `WithTileSize`, else 512 × 512.
-- **Assembled strip levels** live in a cache bounded by 1/8 of
+- **Assembled strip levels** live in a cache bounded by 1/4 of
   `WithMemoryBudget`; reads are unchanged.
 - **One refusal message changed:** "planes of different bit depths"
   (was "channels of different bit depths").

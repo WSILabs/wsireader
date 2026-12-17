@@ -198,11 +198,17 @@ one Z sample we hold. Before step 5 it was refused at open.
   zero its window is 0–1. Composites combine the channels of one focal
   plane; there is no projection through Z.
 - **Refused** at open, naming what is missing, until a sample needs it:
-  focal planes without `PhysicalSizeZ`, focal planes of RGB (several
-  samples per directory), channels × focal planes without a
-  `DimensionOrder`, and time points (no time axis). Tiny synthetic files
-  cover Z with gray and palette planes, palettes in tiles, and the
-  indexed-palette refusal (`testdata/make_zstack.py`).
+  focal planes without a finite, positive `PhysicalSizeZ`, or with a
+  `PhysicalSizeZUnit` that isn't converted to µm (pixel, Å, …: X and Y
+  take such a unit as µm, which would make Z offsets wrong), focal planes
+  of RGB (several samples per directory), channels × focal planes without a
+  `DimensionOrder`, and time points (no time axis). An Image claiming more
+  planes than the file has top-level directories is refused before
+  anything is allocated for them. Tiny synthetic files
+  (`testdata/make_zstack.py`) cover Z with gray and palette planes, XYCZT
+  mapped by one bare `<TiffData/>`, palettes in tiles, a strip-only Z
+  pyramid after a tiled one, and the indexed-palette and 2^46-plane
+  refusals.
 - **Verified:** every tile (at 512 and 200 px) and every whole level of
   every plane of both pyramids of retina_large equals tifffile 2026.12.12
   (3,200 and 15,680 hashes); `DisplayDefaults` and level-0 composites at 4
@@ -227,7 +233,7 @@ Matches upstream Python opentile. SZI/DZI is the exception — its readers retur
 The reader dispatches **per page** on `TileWidth`: a page with `TileWidth` → `tiledImage`; a page without, stored as several JPEG strips (#60) or as LZW / Deflate / uncompressed strips (#42) → `stripImage`; any other page without → `internal/oneframe.Image`. So a pyramid may mix tiled and strip-based levels, and strip-based levels read fine — within two boundaries worth knowing:
 
 - **`internal/oneframe` is JPEG-only**, and serves a tile by decoding the **entire level** to a padded full-frame JPEG (cached per level) and lossless-cropping the tile out of it. That is cheap for small upper levels (the usual OneFrame case) but **decodes the whole frame to serve one tile** — expensive for a large strip-based *base* level. It takes single-strip JPEG levels; multi-strip JPEG and raw strip levels go to `stripImage` instead.
-- **The OneFrame and strip tile size is derived from the base page's `TileWidth`** (`defaultOneFrameTileSize`, mirroring upstream). Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based brightfield OME (non-tiled base page) is rejected at `Open`** with *"first main pyramid base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure. Since #42 step 5 a **channel or Z pyramid** stored only in strips (retina_large) opens instead, with the caller's `WithTileSize` or 512 × 512: its levels are all raw strips, which `stripImage` assembles, and no brightfield sample of this kind exists to say how one should open.
+- **The OneFrame and strip tile size is derived from the first main pyramid's base `TileWidth`** (mirroring upstream's `defaultOneFrameTileSize`), or from the pyramid's own base when the first one's isn't tiled. Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based brightfield pyramid (non-tiled base page, and no tiled first pyramid to take a tile size from) is rejected at `Open`** with *"base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure. Since #42 step 5 a **channel or Z pyramid** stored only in strips (retina_large) opens instead, wherever it sits in the file, with the caller's `WithTileSize` or 512 × 512 (`stripTileSize`): its levels are all raw strips, which `stripImage` assembles, and no brightfield sample of this kind exists to say how one should open.
 
 Both paths are covered end-to-end by a synthetic in-tree fixture in `ometiff_strip_oneframe_test.go` (`TestOMEStripBasedOneFrameLevel` for the mixed/readable case, `TestOMEStripOnlyBaseRejected` for the boundary).
 
@@ -250,12 +256,15 @@ level in strips is refused at open (#42 step 2; no sample has one).
   reads crop the assembled pixels exactly. An assembled level is capped at
   512 MiB, so a corrupt file can't make the reader allocate without limit.
 - **Within the memory budget.** A slide's assembled levels share one
-  least-recently-used cache of 1/8 of `WithMemoryBudget` (128 MiB at the
+  least-recently-used cache of 1/4 of `WithMemoryBudget` (256 MiB at the
   default 1 GiB); an evicted level is assembled again when next read, and a
   level larger than the cache is kept alone. Until step 5 each level kept
   its pixels while the slide was open, fine for LuCa's stripped levels (88
-  MB over 5 channels, which still fit whole) but 538 MB for retina_large's
-  128 planes.
+  MB over 5 channels) and Leica-2's (48.5 MB), which still fit whole, but
+  538 MB for retina_large's 128 planes. A composite reads every channel's
+  level at once, so a budget too small for them all makes each read
+  assemble them again (LuCa's 5 level-3 channels, 67.5 MB, need a budget of
+  about 260 MiB).
 - **Raw tiles are re-encoded losslessly.** The stored strips can't be cut
   into tiles as they are, so `Level.Tile` returns the tile as TIFF LZW: the
   crop, padded to the full tile with 0 on a gray level and white on an RGB
@@ -291,7 +300,7 @@ row per strip.
 | Channels of different bit depths | ❌ refused | Every plane and level of an Image must have the same bit depth ("16 bits per sample where the first plane has 8") |
 | `SignificantBits` ≤ 8 in 16-bit channels | ❌ refused | The plane would read as Gray8 from 16-bit samples; no sample needs it |
 | Pixel types other than uint8 and uint16 | ❌ refused for channel Images | Float and signed types are valid OME-XML; no sample needs them. Our brightfield fixtures are all uint8 |
-| Focal planes without `PhysicalSizeZ`, of RGB, or across channels without a `DimensionOrder` | ❌ refused | No sample has them; each fails at open naming it (#42). See [Focal planes](#focal-planes) |
+| Focal planes without a finite `PhysicalSizeZ` or in an unconverted unit, of RGB, or across channels without a `DimensionOrder` | ❌ refused | No sample has them; each fails at open naming it (#42). See [Focal planes](#focal-planes) |
 | `<Plane PositionZ>` | ❌ not read | Offsets come from `PhysicalSizeZ`; no sample has `<Plane>` elements |
 | Time points (T) | ❌ refused | "wsireader has no time axis" (#42) |
 | Indexed-color palettes; palettes of 16-bit samples | ❌ refused | A palette is read only when its ColorMap is an 8-bit intensity ramp (retina_large's). Other palettes' indices aren't intensities |

@@ -198,3 +198,62 @@ func TestRefusesIndexedPalette(t *testing.T) {
 		t.Errorf("err = %v, want ErrUnsupportedFormat mentioning %q", err, want)
 	}
 }
+
+// xyczt-zstack.ome.tif: one bare <TiffData/> maps all 6 directories in
+// XYCZT order, channel fastest, so DimensionOrder alone decides which
+// directory is which (c, z).
+func TestXYCZTZStack(t *testing.T) {
+	s := openSynthetic(t, "xyczt-zstack.ome.tif")
+	pyr, _ := s.Pyramid(0)
+	if len(pyr.Channels) != 2 || len(pyr.FocalPlanes) != 3 || pyr.NominalFocalPlane != 1 {
+		t.Fatalf("%d channels, %d focal planes, nominal %d", len(pyr.Channels), len(pyr.FocalPlanes), pyr.NominalFocalPlane)
+	}
+	for c := 0; c < 2; c++ {
+		for z := 0; z < 3; z++ {
+			checkZPlane(t, pyr, c, z)
+		}
+	}
+}
+
+// huge-z.ome.tif: one directory whose OME-XML claims 2^46 focal planes is
+// refused at open, before anything is allocated for them (it used to
+// panic in makeslice once Z was accepted).
+func TestRefusesMorePlanesThanDirectories(t *testing.T) {
+	_, err := wsireader.OpenFile("testdata/huge-z.ome.tif")
+	const want = "1 channels × 70368744177664 focal planes × 1 time points, but the file has 1 directories"
+	if !errors.Is(err, wsireader.ErrUnsupportedFormat) || err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want ErrUnsupportedFormat mentioning %q", err, want)
+	}
+}
+
+// tiled-then-strips.ome.tif: a strip-only Z pyramid after a tiled channel
+// pyramid takes its own tile size (512, or WithTileSize), not pyramid 0's;
+// pyramid 0 keeps its stored tiles.
+func TestStripOnlyZStackAfterTiledPyramid(t *testing.T) {
+	for _, tc := range []struct {
+		opts  []wsireader.Option
+		strip wsireader.Size
+	}{
+		{nil, wsireader.Size{W: 512, H: 512}},
+		{[]wsireader.Option{wsireader.WithTileSize(8, 8)}, wsireader.Size{W: 8, H: 8}},
+	} {
+		s := openSynthetic(t, "tiled-then-strips.ome.tif", tc.opts...)
+		pyrs := s.Pyramids()
+		if len(pyrs) != 2 || len(pyrs[1].FocalPlanes) != 2 || len(pyrs[1].Channels) != 1 {
+			t.Fatalf("%d pyramids", len(pyrs))
+		}
+		if got := pyrs[0].Planes[0].Levels[0].TileSize; got != (wsireader.Size{W: 16, H: 16}) {
+			t.Errorf("pyramid 0 tile size %v, want the stored 16 × 16", got)
+		}
+		for z := 0; z < 2; z++ {
+			p, _ := pyrs[1].Plane(0, z)
+			if got := p.Levels[0].TileSize; got != tc.strip {
+				t.Errorf("pyramid 1 plane %d tile size %v, want %v", z, got, tc.strip)
+			}
+			checkZPlane(t, pyrs[1], 0, z)
+		}
+		for c := 0; c < 2; c++ {
+			checkZPlane(t, pyrs[0], c, 0)
+		}
+	}
+}
