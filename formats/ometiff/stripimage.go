@@ -10,7 +10,6 @@ import (
 	"io"
 	"iter"
 	"math"
-	"sync"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
@@ -36,7 +35,9 @@ import (
 //     one row per strip (level 3: 4,320 strips). Assembled in the stored
 //     samples (Gray8 or RGB8).
 //
-// The level is decoded and assembled once, on first use. Decoded reads
+// The level is decoded and assembled on first use and kept in the slide's
+// stripCache, byte-bounded, so an evicted level is assembled again when
+// next read. Decoded reads
 // (DecodedTile, ReadRegion, …) crop the assembled pixels exactly, through
 // tiler.ImageDecodedTile. The stored strips can't be cut into tiles as they
 // are, so Tile re-encodes the crop: JPEG strips as a JPEG of quality
@@ -60,9 +61,8 @@ type stripImage struct {
 	page   *tiff.Page
 	reader io.ReaderAt
 
-	once   sync.Once
-	pixels *decoder.Image // format, size.W × size.H
-	err    error
+	// cache holds the assembled pixels (format, size.W × size.H).
+	cache *stripCache
 }
 
 // stripTileQuality is the JPEG quality Tile re-encodes at (as the BIF blank
@@ -97,8 +97,9 @@ func isMultiStripJPEG(p *tiff.Page) bool {
 
 // isRawStrips reports whether a non-tiled page is stored in strips of a raw
 // codec that stripImage assembles: uncompressed, LZW or Deflate; 8-bit
-// unsigned samples, one (BlackIsZero) or three chunky (RGB); Predictor none
-// or horizontal. Other raw pages keep the one-frame path they had before.
+// unsigned samples, one (BlackIsZero, or a palette of intensities, see
+// checkIntensityPalette) or three chunky (RGB); Predictor none or
+// horizontal. Other raw pages keep the one-frame path they had before.
 func isRawStrips(p *tiff.Page) bool {
 	comp, ok := p.Compression()
 	if !ok {
@@ -129,7 +130,7 @@ func isRawStrips(p *tiff.Page) bool {
 	ph, _ := p.Photometric()
 	switch spp {
 	case 1:
-		if ph != 1 {
+		if ph != 1 && (ph != 3 || checkIntensityPalette(p) != nil) {
 			return false
 		}
 	case 3:
@@ -143,7 +144,9 @@ func isRawStrips(p *tiff.Page) bool {
 	return err == nil && len(offs) > 0
 }
 
-func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsireader.MPP, r io.ReaderAt) (*stripImage, error) {
+// newStripImage builds the level of page p. cache is the slide's stripCache;
+// nil gives the level a cache of its own.
+func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsireader.MPP, r io.ReaderAt, cache *stripCache) (*stripImage, error) {
 	iw, _ := p.ImageWidth()
 	il, _ := p.ImageLength()
 	size := wsireader.Size{W: int(iw), H: int(il)}
@@ -161,6 +164,9 @@ func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, b
 	if n := int64(size.W) * int64(size.H) * int64(format.BytesPerPixel()); n > maxStripLevelBytes {
 		return nil, fmt.Errorf("strip level %v: %d bytes decoded exceeds the %d-byte limit", size, n, maxStripLevelBytes)
 	}
+	if cache == nil {
+		cache = newStripCache(stripCacheBytes)
+	}
 	pyr := 0
 	if baseSize.W > 0 {
 		pyr = max(int(math.Round(math.Log2(float64(baseSize.W)/float64(size.W)))), 0)
@@ -173,6 +179,7 @@ func newStripImage(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, b
 		comp:   comp,
 		format: format,
 		page:   p, reader: r,
+		cache: cache,
 	}, nil
 }
 
@@ -184,16 +191,15 @@ func (l *stripImage) compression() wsireader.Compression {
 	return wsireader.CompressionLZW
 }
 
-// assembled decodes every strip into the level's pixels, once.
+// assembled returns the level's pixels, every strip decoded, from the
+// slide's stripCache.
 func (l *stripImage) assembled() (*decoder.Image, error) {
-	l.once.Do(func() {
+	return l.cache.get(l, func() (*decoder.Image, error) {
 		if l.comp == compJPEG {
-			l.pixels, l.err = l.assembleJPEG()
-		} else {
-			l.pixels, l.err = l.assembleRaw()
+			return l.assembleJPEG()
 		}
+		return l.assembleRaw()
 	})
-	return l.pixels, l.err
 }
 
 // stripLayout reads the strip offsets, byte counts and rows per strip.

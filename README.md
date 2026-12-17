@@ -22,7 +22,7 @@ Runs on Linux, macOS, and **Windows** (x86-64, all codecs) — see [Building on 
 - **Raw tile extraction** — `level.Tile(x, y)` returns the compressed bitstream exactly as stored on disk. Pure Go, no cgo — the zero-copy fast path for tile servers and transcoders.
 - **Decoded pixels** — `ReadRegion` (arbitrary regions), `DecodedTile` (single tiles), `StitchedTile` (clean display tiles for rendering, with caller-chosen size), `ReadRegionScaled` (downsampled output), `RenderThumbnail` (whole-slide thumbnail/overview), and `RenderMacro` (synthesized macro at true physical scale) return `*decoder.Image`, via cgo codec decoders (JPEG, JPEG 2000, HTJ2K, WebP, AVIF, JPEG XL).
 - **Scaled strips / DZI** — `ScaledStrips`, a libvips-style whole-slide region iterator with **byte-bounded** peak memory, for Deep Zoom / tile-pyramid generation.
-- **Fluorescence channels** — 8- and 16-bit OME-TIFF channels read as grayscale planes (Gray8, Gray16), with RGB composites (`RenderComposite`) and composite thumbnails; see [Fluorescence channels](#fluorescence-channels).
+- **Fluorescence channels and focal planes** — 8- and 16-bit channels (OME-TIFF, Leica SCN, DICOM) read as grayscale planes (Gray8, Gray16), OME-TIFF Z-stacks as one plane per (channel, focal plane), with RGB composites (`RenderComposite`) and composite thumbnails; see [Fluorescence channels](#fluorescence-channels).
 - **13 formats, auto-detected** — Aperio SVS, Hamamatsu NDPI, Philips TIFF, OME-TIFF, Ventana BIF, Leica SCN, generic tiled TIFF, COG-WSI, [Iris IFE](https://github.com/IrisDigitalPathology/Iris-File-Extension), [SZI](https://github.com/smartinmedia/SZI-Format), multi-file **DICOM WSI**, **bare DZI**, and 3DHISTECH **MIRAX** (`.mrxs`).
 - **Associated images & metadata** — label / overview / thumbnail / macro, MPP, magnification, vendor properties, and raw per-level / per-image **TIFF-tag** access.
 - **Built for throughput** — mmap-backed reads, pool-friendly zero-alloc `TileInto`, concurrent-safe hot path; decoded-region throughput **3–14× openslide** on the in-repo benchmark ([Performance](#performance)).
@@ -62,7 +62,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 | **Aperio SVS** | `.svs` | tiled | label, overview, thumbnail | JPEG, JP2K (passthrough) | byte-parity vs. Python opentile | [docs/formats/svs.md](./docs/formats/svs.md) |
 | **Hamamatsu NDPI** | `.ndpi` | tiled (stripped + OneFrame) | overview, synthesized label\*, Map\* | JPEG | byte-parity vs. Python opentile | [docs/formats/ndpi.md](./docs/formats/ndpi.md) |
 | **Philips TIFF** | `.tiff` | tiled, with sparse-tile fill | label, overview, thumbnail | JPEG | byte-parity vs. Python opentile | [docs/formats/philipstiff.md](./docs/formats/philipstiff.md) |
-| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8- and 16-bit fluorescence channels as planes | overview, label, thumbnail | JPEG, LZW, Deflate (uint8; uint16 channels) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
+| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8- and 16-bit fluorescence channels and focal planes (Z) as planes | overview, label, thumbnail | JPEG, LZW, Deflate (uint8; uint16 channels) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
 | **Ventana BIF** | `.bif` | tiled, row-major (`<Frame>`-declared) storage, with overlap metadata\* + ScanWhitePoint blank-tile fill | overview, synthesized label\*, probability\*, thumbnail | JPEG | tifffile (DP 200) + sampled-tile SHAs (both fixtures) | [docs/formats/bif.md](./docs/formats/bif.md) |
 | **Iris IFE\*** | `.iris` | tiled (256×256, native-first inversion) with sparse-tile sentinel | label, overview, thumbnail, macro, map, probability + free-form titles + ICC profile + free-form attribute map | JPEG, AVIF (passthrough), Iris-proprietary (passthrough) | sampled-tile SHAs + synthetic-writer + per-fixture geometry pin | [docs/formats/ife.md](./docs/formats/ife.md) |
 | **Generic TIFF\*** | `.tiff`, `.tif` | tiled pyramidal (≥1 level, geometric scale chain) | classifier-assigned: label, overview, thumbnail, or `"associated"` fallback | JPEG, JP2K, LZW, Deflate, None, WebP, JPEG XL, AVIF, HTJ2K (all passthrough) | sampled-tile SHAs + per-fixture geometry pin + cross-backing parity | [docs/formats/generictiff.md](./docs/formats/generictiff.md) |
@@ -329,7 +329,9 @@ _ = l.StitchedTileInto(tx, ty, dst)     // 512×512 display tile == ReadRegion o
 
 An OME-TIFF whose 8- or 16-bit channels are stored as separate grayscale
 images (LuCa-7color, 8-bit; XT375, 16-bit) opens as one pyramid with one
-plane per channel. Z-stacks are still refused at open (#42).
+plane per channel, as do fluorescence Leica SCN and DICOM slides. An
+OME-TIFF Z-stack has one plane per (channel, focal plane); see
+[Focal planes](#focal-planes).
 
 ```go
 s, err := wsireader.OpenFile("LuCa-7color_Scan1.ome.tiff")
@@ -405,6 +407,30 @@ The C API (2.1: `wr_display_defaults`, `wr_render_composite`) and the
 Python binding (`Pyramid.display_defaults`, `Pyramid.render_composite`)
 expose the same calls, and return 16-bit channel pixels as little-endian
 16-bit samples (`uint16` arrays in Python).
+
+#### Focal planes
+
+An OME-TIFF stored as one image per (channel, focal plane) opens with a
+plane for each pair (#42 step 5; the sample is retina_large, a confocal
+stack of 2 channels × 64 planes 0.2 µm apart). `FocalPlanes[z]` gives each
+plane's offset in µm from the nominal plane. OME marks no plane in focus,
+so the nominal plane is the middle one: `s.Default()`, the thumbnail and
+`DisplayDefaults(pyr.NominalFocalPlane)` start there. A composite combines
+the channels of one focal plane.
+
+```go
+pyr, _ := s.Pyramid(0)
+for z, fp := range pyr.FocalPlanes {
+    fmt.Printf("z=%d %+.1f µm\n", z, fp.OffsetMicrons) // z=0 -6.2 µm … z=63 +6.4 µm
+}
+for z := range pyr.FocalPlanes { // focus through the stack
+    green, _ := pyr.Plane(1, z)
+    img, _ := green.ReadRegionScaled(whole, wsireader.Size{W: 512, H: 392}) // Gray8
+    _ = img
+}
+d, _ := pyr.DisplayDefaults(40) // windows from focal plane 40
+comp, _ := pyr.RenderComposite(40, whole, out, d, wsireader.CombineAdd)
+```
 
 ### Associated images
 

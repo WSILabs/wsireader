@@ -52,6 +52,12 @@ type OMEImage struct {
 	PhysicalSizeXUnit string
 	PhysicalSizeYUnit string
 
+	// PhysicalSizeZ is the distance between focal planes, in microns
+	// (converted from PhysicalSizeZUnit); 0 when absent (#42 step 5).
+	// PhysicalSizeZUnit is the unit as the file gives it.
+	PhysicalSizeZ     float64
+	PhysicalSizeZUnit string
+
 	SizeX int
 	SizeY int
 
@@ -249,6 +255,8 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 			PhysicalSizeY:       im.Pixels.PhysicalSizeY,
 			PhysicalSizeXUnit:   im.Pixels.PhysicalSizeXUnit,
 			PhysicalSizeYUnit:   im.Pixels.PhysicalSizeYUnit,
+			PhysicalSizeZ:       convertToMicrons(im.Pixels.PhysicalSizeZ, im.Pixels.PhysicalSizeZUnit),
+			PhysicalSizeZUnit:   im.Pixels.PhysicalSizeZUnit,
 			SizeX:               im.Pixels.SizeX,
 			SizeY:               im.Pixels.SizeY,
 			SizeZ:               im.Pixels.SizeZ,
@@ -357,6 +365,8 @@ type omePixels struct {
 	PhysicalSizeY     float64       `xml:"PhysicalSizeY,attr"`
 	PhysicalSizeXUnit string        `xml:"PhysicalSizeXUnit,attr"`
 	PhysicalSizeYUnit string        `xml:"PhysicalSizeYUnit,attr"`
+	PhysicalSizeZ     float64       `xml:"PhysicalSizeZ,attr"`
+	PhysicalSizeZUnit string        `xml:"PhysicalSizeZUnit,attr"`
 	SizeX             int           `xml:"SizeX,attr"`
 	SizeY             int           `xml:"SizeY,attr"`
 	SizeZ             int           `xml:"SizeZ,attr"`
@@ -559,23 +569,29 @@ func convertToMicrons(v float64, unit string) float64 {
 	if v == 0 {
 		return 0
 	}
+	// Unknown unit — fall back to OME default (µm) rather than returning
+	// zero; the alternative drops valid metadata when an exotic unit slips
+	// through. Focal planes refuse it instead (imagePlanes).
+	um, _ := toMicrons(v, unit)
+	return um
+}
+
+// toMicrons converts v in unit to microns, and reports whether it knows
+// the unit; an unknown one returns v unchanged.
+func toMicrons(v float64, unit string) (float64, bool) {
 	switch strings.TrimSpace(unit) {
 	case "", "µm", "μm", "um", "micrometer", "micrometre", "microns":
-		return v
+		return v, true
 	case "nm", "nanometer", "nanometre":
-		return v / 1000.0
+		return v / 1000.0, true
 	case "mm", "millimeter", "millimetre":
-		return v * 1000.0
+		return v * 1000.0, true
 	case "cm", "centimeter", "centimetre":
-		return v * 10000.0
+		return v * 10000.0, true
 	case "m", "meter", "metre":
-		return v * 1_000_000.0
-	default:
-		// Unknown unit — fall back to OME default (µm) rather than
-		// returning zero; the alternative drops valid metadata when
-		// an exotic unit slips through.
-		return v
+		return v * 1_000_000.0, true
 	}
+	return v, false
 }
 
 // omeTimeLayouts lists the timestamp formats we accept for

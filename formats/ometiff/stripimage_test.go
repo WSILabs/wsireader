@@ -130,7 +130,7 @@ func TestStripImagePlanar(t *testing.T) {
 		t.Fatal("isMultiStripJPEG = false")
 	}
 	tile := wsireader.Size{W: 32, H: 32}
-	si, err := newStripImage(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file))
+	si, err := newStripImage(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestStripImageRaw(t *testing.T) {
 					if !isRawStrips(p) || isMultiStripJPEG(p) {
 						t.Fatalf("%s: isRawStrips %v isMultiStripJPEG %v", name, isRawStrips(p), isMultiStripJPEG(p))
 					}
-					si, err := newStripImage(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file))
+					si, err := newStripImage(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), nil)
 					if err != nil {
 						t.Fatal(err)
 					}

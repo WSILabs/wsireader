@@ -15,6 +15,58 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **OME-TIFF focal planes (Z)** (#42 step 5). An OME Image stored as one
+  1-sample directory per (channel, focal plane) opens as one pyramid with a
+  plane per pair: `Pyramid.Plane(c, z)`. retina_large (a confocal stack of
+  2 channels × 64 planes 0.2 µm apart, with Imaris' second resolution level
+  as a second Image of 2 × 32) used to fail at open; both pyramids now read
+  bit-exact against tifffile, every plane and level.
+  - **Focal planes:** `FocalPlanes[z].OffsetMicrons` is `PhysicalSizeZ`
+    per plane from the nominal plane. OME marks no plane in focus, so the
+    nominal plane is the middle one, `(Z − 1) / 2` (31 of 64), following
+    BIF's convention. `Default()` and the composite thumbnail show it:
+    retina_large's red channel is empty at plane 0.
+  - **Mapping:** planes come from each `<TiffData>` in `DimensionOrder`
+    (XYZCT and XYCZT alike). `<Plane PositionZ>` isn't read: no sample has
+    one.
+  - **Palette channels:** a palette directory (PhotometricInterpretation 3)
+    whose ColorMap maps every index to itself in the components it lights
+    (index × 256 or × 257, the rest 0) reads as Gray8 indices, the tint
+    left to the channel's color. retina_large stores every plane so, red or
+    green. Any other palette is indexed color and is refused.
+  - **Channel and Z pyramids stored only in strips** get virtual tiles of
+    the caller's `WithTileSize`, else 512 × 512, wherever they sit in the
+    file, raw tiles re-encoded as LZW (`TileLocation`: `ErrTileNotStored`).
+    They used to fail at open ("no TileWidth"), as a brightfield OME stored
+    only in strips still does.
+  - **Refused at open,** wrapping `ErrUnsupportedFormat` and naming what is
+    missing, until a sample shows them: focal planes without a finite,
+    positive `PhysicalSizeZ` or in a unit not converted to µm (pixel, Å, …),
+    RGB focal planes, channels × focal planes without a `DimensionOrder`,
+    and palettes of 16-bit samples. Time points stay refused (no time
+    axis).
+
+### Fixed
+
+- **An OME Image claiming more planes than the file has directories** is
+  refused at open. A tiny file with a huge `SizeC` (since step 1) or
+  `SizeZ` made the reader allocate a plane table of that size: a panic
+  (`makeslice: len out of range`) that ended a C or Python caller's
+  process, or gigabytes before a refusal.
+
+### Changed
+
+- **Assembled strip levels are cached within the memory budget.** An OME
+  level stored in strips is assembled whole before its first tile is
+  served, and each used to keep its pixels as long as the slide was open.
+  They now share a least-recently-used cache of 1/4 of `WithMemoryBudget`
+  (256 MiB by default), so a viewer focusing through retina_large's 128
+  planes (538 MB assembled) stays within it; an evicted level is assembled
+  again when next read. Every other sample's stripped levels still fit
+  whole (LuCa-7color 88 MB, Leica-2 48.5 MB).
+
 ## [0.83.0] — 2026-12-16
 
 ### Added

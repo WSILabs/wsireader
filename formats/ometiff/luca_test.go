@@ -10,7 +10,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -454,29 +453,6 @@ func TestLuCaPlaneIsolation(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
-	}
-}
-
-// Multichannel images wsireader can't read yet are refused at open, naming
-// what they have and the #42 step that brings it.
-func TestOMEPlaneRefusals(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		want []string
-	}{
-		{"retina_large.ome.tiff", []string{"64 focal planes: not yet supported", "#42 step 5"}}, // 2 channels × 64 Z
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := wsireader.OpenFile(omeSample(t, tc.name))
-			if !errors.Is(err, wsireader.ErrUnsupportedFormat) {
-				t.Fatalf("OpenFile = %v, want ErrUnsupportedFormat", err)
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("error %q doesn't name %q", err, w)
-				}
-			}
-		})
 	}
 }
 

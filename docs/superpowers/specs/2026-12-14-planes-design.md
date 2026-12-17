@@ -432,7 +432,7 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 2 | OME-TIFF 16-bit; Gray16; 16-bit resampling | XT375 | tifffile, bit-exact | **shipped, v0.82.0** |
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **shipped, v0.83.0** |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **shipped, v0.83.0** |
-| 5 | OME-TIFF Z | retina_large | tifffile; measure the palette first (ramp = intensities?) | |
+| 5 | OME-TIFF Z | retina_large (crop in wsi-fixtures v15) | tifffile, bit-exact; the palette measured first (a ramp: indices are intensities) | **implemented** (`feat/42-step5`) |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
 | blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |
 
@@ -580,6 +580,37 @@ measurements). Decided 2026-12-16:
 - **CI fixtures (wsi-fixtures v14):** IDC-HTAN-WUSTL (27 × 16-bit,
   uncompressed) and the coarsest level of an htan_tnp_sardana series (40 ×
   16-bit JPEG 2000).
+
+### Step 5 decisions
+
+Measured 2026-12-16 on retina_large (`P:\wsi_sample_files`, CC BY 4.0):
+192 top-level directories, Image 0's 2 × 64 planes (XYZCT) with 2 SubIFD
+levels each, then Image 1 (Imaris' second resolution level, 2 × 32 planes
+at 1/8, PhysicalSizeZ 0.4 µm). Every directory and SubIFD is a palette
+image whose ColorMap is red = index × 256 (channel 0) or green = index ×
+256 (channel 1), the others 0, matching the OME colors: the indices are
+intensities. No `<Plane>` elements; PhysicalSizeZ 0.2 µm; Imaris' original
+metadata puts the stack at −0.1 … 12.7 µm. Channel 0 is all zero at plane 0;
+both channels peak near plane 20. Decided 2026-12-16:
+
+- **Nominal plane: the middle one**, `(Z − 1) / 2` (31 of 64), as BIF's
+  convention; OME marks none. Offsets are `(z − nominal) × PhysicalSizeZ`.
+- **Palette planes read as Gray8 indices** when the ColorMap is an
+  intensity ramp in the components it lights (index × 256 or × 257); any
+  other palette is refused.
+- **Image 1 is a second pyramid**, as the file gives it (its Z sampling
+  differs from Image 0's).
+- **A channel or Z pyramid stored only in strips** takes `WithTileSize`,
+  else 512 × 512; brightfield keeps its pinned refusal (no sample).
+- **Assembled strip levels share a cache of 1/4 of the memory budget**
+  (retina_large's 128 planes are 538 MB assembled).
+- **Refused until a sample exists:** Z without a finite PhysicalSizeZ or in
+  a unit not converted to µm, RGB focal planes, C × Z without
+  DimensionOrder, `<Plane PositionZ>` (not read), 16-bit palettes. An
+  Image claiming more planes than the file has directories is refused
+  before allocating (found by the independent review: a panic).
+- **CI fixture (wsi-fixtures v15):** a 576 × 384 crop of every plane and
+  level, structure kept (13.7 MB).
 
 ## Migration (step 0)
 

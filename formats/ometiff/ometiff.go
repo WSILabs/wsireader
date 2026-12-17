@@ -1,6 +1,7 @@
 package ometiff
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -72,8 +73,10 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		return nil, err
 	}
 	// The top-level page of each main Image's planes: its one directory, or
-	// one per channel for a multichannel Image (#42).
-	planePages := make([][]int, len(cls.LevelImages))
+	// one per (channel, focal plane) for a multi-plane Image (#42).
+	planePages := make([][]planeDir, len(cls.LevelImages))
+	channels := make([]int, len(cls.LevelImages))
+	zs := make([]int, len(cls.LevelImages))
 	for k, i := range cls.LevelImages {
 		base := pageOf(md.Images, i)
 		if base >= len(pages) {
@@ -84,31 +87,33 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			spp = 1 // the TIFF default
 		}
 		c, z, t := planeCounts(md.Images[i], int(spp))
+		channels[k], zs[k] = c, z
 		if c*z*t == 1 {
-			planePages[k] = []int{base}
+			planePages[k] = []planeDir{{dir: base}}
 			continue
 		}
-		dirs, err := channelDirs(md.Images[i], i, int(spp), c, z, t, md.UUID)
+		planes, err := imagePlanes(md.Images[i], i, int(spp), c, z, t, md.UUID, len(pages))
 		if err != nil {
 			return nil, err
 		}
-		for ch, d := range dirs {
-			if d >= len(pages) {
-				return nil, fmt.Errorf("ome: OME Image %d channel %d is at TIFF page %d, but there are only %d top-level pages", i, ch, d, len(pages))
+		for _, pd := range planes {
+			if pd.dir >= len(pages) {
+				return nil, fmt.Errorf("ome: OME Image %d %s is at TIFF page %d, but there are only %d top-level pages", i, planeName(pd, z), pd.dir, len(pages))
 			}
 		}
-		planePages[k] = dirs
+		planePages[k] = planes
 	}
 
-	// Default OneFrame tile size: derive from first main pyramid's base page.
-	// cfg is ignored for OME (mirrors upstream Python opentile behavior).
-	oneFrameTileSize, err := defaultOneFrameTileSizeFromFile(pages, []int{planePages[0][0]})
+	// The first main pyramid's base tile size (zero when its base isn't
+	// tiled), which levels stored in strips take; see stripTileSize.
+	firstTileSize, err := pageTileSize(pages[planePages[0][0].dir])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ome: first main pyramid base page: %w", err)
 	}
 
 	// Planes are numbered in pyramid order, then channel order: the image id
 	// the (image, level) read methods take, and the index into engines.
+	strips := newStripCache(stripCacheBytes)
 	images := make([]wsireader.Pyramid, 0, len(cls.LevelImages))
 	var engines [][]omeLevel
 	var planeLevels [][]wsireader.Level
@@ -119,13 +124,17 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// PhysicalSizeX/Y are already in µm (converted by crossMetadata/convertToMicrons).
 		baseMPP := wsireader.MPP{X: m.PhysicalSizeX, Y: m.PhysicalSizeY}
 		pyr := wsireader.Pyramid{Index: k, Name: m.Name}
-		bits := 0 // a multichannel Image's bits per sample, from channel 0
-		for ch, pi := range planePages[k] {
+		oneFrameTileSize, err := stripTileSize(pages[planePages[k][0].dir], multi, firstTileSize, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("ome: image %d: %w", omeIdx, err)
+		}
+		bits := 0 // a multi-plane Image's bits per sample, from its first plane
+		for _, pd := range planePages[k] {
 			where := fmt.Sprintf("image %d", omeIdx)
 			if multi {
-				where = fmt.Sprintf("image %d (%q) channel %d", omeIdx, m.Name, ch)
+				where = fmt.Sprintf("image %d (%q) %s", omeIdx, m.Name, planeName(pd, zs[k]))
 			}
-			basePage := pages[pi]
+			basePage := pages[pd.dir]
 			if !multi {
 				if err := checkSingleGrayPage(basePage); err != nil {
 					return nil, fmt.Errorf("ome: %s: %v: %w", where, err, wsireader.ErrUnsupportedFormat)
@@ -150,7 +159,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 					if bits == 0 {
 						bits = b
 					} else if b != bits {
-						return nil, fmt.Errorf("ome: %s: %d bits per sample where channel 0 has %d: channels of different bit depths aren't supported: %w", at, b, bits, wsireader.ErrUnsupportedFormat)
+						return nil, fmt.Errorf("ome: %s: %d bits per sample where the first plane has %d: planes of different bit depths aren't supported: %w", at, b, bits, wsireader.ErrUnsupportedFormat)
 					}
 				}
 			}
@@ -158,12 +167,12 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			if err != nil {
 				return nil, fmt.Errorf("ome: %s base page: %w", where, err)
 			}
-			valueLevels, levelEngines, err := buildLevels(file, levelPages, baseSize, baseMPP, oneFrameTileSize)
+			valueLevels, levelEngines, err := buildLevels(file, levelPages, baseSize, baseMPP, oneFrameTileSize, strips)
 			if err != nil {
 				return nil, fmt.Errorf("ome: %s: %w", where, err)
 			}
 			id := len(engines)
-			pyr.Planes = append(pyr.Planes, wsireader.Plane{C: ch, Levels: valueLevels})
+			pyr.Planes = append(pyr.Planes, wsireader.Plane{C: pd.c, Z: pd.z, Levels: valueLevels})
 			engines = append(engines, levelEngines)
 			planeLevels = append(planeLevels, valueLevels)
 			// levelPages[li] is the level's *tiff.Page (the base page for
@@ -175,12 +184,13 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// A brightfield pyramid leaves Channels and FocalPlanes to the
 		// Slide's defaults (one RGB channel, one focal plane).
 		if multi {
-			chans, err := channelsOf(m, len(planePages[k]), bits)
+			chans, err := channelsOf(m, channels[k], bits)
 			if err != nil {
 				return nil, fmt.Errorf("ome: image %d (%q): %v: %w", omeIdx, m.Name, err, wsireader.ErrUnsupportedFormat)
 			}
 			pyr.Channels = chans
-			pyr.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
+			pyr.FocalPlanes = focalPlanes(m, zs[k])
+			pyr.NominalFocalPlane = nominalFocalPlane(zs[k])
 		}
 		images = append(images, pyr)
 	}
@@ -222,6 +232,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		icc:         icc,
 		dirSpecs:    dirSpecs,
 		file:        file,
+		strips:      strips,
 	}, nil
 }
 
@@ -254,24 +265,60 @@ func channelsOf(m OMEImage, n, bits int) ([]wsireader.Channel, error) {
 	return out, nil
 }
 
-// defaultOneFrameTileSizeFromFile picks the tile size for non-tiled
-// (OneFrame) levels from the first main pyramid's base page. Mirrors
-// defaultOneFrameTileSize but takes a plain pages slice + page indices.
-func defaultOneFrameTileSizeFromFile(pages []*tiff.Page, levelPages []int) (wsireader.Size, error) {
-	if len(levelPages) == 0 {
-		return wsireader.Size{}, fmt.Errorf("ome: cannot derive tile size — no main pyramids")
+// planeName names a plane of a multi-plane Image in errors: its channel,
+// and its focal plane when the Image has more than one.
+func planeName(pd planeDir, z int) string {
+	if z > 1 {
+		return fmt.Sprintf("channel %d focal plane %d", pd.c, pd.z)
 	}
-	if levelPages[0] >= len(pages) {
-		return wsireader.Size{}, fmt.Errorf("ome: first main pyramid is at TIFF page %d, but there are only %d top-level pages", levelPages[0], len(pages))
+	return fmt.Sprintf("channel %d", pd.c)
+}
+
+// stripOnlyTileSize is the tile size of a pyramid stored only in strips
+// when the caller sets none (WithTileSize): NDPI's default.
+var stripOnlyTileSize = wsireader.Size{W: 512, H: 512}
+
+// stripTileSize is the tile size of a pyramid's levels stored in strips
+// (stripImage) or as one frame, which have none of their own:
+//
+//   - A channel or Z pyramid (planes) whose base page is stored in strips
+//     takes the caller's tile size (WithTileSize), else stripOnlyTileSize:
+//     retina_large stores every level of its 192 planes so (#42 step 5).
+//   - Otherwise the first main pyramid's base tile size (first), as upstream
+//     opentile takes it, cfg ignored; failing that (the first base isn't
+//     tiled), the pyramid's own base tile size.
+//   - A brightfield pyramid stored only in strips gets neither and is
+//     refused, the boundary pinned since opentile-go#24 (no sample).
+func stripTileSize(base *tiff.Page, planes bool, first wsireader.Size, cfg *format.Config) (wsireader.Size, error) {
+	own, err := pageTileSize(base)
+	if err != nil {
+		return wsireader.Size{}, fmt.Errorf("base page: %w", err)
 	}
-	first := pages[levelPages[0]]
-	tw, ok := first.TileWidth()
+	if own == (wsireader.Size{}) && planes && base.HasTag(tiff.TagStripOffsets) {
+		if cfg != nil && cfg.HasTileSize && cfg.TileSize.W > 0 && cfg.TileSize.H > 0 {
+			return cfg.TileSize, nil
+		}
+		return stripOnlyTileSize, nil
+	}
+	if first != (wsireader.Size{}) {
+		return first, nil
+	}
+	if own != (wsireader.Size{}) {
+		return own, nil
+	}
+	return wsireader.Size{}, errors.New("base page has no TileWidth — cannot default OneFrame tile size")
+}
+
+// pageTileSize is a page's TileWidth × TileLength, the zero Size when it
+// isn't tiled.
+func pageTileSize(p *tiff.Page) (wsireader.Size, error) {
+	tw, ok := p.TileWidth()
 	if !ok || tw == 0 {
-		return wsireader.Size{}, fmt.Errorf("ome: first main pyramid base page has no TileWidth — cannot default OneFrame tile size")
+		return wsireader.Size{}, nil
 	}
-	tl, ok := first.TileLength()
+	tl, ok := p.TileLength()
 	if !ok || tl == 0 {
-		return wsireader.Size{}, fmt.Errorf("ome: first main pyramid base page has no TileLength")
+		return wsireader.Size{}, errors.New("TileWidth without TileLength")
 	}
 	return wsireader.Size{W: int(tw), H: int(tl)}, nil
 }

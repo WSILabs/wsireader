@@ -26,6 +26,11 @@ var locatingFormats = map[wsireader.Format]bool{
 // ErrTileNotStored.
 var neverLocating = map[wsireader.Format]bool{wsireader.FormatNDPI: true}
 
+// neverLocatingFixtures store every level in strips, which wsireader serves
+// as virtual tiles, so every location must be ErrTileNotStored too:
+// retina_large's levels are all Deflate strips of one row (#42 step 5).
+var neverLocatingFixtures = map[string]bool{"ome-tiff/retina_large_crop.ome.tiff": true}
+
 // locationFixtures adds local-only slides to the public corpus when present.
 var locationFixtures = append(append([]string{}, publicFixtures...),
 	"bif/OS-2.bif", "scn/Leica-Fluorescence-1.scn", "svs/CMU-2.svs",
@@ -72,7 +77,7 @@ func TestTileLocationRoundTrip(t *testing.T) {
 					case err != nil:
 						t.Errorf("level %d tile %v: %v", lv.Index, c, err)
 						continue
-					case neverLocating[s.Format()]:
+					case neverLocating[s.Format()] || neverLocatingFixtures[rel]:
 						t.Errorf("level %d tile %v: located %+v, want ErrTileNotStored", lv.Index, c, loc)
 						continue
 					}
@@ -106,7 +111,7 @@ func TestTileLocationRoundTrip(t *testing.T) {
 					located++
 				}
 			}
-			if locatingFormats[s.Format()] && located == 0 {
+			if locatingFormats[s.Format()] && !neverLocatingFixtures[rel] && located == 0 {
 				t.Errorf("%s: no tile located", s.Format())
 			}
 			t.Logf("%s: %d sampled tiles located; sources %v", s.Format(), located, sources)
