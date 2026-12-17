@@ -15,6 +15,76 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM focal planes (Z) and extended-depth-of-field images** (#85, #42
+  step 6). A series whose levels store several focal planes in one
+  TILED_FULL instance (or concatenation) opens with one plane per focal
+  plane: `Pyramid.Plane(0, z)`. A 3DHISTECH Pannoramic MIDI scan (DICOM
+  WG-26 2025 Connectathon, 5 planes 1 µm apart) used to be refused at
+  open.
+  - **Two pyramids:** 3DHISTECH stores every level twice, as the Z-stack
+    and as its extended-depth-of-field (EDF) image, at the same size. The
+    EDF image opens as pyramid 0 (what `Default()` and the thumbnail show;
+    sharper than any single plane), the Z-stack as pyramid 1. The series
+    splits only where EDF and other levels share a size; otherwise it is
+    one pyramid as before, marked EDF when every level is.
+  - **`Pyramid.ExtendedDepthOfField`** marks an EDF image. **C API 2.2**
+    (additive) adds `wr_pyramid_info.extended_depth_of_field` and the
+    metadata JSON key `extended_depth_of_field`; Python adds
+    `Pyramid.extended_depth_of_field`.
+  - **Focal planes:** the frames of a TILED_FULL level run through the
+    focal planes from the glass toward the coverslip (PS3.3 C.7.6.17.3),
+    and no instance gives a plane's Z offset, so `OffsetMicrons` is
+    `(z − nominal) × Spacing Between Slices`. The nominal plane is the
+    middle one, `(Z − 1) / 2`, as for OME-TIFF: on the sample it is the
+    sharpest.
+  - **Refused at open,** wrapping `ErrUnsupportedFormat` and naming what is
+    missing, until a sample shows them: TILED_SPARSE focal planes (per-frame
+    Z offsets), levels with different numbers of planes, frames that aren't
+    planes × tiles, a missing or differing Spacing Between Slices, focal
+    planes with several optical paths, and fluorescence focal planes.
+
+### Changed
+
+- **The DICOM folder's default series counts EDF and Z-stack levels apart,
+  and skips a level missing part of its concatenation** (#85).
+  `SeriesInfo.LevelCount` (`volume_level_count`) counts the levels of every
+  pyramid: an EDF pyramid and a Z-stack of 10 levels each count 20. The
+  Z-stack sample's folder holds a partial copy of the series, missing the
+  first part of level 0's Z-stack, whose UID sorts first; it tied at 10
+  levels and was opened, then refused. The complete series now wins, 20
+  to 17. Brightfield and fluorescence series count as before.
+
+### Fixed
+
+- **A TILED_FULL DICOM concatenation missing its last part is refused**
+  (#85). Without In-concatenation Total Number, which 3DHISTECH doesn't
+  write, only the frame count shows the loss. Such a level used to open
+  with its last tiles reading blank; now it fails to open, wrapping
+  `ErrUnsupportedFormat` ("a part is missing?"), and doesn't count in
+  series selection. Sparse concatenations were already checked.
+
+### Tests
+
+- **The 3DHISTECH Z-stack against pydicom** (local only, 6.8 GB): all
+  25,494 raw tiles of each complete series (50,988 in all), every plane
+  and level of both pyramids, equal the frames pydicom reads from each
+  instance's items,
+  placed by the TILED_FULL order; that includes level 0's Z-stack, split
+  across two instances inside plane 3. At level 3 the EDF image and the
+  middle plane show the same place.
+- **Synthetic Z-stack series** cover the two-pyramid layout, a
+  concatenation splitting a plane, shared open files, each refusal, and
+  series ranking with a partial copy.
+- **New public fixture:** `dicom/3DHISTECH-ZSTACK-crop` (wsi-fixtures v16,
+  CC BY 4.0): 8192 × 4096 px of level 0, every focal plane of every level
+  of both images, structure kept: level 0's Z-stack in two parts split
+  inside a plane, and 3DHISTECH's canned blank tile (a progressive JPEG
+  under the baseline transfer syntax). Levels 0–4 keep the source's
+  frames; levels 5–9 are re-encoded. All 294 raw tiles equal pydicom's
+  frames; Go, C API and Python tests pin them in CI.
+
 ## [0.84.0] — 2026-12-16
 
 ### Added

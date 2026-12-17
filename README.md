@@ -418,6 +418,22 @@ so the nominal plane is the middle one: `s.Default()`, the thumbnail and
 `DisplayDefaults(pyr.NominalFocalPlane)` start there. A composite combines
 the channels of one focal plane.
 
+A DICOM Z-stack (#85; the sample is a 3DHISTECH brightfield scan of 5
+planes 1 µm apart) is read the same way, with the middle plane nominal and
+offsets growing toward the coverslip. 3DHISTECH also stores an
+extended-depth-of-field (EDF) image of each level, combined from the
+planes: it opens as pyramid 0, what `s.Default()` shows, with
+`ExtendedDepthOfField` set, and the Z-stack as pyramid 1.
+
+```go
+edf, _ := s.Pyramid(0) // edf.ExtendedDepthOfField == true
+stack, _ := s.Pyramid(1)
+for z, fp := range stack.FocalPlanes {
+    plane, _ := stack.Plane(0, z) // RGB8, like the EDF image
+    fmt.Printf("z=%d %+.0f µm, %d levels\n", z, fp.OffsetMicrons, len(plane.Levels)) // z=0 -2 µm …
+}
+```
+
 ```go
 pyr, _ := s.Pyramid(0)
 for z, fp := range pyr.FocalPlanes {

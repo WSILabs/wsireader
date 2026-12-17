@@ -146,6 +146,10 @@ typedef struct {
 _Static_assert(sizeof(wr__channel_display_v2_1) == offsetof(wr__channel_display_v2_1, max) + sizeof(double),
                "wr_channel_display 2.1 has tail padding");
 
+/* Fields appended in API 2.2. */
+_Static_assert(offsetof(wr_pyramid_info, extended_depth_of_field) >= sizeof(wr__pyramid_info_v2_0),
+               "wr_pyramid_info 2.2 field inside the 2.0 layout");
+
 /* The public structs only ever grow: each keeps its first layout (2.0, or
  * the version that added it) as a prefix. */
 #define WR__SAME_PREFIX(pub, frozen, last) \

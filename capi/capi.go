@@ -666,6 +666,9 @@ func wr_pyramid_info_get(h C.wr_slide, index C.int32_t, out *C.wr_pyramid_info) 
 		width:               C.int32_t(sz.W),
 		height:              C.int32_t(sz.H),
 	}
+	if p.ExtendedDepthOfField {
+		v.extended_depth_of_field = 1
+	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
 	return statusOK
 }

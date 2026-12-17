@@ -30,7 +30,7 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	if in.PixelData.Encapsulated {
 		return nil, fmt.Errorf("dicom: ImageDecodedTile: %w", fastpath.ErrUnsupported)
 	}
-	if !t.channels {
+	if !e.channel {
 		if err := nativeDecodable(in); err != nil {
 			return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 		}
@@ -42,7 +42,7 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	if err != nil {
 		return nil, err
 	}
-	if t.channels {
+	if e.channel {
 		// A fluorescence channel plane (#42 step 4): Gray8 or Gray16, as
 		// checked at open (checkChannelInstance).
 		return decodeNativeGray(raw, in, opts)

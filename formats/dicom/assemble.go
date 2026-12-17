@@ -86,16 +86,34 @@ func dominantSeriesUID(insts []idicom.Instance) string {
 	return best
 }
 
-// levelCount is the number of pyramid levels among insts (one series):
-// their distinct VOLUME sizes. The parts of a concatenation share their
+// levelCount is the number of pyramid levels among insts (one series),
+// over all its pyramids: the distinct VOLUME sizes of its EDF and its
+// other instances, counted separately, so an EDF pyramid and a Z-stack of
+// 10 levels each count 20 (#85). The parts of a concatenation share their
 // level's size, and so do the optical paths of a fluorescence series, so
-// each counts once.
+// each counts once. A concatenation that doesn't join (a part missing)
+// isn't a level: the folder's dominant series should be one that opens.
 func levelCount(insts []idicom.Instance) int {
-	type size struct{ w, h int }
-	seen := map[size]bool{}
+	type key struct {
+		w, h int
+		edf  bool
+	}
+	seen := map[key]bool{}
+	concat := map[string][]idicom.Instance{}
 	for _, in := range insts {
-		if roleOfInstance(in) == "VOLUME" {
-			seen[size{in.TotalCols, in.TotalRows}] = true
+		if roleOfInstance(in) != "VOLUME" {
+			continue
+		}
+		if k := concatenationKey(in); k != "" {
+			concat[k] = append(concat[k], in)
+			continue
+		}
+		seen[key{in.TotalCols, in.TotalRows, in.ExtendedDepthOfField}] = true
+	}
+	for _, parts := range concat {
+		if _, err := mergeConcatenation(parts); err == nil {
+			in := parts[0]
+			seen[key{in.TotalCols, in.TotalRows, in.ExtendedDepthOfField}] = true
 		}
 	}
 	return len(seen)
@@ -116,49 +134,155 @@ type assocInfo struct {
 	role string
 }
 
-type series struct {
-	levels []levelInfo // planes[0]
-	// planes holds each plane's levels, largest first: one plane for a
-	// brightfield series, one per optical path for a fluorescence one
-	// (paths, channels; #42 step 4).
-	planes     [][]levelInfo
-	paths      []idicom.OpticalPath
-	channels   bool
-	associated []assocInfo
-	// notLevels describes VOLUME instances left out of the pyramid because
-	// they cover a different extent than level 0 (reported by Validate).
-	notLevels []string
+// pyramidInfo is one pyramid of a series, its levels largest first.
+type pyramidInfo struct {
+	// planes holds each plane's levels: one plane for brightfield and for
+	// a Z-stack, one per optical path for a fluorescence series (paths,
+	// channels; #42 step 4). A Z-stack's focal planes share their levels'
+	// instances: focal is their number (1 without Z), spacing the distance
+	// between them in µm.
+	planes   [][]levelInfo
+	paths    []idicom.OpticalPath
+	channels bool
+	focal    int
+	spacing  float64
+	// edf: every level is an extended-depth-of-field image (0048,0012 YES).
+	edf bool
 }
 
+type series struct {
+	// pyrs holds the series' pyramids: one, or an EDF pyramid first and a
+	// Z-stack second when a scanner stores both (#85).
+	pyrs       []pyramidInfo
+	associated []assocInfo
+	// notLevels describes VOLUME instances left out of a pyramid because
+	// they cover a different extent than its level 0 (reported by
+	// Validate).
+	notLevels []notLevel
+}
+
+// notLevel is a VOLUME instance left out of pyramid pyr, and why.
+type notLevel struct {
+	pyr int
+	msg string
+}
+
+// levels returns pyramid 0's first plane: the levels metadata and the ICC
+// profile are read from.
+func (s series) levels() []levelInfo { return s.pyrs[0].planes[0] }
+
 // assembleSeries filters to WSM instances with a positive total matrix,
-// sorts VOLUME instances into levels (largest first), and classifies
-// LABEL/OVERVIEW/THUMBNAIL as associated images.
+// sorts VOLUME instances into pyramids of levels (largest first), and
+// classifies LABEL/OVERVIEW/THUMBNAIL as associated images.
+//
+// A series whose extended-depth-of-field (EDF) and other VOLUME instances
+// share a level size stores two images of the slide: 3DHISTECH writes each
+// level twice, as a Z-stack and as its EDF composite (#85). They open as
+// two pyramids, the EDF one first (pyramid 0, what Default() shows).
+// Otherwise the series is one pyramid, as before #85, marked EDF when
+// every level is: no sample mixes EDF and other levels of different sizes,
+// and splitting them would leave pyramids without their larger levels.
 func assembleSeries(insts []idicom.Instance) (series, error) {
 	var s series
-	var vols []idicom.Instance
+	var edf, other []idicom.Instance
 	for _, in := range insts {
 		if in.SOPClassUID != idicom.WSMStorageUID || in.TotalCols <= 0 || in.TotalRows <= 0 {
 			continue
 		}
 		switch roleOfInstance(in) {
 		case "VOLUME":
-			vols = append(vols, in)
+			if in.ExtendedDepthOfField {
+				edf = append(edf, in)
+			} else {
+				other = append(other, in)
+			}
 		case "LABEL", "OVERVIEW", "THUMBNAIL":
 			s.associated = append(s.associated, assocInfo{inst: in, role: roleOfInstance(in)})
 		}
 	}
-	if len(vols) == 0 {
+	if len(edf)+len(other) == 0 {
 		return series{}, fmt.Errorf("dicom: no VOLUME level in series")
 	}
+	type group struct {
+		vols []idicom.Instance
+		edf  bool
+	}
+	groups := []group{{append(edf, other...), len(other) == 0}}
+	split := sharesSize(edf, other)
+	if split {
+		groups = []group{{edf, true}, {other, false}}
+	}
+	for _, g := range groups {
+		p, dropped, err := assemblePyramid(g.vols)
+		if err != nil {
+			if split {
+				kind := "extended-depth-of-field"
+				if !g.edf {
+					kind = "Z-stack"
+					if !hasFocalPlanes(levelsOf(g.vols)) {
+						kind = "non-EDF"
+					}
+				}
+				return series{}, fmt.Errorf("%s pyramid: %w", kind, err)
+			}
+			return series{}, err
+		}
+		p.edf = g.edf
+		for _, m := range dropped {
+			s.notLevels = append(s.notLevels, notLevel{pyr: len(s.pyrs), msg: m})
+		}
+		s.pyrs = append(s.pyrs, p)
+	}
+	return s, nil
+}
+
+// sharesSize reports whether an instance of a and one of b have the same
+// total pixel matrix size.
+func sharesSize(a, b []idicom.Instance) bool {
+	type size struct{ w, h int }
+	seen := map[size]bool{}
+	for _, in := range a {
+		seen[size{in.TotalCols, in.TotalRows}] = true
+	}
+	for _, in := range b {
+		if seen[size{in.TotalCols, in.TotalRows}] {
+			return true
+		}
+	}
+	return false
+}
+
+// levelsOf wraps instances as levels, for checks that look at one
+// instance at a time.
+func levelsOf(insts []idicom.Instance) []levelInfo {
+	out := make([]levelInfo, len(insts))
+	for i, in := range insts {
+		out[i] = levelInfo{inst: in}
+	}
+	return out
+}
+
+// assemblePyramid sorts one pyramid's VOLUME instances into levels,
+// largest first, and describes the VOLUME instances left out (sameExtent).
+func assemblePyramid(vols []idicom.Instance) (pyramidInfo, []string, error) {
 	levels, err := volumeLevels(vols)
 	if err != nil {
-		return series{}, err
+		return pyramidInfo{}, nil, err
 	}
 	sort.SliceStable(levels, func(i, j int) bool { return levels[i].inst.TotalCols > levels[j].inst.TotalCols })
-	levels, s.notLevels = sameExtent(levels)
+	levels, dropped := sameExtent(levels)
 	fluorescence, err := isFluorescence(levels)
 	if err != nil {
-		return series{}, err
+		return pyramidInfo{}, nil, err
+	}
+	if fluorescence && hasFocalPlanes(levels) {
+		// Even with one optical path: its planes would open as brightfield.
+		for _, l := range levels {
+			if n := focalPlanesOf(l); n > 1 {
+				return pyramidInfo{}, nil, fmt.Errorf("dicom: %s holds %d focal planes of epifluorescence: fluorescence Z-stacks aren't supported until a sample needs them (#42): %w",
+					l.inst.Path, n, wsireader.ErrUnsupportedFormat)
+			}
+		}
 	}
 	if fluorescence {
 		planes, paths, err := channelPlanes(levels)
@@ -167,23 +291,27 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 			for _, p := range planes {
 				setDownsamples(p)
 			}
-			s.planes, s.paths, s.channels = planes, paths, true
-			s.levels = planes[0]
-			return s, nil
+			return pyramidInfo{planes: planes, paths: paths, channels: true, focal: 1}, dropped, nil
 		case !singlePath(levels):
-			return series{}, err
+			return pyramidInfo{}, nil, err
 		}
 		// One optical path the channel planes can't read (e.g. 12 of 16
 		// bits stored, or RGB): it opened as one plane before #42 step 4,
 		// and still does.
 	}
+	if hasFocalPlanes(levels) {
+		focal, spacing, err := zStack(levels)
+		if err != nil {
+			return pyramidInfo{}, nil, err
+		}
+		setDownsamples(levels)
+		return pyramidInfo{planes: [][]levelInfo{levels}, focal: focal, spacing: spacing}, dropped, nil
+	}
 	if err := checkOnePlane(levels); err != nil {
-		return series{}, err
+		return pyramidInfo{}, nil, err
 	}
 	setDownsamples(levels)
-	s.levels = levels
-	s.planes = [][]levelInfo{levels}
-	return s, nil
+	return pyramidInfo{planes: [][]levelInfo{levels}, focal: 1}, dropped, nil
 }
 
 // setDownsamples sets each level's downsample from its width against the
@@ -219,13 +347,12 @@ func sameExtent(levels []levelInfo) (kept []levelInfo, dropped []string) {
 	return kept, dropped
 }
 
-// checkOnePlane refuses a series this reader would mis-assemble: an
-// instance holding several optical paths (channels) or focal planes, or two
-// levels of the same size. Fluorescence series store one channel per
-// instance (IDC HTAN: 12 channels × 5 levels = 60 instances), and each
-// instance would otherwise become a level of its own, one channel each in
-// arbitrary order. Multichannel and Z-stack reading isn't designed yet
-// (docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md).
+// checkOnePlane refuses a single-plane pyramid this reader would
+// mis-assemble: an instance holding several optical paths (channels), or
+// two levels of the same size. Fluorescence series that channelPlanes
+// reads and Z-stacks (zStack) don't get here; without this check, the
+// channels of a layout neither reads would each become a level of their
+// own, in arbitrary order.
 func checkOnePlane(levels []levelInfo) error {
 	type size struct{ w, h int }
 	seen := map[size]int{}
@@ -234,9 +361,6 @@ func checkOnePlane(levels []levelInfo) error {
 		in := l.inst
 		if in.NumOpticalPaths > 1 || len(in.OpticalPathIDs) > 1 {
 			return fmt.Errorf("dicom: %s holds %d optical paths (channels); multichannel DICOM isn't supported yet", in.Path, max(in.NumOpticalPaths, len(in.OpticalPathIDs)))
-		}
-		if in.FocalPlanes > 1 {
-			return fmt.Errorf("dicom: %s holds %d focal planes; DICOM Z-stacks aren't supported yet", in.Path, in.FocalPlanes)
 		}
 		for _, id := range in.OpticalPathIDs {
 			paths[id] = true
@@ -353,6 +477,17 @@ func mergeConcatenation(parts []idicom.Instance) (levelInfo, error) {
 		}
 		merged.NumFrames += p.NumFrames
 		merged.FramePositions = append(merged.FramePositions, p.FramePositions...)
+	}
+	// A TILED_FULL image is every tile of every focal plane (PS3.3
+	// C.7.6.17.3), so its frames are counted: without In-concatenation
+	// Total Number (3DHISTECH writes none), a missing last part shows only
+	// here, and its tiles would otherwise read blank.
+	if !first.Sparse() {
+		tiles := ceilDiv(first.TotalCols, first.TileCols) * ceilDiv(first.TotalRows, first.TileRows)
+		if want := max(first.FocalPlanes, 1) * tiles; merged.NumFrames != want {
+			return fail("its %d parts hold %d frames, not %d focal plane(s) × %d tiles (a part is missing?)",
+				len(parts), merged.NumFrames, max(first.FocalPlanes, 1), tiles)
+		}
 	}
 	return levelInfo{inst: merged, parts: parts}, nil
 }

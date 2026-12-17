@@ -22,10 +22,12 @@ plane `z`, which share one level geometry; a plane holds **levels**
 (resolutions). A brightfield pyramid has one RGB plane, and `s.default` is
 pyramid 0's: `s.pyramids[i].plane()` reaches the others. A fluorescence
 pyramid has one gray plane per channel (see
-[Channels and composites](#channels-and-composites)), and an OME-TIFF
-Z-stack one per (channel, focal plane): `pyr.plane(c, z)`, with
+[Channels and composites](#channels-and-composites)), and a Z-stack
+(OME-TIFF, DICOM) one per (channel, focal plane): `pyr.plane(c, z)`, with
 `pyr.focal_planes[z].offset_microns` from the nominal plane, the middle one
-(OME marks none in focus).
+(neither format marks one in focus). A DICOM series that also stores an
+extended-depth-of-field image of the stack opens it as pyramid 0
+(`extended_depth_of_field`), and the Z-stack as pyramid 1.
 
 Decoded pixels are `numpy` arrays in the plane's native format: dtype `uint8`
 for 8-bit samples and little-endian `uint16` for 16-bit ones, shaped `(H, W)`
@@ -88,6 +90,7 @@ constructed directly).
 | `channels` | `list[Channel]` | Channels, indexed by `Plane.c`; one RGB channel for brightfield. |
 | `focal_planes` | `list[FocalPlane]` | Focal planes, indexed by `Plane.z`; one, at offset 0, without Z. |
 | `nominal_focal_plane` | `int` | Index of the nominal (in-focus) focal plane. |
+| `extended_depth_of_field` | `bool` | An extended-depth-of-field image, combined by the scanner from several focal planes. A DICOM series may store one beside a Z-stack of the same slide: it is then pyramid 0, the Z-stack pyramid 1. `False` from a library older than API 2.2. |
 | `level_count` | `int` | Levels per plane. |
 | `size` | `tuple[int, int]` | `(width, height)` of level 0, shared by every plane. |
 

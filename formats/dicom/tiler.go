@@ -24,23 +24,31 @@ type levelEngine struct {
 	frames  *levelFrames
 	tileMap map[tileKey]int
 	grid    wsireader.Size
+	// base is the plane's first frame in the level: z × tiles for focal
+	// plane z of a Z-stack, whose planes share the level's frames, files
+	// and tileMap (#85); 0 otherwise.
+	base int
+	// channel: a fluorescence channel plane (#42 step 4), decoded as gray.
+	channel bool
 }
 
 // Tiler is the formats/dicom reader. It keeps one open file per instance a
 // pyramid level is stored in (more than one for a concatenation), reads each
 // frame from it on demand, and closes them in Close().
 type Tiler struct {
-	img wsireader.Pyramid
+	pyrs []wsireader.Pyramid
 	// planes holds each plane's level engines, indexed by the image id the
-	// read methods take: one plane for brightfield, one per optical path
-	// for a fluorescence series (channels).
+	// read methods take: the planes of every pyramid, in pyramid order,
+	// then plane order (one plane for brightfield, one per optical path
+	// for a fluorescence series, one per focal plane for a Z-stack).
+	// levels holds the same planes' wsireader levels.
 	planes     [][]*levelEngine
-	channels   bool
+	levels     [][]wsireader.Level
 	associated []wsireader.AssociatedImage
 	meta       wsireader.Metadata
 	dmeta      Metadata // format-specific (Task 8)
 	icc        []byte
-	notLevels  []string // VOLUME instances left out of the pyramid (Validate)
+	notLevels  []notLevel // VOLUME instances left out of a pyramid (Validate)
 	closers    []func() error
 	sources    []string // level instance files, as opened; frameIndex.source indexes it
 }
@@ -50,76 +58,101 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 	if err != nil {
 		return nil, err
 	}
-	t := &Tiler{channels: s.channels}
-	l0 := s.levels[0].inst
-	for pi, plane := range s.planes {
-		var engines []*levelEngine
-		for i, li := range plane {
-			eng, err := t.openLevel(li, i, open)
-			if err != nil {
-				t.Close()
-				if len(s.planes) > 1 {
-					return nil, fmt.Errorf("dicom: optical path %q: %w", s.paths[pi].ID, err)
+	t := &Tiler{}
+	for k, p := range s.pyrs {
+		pyr := wsireader.Pyramid{Index: k, ExtendedDepthOfField: p.edf}
+		for pi, plane := range p.planes {
+			var engines []*levelEngine
+			for i, li := range plane {
+				eng, err := t.openLevel(li, i, open)
+				if err != nil {
+					t.Close()
+					if len(p.planes) > 1 {
+						return nil, fmt.Errorf("dicom: optical path %q: %w", p.paths[pi].ID, err)
+					}
+					return nil, err
 				}
-				return nil, err
+				eng.channel = p.channels
+				engines = append(engines, eng)
 			}
-			engines = append(engines, eng)
+			if p.focal > 1 {
+				// One plane per focal plane, each a window on the shared
+				// level engines' frames.
+				for z := 0; z < p.focal; z++ {
+					zs := make([]*levelEngine, len(engines))
+					for i, e := range engines {
+						ze := *e
+						ze.base = z * e.grid.W * e.grid.H
+						zs[i] = &ze
+					}
+					t.addPlane(&pyr, wsireader.Plane{C: 0, Z: z}, zs)
+				}
+				continue
+			}
+			t.addPlane(&pyr, wsireader.Plane{C: pi}, engines)
 		}
-		t.planes = append(t.planes, engines)
+		if p.channels {
+			pyr.Channels = channelsOf(p.paths, p.planes[0][0].inst.BitsStored)
+			pyr.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
+		}
+		if p.focal > 1 {
+			pyr.FocalPlanes, pyr.NominalFocalPlane = focalPlaneOffsets(p.focal, p.spacing)
+		}
+		t.pyrs = append(t.pyrs, pyr)
 	}
-	t.img = wsireader.Pyramid{Name: "", Index: 0}
-	for pi := range t.planes {
-		t.img.Planes = append(t.img.Planes, wsireader.Plane{C: pi, Levels: t.buildLevels(pi)})
-	}
-	if s.channels {
-		t.img.Channels = channelsOf(s.paths, l0.BitsStored)
-		t.img.FocalPlanes = []wsireader.FocalPlane{{OffsetMicrons: 0}}
-	}
+	l0 := s.levels()[0].inst
 	t.meta, t.dmeta = buildMetadata(l0, s)  // Task 8
 	t.associated = buildAssociated(s, open) // Task 7
-	t.icc = s.levels[0].inst.ICCProfile
+	t.icc = l0.ICCProfile
 	t.notLevels = s.notLevels
 	return t, nil
+}
+
+// addPlane appends plane q, read through engines, to pyr and to the image
+// ids the read methods take.
+func (t *Tiler) addPlane(pyr *wsireader.Pyramid, q wsireader.Plane, engines []*levelEngine) {
+	levels := buildLevels(engines)
+	q.Levels = levels
+	pyr.Planes = append(pyr.Planes, q)
+	t.planes = append(t.planes, engines)
+	t.levels = append(t.levels, levels)
 }
 
 // openLevel opens the instance files of level i (li) and indexes their
 // frames; the files join t.closers and t.sources.
 func (t *Tiler) openLevel(li levelInfo, i int, open instanceOpener) (*levelEngine, error) {
-	{
-		frames := &levelFrames{}
-		for _, part := range li.parts {
-			src, closeFn, err := open(part.Path)
-			if err != nil {
-				return nil, err
-			}
-			t.closers = append(t.closers, closeFn)
-			var fi *frameIndex
-			if part.PixelData.Encapsulated {
-				fi, err = newFrameIndex(src, src.Size(), part.PixelData)
-			} else {
-				fi, err = newNativeFrameIndex(src.Size(), src, part.PixelData, nativeFrameSize(part), part.NumFrames)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
-			}
-			fi.source = len(t.sources)
-			t.sources = append(t.sources, part.Path)
-			frames.parts = append(frames.parts, fi)
-			frames.starts = append(frames.starts, part.ConcatenationFrameOffset)
+	frames := &levelFrames{}
+	for _, part := range li.parts {
+		src, closeFn, err := open(part.Path)
+		if err != nil {
+			return nil, err
 		}
-		across := ceilDiv(li.inst.TotalCols, li.inst.TileCols)
-		down := ceilDiv(li.inst.TotalRows, li.inst.TileRows)
-		return &levelEngine{
-			info:    li,
-			frames:  frames,
-			tileMap: buildTileMap(li.inst.Sparse(), across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
-			grid:    wsireader.Size{W: across, H: down},
-		}, nil
+		t.closers = append(t.closers, closeFn)
+		var fi *frameIndex
+		if part.PixelData.Encapsulated {
+			fi, err = newFrameIndex(src, src.Size(), part.PixelData)
+		} else {
+			fi, err = newNativeFrameIndex(src.Size(), src, part.PixelData, nativeFrameSize(part), part.NumFrames)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
+		}
+		fi.source = len(t.sources)
+		t.sources = append(t.sources, part.Path)
+		frames.parts = append(frames.parts, fi)
+		frames.starts = append(frames.starts, part.ConcatenationFrameOffset)
 	}
+	across := ceilDiv(li.inst.TotalCols, li.inst.TileCols)
+	down := ceilDiv(li.inst.TotalRows, li.inst.TileRows)
+	return &levelEngine{
+		info:    li,
+		frames:  frames,
+		tileMap: buildTileMap(li.inst.Sparse(), across, down, li.inst.TileCols, li.inst.TileRows, li.inst.FramePositions, li.inst.NumFrames),
+		grid:    wsireader.Size{W: across, H: down},
+	}, nil
 }
 
-func (t *Tiler) buildLevels(plane int) []wsireader.Level {
-	engines := t.planes[plane]
+func buildLevels(engines []*levelEngine) []wsireader.Level {
 	out := make([]wsireader.Level, len(engines))
 	for i, e := range engines {
 		out[i] = wsireader.Level{
@@ -157,7 +190,7 @@ func ceilDiv(a, b int) int {
 // --- format.Reader methods ---
 
 func (t *Tiler) Format() wsireader.Format                      { return wsireader.FormatDICOM }
-func (t *Tiler) Pyramids() []wsireader.Pyramid                 { return []wsireader.Pyramid{t.img} }
+func (t *Tiler) Pyramids() []wsireader.Pyramid                 { return t.pyrs }
 func (t *Tiler) AssociatedImages() []wsireader.AssociatedImage { return t.associated }
 func (t *Tiler) Metadata() wsireader.Metadata                  { return t.meta }
 func (t *Tiler) ICCProfile() []byte                            { return t.icc }
@@ -166,7 +199,7 @@ func (t *Tiler) Level(imageIdx, level int) (wsireader.Level, error) {
 	if err := t.checkLevel(imageIdx, level); err != nil {
 		return wsireader.Level{}, err
 	}
-	return t.img.Planes[imageIdx].Levels[level], nil
+	return t.levels[imageIdx][level], nil
 }
 
 // checkLevel wraps the wsireader sentinels, so callers (and the C API's
@@ -195,7 +228,7 @@ func (t *Tiler) ImageRawTile(imageIdx, level, tx, ty int) ([]byte, error) {
 		// cell, reported like every other format's (#24).
 		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
 	}
-	out, err := e.frames.frame(idx)
+	out, err := e.frames.frame(e.base + idx)
 	if err != nil {
 		return nil, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 	}
@@ -316,7 +349,7 @@ func (t *Tiler) ImageTileLocation(imageIdx, level, tx, ty int) (int, int64, int6
 	if !ok {
 		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
 	}
-	fi, j, err := e.frames.locate(idx)
+	fi, j, err := e.frames.locate(e.base + idx)
 	if err == nil {
 		var off, n int64
 		if off, n, err = fi.location(j); err == nil {

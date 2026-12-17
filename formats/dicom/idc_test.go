@@ -33,7 +33,7 @@ func TestIDCOHSUChannelPlanes(t *testing.T) {
 	}
 	tl := r.(*Tiler)
 	defer tl.Close()
-	pyr := tl.img
+	pyr := tl.pyrs[0]
 	if len(pyr.Channels) != 12 || len(pyr.Planes) != 12 || len(pyr.FocalPlanes) != 1 {
 		t.Fatalf("%d channels, %d planes, %d focal planes; want 12, 12, 1", len(pyr.Channels), len(pyr.Planes), len(pyr.FocalPlanes))
 	}
@@ -79,8 +79,8 @@ func TestIDCStrayInstanceLeftOut(t *testing.T) {
 	}
 	tl := r.(*Tiler)
 	defer tl.Close()
-	if n := len(tl.img.Planes[0].Levels); n != 1 || tl.img.Planes[0].Levels[0].Size != (wsireader.Size{W: 2040, H: 1536}) {
-		t.Fatalf("levels = %+v, want only the 2040×1536 level", tl.img.Planes[0].Levels)
+	if n := len(tl.pyrs[0].Planes[0].Levels); n != 1 || tl.pyrs[0].Planes[0].Levels[0].Size != (wsireader.Size{W: 2040, H: 1536}) {
+		t.Fatalf("levels = %+v, want only the 2040×1536 level", tl.pyrs[0].Planes[0].Levels)
 	}
 	rep, err := wsireader.ValidateFile(d)
 	if err != nil {

@@ -49,12 +49,14 @@ type jsonFocalPlane struct {
 // 0 at the nominal focal plane; every plane of a pyramid shares that
 // geometry.
 type jsonPyramid struct {
-	Index             int                `json:"index"`
-	Name              string             `json:"name"`
-	Channels          []jsonChannel      `json:"channels"`
-	FocalPlanes       []jsonFocalPlane   `json:"focal_planes"`
-	NominalFocalPlane int                `json:"nominal_focal_plane"`
-	Levels            []jsonPyramidLevel `json:"levels"`
+	Index             int              `json:"index"`
+	Name              string           `json:"name"`
+	Channels          []jsonChannel    `json:"channels"`
+	FocalPlanes       []jsonFocalPlane `json:"focal_planes"`
+	NominalFocalPlane int              `json:"nominal_focal_plane"`
+	// ExtendedDepthOfField: an EDF image (API 2.2).
+	ExtendedDepthOfField bool               `json:"extended_depth_of_field"`
+	Levels               []jsonPyramidLevel `json:"levels"`
 }
 
 type jsonScanner struct {
@@ -173,12 +175,13 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 // levels of its plane (0, nominal focal plane).
 func pyramidJSON(pyr *wsireader.Pyramid) (jsonPyramid, error) {
 	jp := jsonPyramid{
-		Index:             pyr.Index,
-		Name:              pyr.Name,
-		Channels:          []jsonChannel{},
-		FocalPlanes:       []jsonFocalPlane{},
-		NominalFocalPlane: pyr.NominalFocalPlane,
-		Levels:            []jsonPyramidLevel{},
+		Index:                pyr.Index,
+		Name:                 pyr.Name,
+		Channels:             []jsonChannel{},
+		FocalPlanes:          []jsonFocalPlane{},
+		NominalFocalPlane:    pyr.NominalFocalPlane,
+		Levels:               []jsonPyramidLevel{},
+		ExtendedDepthOfField: pyr.ExtendedDepthOfField,
 	}
 	for _, ch := range pyr.Channels {
 		jc := jsonChannel{

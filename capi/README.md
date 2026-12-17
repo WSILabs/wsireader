@@ -4,7 +4,8 @@
 consumer: the Python binding (`python/`) and native desktop apps. The public
 header is [`wsireader.h`](wsireader.h). The design and its conventions are in
 [`docs/superpowers/specs/2026-11-23-capi-design.md`](../docs/superpowers/specs/2026-11-23-capi-design.md);
-API 2.0's model, and 2.1's channel display and composites, are in
+API 2.0's model, 2.1's channel display and composites, and 2.2's
+extended-depth-of-field flag are in
 [`docs/superpowers/specs/2026-12-14-planes-design.md`](../docs/superpowers/specs/2026-12-14-planes-design.md).
 
 This is a separate Go module, so its cgo dependency never reaches users of
@@ -199,6 +200,23 @@ px.data = malloc(px.capacity);
 wr_render_composite(s, 0, pi.nominal_focal_plane, 0, 0, pi.width, pi.height,
                     1024, 768, cd, n, WR_COMBINE_ADD, &px);
 ```
+
+## API 2.2: extended-depth-of-field pyramids
+
+`wr_pyramid_info` gains `extended_depth_of_field` (appended; a 2.0 or 2.1
+caller's smaller `struct_size` doesn't receive it), and the metadata JSON's
+pyramids gain `"extended_depth_of_field"`. It is 1 for an image the scanner
+combined from several focal planes. A DICOM series may store one beside a
+Z-stack of the same slide (3DHISTECH, #85): the EDF image is then pyramid
+0, the one `wr_default_plane` and `wr_thumbnail` use, and the Z-stack is
+pyramid 1, with one plane per focal plane (`wr_plane_get(s, 1, 0, z)`)
+and `wr_focal_plane_info_get` giving each plane's offset from the nominal
+(middle) plane, growing toward the coverslip. The two pyramids have the
+same level sizes, so a viewer tells them apart by this flag.
+
+`volume_level_count` in `wr_dicom_list_series` counts the levels of every
+pyramid of a series: an EDF pyramid and a Z-stack of 10 levels each count
+20.
 
 ## 16-bit channels
 

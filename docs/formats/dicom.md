@@ -38,6 +38,7 @@ associated image.
 | JPEG associated images | ✅ | label / overview / thumbnail per `ImageType` tokens |
 | Navigation (`Default()`, `Pyramid` → `Plane` → `Level`) / `Metadata()` / tile reads via `Level.Tile` / `Level.DecodedTile` / `Level.ReadRegion` / `Plane.ScaledStrips` | ✅ | Standard wsireader interfaces |
 | Fluorescence series, one instance per (level, optical path) (#42 step 4) | ✅ | One Gray8 or Gray16 plane per optical path, even with one path. Refused since v0.73 until then. See [Fluorescence channels](#fluorescence-channels-42-step-4) |
+| Z-stacks: every focal plane of a level in one TILED_FULL instance or concatenation, beside an extended-depth-of-field (EDF) copy (#85) | ✅ | Two pyramids: the EDF image first (pyramid 0, `ExtendedDepthOfField`), then the Z-stack, one plane per focal plane. See [Z-stacks and EDF images](#z-stacks-and-edf-images-85) |
 | Verified scanners | Leica GT450, 3DHISTECH, Grundium | Cross-scanner byte-identical frame extraction confirmed |
 | `wsireader.FormatDICOM` enum | ✅ | Format string `"dicom"` |
 | `internal/dicom` parser (cold path) | ✅ | Wraps `github.com/WSILabs/dicom` (pure Go); no new cgo |
@@ -51,7 +52,7 @@ associated image.
 |---|---|
 | Multi-fragment-per-frame pixel data | ❌ deferred; not present in fixture corpus |
 | JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`) and HTJ2K (`.201`–`.203`) now supported, JPEG-LS / RLE remain deferred |
-| Several optical paths or focal planes in one instance; Z-stacks; signed or partly stored (`BitsStored` < `BitsAllocated`) fluorescence samples | ❌ **refused** at open, naming what is missing: no sample has them |
+| Several optical paths in one instance; TILED_SPARSE Z-stacks (per-frame Z offsets); Z-stacks with channels; signed or partly stored (`BitsStored` < `BitsAllocated`) fluorescence samples | ❌ **refused** at open, naming what is missing: no sample has them |
 | VOLUME instance covering a different extent than level 0 | left out of the pyramid (v0.73), `Validate` warns `inconsistent-pyramid`. IDC tcga_hnsc: a 144×54 VOLUME instance imaging 1.02×0.38 mm beside a 2040×1536 level 0 imaging 1.02×0.77 mm; wsidicom leaves it out too |
 | DICOMweb / PACS network fetch | ❌ permanent YAGNI for this library |
 | Raw DICOM attribute access API | ❌ deferred; `s.TIFFDirectories()` returns `ok=false` for DICOM |
@@ -95,6 +96,74 @@ DCM 111744 (Brightfield illumination). No file gives a display color.
   0.38 (which exposes only OHSU's level 0, so OHSU's other levels were
   checked against frames assembled with pydicom, as were WUSTL and HMS). wsi-fixtures v14 adds IDC-HTAN-WUSTL and Sardana's coarsest
   level for CI.
+
+## Z-stacks and EDF images (#85)
+
+Measured on the one sample, a 3DHISTECH Pannoramic MIDI scan from the
+DICOM WG-26 2025 Connectathon (`sample_files/dicom/3DHISTECH-ZSTACK`, CC BY
+4.0, local only): brightfield H&E, JPEG baseline, TILED_FULL, 1024×1024
+tiles, 10 levels from 48128×68608 (~0.19 µm/px).
+
+- **Layout:** every VOLUME level is stored twice in the same series, at the
+  same size. One instance is a Z-stack: Extended Depth of Field (0048,0012)
+  `NO`, Total Pixel Matrix Focal Planes (0048,0303) 5, Spacing Between
+  Slices (0018,0088) 0.001 mm, all 5 planes in that one instance (level 0's
+  in a concatenation of two parts, split inside plane 3). The other is the
+  EDF image: `YES`, one plane, Number of Focal Planes (0048,0013) 5 and
+  Distance Between Focal Planes (0048,0014) 1 µm. No instance gives a
+  plane's Z offset (no Plane Position (Slide) under TILED_FULL). The label,
+  overview and thumbnail are single images; the thumbnail is EDF and
+  pictures the whole slide area (about 22 × 50 mm), not the scanned
+  region, with its Total Pixel Matrix columns and rows swapped against its
+  frame. Blank tiles at levels 0–3 are one canned JPEG, progressive 4:2:0,
+  under the baseline transfer syntax (every other frame is baseline 4:2:2);
+  it decodes.
+- **Frame order:** TILED_FULL frames run along each row, down the rows,
+  then through the focal planes from the glass toward the coverslip (PS3.3
+  C.7.6.17.3). Plane z of a level is frames [z·n, (z+1)·n) of its n tiles,
+  counted across the parts of a concatenation.
+- **Pyramids:** a series whose EDF and other VOLUME instances share a
+  level size opens as two pyramids: the EDF image first (pyramid 0, what `Default()` and the
+  thumbnail show; it is sharper than any single plane), then the Z-stack,
+  with one plane per focal plane (`Plane(0, z)`). `Pyramid.ExtendedDepthOfField`
+  marks the EDF pyramid. Otherwise the series is one pyramid as before,
+  marked EDF when every level is: no sample mixes EDF and other levels of
+  different sizes, and splitting them would leave pyramids without their
+  larger levels. No other local DICOM sample has an EDF instance.
+- **Focal planes:** `FocalPlanes[z].OffsetMicrons` is (z − nominal) × the
+  spacing, growing toward the coverslip. The file marks no plane in focus,
+  so the nominal plane is the middle one, (Z − 1) / 2, as for OME-TIFF:
+  z = 2, offsets −2 … +2 µm. On the sample, the middle plane is the
+  sharpest on average (Laplacian variance over the tissue tiles of levels 1
+  and 2), falling off evenly on both sides.
+- **Files:** a Z-stack's planes share their levels' open files and frame
+  indexes; a plane reads its own range of frames.
+- **Refused at open** until a sample needs them, wrapping
+  `ErrUnsupportedFormat`: levels with different numbers of focal planes,
+  a Z-stack that isn't TILED_FULL, a level whose frames aren't planes ×
+  tiles, a missing, non-positive or differing Spacing Between Slices, Z
+  with several optical paths, and fluorescence focal planes (even one
+  path, which would otherwise open as brightfield).
+- **Checked:** all 25,494 raw tiles of each complete series (50,988 in
+  all; every plane and level of both pyramids) equal pydicom's frames, read from each
+  instance's items and placed by the TILED_FULL order; at level 3 the EDF
+  image and the middle plane register (mean absolute difference 3.4,
+  against 33.7 shifted by 512 px).
+- **CI fixture:** `dicom/3DHISTECH-ZSTACK-crop` (wsi-fixtures v16):
+  8192 × 4096 px of level 0 at (0, 16384), every focal plane of every
+  level, the series' structure kept (level 0's Z-stack in two parts, the
+  canned blank tiles in column 0, the label, overview and thumbnail).
+  Levels 0–4 keep the source's frames; levels 5–9 are re-encoded. All 294
+  raw tiles equal pydicom's frames.
+- **Series in the sample's folder:** 5 Series Instance UIDs from one scan.
+  Two are complete (21 VOLUME instances each, 10 EDF and 11 Z-stack, as
+  level 0's Z-stack is in two parts, plus a label, an overview and a
+  thumbnail; identical frames). One is a
+  partial copy: it holds only the second part of level 0's Z-stack
+  concatenation and lacks two Z-stack levels, so it doesn't open (a
+  missing part is refused, as always), and its UID sorts first. The others
+  are a lone label and a lone EDF level 0. See
+  [The dominant series](#the-dominant-series).
 
 ## Open contracts
 
@@ -162,7 +231,7 @@ when it has no VOLUME instance.
 | `SeriesDescription` | `series_description` | Series Description `(0008,103E)` |
 | `SeriesNumber` + `HasSeriesNumber` | `series_number` (`null` when absent, empty or not an integer) | Series Number `(0020,0011)` |
 | `InstanceCount` | `instance_count` | WSM instances in the series (all roles) |
-| `LevelCount` | `volume_level_count` | pyramid levels: distinct VOLUME sizes (a concatenation's parts and a fluorescence series' optical paths count once; #42 step 4) |
+| `LevelCount` | `volume_level_count` | pyramid levels over the series' pyramids: distinct VOLUME sizes, EDF and other instances counted apart (a concatenation's parts and a fluorescence series' optical paths count once, #42 step 4; a concatenation missing a part doesn't count, #85, when the loss shows: a gap in the frame offsets, fewer parts than In-concatenation Total Number, or a TILED_FULL frame count short of every tile) |
 | `Roles` | `roles` | ImageType roles present, in the order VOLUME, LABEL, OVERVIEW, THUMBNAIL |
 | `OpenPath` | `open_path` | Absolute path of the level-0 VOLUME file (else the first file); opening it opens this series |
 | `Dominant` | `dominant` | The series `OpenFile(folder)` opens |
@@ -186,8 +255,14 @@ Example (`scan_621_grundium_dicom`):
 
 ### The dominant series
 
-`OpenFile(folder)` opens the series with the **most levels** (distinct VOLUME sizes; VOLUME instances before #42 step 4, so a fluorescence series' many optical paths don't outrank a brightfield pyramid); a tie
-goes to the **lexicographically first Series Instance UID**. One function
+`OpenFile(folder)` opens the series with the **most levels**: distinct
+VOLUME sizes, counted apart for EDF and other instances (an EDF pyramid and
+a Z-stack of 10 levels each count 20; #85), without a concatenation that is
+missing a part (it wouldn't open). VOLUME instances were counted before #42
+step 4, so a fluorescence series' many optical paths outranked a
+brightfield pyramid. A tie goes to the **lexicographically first Series
+Instance UID**. In the Z-stack sample's folder, the partial copy (17
+levels) loses to the complete series (20) though its UID sorts first. One function
 (`dominantSeriesUID`) decides it for both `OpenSeries` and `ListWSMSeries`, over
 the same scan — files with the DICM preamble (any name), parsed in parallel, kept
 only when they are WSM (`1.2.840.10008.5.1.4.1.1.77.1.6`) with a positive total

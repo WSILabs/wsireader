@@ -29,16 +29,16 @@ func TestAssembleSeries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("assemble: %v", err)
 	}
-	if len(s.levels) != 3 {
-		t.Fatalf("levels = %d, want 3", len(s.levels))
+	if len(s.levels()) != 3 {
+		t.Fatalf("levels = %d, want 3", len(s.levels()))
 	}
 	// Sorted largest-first.
-	if s.levels[0].inst.TotalCols != 23374 || s.levels[2].inst.TotalCols != 1460 {
-		t.Errorf("levels not sorted desc: %d..%d", s.levels[0].inst.TotalCols, s.levels[2].inst.TotalCols)
+	if s.levels()[0].inst.TotalCols != 23374 || s.levels()[2].inst.TotalCols != 1460 {
+		t.Errorf("levels not sorted desc: %d..%d", s.levels()[0].inst.TotalCols, s.levels()[2].inst.TotalCols)
 	}
 	// Downsample derived from L0.
-	if s.levels[1].downsample != float64(23374)/float64(5843) {
-		t.Errorf("L1 downsample = %v", s.levels[1].downsample)
+	if s.levels()[1].downsample != float64(23374)/float64(5843) {
+		t.Errorf("L1 downsample = %v", s.levels()[1].downsample)
 	}
 	roles := map[string]bool{}
 	for _, a := range s.associated {

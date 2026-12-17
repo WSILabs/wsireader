@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 1
+#define WR_API_VERSION_MINOR 2
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -204,6 +204,10 @@ typedef struct {
     int32_t  focal_plane_count;           /* wr_focal_plane_info_get; 1 without Z */
     int32_t  nominal_focal_plane;         /* z of the nominal (in-focus) plane; 0 without Z */
     int32_t  width, height;               /* level-0 size, shared by every plane */
+    /* Since API 2.2: 1 for an extended-depth-of-field image, which the
+     * scanner combined from several focal planes. A DICOM series may store
+     * one beside a Z-stack of the same slide; it is then pyramid 0. */
+    int32_t  extended_depth_of_field;
 } wr_pyramid_info;
 
 /* One channel of a pyramid: the RGB samples of a brightfield slide, or one
@@ -351,7 +355,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 1], "series": [ ... ]}
+ *   {"api_version": [2, 2], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
@@ -359,7 +363,12 @@ WR_API int wr_close(wr_slide s);
  * dominant, manufacturer, model, magnification, duplicate_count, conflicts.
  * Missing strings are "", missing numbers null, arrays never null.
  * open_path is a file wr_open resolves to that series; dominant marks the
- * series wr_open(folder) opens. A folder without WSM instances lists no
+ * series wr_open(folder) opens, the one with the most levels.
+ * volume_level_count counts the levels of every pyramid of the series: an
+ * extended-depth-of-field pyramid and a Z-stack of 10 levels each count 20
+ * (API 2.2), and a level split across instances doesn't count when one is
+ * found missing (a gap in its frames, fewer parts than its stated total, or
+ * a TILED_FULL level short of tiles). A folder without WSM instances lists no
  * series. Unreadable path -> WR_ERR_IO; a file that isn't a DICOM WSM
  * instance -> WR_ERR_FORMAT.
  *

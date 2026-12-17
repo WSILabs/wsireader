@@ -29,22 +29,35 @@ import (
 // directly via type-assertion on s.r (*Tiler is stored unwrapped in the
 // Slide for DICOM, with no fileCloser/mmapCloser wrapper).
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
-	for _, m := range t.notLevels {
-		p.Flag(wsireader.CheckInconsistentPyramid, 0, -1, m)
+	for _, n := range t.notLevels {
+		p.Flag(wsireader.CheckInconsistentPyramid, n.pyr, -1, n.msg)
 	}
+	// A Z-stack's focal planes share their levels' frames: check each
+	// level's frames once.
+	done := map[*levelFrames]bool{}
 	for plane, engines := range t.planes {
 		for level, e := range engines {
+			if done[e.frames] {
+				continue
+			}
+			done[e.frames] = true
 			t.validateLevel(p, plane, level, e)
 		}
 	}
 }
 
-// validateLevel checks one level's frame indexes. A channel plane's
-// messages name the plane; a brightfield series has just one.
+// validateLevel checks one level's frame indexes. Messages name the
+// pyramid when the series has several (EDF and Z-stack), and a channel
+// plane when its pyramid has several; a Z-stack's focal planes share the
+// level's frames, so they are checked once, for the whole pyramid.
 func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e *levelEngine) {
+	pyr, q := t.pyramidOf(plane)
 	where := fmt.Sprintf("level %d", level)
-	if len(t.planes) > 1 {
-		where = fmt.Sprintf("plane %d level %d", plane, level)
+	if pp := t.pyrs[pyr]; len(pp.Planes) > 1 && len(pp.FocalPlanes) <= 1 {
+		where = fmt.Sprintf("plane %d %s", q, where)
+	}
+	if len(t.pyrs) > 1 {
+		where = fmt.Sprintf("pyramid %d %s", pyr, where)
 	}
 	{
 		for pi, fi := range e.frames.parts {
@@ -57,21 +70,33 @@ func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e 
 				if fi.malformed {
 					code = wsireader.CheckNonConformantFormat
 				}
-				p.Flag(code, 0, level,
+				p.Flag(code, pyr, level,
 					fmt.Sprintf("%s (%s): %s; frames located by walking the items instead", where, path, fi.rejected))
 			}
 			bad, err := fi.tableMismatches()
 			if err != nil {
-				p.Flag(wsireader.CheckOffsetsOutOfBounds, 0, level,
+				p.Flag(wsireader.CheckOffsetsOutOfBounds, pyr, level,
 					fmt.Sprintf("%s (%s): %v", where, path, err))
 				continue
 			}
 			for _, m := range bad {
-				p.Flag(wsireader.CheckNonConformantFormat, 0, level,
+				p.Flag(wsireader.CheckNonConformantFormat, pyr, level,
 					fmt.Sprintf("%s (%s): %s", where, path, m))
 			}
 		}
 	}
+}
+
+// pyramidOf returns the pyramid of image id plane and the plane's index in
+// it.
+func (t *Tiler) pyramidOf(plane int) (pyr, q int) {
+	for k, p := range t.pyrs {
+		if plane < len(p.Planes) {
+			return k, plane
+		}
+		plane -= len(p.Planes)
+	}
+	return 0, plane
 }
 
 // tableMismatches walks the items and compares them with the offset table

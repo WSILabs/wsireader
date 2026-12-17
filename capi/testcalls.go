@@ -122,6 +122,18 @@ func testPyramidInfo(s uint64, pyramid int32) (focalPlanes, nominal, status int)
 	return int(v.focal_plane_count), int(v.nominal_focal_plane), int(st)
 }
 
+// testPyramidEDF is wr_pyramid_info_get's extended_depth_of_field (API
+// 2.2), and what a 2.0-sized struct gets: the field untouched.
+func testPyramidEDF(s uint64, pyramid int32) (edf, edfOld, status int) {
+	v := C.wr_pyramid_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_pyramid_info{}))}
+	st := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &v)
+	old := C.wr_pyramid_info{struct_size: C.uint32_t(C.sizeof_wr__pyramid_info_v2_0), extended_depth_of_field: 7}
+	if st2 := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &old); st2 != statusOK {
+		return 0, 0, int(st2)
+	}
+	return int(v.extended_depth_of_field), int(old.extended_depth_of_field), int(st)
+}
+
 // testFocalPlaneInfo is wr_focal_plane_info_get's offset.
 func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int) {
 	v := C.wr_focal_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_focal_plane_info{}))}
