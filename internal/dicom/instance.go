@@ -64,15 +64,23 @@ type Instance struct {
 	ImagedVolumeHeight float64
 	NumOpticalPaths    int
 	FocalPlanes        int
-	PixelSpacingX      float64
-	PixelSpacingY      float64
-	ObjectivePower     float64
-	Manufacturer       string
-	Model              string
-	Software           string
-	Writer             string
-	ICCProfile         []byte
-	FramePositions     []FramePos // one per frame when Sparse; nil for TILED_FULL
+	// ExtendedDepthOfField (0048,0012) is YES: the image combines several
+	// focal planes into one (PS3.3 C.8.12.4.1.1). A scanner may store an
+	// EDF image beside a Z-stack of the same size in one series
+	// (3DHISTECH, #85).
+	ExtendedDepthOfField bool
+	// SpacingBetweenSlices (0018,0088, mm) from the shared Pixel Measures:
+	// the distance between the image's focal planes. 0 when absent.
+	SpacingBetweenSlices float64
+	PixelSpacingX        float64
+	PixelSpacingY        float64
+	ObjectivePower       float64
+	Manufacturer         string
+	Model                string
+	Software             string
+	Writer               string
+	ICCProfile           []byte
+	FramePositions       []FramePos // one per frame when Sparse; nil for TILED_FULL
 
 	// Concatenation (PS3.3 C.7.6.16.2.2): one image split across several
 	// instances sharing ConcatenationUID (0020,9161), ordered by
@@ -256,6 +264,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.PlanarConfig = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0006})
 	in.NumOpticalPaths = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0302})
 	in.FocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0303})
+	in.ExtendedDepthOfField = cleanStr(firstStr(ds, tag.Tag{Group: 0x0048, Element: 0x0012})) == "YES"
+	in.SpacingBetweenSlices = nestedDS(ds, tag.Tag{Group: 0x0018, Element: 0x0088})
 	in.OpticalPathIDs = parseOpticalPathIDs(ds)
 	in.OpticalPaths = parseOpticalPaths(ds)
 	in.PixelRepresentation = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0103})
@@ -517,6 +527,24 @@ func nestedPixelSpacing(ds dicom.Dataset) (x, y float64, ok bool) {
 	y, _ = strconv.ParseFloat(strings.TrimSpace(v[0]), 64)
 	x, _ = strconv.ParseFloat(strings.TrimSpace(v[1]), 64)
 	return x, y, true
+}
+
+// nestedDS returns the first value of a decimal string (DS) element found
+// anywhere in ds, or 0 when it is absent or doesn't parse.
+func nestedDS(ds dicom.Dataset, tg tag.Tag) float64 {
+	e, err := ds.FindElementByTagNested(tg)
+	if err != nil {
+		return 0
+	}
+	v, ok := e.Value.GetValue().([]string)
+	if !ok || len(v) == 0 {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(v[0]), 64)
+	if err != nil {
+		return 0
+	}
+	return f
 }
 
 // parseFramePositions walks PerFrameFunctionalGroupsSequence →

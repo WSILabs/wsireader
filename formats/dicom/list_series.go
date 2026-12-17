@@ -22,7 +22,7 @@ import (
 // path.
 type SeriesInfo struct {
 	SeriesUID     string
-	LevelCount    int    // number of pyramid levels: distinct VOLUME sizes (a concatenation's parts and a fluorescence series' optical paths count once)
+	LevelCount    int    // number of pyramid levels over the series' pyramids: distinct VOLUME sizes, EDF and other instances counted apart (a concatenation's parts and a fluorescence series' optical paths count once; a concatenation missing a part doesn't count)
 	InstanceCount int    // number of WSM instances in the series (all roles)
 	Manufacturer  string // from the level-0 VOLUME instance
 	Model         string

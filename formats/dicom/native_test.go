@@ -161,11 +161,6 @@ func TestCheckOnePlane(t *testing.T) {
 			in.NumOpticalPaths = 3
 			return in
 		}()}}, "3 optical paths"},
-		{"focal planes", []levelInfo{{inst: func() idicom.Instance {
-			in := inst("VOLUME", 400, 400)
-			in.FocalPlanes = 5
-			return in
-		}()}}, "5 focal planes"},
 	} {
 		err := checkOnePlane(c.levels)
 		if c.want == "" {

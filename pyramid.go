@@ -79,6 +79,12 @@ type Pyramid struct {
 	// (in-focus) plane: 0 for a slide without Z.
 	NominalFocalPlane int
 
+	// ExtendedDepthOfField reports an extended-depth-of-field (EDF) image:
+	// one the scanner combined from several focal planes. A DICOM series
+	// may store an EDF pyramid beside a Z-stack of the same slide; the
+	// EDF pyramid is then pyramid 0 (#85).
+	ExtendedDepthOfField bool
+
 	// Planes lists every stored plane of the pyramid. Every plane has the
 	// same level count, and its levels the same Size and TileSize, as
 	// every other plane of the pyramid. Use Plane(c, z) to find one.

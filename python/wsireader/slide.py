@@ -448,7 +448,8 @@ class Pyramid:
 
     Obtained from :attr:`Slide.pyramids` or :meth:`Slide.pyramid` (do not
     construct directly). Most slides have one pyramid; multi-image OME-TIFF
-    has several.
+    has several, and so does a DICOM series that stores an
+    extended-depth-of-field image beside a Z-stack.
 
     Attributes
     ----------
@@ -466,6 +467,11 @@ class Pyramid:
         a slide without Z).
     nominal_focal_plane : int
         Index into :attr:`focal_planes` of the nominal (in-focus) plane.
+    extended_depth_of_field : bool
+        An extended-depth-of-field image, which the scanner combined from
+        several focal planes. A DICOM series may store one beside a Z-stack
+        of the same slide; it is then pyramid 0. ``False`` from a library
+        older than API 2.2.
     level_count : int
         Number of levels of each plane.
     size : tuple[int, int]
@@ -490,6 +496,7 @@ class Pyramid:
         self.focal_planes = [FocalPlane(float(fp["offset_microns"]))
                              for fp in meta.get("focal_planes") or []]
         self.nominal_focal_plane = int(meta.get("nominal_focal_plane", 0))
+        self.extended_depth_of_field = bool(meta.get("extended_depth_of_field", False))
         self._level_meta = list(meta.get("levels") or [])
         self.level_count = len(self._level_meta)
         self.size = tuple(self._level_meta[0]["size"]) if self._level_meta else (0, 0)

@@ -75,7 +75,7 @@ func channelPlanes(levels []levelInfo) ([][]levelInfo, []idicom.OpticalPath, err
 			return nil, nil, refuse("%s holds %d optical paths: several channels in one instance aren't supported until a sample needs them (#42)", in.Path, max(len(in.OpticalPaths), in.NumOpticalPaths))
 		}
 		if in.FocalPlanes > 1 {
-			return nil, nil, refuse("%s holds %d focal planes: DICOM Z-stacks aren't supported until a sample needs them (#42)", in.Path, in.FocalPlanes)
+			return nil, nil, refuse("%s holds %d focal planes: fluorescence Z-stacks aren't supported until a sample needs them (#42)", in.Path, in.FocalPlanes)
 		}
 		if err := checkChannelInstance(in); err != nil {
 			return nil, nil, refuse("%s: %v", in.Path, err)

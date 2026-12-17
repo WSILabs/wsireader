@@ -68,3 +68,30 @@ func TestFocalPlanes(t *testing.T) {
 		t.Errorf("wr_default_plane is (%d, %d), want (0, 31)", c, z)
 	}
 }
+
+// API 2.2's extended_depth_of_field on the DICOM Z-stack of #85 (local
+// only): an EDF pyramid, then a Z-stack of 5 planes 1 µm apart, nominal
+// z = 2. A 2.0-sized wr_pyramid_info doesn't get the field.
+func TestDICOMZStack(t *testing.T) {
+	_, h := openSlide(t, "dicom/3DHISTECH-ZSTACK")
+	for pi, want := range []struct{ edf, z, nominal int }{{1, 1, 0}, {0, 5, 2}} {
+		edf, old, st := testPyramidEDF(h, int32(pi))
+		if st != statusOK || edf != want.edf || old != 7 {
+			t.Errorf("pyramid %d: extended_depth_of_field %d (2.0 struct: %d), status %d; want %d (untouched 7)", pi, edf, old, st, want.edf)
+		}
+		n, nominal, st := testPyramidInfo(h, int32(pi))
+		if st != statusOK || n != want.z || nominal != want.nominal {
+			t.Errorf("pyramid %d: %d focal planes, nominal %d, status %d", pi, n, nominal, st)
+		}
+	}
+	for z, want := range []float64{-2, -1, 0, 1, 2} {
+		if off, st := testFocalPlaneInfo(h, 1, int32(z)); st != statusOK || off != want {
+			t.Errorf("z %d: offset %v status %d, want %v", z, off, st, want)
+		}
+	}
+	if pl, st := testDefaultPlane(h); st != statusOK {
+		t.Errorf("wr_default_plane: %d", st)
+	} else if c, z, st := testPlaneZ(pl); st != statusOK || c != 0 || z != 0 {
+		t.Errorf("default plane c %d z %d status %d, want the EDF plane", c, z, st)
+	}
+}

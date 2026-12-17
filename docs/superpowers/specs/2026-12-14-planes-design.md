@@ -2,9 +2,10 @@
 
 Status: **decided** (2026-12-14). Step 0 shipped in v0.81.0, steps 1 and 2
 in v0.82.0, steps 3 and 4 in v0.83.0, step 5 in v0.84.0 (see the step
-decisions under "Order of work"). Steps 1–2 settle the plane API. The
-sketches below predate the code; where they differ, the code and the
-step notes are final. It builds on the discovery record,
+decisions under "Order of work"); step 6 (DICOM Z) is implemented on
+`feat/42-step6`. Steps 1–2 settle the plane API. The sketches below
+predate the code; where they differ, the code and the step notes are
+final. It builds on the discovery record,
 `docs/superpowers/plans/2026-12-11-fluorescence-zstack-plan.md` (samples,
 measurements, ground rules), and keeps its rules: no examples, no
 implementation; no time axis; bit depth measured, never assumed.
@@ -433,8 +434,9 @@ with wsireader.Slide("CMU-1.svs") as s:
 | 3 | Leica SCN fluorescence | Leica-Fluorescence-1 | tifffile on the directories, bit-exact | **shipped, v0.83.0** |
 | 4 | DICOM, plane per optical path (8- and 16-bit, uncompressed and lossless JPEG 2000) | IDC HTAN (OHSU in wsi-fixtures v11; WUSTL and a Sardana level in v14) | wsidicom + pydicom, bit-exact | **shipped, v0.83.0** |
 | 5 | OME-TIFF Z | retina_large (crop in wsi-fixtures v15) | tifffile, bit-exact; the palette measured first (a ramp: indices are intensities) | **shipped, v0.84.0** |
+| 6 | DICOM Z (TILED_FULL, every plane in one instance) and its EDF image as a second pyramid (#85) | 3DHISTECH WG-26 Connectathon Z-stack (local; a crop for wsi-fixtures to follow) | pydicom frames by the TILED_FULL order, bit-exact | **implemented** (`feat/42-step6`) |
 | blocked | MIRAX | 2 slides | which JPEG component holds which channel is unresolved | |
-| blocked | BIF, NDPI, DICOM Z | none | no samples; the API takes them when they come | |
+| blocked | BIF, NDPI Z; DICOM TILED_SPARSE Z | none | no samples; the API takes them when they come | |
 
 Step 0 ships as its own release so the break and the new pixels are never
 debugged together. Steps 1–2 settle the plane API; it should not change
@@ -611,6 +613,43 @@ both channels peak near plane 20. Decided 2026-12-16:
   before allocating (found by the independent review: a panic).
 - **CI fixture (wsi-fixtures v15):** a 576 × 384 crop of every plane and
   level, structure kept (13.7 MB).
+
+### Step 6 decisions
+
+Measured 2026-12-17 on the 3DHISTECH Z-stack from the DICOM WG-26 2025
+Connectathon (`sample_files/dicom/3DHISTECH-ZSTACK`, CC BY 4.0, 6.8 GB;
+#85, filed by the wsitools session): every VOLUME level stored twice in
+one series, a 5-plane Z-stack (Extended Depth of Field `NO`, Total Pixel
+Matrix Focal Planes 5, Spacing Between Slices 1 µm, all planes in one
+TILED_FULL instance; level 0 a concatenation of two parts split inside
+plane 3) and its EDF image (`YES`, one plane), at the same size. No plane
+carries a Z offset. The folder holds 5 series of one scan: two complete
+copies with identical frames, a partial copy (missing the first part of
+level 0's Z concatenation and two Z levels) whose UID sorts first, a lone
+label, and a lone EDF level 0. Sharpness (Laplacian variance over tissue
+tiles, levels 1 and 2) peaks at the middle plane and falls off evenly; the
+EDF image is sharper than any plane. No other local DICOM sample has an
+EDF instance. Decided 2026-12-17:
+
+- **Two pyramids, the EDF image first:** pyramid 0 (`Default()`, the
+  thumbnail) is the EDF image, pyramid 1 the Z-stack. A series that is all
+  EDF, or none, is one pyramid as before.
+- **A typed marker:** `Pyramid.ExtendedDepthOfField`, C API 2.2
+  `wr_pyramid_info.extended_depth_of_field` and the metadata JSON key,
+  Python `Pyramid.extended_depth_of_field`.
+- **Nominal plane: the middle one**, `(Z − 1) / 2`, as for OME-TIFF;
+  offsets `(z − nominal) × Spacing Between Slices`, growing toward the
+  coverslip (TILED_FULL's frame order, PS3.3 C.7.6.17.3).
+- **Series selection** counts EDF and other levels apart and skips a
+  concatenation missing a part, so the folder opens a complete series
+  (`LevelCount` 20) rather than the partial one (17).
+- **Refused until a sample exists:** TILED_SPARSE Z (per-frame Z
+  offsets), levels with different plane counts, frames that aren't planes
+  × tiles, a missing or differing Spacing Between Slices, Z with channels,
+  and fluorescence focal planes.
+- **CI fixture:** a crop of this file, everything else preserved and the
+  thumbnail regenerated, to come in wsi-fixtures; until then the sample
+  is local and CI runs synthetic series.
 
 ## Migration (step 0)
 
