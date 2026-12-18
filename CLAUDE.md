@@ -360,6 +360,30 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   4:2:0 JPEG under the baseline transfer syntax. Found, not fixed: the
   swapped thumbnail reports its Total Pixel Matrix size (2024 × 896 for an
   896 × 2024 frame); DICOM `Level.MPP` is 0 everywhere.
+- **v0.86.0 (2026-12-17):** **DICOM associated-image fixes + a damaged-JPEG
+  check** (#87–#89, follow-ups to #85, all measured on the 3DHISTECH
+  folder). #87: a single-frame label/overview/thumbnail whose Total Pixel
+  Matrix doesn't fit its frame takes the frame's size (3DHISTECH's
+  thumbnail: 2024 × 896 for 896 × 2024; a C caller keeping a size query's
+  stride got `WR_ERR_BUFFER`); a padded single tile (legal) keeps the TPM;
+  `Validate` reports the misfit as `non-conformant-format`. #88: one
+  complete copy's overview JPEG starts over from its own first byte at 1 MiB
+  — the repeat lines up with the JPEG's start, not the file's, so a writer
+  bug, not a download. New `internal/jpeg.CheckStructure` (marker walk, no
+  decode) runs on every JPEG associated image in every format; new
+  `CheckCorruptData` (Error). It walked 92 images in 45 slides / 12 formats
+  and flagged only that overview. #89: of series tied on levels, the first
+  whose associated JPEGs pass the walk opens (read only on a tie), so the
+  folder opens the intact copy. The independent review found four ways the
+  new checks would call a conformant file broken — a padded tile, a single
+  frame across several fragments (now joined, PS3.5 §A.4), unknown
+  transfer syntaxes reported as JPEG (associated images now
+  `CompressionUnknown`), reader limitations reported as damage (skipped) —
+  all fixed before merge. wsi-fixtures#15 asks for a cleaner DICOM Z-stack.
+  Lesson: a new validity check needs a false-positive gate over every
+  format, and a review aimed at "which conformant file would this call
+  broken?"; DICOM `Level.MPP` = 0 is the slide-level-MPP convention
+  (opentile-go#55), not a bug.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.86.0] — 2026-12-17
+
 ### Added
 
 - **`Validate` flags a damaged JPEG label, overview or thumbnail** (#88).
@@ -38,9 +40,6 @@ is archived.
   `CompressionUnknown`, not JPEG (#88), so the marker walk doesn't call it
   damaged. It didn't decode either way. Pyramid levels keep the
   best-effort JPEG.
-
-### Changed
-
 - **A DICOM folder holding several complete copies of a scan opens one
   whose label, overview and thumbnail are intact** (#89). The 3DHISTECH
   Z-stack folder holds two complete copies that tie at 20 levels; the tie
