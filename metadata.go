@@ -104,11 +104,13 @@ type Metadata struct {
 	// Added in v0.20.
 	Writer string
 
-	// SlideRotation is the turn that shows the slide the right way up: the
-	// glass landscape with the label on the left, as Aperio stores it
-	// (#37). Advisory; see Rotation. MIRAX: VIMSLIDE_SLIDE_ROTATION when
-	// present (RotationSourceFile; 360 is 0), else 90 by convention, since
-	// MIRAX stores the slide portrait. Other formats: 0, RotationSourceNone.
+	// SlideRotation is the turn meant to show the slide the right way up:
+	// the glass landscape with the label on the left, as Aperio stores it
+	// (#37). Advisory; see Rotation. A value from the file is what the file
+	// records, which needn't reach that view. MIRAX: VIMSLIDE_SLIDE_ROTATION
+	// when present (RotationSourceFile; 360 is 0, so Mirax2.2-4 stays
+	// portrait), else 90 by convention, since MIRAX stores the slide
+	// portrait. Other formats: 0, RotationSourceNone.
 	SlideRotation Rotation
 
 	// LabelRotation is the turn that makes the label image's text lines

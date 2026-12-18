@@ -153,8 +153,8 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 
 /* Where an advisory display rotation comes from (wr_slide_info.
  * slide_rotation_source and label_rotation_source; since API 2.3). */
-#define WR_ROTATION_SOURCE_NONE        0  /* the format says nothing; the rotation is 0 */
-#define WR_ROTATION_SOURCE_FILE        1  /* read from the file (MIRAX VIMSLIDE_SLIDE_ROTATION) */
+#define WR_ROTATION_SOURCE_NONE        0  /* nothing known (no information, or no label); 0 */
+#define WR_ROTATION_SOURCE_FILE        1  /* what the file records (MIRAX VIMSLIDE_SLIDE_ROTATION) */
 #define WR_ROTATION_SOURCE_CONVENTION  2  /* the format's usual layout, not recorded in the file */
 
 /* Convert decoded pixels to sRGB from the ICC profile that describes them.
@@ -203,10 +203,12 @@ typedef struct {
     /* Since API 2.3: advisory display turns, degrees clockwise (0, 90, 180
      * or 270), each with a WR_ROTATION_SOURCE_*. wsireader never applies
      * them: pixels, sizes and coordinates stay as stored. slide_rotation
-     * shows the slide landscape with its label on the left (MIRAX: its
-     * VIMSLIDE_SLIDE_ROTATION, else 90 by convention). label_rotation makes
-     * the label's text upright (MIRAX: 180 by convention, wrong for some
-     * slides). Other formats: 0, WR_ROTATION_SOURCE_NONE. */
+     * is meant to show the slide landscape with its label on the left; a
+     * file value is what the file records (MIRAX: its
+     * VIMSLIDE_SLIDE_ROTATION, where 360 is 0, else 90 by convention).
+     * label_rotation makes the label's text upright (MIRAX: 180 by
+     * convention, wrong for some slides). Other formats: 0,
+     * WR_ROTATION_SOURCE_NONE. */
     int32_t  slide_rotation, slide_rotation_source;
     int32_t  label_rotation, label_rotation_source;
 } wr_slide_info;

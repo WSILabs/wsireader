@@ -6,11 +6,13 @@ import (
 	"github.com/wsilabs/wsireader"
 )
 
-// VIMSLIDE_SLIDE_ROTATION is the slide's turn when present and numeric:
-// modulo 360, down to a multiple of 90, as openscope-qt reads it. Absent or
-// unreadable, 90 by convention (#37).
+// VIMSLIDE_SLIDE_ROTATION is the slide's turn when present and an integer:
+// modulo 360, down to a multiple of 90, as openscope-qt reads it
+// (QString::toInt). Absent or not an integer, 90 by convention (#37).
 func TestSlideRotation(t *testing.T) {
-	file := func(d int) wsireader.Rotation { return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceFile} }
+	file := func(d int) wsireader.Rotation {
+		return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceFile}
+	}
 	conv := wsireader.Rotation{Degrees: 90, Source: wsireader.RotationSourceConvention}
 	for _, c := range []struct {
 		ini  string
@@ -23,7 +25,8 @@ func TestSlideRotation(t *testing.T) {
 		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 450\n", file(90)},
 		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = -90\n", file(270)},
 		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 135\n", file(90)},
-		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 180.0\n", file(180)},
+		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 180.0\n", conv},
+		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 3600000090\n", file(90)},
 		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = sideways\n", conv},
 		{"[GENERAL]\nVIMSLIDE_SLIDE_ROTATION = 1e30\n", conv},
 		{"[GENERAL]\nCURRENT_SLIDE_VERSION = 1.9\n", conv},
@@ -41,8 +44,12 @@ func TestSlideRotation(t *testing.T) {
 // upright as stored, so its 180 convention is wrong for it: the value is a
 // default, documented as such.
 func TestSampleRotations(t *testing.T) {
-	conv := func(d int) wsireader.Rotation { return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceConvention} }
-	file := func(d int) wsireader.Rotation { return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceFile} }
+	conv := func(d int) wsireader.Rotation {
+		return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceConvention}
+	}
+	file := func(d int) wsireader.Rotation {
+		return wsireader.Rotation{Degrees: d, Source: wsireader.RotationSourceFile}
+	}
 	for _, c := range []struct {
 		name         string
 		slide, label wsireader.Rotation

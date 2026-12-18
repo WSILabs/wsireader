@@ -40,9 +40,10 @@ what was *measured* on real files, which the reader is built on.
 - **Display rotation (advisory, #37):** MIRAX stores the slide portrait
   (every sample's overview and pyramid).
   - **`SlideRotation`:** `[GENERAL] VIMSLIDE_SLIDE_ROTATION` when present
-    and numeric, modulo 360 and down to a multiple of 90 (source `file`).
-    Mirax2.2-1 has 90; Mirax2.2-4 and both fluorescence samples have 360,
-    which is 0. Without the key (CMU-1, -2, -3, the quick saves, the
+    and an integer, modulo 360 and down to a multiple of 90 (source
+    `file`). Mirax2.2-1 has 90; Mirax2.2-4 and both fluorescence samples
+    have 360, which is 0. So Mirax2.2-4 stays portrait, though it's stored
+    the same way as Mirax2.2-1: a file value is what the file records. Without the key (CMU-1, -2, -3, the quick saves, the
     SlideMaster export), 90 by convention: SlideViewer shows CMU-3 as
     stored, and the intended view is 90° clockwise from that.
   - **`LabelRotation`:** 180 by convention when there's a label.

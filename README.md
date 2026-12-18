@@ -476,16 +476,17 @@ for _, a := range t.AssociatedImages() {
 slide landscape with its label on the left, as Aperio stores it.
 `Metadata.LabelRotation` is the turn that makes the label's text upright.
 Each carries its `Source`:
-- `RotationSourceFile` when it's read from the slide;
+- `RotationSourceFile` when it's what the slide's file records;
 - `RotationSourceConvention` when it's the format's usual layout, which can
   be wrong for a given slide;
-- `RotationSourceNone` (and 0) when the format says nothing.
+- `RotationSourceNone` (and 0) when nothing is known (the format says
+  nothing, or there's no label).
 
 They're advisory (#37): wsireader never turns pixels, sizes or coordinates.
 
 - **MIRAX:** the slide is stored portrait.
-  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present (360 is 0), else
-    90 by convention.
+  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present, else 90 by
+    convention. 360 is 0, so Mirax2.2-4, which records 360, stays portrait.
   - **Label:** 180 by convention. That's right for 4 of the 5 sample labels,
     so a text-orientation detector knows better.
 - **Other formats:** 0, `RotationSourceNone`.

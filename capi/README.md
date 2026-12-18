@@ -228,10 +228,11 @@ JSON gains `"slide_rotation"` and `"label_rotation"`, each
 
 - **Degrees:** 0, 90, 180 or 270, clockwise.
 - **Source:** a `WR_ROTATION_SOURCE_*` value:
-  - `FILE`: read from the slide;
+  - `FILE`: what the slide's file records;
   - `CONVENTION`: the format's usual layout, which can be wrong for a given
     slide;
-  - `NONE` (and 0): the format says nothing.
+  - `NONE` (and 0): nothing is known (the format says nothing, or the slide
+    has no label).
 - **What they're for:**
   - `slide_rotation` shows the slide landscape with its label on the left,
     as Aperio stores it;
@@ -240,8 +241,8 @@ JSON gains `"slide_rotation"` and `"label_rotation"`, each
 They're advisory (#37): wsireader never turns pixels, sizes or coordinates.
 
 - **MIRAX:** the slide is stored portrait.
-  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present (360 is 0), else
-    90 by convention.
+  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present, else 90 by
+    convention. 360 is 0, so Mirax2.2-4, which records 360, stays portrait.
   - **Label:** 180 by convention, wrong for some slides (Mirax2.2-4's label
     is stored upright).
 - **Other formats:** 0, `WR_ROTATION_SOURCE_NONE`.
@@ -299,7 +300,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 1], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 3], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

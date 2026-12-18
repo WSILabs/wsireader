@@ -109,9 +109,9 @@ class Rotation:
     degrees : int
         Clockwise: 0, 90, 180 or 270.
     source : str
-        ``"file"`` (read from the slide), ``"convention"`` (the format's usual
-        layout, which can be wrong for a given slide) or ``"none"`` (the
-        format says nothing; ``degrees`` is 0).
+        ``"file"`` (what the slide's file records), ``"convention"`` (the
+        format's usual layout, which can be wrong for a given slide) or
+        ``"none"`` (nothing is known; ``degrees`` is 0).
     """
 
     degrees: int = 0
@@ -662,8 +662,9 @@ class Slide:
     properties : dict[str, str]
         Format-specific and vendor-namespaced metadata key/value pairs.
     slide_rotation : Rotation
-        The turn that shows the slide landscape with its label on the left,
-        as Aperio stores it. MIRAX: its ``VIMSLIDE_SLIDE_ROTATION``, else 90
+        The turn meant to show the slide landscape with its label on the
+        left, as Aperio stores it; a ``"file"`` value is what the file
+        records. MIRAX: its ``VIMSLIDE_SLIDE_ROTATION`` (360 is 0), else 90
         by convention. ``Rotation()`` (0, ``"none"``) for other formats, and
         from a library older than API 2.3.
     label_rotation : Rotation
