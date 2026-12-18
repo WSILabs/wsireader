@@ -8,7 +8,6 @@ package dicom
 import (
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -275,7 +274,7 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.FocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0303})
 	in.ExtendedDepthOfField = cleanStr(firstStr(ds, tag.Tag{Group: 0x0048, Element: 0x0012})) == "YES"
 	in.EDFFocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0013})
-	in.EDFFocalPlaneDistance = float32Decimal(firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0014}))
+	in.EDFFocalPlaneDistance = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0014})
 	in.SpacingBetweenSlices = nestedDS(ds, tag.Tag{Group: 0x0018, Element: 0x0088})
 	in.OpticalPathIDs = parseOpticalPathIDs(ds)
 	in.OpticalPaths = parseOpticalPaths(ds)
@@ -507,20 +506,6 @@ func firstFL(ds dicom.Dataset, t tag.Tag) float64 {
 		}
 	}
 	return 0
-}
-
-// float32Decimal returns an FL (float32) value as the shortest decimal that
-// reads back as the same float32: 0.3, not 0.30000001192092896. A value no
-// float32 holds exactly (an FD) is returned as is.
-func float32Decimal(x float64) float64 {
-	if float64(float32(x)) != x || math.IsInf(x, 0) || math.IsNaN(x) {
-		return x
-	}
-	d, err := strconv.ParseFloat(strconv.FormatFloat(x, 'g', -1, 32), 64)
-	if err != nil {
-		return x
-	}
-	return d
 }
 
 // nestedFloat finds the first DS-valued element with tag t anywhere

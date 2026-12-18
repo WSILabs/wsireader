@@ -252,7 +252,7 @@ when it has no VOLUME instance.
 | `Dominant` | `dominant` | The series `OpenFile(folder)` opens |
 | `Manufacturer` / `Model` / `Magnification` | `manufacturer` / `model` / `magnification` (`null` when 0) | `(0008,0070)` / `(0008,1090)` / ObjectiveLensPower `(0048,0112)` |
 
-The C document is an object, `{"api_version": [1, 2], "series": [...]}`;
+The C document is an object, `{"api_version": [2, 4], "series": [...]}`;
 missing strings are `""`, missing numbers `null` and arrays are never `null`.
 Example (`scan_621_grundium_dicom`):
 

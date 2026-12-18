@@ -84,10 +84,10 @@ func TestDICOMZStack(t *testing.T) {
 		if st != statusOK || edf != want.edf || old != 7 {
 			t.Errorf("pyramid %d: extended_depth_of_field %d (2.0 struct: %d), status %d; want %d (untouched 7)", pi, edf, old, st, want.edf)
 		}
-		n, d, nOld, dOld, st := testPyramidEDFProvenance(h, int32(pi))
-		if st != statusOK || n != want.edfPlanes || d != want.edfSpacing || nOld != 7 || dOld != 7.5 {
-			t.Errorf("pyramid %d: edf_focal_planes %d, spacing %g (2.2 struct: %d, %g), status %d; want %d, %g (untouched 7, 7.5)",
-				pi, n, d, nOld, dOld, st, want.edfPlanes, want.edfSpacing)
+		n, d, edf22, nOld, dOld, st := testPyramidEDFProvenance(h, int32(pi))
+		if st != statusOK || n != want.edfPlanes || d != want.edfSpacing || edf22 != want.edf || nOld != 7 || dOld != 7.5 {
+			t.Errorf("pyramid %d: edf_focal_planes %d, spacing %g (2.2 struct: extended_depth_of_field %d, %d, %g), status %d; want %d, %g (%d, untouched 7, 7.5)",
+				pi, n, d, edf22, nOld, dOld, st, want.edfPlanes, want.edfSpacing, want.edf)
 		}
 		n, nominal, st := testPyramidInfo(h, int32(pi))
 		if st != statusOK || n != want.z || nominal != want.nominal {

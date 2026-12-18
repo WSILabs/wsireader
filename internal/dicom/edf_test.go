@@ -1,7 +1,6 @@
 package dicom
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,23 +37,5 @@ func TestParseEDFProvenance(t *testing.T) {
 	}
 	if edf != 11 || other != 13 {
 		t.Errorf("%d EDF and %d other instances, want 11 and 13", edf, other)
-	}
-}
-
-func TestFloat32Decimal(t *testing.T) {
-	for _, c := range []struct{ in, want float64 }{
-		{float64(float32(0.3)), 0.3},
-		{float64(float32(1)), 1},
-		{float64(float32(2.5)), 2.5},
-		{0.1, 0.1}, // not a float32 value (an FD): as is
-		{0, 0},
-		{math.Inf(1), math.Inf(1)},
-	} {
-		if got := float32Decimal(c.in); got != c.want {
-			t.Errorf("float32Decimal(%v) = %v, want %v", c.in, got, c.want)
-		}
-	}
-	if got := float32Decimal(math.NaN()); !math.IsNaN(got) {
-		t.Errorf("float32Decimal(NaN) = %v", got)
 	}
 }

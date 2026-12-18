@@ -228,8 +228,9 @@ typedef struct {
     /* Since API 2.4: how an extended-depth-of-field image was made: the
      * number of focal planes the scanner combined and the distance between
      * them in microns (DICOM 0048,0013 and 0048,0014). 0 when the pyramid
-     * isn't EDF or the file doesn't record them. Planes the scanner
-     * combined, not stored ones (those are focal_plane_count). */
+     * isn't EDF, the file doesn't record them, or its levels disagree.
+     * Planes the scanner combined, not stored ones (those are
+     * focal_plane_count). */
     int32_t  edf_focal_planes;
     double   edf_focal_plane_spacing_microns;
 } wr_pyramid_info;
@@ -379,7 +380,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 3], "series": [ ... ]}
+ *   {"api_version": [2, 4], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
