@@ -15,6 +15,18 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **The C API's fixture tests run in CI, on all five platforms.** The
+  libwsireader workflow ran the capi Go tests before it fetched any slide,
+  and without `WSIREADER_TESTDIR`, so every test that opens a fixture
+  skipped there: the channel, 16-bit and focal-plane tests (since
+  v0.82.0–v0.84.0) and the DICOM Z-stack and thumbnail tests (v0.85.0,
+  v0.86.0). The v0.85.0 notes' claim that the C API tests pin the Z-stack
+  crop in CI was wrong until now. The workflow now fetches those slides
+  from wsi-fixtures v16 first: `svs.tar` whole, and only the needed files
+  streamed out of the OME-TIFF, DICOM and MIRAX tarballs.
+
 ## [0.86.0] — 2026-12-17
 
 ### Added
