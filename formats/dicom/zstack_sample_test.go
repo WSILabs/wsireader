@@ -34,9 +34,9 @@ func threeDHistechZ(t *testing.T) string {
 }
 
 const (
-	zComplete = "2.25.77166718037129182185324087107413672926"
-	zPartial  = "2.25.184461097840001334315460978704709133950"
-	zIntact   = "2.25.91079874586216225907992461759926770079" // the other complete copy
+	zDamaged = "2.25.77166718037129182185324087107413672926" // complete; its overview is damaged
+	zPartial = "2.25.184461097840001334315460978704709133950"
+	zIntact  = "2.25.91079874586216225907992461759926770079" // the other complete copy, intact
 )
 
 func TestZStack3DHISTECH(t *testing.T) {
@@ -49,12 +49,14 @@ func TestZStack3DHISTECH(t *testing.T) {
 	levels := map[string]int{}
 	for _, si := range list {
 		levels[si.SeriesUID] = si.LevelCount
-		if si.Dominant && si.SeriesUID != zComplete {
-			t.Errorf("dominant series %s, want %s (the first complete one)", si.SeriesUID, zComplete)
+		// Two complete copies tie at 20 levels; ...672926 sorts first, but
+		// its overview is damaged, so ...770079 opens (#89).
+		if si.Dominant && si.SeriesUID != zIntact {
+			t.Errorf("dominant series %s, want %s (the complete copy with intact images)", si.SeriesUID, zIntact)
 		}
 	}
-	if levels[zComplete] != 20 || levels[zPartial] != 17 {
-		t.Errorf("level counts: complete %d, partial %d; want 20 (10 EDF + 10 Z) and 17 (level 0's Z-stack is missing a part)", levels[zComplete], levels[zPartial])
+	if levels[zDamaged] != 20 || levels[zIntact] != 20 || levels[zPartial] != 17 {
+		t.Errorf("level counts: complete %d and %d, partial %d; want 20 (10 EDF + 10 Z) and 17 (level 0's Z-stack is missing a part)", levels[zDamaged], levels[zIntact], levels[zPartial])
 	}
 
 	s, err := wsireader.OpenFile(dir)
@@ -136,10 +138,10 @@ func TestZStack3DHISTECH(t *testing.T) {
 		t.Errorf("partial series: %v, want the missing part refused", err)
 	}
 
-	// The folder opens ...672926, whose overview is damaged; ...770079,
-	// the other complete copy, has it intact.
-	checkZStackValidate(t, dir, true)
-	checkZStackValidate(t, dir, false, wsireader.WithDICOMSeriesUID(zIntact))
+	// The folder opens ...770079 (#89); ...672926, the other complete
+	// copy, has a damaged overview.
+	checkZStackValidate(t, dir, false)
+	checkZStackValidate(t, dir, true, wsireader.WithDICOMSeriesUID(zDamaged))
 }
 
 // checkZStackValidate checks Validate on a 3DHISTECH Z-stack series: its

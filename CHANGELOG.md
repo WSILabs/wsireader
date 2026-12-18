@@ -39,6 +39,19 @@ is archived.
   damaged. It didn't decode either way. Pyramid levels keep the
   best-effort JPEG.
 
+### Changed
+
+- **A DICOM folder holding several complete copies of a scan opens one
+  whose label, overview and thumbnail are intact** (#89). The 3DHISTECH
+  Z-stack folder holds two complete copies that tie at 20 levels; the tie
+  went to the first Series Instance UID, …672926, whose overview is
+  damaged (#88). Among series tied on levels, the first whose JPEG
+  associated images pass `Validate`'s marker walk now wins, so that folder
+  opens …770079; failing that, the first UID, as before. `OpenFile` and
+  `ListWSMSeries` (`Dominant`, C `wr_dicom_list_series`) still agree.
+  Those images are read only on a tie, so a folder with one series, or a
+  clear winner, still reads only headers.
+
 ### Fixed
 
 - **A DICOM label, overview or thumbnail whose one frame spans several

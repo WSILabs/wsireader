@@ -192,7 +192,7 @@ always gathers files. Two models, both supported:
   file's `SeriesUID` and assembles only same-series siblings — *unambiguous*
   even if the directory holds other series. The OpenSlide-style model.
 - **Directory (convenient).** Globs all WSM instances and **dominant-picks**
-  the series with the most levels, distinct VOLUME sizes (ties by first SeriesUID). Mirrors
+  the series with the most levels, distinct VOLUME sizes (ties by intact associated images, then first SeriesUID). Mirrors
   wsidicom's folder model. Convenient, but resolves a multi-series directory
   on its own (the opened slide's `dicom.series_count` property says how many
   series there were). To pick one, list them and open by UID (below).
@@ -265,9 +265,13 @@ VOLUME sizes, counted apart for EDF and other instances (an EDF pyramid and
 a Z-stack of 10 levels each count 20; #85), without a concatenation that is
 missing a part (it wouldn't open). VOLUME instances were counted before #42
 step 4, so a fluorescence series' many optical paths outranked a
-brightfield pyramid. A tie goes to the **lexicographically first Series
-Instance UID**. In the Z-stack sample's folder, the partial copy (17
-levels) loses to the complete series (20) though its UID sorts first. One function
+brightfield pyramid. Among series tied on levels, the first (by Series
+Instance UID) whose JPEG label, overview and thumbnail pass `Validate`'s
+marker walk (#88) wins; failing that, the **lexicographically first Series
+Instance UID**. Those images are read only on a tie (#89). In the Z-stack
+sample's folder, the partial copy (17 levels) loses to the complete copies
+(20) though its UID sorts first, and of the two complete copies, …770079
+wins: …672926 sorts first, but its overview is damaged. One function
 (`dominantSeriesUID`) decides it for both `OpenSeries` and `ListWSMSeries`, over
 the same scan — files with the DICM preamble (any name), parsed in parallel, kept
 only when they are WSM (`1.2.840.10008.5.1.4.1.1.77.1.6`) with a positive total

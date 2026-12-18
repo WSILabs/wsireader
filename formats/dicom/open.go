@@ -140,7 +140,7 @@ func openSeries(path, uid string) (*Tiler, error) {
 	case uid != "":
 		// Chosen by the caller; checked below.
 	default:
-		uid = dominantSeriesUID(insts)
+		uid = dominantSeriesUID(insts, fileOpener)
 	}
 	sel := filterSeries(insts, uid)
 	if len(sel) == 0 {

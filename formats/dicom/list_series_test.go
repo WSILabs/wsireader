@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -77,8 +78,76 @@ func TestDominantSeriesUID(t *testing.T) {
 		{"no volumes", []idicom.Instance{lbl("b"), lbl("a")}, "a"},
 	}
 	for _, c := range cases {
-		if got := dominantSeriesUID(c.insts); got != c.want {
+		if got := dominantSeriesUID(c.insts, nil); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Among series tied on levels, the first whose JPEG label, overview and
+// thumbnail pass the marker walk opens (#89: 3DHISTECH's folder holds two
+// complete copies, and the first UID's overview starts over after 1 MiB).
+// Those images are read only on a tie, and every file read is closed.
+func TestDominantSeriesUIDPrefersIntact(t *testing.T) {
+	const (
+		jpegOK      = "\xFF\xD8\xFF\xFE\x00\x04ok\xFF\xD9"
+		jpegRestart = "\xFF\xD8\xFF\xFE\x00\x04ok\xFF\xD8" // a second SOI, no EOI
+	)
+	blobs := map[string][]byte{}
+	series := func(uid, overview string, levels int) []idicom.Instance {
+		var out []idicom.Instance
+		for l, w := 0, 512; l < levels; l, w = l+1, w/2 {
+			out = append(out, idicom.Instance{SeriesUID: uid, Path: fmt.Sprintf("%s-vol%d", uid, l),
+				ImageType: []string{"DERIVED", "PRIMARY", "VOLUME", "NONE"}, TotalCols: w, TotalRows: w})
+		}
+		if overview == "" {
+			return out
+		}
+		path := fmt.Sprintf("%s-overview-%d", uid, len(blobs)) // unique across cases
+		ov := idicom.Instance{SeriesUID: uid, Path: path, ImageType: []string{"ORIGINAL", "PRIMARY", "OVERVIEW", "NONE"},
+			TransferSyntax: "1.2.840.10008.1.2.4.50", TotalCols: 4, TotalRows: 4, TileCols: 4, TileRows: 4, NumFrames: 1}
+		if overview != "missing" {
+			blobs[path] = append([]byte("X"), buildEncapsulated([][]byte{[]byte(overview)})...)
+			ov.PixelData = locate(t, blobs[path])
+		}
+		return append(out, ov)
+	}
+	cat := func(ss ...[]idicom.Instance) []idicom.Instance {
+		var out []idicom.Instance
+		for _, s := range ss {
+			out = append(out, s...)
+		}
+		return out
+	}
+	cases := []struct {
+		name  string
+		insts []idicom.Instance
+		want  string
+		reads int    // overview files opened
+		first string // the first UID among the tied: what a nil opener picks
+	}{
+		{"damaged first copy loses", cat(series("A", jpegRestart, 2), series("B", jpegOK, 2)), "B", 2, "A"},
+		{"unreadable first copy loses", cat(series("A", "missing", 2), series("B", jpegOK, 2)), "B", 2, "A"},
+		{"both intact: first UID", cat(series("A", jpegOK, 2), series("B", jpegOK, 2)), "A", 1, "A"},
+		{"both damaged: first UID", cat(series("A", jpegRestart, 2), series("B", jpegRestart, 2)), "A", 2, "A"},
+		{"no associated images is intact", cat(series("A", jpegRestart, 2), series("B", "", 2)), "B", 1, "A"},
+		{"no tie: no reads", cat(series("A", jpegRestart, 3), series("B", jpegOK, 2)), "A", 0, "A"},
+		{"a damaged copy outside the tie isn't read", cat(series("A", jpegRestart, 1), series("B", jpegOK, 2), series("C", jpegOK, 2)), "B", 1, "B"},
+	}
+	for _, c := range cases {
+		closed := map[string]int{}
+		if got := dominantSeriesUID(c.insts, blobOpener(blobs, closed)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+		n := 0
+		for _, k := range closed {
+			n += k
+		}
+		if n != c.reads {
+			t.Errorf("%s: %d overview reads (closed %v), want %d", c.name, n, closed, c.reads)
+		}
+		if got := dominantSeriesUID(c.insts, nil); got != c.first {
+			t.Errorf("%s: without an opener got %q, want %q", c.name, got, c.first)
 		}
 	}
 }
