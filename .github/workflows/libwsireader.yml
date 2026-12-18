@@ -50,7 +50,7 @@ permissions:
   contents: read
 
 env:
-  FIXTURE_TAG: v11 # WSILabs/wsi-fixtures release holding the C tests' slide
+  FIXTURE_TAG: v16 # WSILabs/wsi-fixtures release holding the tests' slides
 
 jobs:
   build:
@@ -211,6 +211,29 @@ jobs:
           key: libwsireader-vcpkg-${{ matrix.triplet }}-${{ hashFiles('ci/vcpkg.json', format('ci/.github/vcpkg-triplets/{0}.cmake', matrix.triplet)) }}
 
       # --- build, check, test ------------------------------------------------------
+      # The capi Go tests (run by build-release.sh) open these slides through
+      # WSIREADER_TESTDIR and skip without them; the C tests use SLIDE. Only
+      # svs.tar is fetched whole: the others are streamed, and just the
+      # slides the tests open are extracted.
+      - name: Fetch the test slides
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/WSILabs/wsi-fixtures/releases/download/$FIXTURE_TAG"
+          mkdir -p fixtures
+          curl -fsSL "$base/svs.tar" | tar x -C fixtures
+          curl -fsSL "$base/ome-tiff.tar" | tar x -C fixtures \
+            ome-tiff/LuCa-7color_crop.ome.tiff ome-tiff/XT375_crop.ome.tif ome-tiff/retina_large_crop.ome.tiff
+          curl -fsSL "$base/dicom.tar" | tar x -C fixtures dicom/3DHISTECH-ZSTACK-crop
+          curl -fsSL "$base/mrxs.tar" | tar x -C fixtures mrxs/CMU-1-Saved-1_16.mrxs mrxs/CMU-1-Saved-1_16
+          ls fixtures/*
+          slide="$PWD/fixtures/svs/CMU-1-Small-Region.svs"
+          test -f "$slide"
+          dir="$PWD/fixtures"
+          if command -v cygpath > /dev/null; then slide=$(cygpath -w "$slide"); dir=$(cygpath -w "$dir"); fi
+          echo "SLIDE=$slide" >> "$GITHUB_ENV"
+          echo "WSIREADER_TESTDIR=$dir" >> "$GITHUB_ENV"
+
       - name: Build, stage + check (Go tests, OS-only deps, all exports)
         shell: bash
         run: |
@@ -219,17 +242,6 @@ jobs:
           bash ci/capi/scripts/build-release.sh "$WR_VERSION" "${{ matrix.name }}" \
             "vcpkg_installed/${{ matrix.triplet }}" dist
           echo "STAGE=dist/libwsireader-$WR_VERSION-${{ matrix.name }}" >> "$GITHUB_ENV"
-
-      - name: Fetch the test slide
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/$FIXTURE_TAG/svs.tar" -o svs.tar
-          mkdir -p fixtures && tar xf svs.tar -C fixtures
-          slide="$PWD/fixtures/svs/CMU-1-Small-Region.svs"
-          test -f "$slide"
-          command -v cygpath > /dev/null && slide=$(cygpath -w "$slide")
-          echo "SLIDE=$slide" >> "$GITHUB_ENV"
 
       - name: C tests (smoke + close race)
         if: matrix.name != 'windows-x86_64'
