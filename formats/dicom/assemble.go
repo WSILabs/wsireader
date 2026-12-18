@@ -7,6 +7,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	idicom "github.com/wsilabs/wsireader/internal/dicom"
+	"github.com/wsilabs/wsireader/internal/jpeg"
 )
 
 // seriesGroup is one SeriesUID and its instances, in first-seen order.
@@ -37,15 +38,15 @@ func groupBySeriesUID(parsed []idicom.Instance) []seriesGroup {
 }
 
 // selectDominantSeries groups instances by SeriesUID and returns the group
-// with the most VOLUME instances. Ties are broken by the lexicographically
-// first SeriesUID. If all instances share the same SeriesUID (the common
-// case), the input slice is returned unchanged.
+// with the most levels. Ties are broken by the lexicographically first
+// SeriesUID (no files are read). If all instances share the same SeriesUID
+// (the common case), the input slice is returned unchanged.
 func selectDominantSeries(parsed []idicom.Instance) []idicom.Instance {
 	groups := groupBySeriesUID(parsed)
 	if len(groups) == 1 {
 		return parsed // fast path: single series
 	}
-	best := dominantSeriesUID(parsed)
+	best := dominantSeriesUID(parsed, nil)
 	for _, g := range groups {
 		if g.uid == best {
 			return g.insts
@@ -55,10 +56,15 @@ func selectDominantSeries(parsed []idicom.Instance) []idicom.Instance {
 }
 
 // dominantSeriesUID returns the SeriesUID a folder opens by default: the
-// series with the most levels (levelCount), ties broken by the
-// lexicographically first UID. "" when insts is empty. OpenSeries and
-// ListWSMSeries (SeriesInfo.Dominant) both use it, so they always agree.
-func dominantSeriesUID(insts []idicom.Instance) string {
+// series with the most levels (levelCount). Among series tied on levels,
+// the first (by UID) whose JPEG label, overview and thumbnail are intact
+// wins (associatedIntact; #89: 3DHISTECH's folder holds two complete
+// copies of a scan, and the first UID's overview is damaged); failing
+// that, the first UID. Those images are read only on a tie, through open;
+// a nil open skips that step. "" when insts is empty. OpenSeries and
+// ListWSMSeries (SeriesInfo.Dominant) both use it with the file opener,
+// so they always agree.
+func dominantSeriesUID(insts []idicom.Instance, open instanceOpener) string {
 	vols := map[string]int{}
 	var uids []string
 	bySeries := map[string][]idicom.Instance{}
@@ -75,15 +81,53 @@ func dominantSeriesUID(insts []idicom.Instance) string {
 	if len(uids) == 0 {
 		return ""
 	}
-	// Sort UIDs for a stable secondary key; pick most VOLUME, ties → first UID.
+	// Sort UIDs for a stable secondary key: most levels, then intact
+	// associated images, then the first UID.
 	sort.Strings(uids)
-	best := uids[0]
-	for _, uid := range uids[1:] {
-		if vols[uid] > vols[best] {
-			best = uid
+	most := 0
+	for _, uid := range uids {
+		most = max(most, vols[uid])
+	}
+	var tied []string
+	for _, uid := range uids {
+		if vols[uid] == most {
+			tied = append(tied, uid)
 		}
 	}
-	return best
+	if len(tied) > 1 && open != nil {
+		for _, uid := range tied {
+			if associatedIntact(bySeries[uid], open) {
+				return uid
+			}
+		}
+	}
+	return tied[0]
+}
+
+// associatedIntact reports whether every JPEG label, overview and thumbnail
+// among insts (one series) reads and passes jpeg.CheckStructure, the check
+// Validate makes (#88). A series without any is intact.
+func associatedIntact(insts []idicom.Instance, open instanceOpener) bool {
+	for _, in := range insts {
+		switch roleOfInstance(in) {
+		case "LABEL", "OVERVIEW", "THUMBNAIL":
+		default:
+			continue
+		}
+		if associatedCompression(in.TransferSyntax) != wsireader.CompressionJPEG {
+			continue
+		}
+		src, closeFn, err := open(in.Path)
+		if err != nil {
+			return false
+		}
+		frame, _, err := readFirstFrame(src, src.Size(), in.PixelData, in.NumFrames)
+		closeFn()
+		if err != nil || jpeg.CheckStructure(frame) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // levelCount is the number of pyramid levels among insts (one series),

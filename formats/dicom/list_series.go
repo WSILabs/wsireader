@@ -46,8 +46,10 @@ type SeriesInfo struct {
 	// VOLUME file when it has one); OpenSeries(OpenPath) opens this series.
 	OpenPath string
 	// Dominant reports whether this is the series OpenSeries opens for the
-	// folder (the most pyramid levels, ties → lexicographically first
-	// SeriesUID). For a single-file path the one entry is always dominant.
+	// folder: the most pyramid levels; on a tie, the first SeriesUID whose
+	// JPEG label, overview and thumbnail are intact, else the first
+	// SeriesUID (#89). For a single-file path the one entry is always
+	// dominant.
 	Dominant bool
 	// DuplicateCount is the number of files dropped as copies of another
 	// file in the series: same SOP Instance UID, same image (#15).
@@ -249,17 +251,21 @@ func countSeries(insts []idicom.Instance) int {
 //
 // It scans exactly like OpenSeries (same DICM pre-filter, same WSM filter,
 // same dominant rule), and its output is deterministic: the same folder
-// always lists the same entries with the same values.
+// always lists the same entries with the same values. It reads headers,
+// plus, for a folder whose series tie on levels, the tied series' JPEG
+// label, overview and thumbnail frames (#89).
 func ListWSMSeries(path string) ([]SeriesInfo, error) {
 	_, anchor, scan, err := scanPath(path)
 	if err != nil {
 		return nil, err
 	}
 	insts := scan.kept
-	dominant := dominantSeriesUID(insts)
+	var dominant string
 	if anchor != "" {
 		insts = filterSeries(insts, anchor)
 		dominant = anchor
+	} else {
+		dominant = dominantSeriesUID(insts, fileOpener)
 	}
 	out := seriesInfosFromInstances(insts, dominant)
 	for i := range out {

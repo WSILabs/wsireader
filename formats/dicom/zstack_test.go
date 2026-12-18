@@ -214,7 +214,7 @@ func TestLevelCountZStack(t *testing.T) {
 	if n := levelCount(partial); n != 3 {
 		t.Errorf("partial series: %d levels, want 3", n)
 	}
-	if uid := dominantSeriesUID(append(partial, insts...)); uid != "S" {
+	if uid := dominantSeriesUID(append(partial, insts...), nil); uid != "S" {
 		t.Errorf("dominant = %q, want the complete series", uid)
 	}
 
@@ -231,7 +231,7 @@ func TestLevelCountZStack(t *testing.T) {
 	if n := levelCount(noLast); n != 3 {
 		t.Errorf("series missing its last part: %d levels, want 3", n)
 	}
-	if uid := dominantSeriesUID(append(noLast, insts...)); uid != "S" {
+	if uid := dominantSeriesUID(append(noLast, insts...), nil); uid != "S" {
 		t.Errorf("dominant = %q, want the complete series", uid)
 	}
 	_, blobs := zSeries(t)
