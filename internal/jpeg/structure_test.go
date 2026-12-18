@@ -95,7 +95,7 @@ func TestCheckStructureDamaged(t *testing.T) {
 		{"restarts between segments", string(restartAt(base, 4+(int(base[4])<<8|int(base[5])))), "a second SOI marker"},
 		{"no EOI", string(base[:len(base)-2]), "without an EOI marker"},
 		{"cut inside a segment", string(base[:30]), "past the end"},
-		{"cut inside a marker", string(base[:sosEnd(t, base)-3]), "past the end"},
+		{"cut inside the SOS segment", string(base[:sosEnd(t, base)-3]), "past the end"},
 		{"no SOI", string(base[2:]), "doesn't start with an SOI"},
 		{"empty", "", "doesn't start with an SOI"},
 		{"stuffed byte outside a scan", "\xFF\xD8\xFF\x00", "stuffed 0xFF00"},

@@ -201,7 +201,7 @@ func TestReadFirstFrameEncapsulated(t *testing.T) {
 	frames := [][]byte{{0xAA, 0xBB, 0xCC, 0x00}, {0x01, 0x02}}
 	for _, withBOT := range []bool{false, true} {
 		blob := append([]byte("PREAMBLE"), buildEncapsulatedBOT(frames, withBOT)...)
-		data, enc, err := readFirstFrame(bytes.NewReader(blob), int64(len(blob)), locate(t, blob))
+		data, enc, err := readFirstFrame(bytes.NewReader(blob), int64(len(blob)), locate(t, blob), 2)
 		if err != nil {
 			t.Fatalf("BOT=%v: readFirstFrame: %v", withBOT, err)
 		}
@@ -214,10 +214,28 @@ func TestReadFirstFrameEncapsulated(t *testing.T) {
 	}
 }
 
+// A single-frame instance's frame may span several fragments (PS3.5 §A.4):
+// readFirstFrame joins them; for a multi-frame instance each fragment is a
+// frame, as before.
+func TestReadFirstFrameFragments(t *testing.T) {
+	parts := [][]byte{{0xFF, 0xD8, 0x01, 0x02}, {0x03, 0x04}, {0x05, 0xFF, 0xD9, 0x00}}
+	whole := bytes.Join(parts, nil)
+	blob := append([]byte("PREAMBLE"), buildEncapsulated(parts)...)
+	for _, c := range []struct {
+		numFrames int
+		want      []byte
+	}{{0, whole}, {1, whole}, {3, parts[0]}} {
+		data, enc, err := readFirstFrame(bytes.NewReader(blob), int64(len(blob)), locate(t, blob), c.numFrames)
+		if err != nil || !enc || !bytes.Equal(data, c.want) {
+			t.Errorf("%d frames: % x (encapsulated %v, err %v), want % x", c.numFrames, data, enc, err, c.want)
+		}
+	}
+}
+
 func TestReadFirstFrameNative(t *testing.T) {
 	payload := []byte{0x10, 0x20, 0x30, 0x40, 0x50, 0x60}
 	blob := buildNativePixelData(payload)
-	data, enc, err := readFirstFrame(bytes.NewReader(blob), int64(len(blob)), locate(t, blob))
+	data, enc, err := readFirstFrame(bytes.NewReader(blob), int64(len(blob)), locate(t, blob), 1)
 	if err != nil {
 		t.Fatalf("readFirstFrame: %v", err)
 	}

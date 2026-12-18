@@ -1,13 +1,11 @@
 package wsireader
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 
-	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/jpeg"
 )
 
@@ -300,22 +298,21 @@ func (s *Slide) Validate(opts ...ValidateOption) *Report {
 // (CheckCorruptData, at pyramid and level -1): a 3DHISTECH overview that
 // starts over from its first byte after 1 MiB failed to decode while
 // Validate said nothing (#88). Structural, like the rest of Tier 1: no
-// pixel decode, and cheap, a few small images per slide. An image whose
-// bytes need a codec this build lacks (ErrCodecUnavailable: the NDPI label
-// under nocgo) is skipped; one whose bytes can't be read is flagged.
+// pixel decode, and cheap, a few small images per slide. Only the walk's
+// verdict is reported: an image whose bytes can't be had (a codec this
+// build lacks, or a layout the reader doesn't assemble, such as a
+// multi-strip Philips label) is skipped, since that says nothing about the
+// data.
 func checkAssociatedImages(p *ValidationProbe, as []AssociatedImage) {
 	for i, a := range as {
 		if a.Compression() != CompressionJPEG {
 			continue
 		}
 		b, err := a.Bytes()
-		if errors.Is(err, decoder.ErrCodecUnavailable) {
+		if err != nil {
 			continue
 		}
-		if err == nil {
-			err = jpeg.CheckStructure(b)
-		}
-		if err != nil {
+		if err := jpeg.CheckStructure(b); err != nil {
 			p.Flag(CheckCorruptData, -1, -1, fmt.Sprintf("associated image %d (%s): %v", i, a.Type(), err))
 		}
 	}

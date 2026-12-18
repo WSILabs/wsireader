@@ -394,10 +394,12 @@ func (fi *frameIndex) maxLength() int {
 }
 
 // readFirstFrame returns the bytes of an instance's first (or only) frame:
-// the first fragment for encapsulated Pixel Data, the whole value for native
-// Pixel Data. It reads only that frame. encapsulated reports which form was
+// for encapsulated Pixel Data, the first fragment, or every fragment
+// joined when the instance has one frame (numFrames ≤ 1: PS3.5 §A.4 lets a
+// single frame span several fragments); for native Pixel Data, the whole
+// value. It reads only that frame. encapsulated reports which form was
 // found.
-func readFirstFrame(src io.ReaderAt, size int64, pd idicom.PixelData) (data []byte, encapsulated bool, err error) {
+func readFirstFrame(src io.ReaderAt, size int64, pd idicom.PixelData, numFrames int) (data []byte, encapsulated bool, err error) {
 	if !pd.Located() {
 		return nil, false, errors.New("dicom: Pixel Data not located")
 	}
@@ -405,6 +407,27 @@ func readFirstFrame(src io.ReaderAt, size int64, pd idicom.PixelData) (data []by
 		fi, err := newFrameIndex(src, size, pd)
 		if err != nil {
 			return nil, false, err
+		}
+		if numFrames <= 1 {
+			offs, lens, err := fi.walk()
+			if err != nil {
+				return nil, true, err
+			}
+			if len(offs) > 1 {
+				var total int64
+				for _, l := range lens {
+					total += l
+				}
+				out := make([]byte, 0, total)
+				for i, off := range offs {
+					b := make([]byte, lens[i])
+					if _, err := src.ReadAt(b, off+8); err != nil {
+						return nil, true, fmt.Errorf("dicom: read fragment %d: %w", i, err)
+					}
+					out = append(out, b...)
+				}
+				return out, true, nil
+			}
 		}
 		if fi.offsets == nil {
 			// No offset table: the first item after the BOT is frame 0.
