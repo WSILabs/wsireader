@@ -292,6 +292,10 @@ jobs:
             | tar x -C "$RUNNER_TEMP/fixtures" ome-tiff/LuCa-7color_crop.ome.tiff ome-tiff/XT375_crop.ome.tif \
               ome-tiff/retina_large_crop.ome.tiff
           ls -la "$RUNNER_TEMP/fixtures/ome-tiff"
+          # test_rotation.py needs one MIRAX quick save (6 MB): stream
+          # mrxs.tar and extract its .mrxs and data folder.
+          curl -fsSL "https://github.com/WSILabs/wsi-fixtures/releases/download/v16/mrxs.tar"             | tar x -C "$RUNNER_TEMP/fixtures" mrxs/CMU-1-Saved-1_16.mrxs mrxs/CMU-1-Saved-1_16
+          ls "$RUNNER_TEMP/fixtures/mrxs"
           cd python
           WSIREADER_TESTDIR="$RUNNER_TEMP/fixtures" python -m pytest tests -p no:cacheprovider -v
 

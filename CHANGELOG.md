@@ -15,6 +15,34 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Advisory display rotation** (#37). `Metadata.SlideRotation` is the
+  turn, in degrees clockwise, that shows the slide landscape with its label
+  on the left, as Aperio stores it. `Metadata.LabelRotation` is the turn
+  that makes the label's text upright. Each carries a `Source`:
+  `RotationSourceFile` (what the file records), `RotationSourceConvention`
+  (the format's usual layout) or `RotationSourceNone`.
+  - **Never applied:** pixels, sizes, coordinates and associated images
+    stay as stored. A viewer decides whether to turn its view, so every
+    consumer no longer has to know MIRAX's layout.
+  - **MIRAX:** the slide is stored portrait. Its `VIMSLIDE_SLIDE_ROTATION`
+    gives the slide rotation when present (Mirax2.2-1: 90; Mirax2.2-4:
+    360, which is 0, so it stays portrait), else 90 by convention (CMU-1,
+    -2, -3, the quick saves, the SlideMaster export). The label is 180 by
+    convention: 4 of the 5 sample labels are stored upside down, but
+    Mirax2.2-4's is upright, so a text-orientation detector (openscope-qt's)
+    knows better. The rules are the ones openscope-qt applies today.
+  - **Other formats:** 0, `RotationSourceNone`.
+  - **C API 2.3** (additive): `wr_slide_info` gains `slide_rotation`,
+    `slide_rotation_source`, `label_rotation` and `label_rotation_source`
+    (`WR_ROTATION_SOURCE_NONE`/`FILE`/`CONVENTION`), appended past the 2.0
+    layout. The metadata JSON gains `slide_rotation` and `label_rotation`.
+    Python adds `Rotation` and `Slide.slide_rotation` / `label_rotation`.
+  - **Tests:** the rules on every local MIRAX sample. The public quick save
+    is pinned in Go and Python CI; the C API test runs locally (CI builds
+    the library without the fixtures).
+
 ### Tests
 
 - **The C API's fixture tests run in CI, on all five platforms.** The

@@ -98,6 +98,30 @@ class FocalPlane:
     offset_microns: float
 
 
+@dataclass(frozen=True)
+class Rotation:
+    """An advisory display turn (:attr:`Slide.slide_rotation`,
+    :attr:`Slide.label_rotation`). wsireader never applies it: pixels, sizes
+    and coordinates stay as stored.
+
+    Attributes
+    ----------
+    degrees : int
+        Clockwise: 0, 90, 180 or 270.
+    source : str
+        ``"file"`` (what the slide's file records), ``"convention"`` (the
+        format's usual layout, which can be wrong for a given slide) or
+        ``"none"`` (nothing is known; ``degrees`` is 0).
+    """
+
+    degrees: int = 0
+    source: str = "none"
+
+
+def _rotation(meta):
+    return Rotation(int(meta.get("degrees") or 0), meta.get("source") or "none") if meta else Rotation()
+
+
 @dataclass
 class ChannelDisplay:
     """How one channel shows in a composite (:meth:`Pyramid.render_composite`).
@@ -637,6 +661,16 @@ class Slide:
         Objective magnification (e.g. ``40.0``), or ``None`` if unknown.
     properties : dict[str, str]
         Format-specific and vendor-namespaced metadata key/value pairs.
+    slide_rotation : Rotation
+        The turn meant to show the slide landscape with its label on the
+        left, as Aperio stores it; a ``"file"`` value is what the file
+        records. MIRAX: its ``VIMSLIDE_SLIDE_ROTATION`` (360 is 0), else 90
+        by convention. ``Rotation()`` (0, ``"none"``) for other formats, and
+        from a library older than API 2.3.
+    label_rotation : Rotation
+        The turn that makes the label's text upright. MIRAX: 180 by
+        convention, wrong for some slides. ``Rotation()`` for other formats,
+        a slide without a label, and a library older than API 2.3.
     pyramids : list[Pyramid]
         The slide's pyramids (imaged areas); most slides have one.
     default : Plane
@@ -670,6 +704,8 @@ class Slide:
             self.mpp = tuple(meta["mpp"]) if meta.get("mpp") else None
             self.magnification = meta.get("magnification")
             self.properties = meta.get("properties") or {}
+            self.slide_rotation = _rotation(meta.get("slide_rotation"))
+            self.label_rotation = _rotation(meta.get("label_rotation"))
             self._planes = {}  # plane handle -> Plane; the library returns one handle per plane
             self._pyramids = [Pyramid(self, pmeta, i)
                               for i, pmeta in enumerate(meta.get("pyramids") or [])]

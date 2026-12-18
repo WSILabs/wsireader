@@ -599,6 +599,11 @@ func wr_slide_info_get(h C.wr_slide, out *C.wr_slide_info) C.int {
 		mpp_x:            C.double(md.MPP.X),
 		mpp_y:            C.double(md.MPP.Y),
 		icc_size:         C.uint64_t(len(s.ICCProfile())),
+
+		slide_rotation:        C.int32_t(md.SlideRotation.Degrees),
+		slide_rotation_source: C.int32_t(rotationSourceCode(md.SlideRotation.Source)),
+		label_rotation:        C.int32_t(md.LabelRotation.Degrees),
+		label_rotation_source: C.int32_t(rotationSourceCode(md.LabelRotation.Source)),
 	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
 	return statusOK

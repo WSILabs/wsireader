@@ -470,6 +470,34 @@ for _, a := range t.AssociatedImages() {
 - `a.Type()` returns an `AssociatedType` — `"label"`, `"overview"`, `"thumbnail"`, `"macro"` (IFE), `"map"` (NDPI/IFE), `"probability"` (BIF/IFE), or `"associated"`. Use typed constants `wsireader.AssociatedLabel`, `AssociatedOverview`, `AssociatedThumbnail`, `AssociatedMap`, `AssociatedProbability`, `AssociatedMacro`, `AssociatedGeneric` rather than string literals.
 - `a.Encoding()` returns the **on-disk encoded strips + TIFF tags** so a consumer can re-emit the associated image into a fresh standalone single-IFD TIFF with **no re-encode** — byte-identical strip bytes plus the `Compression` / `Predictor` / `JPEGTables` / `RowsPerStrip` / `Samples` / `Photometric` tags needed to write a conforming IFD. `ok=false` for associated images with no faithful single-IFD strip form — self-contained JPEGs (use `Bytes()`), DICOM frames, planar (PlanarConfiguration 2) OME and generic-TIFF pages, tiled, and synthesized labels.
 
+### Display rotation
+
+`Metadata.SlideRotation` is the turn, in degrees clockwise, that shows the
+slide landscape with its label on the left, as Aperio stores it.
+`Metadata.LabelRotation` is the turn that makes the label's text upright.
+Each carries its `Source`:
+- `RotationSourceFile` when it's what the slide's file records;
+- `RotationSourceConvention` when it's the format's usual layout, which can
+  be wrong for a given slide;
+- `RotationSourceNone` (and 0) when nothing is known (the format says
+  nothing, or there's no label).
+
+They're advisory (#37): wsireader never turns pixels, sizes or coordinates.
+
+- **MIRAX:** the slide is stored portrait.
+  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present, else 90 by
+    convention. 360 is 0, so Mirax2.2-4, which records 360, stays portrait.
+  - **Label:** 180 by convention. That's right for 4 of the 5 sample labels,
+    so a text-orientation detector knows better.
+- **Other formats:** 0, `RotationSourceNone`.
+
+```go
+md := s.Metadata()
+if md.SlideRotation.Source != wsireader.RotationSourceNone {
+    view.Rotate(md.SlideRotation.Degrees) // 90 for a MIRAX slide without the key
+}
+```
+
 ### Format-specific metadata
 
 Cross-format fields (manufacturer, scanner serial, acquisition datetime, magnification) are surfaced via `t.Metadata()`. Format-specific fields are accessible by type-asserting through a per-format helper:

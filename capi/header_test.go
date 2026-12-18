@@ -159,6 +159,9 @@ func TestHeaderConstants(t *testing.T) {
 	for c, v := range colorSourceCodes {
 		wantDefine(t, d, "WR_COLOR_SOURCE_"+strings.ToUpper(c.String()), int64(v))
 	}
+	for s, v := range rotationSourceCodes {
+		wantDefine(t, d, "WR_ROTATION_SOURCE_"+strings.ToUpper(s.String()), int64(v))
+	}
 	for c, v := range combineCodes {
 		wantDefine(t, d, "WR_COMBINE_"+strings.ToUpper(c.String()), int64(v))
 	}

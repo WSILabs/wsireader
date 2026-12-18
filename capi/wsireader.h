@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 2
+#define WR_API_VERSION_MINOR 3
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -151,6 +151,12 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_COLOR_SOURCE_SLIDE    3  /* the slide's profile: built from the pyramid
                                       (an Aperio SVS thumbnail; since wsireader v0.76.0) */
 
+/* Where an advisory display rotation comes from (wr_slide_info.
+ * slide_rotation_source and label_rotation_source; since API 2.3). */
+#define WR_ROTATION_SOURCE_NONE        0  /* nothing known (no information, or no label); 0 */
+#define WR_ROTATION_SOURCE_FILE        1  /* what the file records (MIRAX VIMSLIDE_SLIDE_ROTATION) */
+#define WR_ROTATION_SOURCE_CONVENTION  2  /* the format's usual layout, not recorded in the file */
+
 /* Convert decoded pixels to sRGB from the ICC profile that describes them.
  *  - Pyramid pixels (tiles, regions, wr_thumbnail, and the tissue of
  *    wr_macro, whose white background is left at 255): the slide's profile.
@@ -194,6 +200,17 @@ typedef struct {
     double   magnification;               /* 0 = unknown */
     double   mpp_x, mpp_y;                /* microns/pixel at base resolution; 0 = unknown */
     uint64_t icc_size;                    /* bytes; 0 = no embedded profile */
+    /* Since API 2.3: advisory display turns, degrees clockwise (0, 90, 180
+     * or 270), each with a WR_ROTATION_SOURCE_*. wsireader never applies
+     * them: pixels, sizes and coordinates stay as stored. slide_rotation
+     * is meant to show the slide landscape with its label on the left; a
+     * file value is what the file records (MIRAX: its
+     * VIMSLIDE_SLIDE_ROTATION, where 360 is 0, else 90 by convention).
+     * label_rotation makes the label's text upright (MIRAX: 180 by
+     * convention, wrong for some slides). Other formats: 0,
+     * WR_ROTATION_SOURCE_NONE. */
+    int32_t  slide_rotation, slide_rotation_source;
+    int32_t  label_rotation, label_rotation_source;
 } wr_slide_info;
 
 /* One pyramid (imaged area). Its name: see wr_metadata_json. */
@@ -355,7 +372,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 2], "series": [ ... ]}
+ *   {"api_version": [2, 3], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,

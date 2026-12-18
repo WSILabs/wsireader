@@ -62,6 +62,8 @@ opens its dominant series and a `.dcm` file its own.
 | `mpp` | `tuple[float, float] \| None` | Microns-per-pixel `(x, y)` at level 0. |
 | `magnification` | `float \| None` | Objective magnification (e.g. `40.0`). |
 | `properties` | `dict[str, str]` | Format/vendor metadata key/value pairs. |
+| `slide_rotation` | `Rotation` | Advisory turn (`degrees` clockwise, `source` `"file"`/`"convention"`/`"none"`) meant to show the slide landscape with its label on the left; a `"file"` value is what the file records. MIRAX: its `VIMSLIDE_SLIDE_ROTATION` (360 is 0), else 90 by convention. Never applied to pixels. `Rotation()` (0, `"none"`) for other formats and libraries older than API 2.3. |
+| `label_rotation` | `Rotation` | Advisory turn that makes the label's text upright. MIRAX: 180 by convention, wrong for some slides. `Rotation()` otherwise. |
 | `pyramids` | `list[Pyramid]` | The slide's pyramids; most slides have one. |
 | `default` | `Plane` | Pyramid 0's plane of channel 0 at the nominal focal plane: a brightfield slide's plane. |
 | `sources` | `list[str]` | The files `Level.tile_location` indexes, relative to the opened path. |
