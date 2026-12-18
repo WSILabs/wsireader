@@ -44,8 +44,9 @@ func TestAssociatedImage(t *testing.T) {
 	}
 }
 
-// associatedSize takes a single-frame instance's size from its frame and
-// reports a Total Pixel Matrix that disagrees (#87: 3DHISTECH's thumbnail).
+// associatedSize keeps a single-frame instance's Total Pixel Matrix when its
+// frame holds it (a padded tile is legal), and takes the frame's size, with
+// a mismatch for Validate, when it doesn't (#87: 3DHISTECH's thumbnail).
 func TestAssociatedSize(t *testing.T) {
 	for _, c := range []struct {
 		name                           string
@@ -57,6 +58,9 @@ func TestAssociatedSize(t *testing.T) {
 		{"swapped Total Pixel Matrix", 2024, 896, 896, 2024, 1, wsireader.Size{W: 896, H: 2024}, true},
 		{"Number of Frames absent", 2024, 896, 896, 2024, 0, wsireader.Size{W: 896, H: 2024}, true},
 		{"no Total Pixel Matrix", 0, 0, 640, 480, 1, wsireader.Size{W: 640, H: 480}, false},
+		{"one tile padded past the image (legal)", 400, 300, 512, 512, 1, wsireader.Size{W: 400, H: 300}, false},
+		{"larger than its one frame", 2048, 2048, 1024, 1024, 1, wsireader.Size{W: 1024, H: 1024}, true},
+		{"taller than its one frame", 896, 2100, 896, 2024, 1, wsireader.Size{W: 896, H: 2024}, true},
 		{"multi-frame keeps the Total Pixel Matrix", 2048, 1024, 1024, 1024, 2, wsireader.Size{W: 2048, H: 1024}, false},
 		{"no Columns or Rows", 640, 480, 0, 0, 1, wsireader.Size{W: 640, H: 480}, false},
 	} {

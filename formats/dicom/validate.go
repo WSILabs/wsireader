@@ -22,7 +22,7 @@ import (
 //   - an offset table the reader uses that doesn't match the items
 //     (CheckNonConformantFormat; see tableMismatches);
 //   - a single-frame label, overview or thumbnail whose Total Pixel Matrix
-//     disagrees with its frame (CheckNonConformantFormat, at pyramid and
+//     doesn't fit in its frame (CheckNonConformantFormat, at pyramid and
 //     level -1). The reader takes the frame's size; readers that trust the
 //     Total Pixel Matrix report the wrong one (#87).
 //

@@ -336,12 +336,12 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   decreasing `TotalPixelMatrix` size are the pyramid levels; LABEL /
   OVERVIEW / THUMBNAIL instances are associated images. Each instance's
   pixel data is **tiled into frames**; one frame = one compressed tile.
-- **Associated image size**: a single-frame label, overview or thumbnail
-  is its frame, so its size is the frame's, Columns × Rows: what it
-  decodes to (#87). Its Total Pixel Matrix should match; when it doesn't
-  (3DHISTECH's thumbnail swaps it), `Validate` reports
-  `non-conformant-format` for it, at pyramid and level −1. A multi-frame
-  associated instance (none seen) keeps its Total Pixel Matrix.
+- **Associated image size**: a label, overview or thumbnail reports its
+  Total Pixel Matrix. A single-frame one's frame (Columns × Rows) must
+  hold it: it may be larger, a tile padded past the image, but when the
+  Total Pixel Matrix doesn't fit (3DHISTECH's thumbnail swaps it) the
+  frame's size is used, which is what it decodes to, and `Validate`
+  reports `non-conformant-format` for it, at pyramid and level −1 (#87).
 - **Tiles → frames**: the image is stored as `NumberOfFrames (0028,0008)`
   frames inside encapsulated `PixelData (7FE0,0010)`. Frame dimensions
   are `Rows (0028,0010)` × `Columns (0028,0011)`. A frame's compressed
