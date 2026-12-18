@@ -93,6 +93,8 @@ constructed directly).
 | `focal_planes` | `list[FocalPlane]` | Focal planes, indexed by `Plane.z`; one, at offset 0, without Z. |
 | `nominal_focal_plane` | `int` | Index of the nominal (in-focus) focal plane. |
 | `extended_depth_of_field` | `bool` | An extended-depth-of-field image, combined by the scanner from several focal planes. A DICOM series may store one beside a Z-stack of the same slide: it is then pyramid 0, the Z-stack pyramid 1. `False` from a library older than API 2.2. |
+| `edf_focal_planes` | `int` | How an EDF image was made: the number of focal planes the scanner combined (DICOM Number of Focal Planes); combined, not stored. `0` when not EDF, not recorded, or from a library older than API 2.4. |
+| `edf_focal_plane_spacing_microns` | `float` | The distance between those planes in µm (DICOM Distance Between Focal Planes); `0.0` when unknown, as above. |
 | `level_count` | `int` | Levels per plane. |
 | `size` | `tuple[int, int]` | `(width, height)` of level 0, shared by every plane. |
 

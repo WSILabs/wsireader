@@ -15,6 +15,28 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **How an extended-depth-of-field image was made** (#96, for wsitools).
+  `Pyramid.EDFFocalPlanes` and `Pyramid.EDFFocalPlaneSpacingMicrons` give
+  the number of focal planes the scanner combined into an EDF pyramid and
+  the distance between them in µm. A writer copying the image into DICOM
+  as EDF needs both: PS3.3 C.8.12.4 requires them when Extended Depth of
+  Field is YES.
+  - **DICOM:** Number of Focal Planes (0048,0013) and Distance Between
+    Focal Planes (0048,0014), read from every instance of the pyramid's
+    levels. Each is 0 unless all of them record the same usable value. The
+    3DHISTECH Z-stack's EDF pyramid: 5 planes, 1 µm apart.
+  - **Combined, not stored:** `FocalPlanes` still lists the planes a
+    pyramid stores, one for an EDF image.
+  - **0** on a pyramid that isn't EDF, and in other formats. No other local
+    DICOM sample records either attribute.
+  - **C API 2.4** (additive): `wr_pyramid_info` gains `edf_focal_planes`
+    and `edf_focal_plane_spacing_microns`, appended past the 2.2 layout.
+    The metadata JSON's pyramids gain `edf_focal_planes` and
+    `edf_focal_plane_spacing_microns`; Python's `Pyramid` gains the same
+    two attributes.
+
 ## [0.87.0] — 2026-12-18
 
 ### Added

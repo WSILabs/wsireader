@@ -254,6 +254,26 @@ if (si.slide_rotation_source != WR_ROTATION_SOURCE_NONE)
     view_rotate(si.slide_rotation);   /* 90 for a MIRAX slide without the key */
 ```
 
+## API 2.4: how an EDF image was made
+
+`wr_pyramid_info` gains `edf_focal_planes` and
+`edf_focal_plane_spacing_microns`. They are appended, so a 2.0–2.3 caller's
+smaller `struct_size` doesn't receive them. The metadata JSON's pyramids
+gain `"edf_focal_planes"` and `"edf_focal_plane_spacing_microns"`.
+
+For an extended-depth-of-field pyramid, they give the number of focal
+planes the scanner combined into it and the distance between them in
+microns (#96). These planes were combined, not stored: `focal_plane_count`
+counts the planes a pyramid stores, and is 1 for an EDF pyramid.
+
+- **DICOM:** Number of Focal Planes (0048,0013) and Distance Between Focal
+  Planes (0048,0014). PS3.3 C.8.12.4 requires both when Extended Depth of
+  Field is YES, so a writer copying the image as EDF needs them. The
+  3DHISTECH Z-stack's EDF image: 5 planes, 1 µm apart.
+- **0** when the pyramid isn't EDF, when the file doesn't record a value, or
+  when its levels record different ones.
+- **Other formats:** 0.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -300,7 +320,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 3], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 4], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

@@ -72,12 +72,22 @@ func TestFocalPlanes(t *testing.T) {
 // API 2.2's extended_depth_of_field on the DICOM Z-stack of #85, as cropped
 // in wsi-fixtures v16: an EDF pyramid, then a Z-stack of 5 planes 1 µm
 // apart, nominal z = 2. A 2.0-sized wr_pyramid_info doesn't get the field.
+// API 2.4 (#96): the EDF image was made from 5 focal planes 1 µm apart;
+// a 2.2-sized struct doesn't get those fields.
 func TestDICOMZStack(t *testing.T) {
 	_, h := openSlide(t, "dicom/3DHISTECH-ZSTACK-crop")
-	for pi, want := range []struct{ edf, z, nominal int }{{1, 1, 0}, {0, 5, 2}} {
+	for pi, want := range []struct {
+		edf, z, nominal, edfPlanes int
+		edfSpacing                 float64
+	}{{1, 1, 0, 5, 1}, {0, 5, 2, 0, 0}} {
 		edf, old, st := testPyramidEDF(h, int32(pi))
 		if st != statusOK || edf != want.edf || old != 7 {
 			t.Errorf("pyramid %d: extended_depth_of_field %d (2.0 struct: %d), status %d; want %d (untouched 7)", pi, edf, old, st, want.edf)
+		}
+		n, d, nOld, dOld, st := testPyramidEDFProvenance(h, int32(pi))
+		if st != statusOK || n != want.edfPlanes || d != want.edfSpacing || nOld != 7 || dOld != 7.5 {
+			t.Errorf("pyramid %d: edf_focal_planes %d, spacing %g (2.2 struct: %d, %g), status %d; want %d, %g (untouched 7, 7.5)",
+				pi, n, d, nOld, dOld, st, want.edfPlanes, want.edfSpacing)
 		}
 		n, nominal, st := testPyramidInfo(h, int32(pi))
 		if st != statusOK || n != want.z || nominal != want.nominal {

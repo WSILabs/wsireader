@@ -670,6 +670,9 @@ func wr_pyramid_info_get(h C.wr_slide, index C.int32_t, out *C.wr_pyramid_info) 
 		nominal_focal_plane: C.int32_t(p.NominalFocalPlane),
 		width:               C.int32_t(sz.W),
 		height:              C.int32_t(sz.H),
+		// API 2.4.
+		edf_focal_planes:                C.int32_t(p.EDFFocalPlanes),
+		edf_focal_plane_spacing_microns: C.double(p.EDFFocalPlaneSpacingMicrons),
 	}
 	if p.ExtendedDepthOfField {
 		v.extended_depth_of_field = 1

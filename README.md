@@ -423,10 +423,13 @@ planes 1 µm apart) is read the same way, with the middle plane nominal and
 offsets growing toward the coverslip. 3DHISTECH also stores an
 extended-depth-of-field (EDF) image of each level, combined from the
 planes: it opens as pyramid 0, what `s.Default()` shows, with
-`ExtendedDepthOfField` set, and the Z-stack as pyramid 1.
+`ExtendedDepthOfField` set, and the Z-stack as pyramid 1. How the EDF image
+was made is in `EDFFocalPlanes` and `EDFFocalPlaneSpacingMicrons` (#96;
+DICOM Number of / Distance Between Focal Planes; 0 when not recorded).
 
 ```go
 edf, _ := s.Pyramid(0) // edf.ExtendedDepthOfField == true
+// edf.EDFFocalPlanes == 5, edf.EDFFocalPlaneSpacingMicrons == 1: combined, not stored
 stack, _ := s.Pyramid(1)
 for z, fp := range stack.FocalPlanes {
     plane, _ := stack.Plane(0, z) // RGB8, like the EDF image

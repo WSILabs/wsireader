@@ -131,6 +131,16 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   marked EDF when every level is: no sample mixes EDF and other levels of
   different sizes, and splitting them would leave pyramids without their
   larger levels. No other local DICOM sample has an EDF instance.
+- **How the EDF image was made (#96):** `Pyramid.EDFFocalPlanes` and
+  `EDFFocalPlaneSpacingMicrons` are Number of Focal Planes (0048,0013) and
+  Distance Between Focal Planes (0048,0014), 5 and 1 µm on the sample.
+  PS3.3 C.8.12.4 requires both when Extended Depth of Field is YES, so a
+  writer copying the image as EDF needs them. They describe planes the
+  scanner combined, not stored ones (the notes under both attributes set
+  them apart from Total Pixel Matrix Focal Planes and Spacing Between
+  Slices). Each is read from every instance of the pyramid's levels,
+  concatenation parts included, and is 0 unless all record the same usable
+  value; it is 0 on a pyramid that isn't EDF.
 - **Focal planes:** `FocalPlanes[z].OffsetMicrons` is (z − nominal) × the
   spacing, growing toward the coverslip. The file marks no plane in focus,
   so the nominal plane is the middle one, (Z − 1) / 2, as for OME-TIFF:

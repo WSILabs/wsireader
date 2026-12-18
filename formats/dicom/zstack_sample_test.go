@@ -69,6 +69,7 @@ func TestZStack3DHISTECH(t *testing.T) {
 		t.Fatalf("%d pyramids; want the EDF pyramid, then the Z-stack", len(pyrs))
 	}
 	edf, z := pyrs[0], pyrs[1]
+	checkEDFProvenance(t, edf, z)
 	wantZ := []wsireader.FocalPlane{{OffsetMicrons: -2}, {OffsetMicrons: -1}, {OffsetMicrons: 0}, {OffsetMicrons: 1}, {OffsetMicrons: 2}}
 	if !reflect.DeepEqual(z.FocalPlanes, wantZ) || z.NominalFocalPlane != 2 || len(z.Planes) != 5 {
 		t.Errorf("Z-stack: focal planes %v, nominal %d, %d planes", z.FocalPlanes, z.NominalFocalPlane, len(z.Planes))
@@ -149,6 +150,19 @@ func TestZStack3DHISTECH(t *testing.T) {
 // with damagedOverview its overview JPEG starts over from its first byte
 // after 1 MiB (#88: series ...672926). It also checks that the thumbnail
 // reports, and decodes to, the frame's size. opts pick the series.
+// checkEDFProvenance checks how the EDF pyramid was made (#96): every EDF
+// instance of the sample records Number of Focal Planes 5 and Distance
+// Between Focal Planes 1 µm. The Z-stack, which isn't EDF, reports neither.
+func checkEDFProvenance(t *testing.T, edf, z *wsireader.Pyramid) {
+	t.Helper()
+	if edf.EDFFocalPlanes != 5 || edf.EDFFocalPlaneSpacingMicrons != 1 {
+		t.Errorf("EDF pyramid: %d focal planes %g µm apart; want 5, 1 µm", edf.EDFFocalPlanes, edf.EDFFocalPlaneSpacingMicrons)
+	}
+	if z.EDFFocalPlanes != 0 || z.EDFFocalPlaneSpacingMicrons != 0 {
+		t.Errorf("Z-stack: EDF provenance %d, %g µm; want 0, 0", z.EDFFocalPlanes, z.EDFFocalPlaneSpacingMicrons)
+	}
+}
+
 func checkZStackValidate(t *testing.T, dir string, damagedOverview bool, opts ...wsireader.Option) {
 	t.Helper()
 	s, err := wsireader.OpenFile(dir, opts...)
@@ -218,6 +232,7 @@ func TestZStackCrop(t *testing.T) {
 		t.Fatalf("%d pyramids; want the EDF pyramid, then the Z-stack", len(pyrs))
 	}
 	z := pyrs[1]
+	checkEDFProvenance(t, pyrs[0], z)
 	wantZ := []wsireader.FocalPlane{{OffsetMicrons: -2}, {OffsetMicrons: -1}, {OffsetMicrons: 0}, {OffsetMicrons: 1}, {OffsetMicrons: 2}}
 	if !reflect.DeepEqual(z.FocalPlanes, wantZ) || z.NominalFocalPlane != 2 || len(z.Planes) != 5 {
 		t.Errorf("Z-stack: focal planes %v, nominal %d, %d planes", z.FocalPlanes, z.NominalFocalPlane, len(z.Planes))

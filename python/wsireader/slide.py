@@ -496,6 +496,15 @@ class Pyramid:
         several focal planes. A DICOM series may store one beside a Z-stack
         of the same slide; it is then pyramid 0. ``False`` from a library
         older than API 2.2.
+    edf_focal_planes : int
+        How an extended-depth-of-field image was made: the number of focal
+        planes the scanner combined (DICOM Number of Focal Planes). These
+        were combined, not stored (see :attr:`focal_planes`). ``0`` when the
+        pyramid isn't EDF, the file doesn't record it, or the library is
+        older than API 2.4.
+    edf_focal_plane_spacing_microns : float
+        The distance between those focal planes in microns (DICOM Distance
+        Between Focal Planes); ``0.0`` when unknown, as above.
     level_count : int
         Number of levels of each plane.
     size : tuple[int, int]
@@ -521,6 +530,9 @@ class Pyramid:
                              for fp in meta.get("focal_planes") or []]
         self.nominal_focal_plane = int(meta.get("nominal_focal_plane", 0))
         self.extended_depth_of_field = bool(meta.get("extended_depth_of_field", False))
+        self.edf_focal_planes = int(meta.get("edf_focal_planes", 0))
+        self.edf_focal_plane_spacing_microns = float(
+            meta.get("edf_focal_plane_spacing_microns", 0.0))
         self._level_meta = list(meta.get("levels") or [])
         self.level_count = len(self._level_meta)
         self.size = tuple(self._level_meta[0]["size"]) if self._level_meta else (0, 0)
