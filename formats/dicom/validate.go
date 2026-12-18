@@ -20,7 +20,11 @@ import (
 //   - an offset table the reader ignored only because it couldn't verify it
 //     (CheckUnverifiedIndex, a Warning; see tableProblem);
 //   - an offset table the reader uses that doesn't match the items
-//     (CheckNonConformantFormat; see tableMismatches).
+//     (CheckNonConformantFormat; see tableMismatches);
+//   - a single-frame label, overview or thumbnail whose Total Pixel Matrix
+//     disagrees with its frame (CheckNonConformantFormat, at pyramid and
+//     level -1). The reader takes the frame's size; readers that trust the
+//     Total Pixel Matrix report the wrong one (#87).
 //
 // Sparse DICOM (TILED_SPARSE): absent tile positions have no tileMap entry
 // and no frame, so the frames walked are exactly the ones on disk.
@@ -31,6 +35,11 @@ import (
 func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 	for _, n := range t.notLevels {
 		p.Flag(wsireader.CheckInconsistentPyramid, n.pyr, -1, n.msg)
+	}
+	for _, a := range t.associated {
+		if ai, ok := a.(*associatedImage); ok && ai.mismatch != "" {
+			p.Flag(wsireader.CheckNonConformantFormat, -1, -1, ai.mismatch)
+		}
 	}
 	// A Z-stack's focal planes share their levels' frames: check each
 	// level's frames once.

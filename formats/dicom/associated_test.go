@@ -43,3 +43,66 @@ func TestAssociatedImage(t *testing.T) {
 		t.Errorf("label bytes = % x (err %v), want % x", b, err, frame)
 	}
 }
+
+// associatedSize takes a single-frame instance's size from its frame and
+// reports a Total Pixel Matrix that disagrees (#87: 3DHISTECH's thumbnail).
+func TestAssociatedSize(t *testing.T) {
+	for _, c := range []struct {
+		name                           string
+		totalW, totalH, cols, rows, nf int
+		want                           wsireader.Size
+		mismatch                       bool
+	}{
+		{"matching", 1577, 1250, 1577, 1250, 1, wsireader.Size{W: 1577, H: 1250}, false},
+		{"swapped Total Pixel Matrix", 2024, 896, 896, 2024, 1, wsireader.Size{W: 896, H: 2024}, true},
+		{"Number of Frames absent", 2024, 896, 896, 2024, 0, wsireader.Size{W: 896, H: 2024}, true},
+		{"no Total Pixel Matrix", 0, 0, 640, 480, 1, wsireader.Size{W: 640, H: 480}, false},
+		{"multi-frame keeps the Total Pixel Matrix", 2048, 1024, 1024, 1024, 2, wsireader.Size{W: 2048, H: 1024}, false},
+		{"no Columns or Rows", 640, 480, 0, 0, 1, wsireader.Size{W: 640, H: 480}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, mismatch := associatedSize(idicom.Instance{TotalCols: c.totalW, TotalRows: c.totalH, TileCols: c.cols, TileRows: c.rows, NumFrames: c.nf})
+			if got != c.want || (mismatch != "") != c.mismatch {
+				t.Errorf("associatedSize = %v, %q; want %v, mismatch %v", got, mismatch, c.want, c.mismatch)
+			}
+		})
+	}
+}
+
+// A thumbnail whose Total Pixel Matrix is swapped against its frame reports
+// the frame's size, and carries the mismatch for Validate (#87).
+func TestAssociatedSwappedTotalPixelMatrix(t *testing.T) {
+	frame := []byte{0xFF, 0xD8, 0x42}
+	thumb := idicom.Instance{
+		SOPClassUID: idicom.WSMStorageUID, SeriesUID: "S1", Path: "thumb",
+		ImageType: []string{"DERIVED", "PRIMARY", "THUMBNAIL", "RESAMPLED"},
+		TotalCols: 2024, TotalRows: 896, TileCols: 896, TileRows: 2024,
+		NumFrames: 1, DimOrg: "TILED_FULL", TransferSyntax: "1.2.840.10008.1.2.4.50",
+	}
+	vol := idicom.Instance{
+		SOPClassUID: idicom.WSMStorageUID, SeriesUID: "S1", Path: "vol",
+		ImageType: []string{"DERIVED", "PRIMARY", "VOLUME", "NONE"},
+		TotalCols: 512, TotalRows: 256, TileCols: 256, TileRows: 256, NumFrames: 1, DimOrg: "TILED_FULL",
+	}
+	blobs := map[string][]byte{
+		"thumb": append([]byte("X"), buildEncapsulated([][]byte{frame})...),
+		"vol":   append([]byte("Y"), buildEncapsulated([][]byte{{0xFF, 0xD8}})...),
+	}
+	thumb.PixelData, vol.PixelData = locate(t, blobs["thumb"]), locate(t, blobs["vol"])
+	tiler, err := openSeriesFromInstances([]idicom.Instance{vol, thumb}, blobOpener(blobs, nil))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer tiler.Close()
+	as := tiler.AssociatedImages()
+	if len(as) != 1 || as[0].Type() != wsireader.AssociatedThumbnail {
+		t.Fatalf("associated = %+v", as)
+	}
+	if got := as[0].Size(); got != (wsireader.Size{W: 896, H: 2024}) {
+		t.Errorf("Size() = %v, want the frame's 896×2024", got)
+	}
+	const want = "thumbnail (thumb): Total Pixel Matrix 2024 × 896, but its one frame is 896 × 2024 (Columns × Rows); the frame's size is used"
+	if got := as[0].(*associatedImage).mismatch; got != want {
+		t.Errorf("mismatch = %q, want %q", got, want)
+	}
+}

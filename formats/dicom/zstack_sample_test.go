@@ -135,10 +135,49 @@ func TestZStack3DHISTECH(t *testing.T) {
 		t.Errorf("partial series: %v, want the missing part refused", err)
 	}
 
+	checkZStackValidate(t, dir)
+}
+
+// checkZStackValidate checks that Validate's one finding on a 3DHISTECH
+// Z-stack series is its thumbnail's Total Pixel Matrix, swapped against its
+// frame (#87), and that the thumbnail reports the frame's size.
+func checkZStackValidate(t *testing.T, dir string) {
+	t.Helper()
 	r, err := wsireader.ValidateFile(dir)
-	if err != nil || !r.OK() || len(r.Findings) != 0 {
-		t.Errorf("Validate: %v %+v", err, r)
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
 	}
+	if len(r.Findings) != 1 {
+		t.Fatalf("Validate: %+v, want one finding (the thumbnail)", r.Findings)
+	}
+	f := r.Findings[0]
+	if f.Code != wsireader.CheckNonConformantFormat || f.Pyramid != -1 || f.Level != -1 ||
+		!strings.HasPrefix(f.Message, "thumbnail (") || !strings.Contains(f.Message, "Total Pixel Matrix 2024 × 896, but its one frame is 896 × 2024") {
+		t.Errorf("Validate: %+v, want the thumbnail's swapped Total Pixel Matrix", f)
+	}
+	s, err := wsireader.OpenFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, a := range s.AssociatedImages() {
+		if a.Type() != wsireader.AssociatedThumbnail {
+			continue
+		}
+		if a.Size() != (wsireader.Size{W: 896, H: 2024}) {
+			t.Errorf("thumbnail Size() = %v, want the frame's 896×2024", a.Size())
+		}
+		img, err := a.Decode(decoder.DecodeOptions{})
+		if err != nil {
+			testutil.SkipIfNoDecode(t, err)
+			t.Fatal(err)
+		}
+		if img.Width != 896 || img.Height != 2024 {
+			t.Errorf("thumbnail decodes to %d×%d, want 896×2024", img.Width, img.Height)
+		}
+		return
+	}
+	t.Error("no thumbnail")
 }
 
 // 3DHISTECH-ZSTACK-crop (wsi-fixtures v16, CC BY 4.0): the same series cut
@@ -228,8 +267,5 @@ func TestZStackCrop(t *testing.T) {
 		}
 	}
 
-	r, err := wsireader.ValidateFile(dir)
-	if err != nil || !r.OK() || len(r.Findings) != 0 {
-		t.Errorf("Validate: %v %+v", err, r)
-	}
+	checkZStackValidate(t, dir)
 }

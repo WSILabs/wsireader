@@ -1,9 +1,12 @@
 package dicom
 
 import (
+	"fmt"
+
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/assocdecode"
+	idicom "github.com/wsilabs/wsireader/internal/dicom"
 	"github.com/wsilabs/wsireader/internal/tiffstrip"
 )
 
@@ -18,6 +21,7 @@ type associatedImage struct {
 	photometric string // PhotometricInterpretation (0028,0004)
 	planar      int    // PlanarConfiguration (0028,0006): 1 = color-by-plane (native color only)
 	icc         []byte // the instance's own ICC Profile (0028,2000); nil if none
+	mismatch    string // the Total Pixel Matrix, when it disagrees with the frame; reported by Validate
 }
 
 func (a *associatedImage) Type() wsireader.AssociatedType     { return a.typ }
@@ -142,18 +146,46 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		if err != nil {
 			continue
 		}
+		typ := dicomTypeToWSIReader(a.role)
+		size, mismatch := associatedSize(a.inst)
+		if mismatch != "" {
+			mismatch = fmt.Sprintf("%s (%s): %s", typ, a.inst.Path, mismatch)
+		}
 		out = append(out, &associatedImage{
-			typ:         dicomTypeToWSIReader(a.role),
-			size:        wsireader.Size{W: a.inst.TotalCols, H: a.inst.TotalRows},
+			typ:         typ,
+			size:        size,
 			compression: compressionForSyntax(a.inst.TransferSyntax),
 			data:        frame,
 			samples:     a.inst.SamplesPerPixel,
 			photometric: a.inst.Photometric,
 			planar:      a.inst.PlanarConfig,
 			icc:         a.inst.ICCProfile,
+			mismatch:    mismatch,
 		})
 	}
 	return out
+}
+
+// associatedSize is the size of an associated instance's image, and a
+// description of its Total Pixel Matrix when that disagrees (else "").
+//
+// A single-frame instance's image is its frame, Columns × Rows: what the
+// frame decodes to and how a native frame is laid out. Its Total Pixel
+// Matrix (0048,0006/0007) describes the same image, but 3DHISTECH writes a
+// thumbnail's swapped, 2024 × 896 for an 896 × 2024 frame (#87), so the
+// frame wins. A multi-frame instance (no sample has one) keeps its Total
+// Pixel Matrix, as does one without Columns or Rows.
+func associatedSize(in idicom.Instance) (wsireader.Size, string) {
+	tpm := wsireader.Size{W: in.TotalCols, H: in.TotalRows}
+	if in.NumFrames > 1 || in.TileCols <= 0 || in.TileRows <= 0 {
+		return tpm, ""
+	}
+	frame := wsireader.Size{W: in.TileCols, H: in.TileRows}
+	if tpm == frame || tpm.W == 0 && tpm.H == 0 {
+		return frame, ""
+	}
+	return frame, fmt.Sprintf("Total Pixel Matrix %d × %d, but its one frame is %d × %d (Columns × Rows); the frame's size is used",
+		tpm.W, tpm.H, frame.W, frame.H)
 }
 
 // compressionForSyntax maps a DICOM Transfer Syntax UID to wsireader.Compression.

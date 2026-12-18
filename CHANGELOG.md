@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A DICOM label, overview or thumbnail reports the size it decodes to**
+  (#87). The size came from the instance's Total Pixel Matrix, which
+  3DHISTECH writes swapped for its thumbnail: 2024 × 896 for an
+  896 × 2024 JPEG. `AssociatedImage.Size()`, `wr_associated_info` and
+  Python's `associated_info` said 2024 × 896 while the image decoded to
+  896 × 2024; a C caller that kept the stride from a size query got
+  `WR_ERR_BUFFER`. A single-frame associated image now takes its frame's
+  size, Columns × Rows, and `Validate` reports a Total Pixel Matrix that
+  disagrees (`non-conformant-format`, at pyramid and level −1): other
+  readers that trust it get the wrong size. Pinned on the wsi-fixtures
+  v16 crop in the Go, C API and Python tests.
+
 ## [0.85.0] — 2026-12-17
 
 ### Added

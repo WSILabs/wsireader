@@ -42,3 +42,10 @@ def test_plane_tile(zstack):
     tile = zstack.pyramids[1].plane(0, 3).levels[0].tile(5, 2)
     assert hashlib.sha256(tile).hexdigest() == "c19b77a258bcca9caf04c13d5eef6728defcd5b02cd76840d5f5250dacbb8d1d"
     assert zstack.pyramids[1].size == zstack.pyramids[0].size == (8192, 4096)
+
+
+def test_thumbnail_size(zstack):
+    # 3DHISTECH's thumbnail swaps its Total Pixel Matrix against its frame
+    # (2024 x 896 for an 896 x 2024 JPEG); its size is the frame's (#87).
+    assert zstack.associated_info["thumbnail"]["size"] == [896, 2024]
+    assert zstack.associated_image("thumbnail").shape == (2024, 896, 3)
