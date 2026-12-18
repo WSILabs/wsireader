@@ -115,7 +115,8 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   overview and thumbnail are single images; the thumbnail is EDF and
   pictures the whole slide area (about 22 × 50 mm), not the scanned
   region, with its Total Pixel Matrix columns and rows swapped against its
-  frame. Blank tiles at levels 0–3 are one canned JPEG, progressive 4:2:0,
+  frame (2024 × 896 for an 896 × 2024 JPEG). wsireader reports the frame's
+  size and `Validate` flags the mismatch (#87). Blank tiles at levels 0–3 are one canned JPEG, progressive 4:2:0,
   under the baseline transfer syntax (every other frame is baseline 4:2:2);
   it decodes.
 - **Frame order:** TILED_FULL frames run along each row, down the rows,
@@ -335,6 +336,12 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   decreasing `TotalPixelMatrix` size are the pyramid levels; LABEL /
   OVERVIEW / THUMBNAIL instances are associated images. Each instance's
   pixel data is **tiled into frames**; one frame = one compressed tile.
+- **Associated image size**: a label, overview or thumbnail reports its
+  Total Pixel Matrix. A single-frame one's frame (Columns × Rows) must
+  hold it: it may be larger, a tile padded past the image, but when the
+  Total Pixel Matrix doesn't fit (3DHISTECH's thumbnail swaps it) the
+  frame's size is used, which is what it decodes to, and `Validate`
+  reports `non-conformant-format` for it, at pyramid and level −1 (#87).
 - **Tiles → frames**: the image is stored as `NumberOfFrames (0028,0008)`
   frames inside encapsulated `PixelData (7FE0,0010)`. Frame dimensions
   are `Rows (0028,0010)` × `Columns (0028,0011)`. A frame's compressed

@@ -95,3 +95,36 @@ func TestDICOMZStack(t *testing.T) {
 		t.Errorf("default plane c %d z %d status %d, want the EDF plane", c, z, st)
 	}
 }
+
+// 3DHISTECH's thumbnail swaps its Total Pixel Matrix against its frame
+// (2024 × 896 for an 896 × 2024 JPEG). Its size comes from the frame (#87),
+// so a C caller that sizes its buffer from a size query, and keeps the
+// query's stride, reads it: before, the query said 2024 wide and the decode
+// failed with WR_ERR_BUFFER.
+func TestDICOMThumbnailSize(t *testing.T) {
+	_, h := openSlide(t, "dicom/3DHISTECH-ZSTACK-crop")
+	for i := int32(0); ; i++ {
+		typ, w, ht, st := testAssociatedInfo(h, i)
+		if st != statusOK {
+			t.Fatalf("no thumbnail (index %d: status %d)", i, st)
+		}
+		if typ != "thumbnail" {
+			continue
+		}
+		if w != 896 || ht != 2024 {
+			t.Errorf("wr_associated_info: %d × %d, want the frame's 896 × 2024", w, ht)
+		}
+		q := testAssociatedDecode(h, i, nil, -1, 0)
+		if q.status != statusOK || q.width != 896 || q.height != 2024 {
+			t.Fatalf("size query: status %d, %d × %d", q.status, q.width, q.height)
+		}
+		got := testAssociatedDecode(h, i, nil, q.stride*q.height, q.stride)
+		if got.status != statusOK {
+			t.Fatalf("decode with the query's stride: status %d", got.status)
+		}
+		if got.width != 896 || got.height != 2024 {
+			t.Errorf("decoded %d × %d, want 896 × 2024", got.width, got.height)
+		}
+		return
+	}
+}

@@ -141,6 +141,20 @@ func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int)
 	return float64(v.offset_microns), int(st)
 }
 
+// testAssociatedInfo is wr_associated_info_get's type and size.
+func testAssociatedInfo(s uint64, index int32) (typ string, w, h, status int) {
+	v := C.wr_associated_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_associated_info{}))}
+	st := wr_associated_info_get(C.wr_slide(s), C.int32_t(index), &v)
+	return C.GoString(&v._type[0]), int(v.width), int(v.height), int(st)
+}
+
+// testAssociatedDecode is wr_associated_decode (see callPixels).
+func testAssociatedDecode(s uint64, index int32, o *testOpts, capacity, stride int) testPixels {
+	return callPixels(o, capacity, stride, func(op *C.wr_decode_opts, px *C.wr_pixels) C.int {
+		return wr_associated_decode(C.wr_slide(s), C.int32_t(index), op, px)
+	})
+}
+
 // testDefaultPlane is wr_default_plane.
 func testDefaultPlane(s uint64) (uint64, int) {
 	var pl C.wr_plane
