@@ -384,6 +384,26 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   format, and a review aimed at "which conformant file would this call
   broken?"; DICOM `Level.MPP` = 0 is the slide-level-MPP convention
   (opentile-go#55), not a bug.
+- **v0.87.0 (2026-12-18):** **advisory display rotation** (#37, for
+  openscope-qt) **+ the C API's fixture tests in CI** (#93).
+  `Metadata.SlideRotation` / `LabelRotation` are `Rotation{Degrees,
+  Source}` (`RotationSourceNone`/`File`/`Convention`), never applied:
+  pixels, sizes, coordinates and associated images stay as stored, and a
+  viewer decides. Slide rotation = the turn to landscape with the label on
+  the left (Aperio's layout); label rotation = the turn that makes its text
+  upright. MIRAX only: slide = `VIMSLIDE_SLIDE_ROTATION` when present
+  (integer, normalized to 0/90/180/270; 360 is 0, so Mirax2.2-4 stays
+  portrait), else 90 by convention; label 180 by convention (4 of 5 sample
+  labels upside down, Mirax2.2-4's upright, so openscope-qt's
+  text-orientation detector knows better). Other formats 0 / None.
+  **C API 2.3** (`wr_slide_info` gains four `int32` at offset 48, size 64;
+  `WR_ROTATION_SOURCE_*`; JSON `slide_rotation`/`label_rotation`), Python
+  `Rotation`. Gate: only the 9 MIRAX samples changed. #93: the libwsireader
+  workflow ran the capi Go tests before fetching any slide and without
+  `WSIREADER_TESTDIR`, so every fixture-backed C API test had skipped in CI
+  since v0.82.0 (the v0.85.0 notes said otherwise); it now fetches them
+  from wsi-fixtures v16. Lesson: a test that skips on a missing fixture is
+  invisible in CI — check that it ran (capi 0.06 s → ~1 s was the tell).
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

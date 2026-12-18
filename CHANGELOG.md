@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.87.0] — 2026-12-18
+
 ### Added
 
 - **Advisory display rotation** (#37). `Metadata.SlideRotation` is the
