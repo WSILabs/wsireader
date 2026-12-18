@@ -2,7 +2,11 @@ package wsireader
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/wsilabs/wsireader/decoder"
 )
 
 func TestReportOK(t *testing.T) {
@@ -215,5 +219,42 @@ func TestEngineInconsistentPyramid(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected CheckInconsistentPyramid, got %+v", p.findings())
+	}
+}
+
+// bytesAssoc is a fakeAssoc with its own compression, bytes and Bytes error.
+type bytesAssoc struct {
+	fakeAssoc
+	typ  AssociatedType
+	comp Compression
+	b    []byte
+	err  error
+}
+
+func (a *bytesAssoc) Type() AssociatedType     { return a.typ }
+func (a *bytesAssoc) Compression() Compression { return a.comp }
+func (a *bytesAssoc) Bytes() ([]byte, error)   { return a.b, a.err }
+
+// checkAssociatedImages flags a JPEG associated image whose markers are
+// broken (#88), and skips other compressions and images whose bytes can't
+// be had (a codec this build lacks, a layout the reader doesn't assemble).
+func TestEngineCorruptAssociatedJPEG(t *testing.T) {
+	good := []byte{0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x04, 'o', 'k', 0xFF, 0xD9}
+	restarted := append(append([]byte(nil), good[:8]...), good[:len(good)-8]...) // starts over at byte 8
+	p := newProbe(0)
+	checkAssociatedImages(p, []AssociatedImage{
+		&bytesAssoc{typ: AssociatedLabel, comp: CompressionJPEG, b: good},
+		&bytesAssoc{typ: AssociatedOverview, comp: CompressionJPEG, b: restarted},
+		&bytesAssoc{typ: AssociatedThumbnail, comp: CompressionLZW, b: []byte("not a JPEG")},
+		&bytesAssoc{typ: AssociatedLabel, comp: CompressionJPEG, err: fmt.Errorf("label crop: %w", decoder.ErrCodecUnavailable)},
+		&bytesAssoc{typ: AssociatedMacro, comp: CompressionJPEG, err: errors.New("multi-strip not yet supported")},
+	})
+	got := p.findings()
+	if len(got) != 1 || got[0].Code != CheckCorruptData || got[0].Severity != Error ||
+		got[0].Pyramid != -1 || got[0].Level != -1 || got[0].Count != 1 {
+		t.Fatalf("findings = %+v, want one corrupt-data Error at -1/-1", got)
+	}
+	if want := "associated image 1 (overview): jpeg: invalid bitstream: a second SOI marker at byte 8"; got[0].Message != want {
+		t.Errorf("message %q, want %q", got[0].Message, want)
 	}
 }

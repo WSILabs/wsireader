@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"sort"
+
+	"github.com/wsilabs/wsireader/internal/jpeg"
 )
 
 // Severity ranks a validation Finding.
@@ -61,6 +63,11 @@ const (
 	// 65420) other than 1. It is read as the known version; the finding
 	// says the result is unverified. A Warning.
 	CheckUnverifiedVersion CheckCode = "unverified-version"
+	// CheckCorruptData flags compressed image data whose structure is
+	// broken, so it can't be decoded whole: e.g. a JPEG with a second SOI
+	// marker or none at its end (EOI). Found by walking its markers, not by
+	// decoding. An Error.
+	CheckCorruptData CheckCode = "corrupt-data"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -118,6 +125,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckMissingMetadata:     Warning,
 	CheckUnverifiedIndex:     Warning,
 	CheckUnverifiedVersion:   Warning,
+	CheckCorruptData:         Error,
 	CheckOrphanIFD:           Info,
 }
 
@@ -267,7 +275,8 @@ func validateOpened(open func() (*Slide, error), opts ...ValidateOption) (*Repor
 // return. Reuses the Slide's parsed state.
 func (s *Slide) Validate(opts ...ValidateOption) *Report {
 	p := newProbe(s.size)
-	// Layer 1: format-agnostic geometry checks over every pyramid's levels.
+	// Layer 1: format-agnostic geometry checks over every pyramid's levels,
+	// then the associated images' JPEG markers.
 	// MPP is a slide-level property; several readers expose it only via
 	// Metadata.MPP (not per-level Level.MPP), so treat it as the source of
 	// truth for the missing-metadata check (opentile-go#55).
@@ -276,11 +285,37 @@ func (s *Slide) Validate(opts ...ValidateOption) *Report {
 	for pi := range s.pyramids {
 		checkPyramidGeometry(p, &s.pyramids[pi], slideHasMPP)
 	}
+	checkAssociatedImages(p, s.AssociatedImages())
 	// Layer 2: per-reader hook, if the reader implements Validator.
 	if v, ok := validatorOf(s); ok {
 		v.Validate(p)
 	}
 	return &Report{Format: s.r.Format(), Findings: p.findings()}
+}
+
+// checkAssociatedImages walks the markers of every JPEG associated image
+// (label, overview, thumbnail, ...) and flags one whose structure is broken
+// (CheckCorruptData, at pyramid and level -1): a 3DHISTECH overview that
+// starts over from its first byte after 1 MiB failed to decode while
+// Validate said nothing (#88). Structural, like the rest of Tier 1: no
+// pixel decode, and cheap, a few small images per slide. Only the walk's
+// verdict is reported: an image whose bytes can't be had (a codec this
+// build lacks, or a layout the reader doesn't assemble, such as a
+// multi-strip Philips label) is skipped, since that says nothing about the
+// data.
+func checkAssociatedImages(p *ValidationProbe, as []AssociatedImage) {
+	for i, a := range as {
+		if a.Compression() != CompressionJPEG {
+			continue
+		}
+		b, err := a.Bytes()
+		if err != nil {
+			continue
+		}
+		if err := jpeg.CheckStructure(b); err != nil {
+			p.Flag(CheckCorruptData, -1, -1, fmt.Sprintf("associated image %d (%s): %v", i, a.Type(), err))
+		}
+	}
 }
 
 // checkPyramidGeometry runs the format-agnostic Tier-1 checks for one

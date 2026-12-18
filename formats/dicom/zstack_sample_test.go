@@ -36,6 +36,7 @@ func threeDHistechZ(t *testing.T) string {
 const (
 	zComplete = "2.25.77166718037129182185324087107413672926"
 	zPartial  = "2.25.184461097840001334315460978704709133950"
+	zIntact   = "2.25.91079874586216225907992461759926770079" // the other complete copy
 )
 
 func TestZStack3DHISTECH(t *testing.T) {
@@ -135,31 +136,39 @@ func TestZStack3DHISTECH(t *testing.T) {
 		t.Errorf("partial series: %v, want the missing part refused", err)
 	}
 
-	checkZStackValidate(t, dir)
+	// The folder opens ...672926, whose overview is damaged; ...770079,
+	// the other complete copy, has it intact.
+	checkZStackValidate(t, dir, true)
+	checkZStackValidate(t, dir, false, wsireader.WithDICOMSeriesUID(zIntact))
 }
 
-// checkZStackValidate checks that Validate's one finding on a 3DHISTECH
-// Z-stack series is its thumbnail's Total Pixel Matrix, swapped against its
-// frame (#87), and that the thumbnail reports the frame's size.
-func checkZStackValidate(t *testing.T, dir string) {
+// checkZStackValidate checks Validate on a 3DHISTECH Z-stack series: its
+// thumbnail's Total Pixel Matrix is swapped against its frame (#87), and
+// with damagedOverview its overview JPEG starts over from its first byte
+// after 1 MiB (#88: series ...672926). It also checks that the thumbnail
+// reports, and decodes to, the frame's size. opts pick the series.
+func checkZStackValidate(t *testing.T, dir string, damagedOverview bool, opts ...wsireader.Option) {
 	t.Helper()
-	r, err := wsireader.ValidateFile(dir)
-	if err != nil {
-		t.Fatalf("Validate: %v", err)
-	}
-	if len(r.Findings) != 1 {
-		t.Fatalf("Validate: %+v, want one finding (the thumbnail)", r.Findings)
-	}
-	f := r.Findings[0]
-	if f.Code != wsireader.CheckNonConformantFormat || f.Pyramid != -1 || f.Level != -1 ||
-		!strings.HasPrefix(f.Message, "thumbnail (") || !strings.Contains(f.Message, "Total Pixel Matrix 2024 × 896, but its one frame is 896 × 2024") {
-		t.Errorf("Validate: %+v, want the thumbnail's swapped Total Pixel Matrix", f)
-	}
-	s, err := wsireader.OpenFile(dir)
+	s, err := wsireader.OpenFile(dir, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	want := map[wsireader.CheckCode]string{
+		wsireader.CheckNonConformantFormat: "Total Pixel Matrix 2024 × 896, but its one frame is 896 × 2024",
+	}
+	if damagedOverview {
+		want[wsireader.CheckCorruptData] = "(overview): jpeg: invalid bitstream: a second SOI marker at byte 1048576"
+	}
+	r := s.Validate()
+	if len(r.Findings) != len(want) {
+		t.Errorf("Validate: %+v, want %d finding(s)", r.Findings, len(want))
+	}
+	for _, f := range r.Findings {
+		if w, ok := want[f.Code]; !ok || f.Severity != wsireader.Error || f.Pyramid != -1 || f.Level != -1 || !strings.Contains(f.Message, w) {
+			t.Errorf("Validate: %+v, want an Error at -1/-1 naming %q", f, w)
+		}
+	}
 	for _, a := range s.AssociatedImages() {
 		if a.Type() != wsireader.AssociatedThumbnail {
 			continue
@@ -267,5 +276,5 @@ func TestZStackCrop(t *testing.T) {
 		}
 	}
 
-	checkZStackValidate(t, dir)
+	checkZStackValidate(t, dir, false)
 }

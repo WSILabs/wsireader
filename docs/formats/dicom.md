@@ -159,7 +159,11 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
 - **Series in the sample's folder:** 5 Series Instance UIDs from one scan.
   Two are complete (21 VOLUME instances each, 10 EDF and 11 Z-stack, as
   level 0's Z-stack is in two parts, plus a label, an overview and a
-  thumbnail; identical frames). One is a
+  thumbnail; identical frames). The overview of one, …672926, is damaged:
+  its JPEG starts over from its own first byte after 1 MiB (a second SOI,
+  no EOI), so it doesn't decode; `Validate` reports it as `corrupt-data`
+  (#88). The repeat lines up with the JPEG's start, not the file's, so the
+  writer did it, not a download. One is a
   partial copy: it holds only the second part of level 0's Z-stack
   concatenation and lacks two Z-stack levels, so it doesn't open (a
   missing part is refused, as always), and its UID sorts first. The others

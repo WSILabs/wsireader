@@ -2,6 +2,8 @@ package dicom
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
@@ -141,7 +143,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		if err != nil {
 			continue
 		}
-		frame, _, err := readFirstFrame(src, src.Size(), a.inst.PixelData)
+		frame, _, err := readFirstFrame(src, src.Size(), a.inst.PixelData, a.inst.NumFrames)
 		closeFn()
 		if err != nil {
 			continue
@@ -154,7 +156,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		out = append(out, &associatedImage{
 			typ:         typ,
 			size:        size,
-			compression: compressionForSyntax(a.inst.TransferSyntax),
+			compression: associatedCompression(a.inst.TransferSyntax),
 			data:        frame,
 			samples:     a.inst.SamplesPerPixel,
 			photometric: a.inst.Photometric,
@@ -195,20 +197,53 @@ func associatedSize(in idicom.Instance) (wsireader.Size, string) {
 }
 
 // compressionForSyntax maps a DICOM Transfer Syntax UID to wsireader.Compression.
+// A syntax it doesn't know maps to JPEG, best-effort, for pyramid levels;
+// associated images use associatedCompression instead.
 func compressionForSyntax(ts string) wsireader.Compression {
+	if c, ok := syntaxCompression(ts); ok {
+		return c
+	}
+	return wsireader.CompressionJPEG // best-effort; all v1 fixture associated images are JPEG
+}
+
+// associatedCompression is a label's, overview's or thumbnail's
+// compression: CompressionUnknown for a transfer syntax wsireader doesn't
+// know (RLE, JPEG XL, Deflated Image Frame, ...), so Validate's JPEG
+// marker walk (#88) doesn't report such an image as damaged.
+func associatedCompression(ts string) wsireader.Compression {
+	c, _ := syntaxCompression(ts)
+	return c
+}
+
+// syntaxCompression maps the transfer syntaxes wsireader knows; ok is false
+// (and the compression CompressionUnknown) for any other.
+func syntaxCompression(ts string) (wsireader.Compression, bool) {
 	switch ts {
-	case "1.2.840.10008.1.2.4.50": // JPEG Baseline (Process 1)
-		return wsireader.CompressionJPEG
 	case "1.2.840.10008.1.2.1", "1.2.840.10008.1.2": // Explicit/Implicit VR Little Endian (uncompressed)
-		return wsireader.CompressionNone
+		return wsireader.CompressionNone, true
 	case "1.2.840.10008.1.2.4.90", // JPEG 2000 Image Compression (Lossless Only)
 		"1.2.840.10008.1.2.4.91": // JPEG 2000 Image Compression
-		return wsireader.CompressionJP2K
+		return wsireader.CompressionJP2K, true
 	case "1.2.840.10008.1.2.4.201", // HTJ2K (Lossless Only)
 		"1.2.840.10008.1.2.4.202", // HTJ2K with RPCL Options (Lossless Only)
 		"1.2.840.10008.1.2.4.203": // HTJ2K
-		return wsireader.CompressionHTJ2K
-	default:
-		return wsireader.CompressionJPEG // best-effort; all v1 fixture associated images are JPEG
+		return wsireader.CompressionHTJ2K, true
 	}
+	if jpegSyntax(ts) {
+		return wsireader.CompressionJPEG, true
+	}
+	return wsireader.CompressionUnknown, false
+}
+
+// jpegSyntax reports whether ts is one of the JPEG transfer syntaxes:
+// the ITU-T T.81 processes (1.2.840.10008.1.2.4.50 Baseline through .66,
+// the retired ones included, and .70, lossless first-order prediction)
+// and JPEG-LS (.80, .81). They share the marker structure
+// jpeg.CheckStructure walks.
+func jpegSyntax(ts string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(ts, "1.2.840.10008.1.2.4."))
+	if err != nil || !strings.HasPrefix(ts, "1.2.840.10008.1.2.4.") {
+		return false
+	}
+	return n >= 50 && n <= 66 || n == 70 || n == 80 || n == 81
 }
