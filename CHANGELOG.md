@@ -15,6 +15,21 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **`Validate` flags a damaged JPEG label, overview or thumbnail** (#88).
+  One of the two complete copies in the 3DHISTECH Z-stack folder, the one
+  it opens by default, has an overview whose JPEG starts over from its
+  first byte after 1 MiB: a second SOI marker and no EOI. It failed to
+  decode while `Validate` reported nothing. Every JPEG associated image,
+  in every format, now has its markers walked (no pixel decode, so it
+  stays fast and works under `nocgo`); a missing SOI or EOI, a second SOI,
+  or a segment running past the end is reported under the new
+  `CheckCorruptData` code (`corrupt-data`, an Error) at pyramid and level
+  −1. Pyramid tiles aren't walked. Of 155 local samples (92 JPEG
+  associated images in 45 slides, 12 formats), only that overview is
+  flagged.
+
 ### Fixed
 
 - **A DICOM label, overview or thumbnail reports the size it decodes to**
