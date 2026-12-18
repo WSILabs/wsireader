@@ -135,6 +135,7 @@ func OpenBacking(path string, b wsireader.Backing) (_ *Tiler, err error) {
 	t.pyramid = wsireader.Pyramid{Index: 0, Planes: []wsireader.Plane{{Levels: values}}}
 	t.assoc = t.buildAssociated()
 	t.md = c.metadata()
+	t.md.LabelRotation = labelRotation(t.assoc)
 	return t, nil
 }
 

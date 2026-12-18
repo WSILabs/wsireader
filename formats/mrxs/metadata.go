@@ -2,6 +2,8 @@ package mrxs
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,7 @@ func (c *container) metadata() wsireader.Metadata {
 	md := wsireader.Metadata{
 		ScannerManufacturer: "3DHISTECH",
 		Properties:          map[string]string{},
+		SlideRotation:       c.slideRotation(),
 	}
 	if v, err := c.ini.float("GENERAL", "OBJECTIVE_MAGNIFICATION"); err == nil {
 		md.Magnification = v
@@ -57,6 +60,38 @@ func (c *container) metadata() wsireader.Metadata {
 		}
 	}
 	return md
+}
+
+// slideRotation is the advisory turn that shows the slide landscape with
+// its label on the left (#37). MIRAX stores the slide portrait (every
+// sample's overview and pyramid). VIMSLIDE_SLIDE_ROTATION, when present
+// and numeric, is the turn, taken modulo 360 and down to a multiple of 90:
+// Mirax2.2-1 records 90, Mirax2.2-4 and both fluorescence samples 360,
+// which is 0. Without it (CMU-1, -2, -3, the quick saves, the SlideMaster
+// export), 90 by convention: 3DHISTECH SlideViewer shows CMU-3 as stored,
+// portrait, and the intended view is 90° clockwise from that. openscope-qt
+// applies the same rules.
+func (c *container) slideRotation() wsireader.Rotation {
+	if v, ok := c.ini.get("GENERAL", "VIMSLIDE_SLIDE_ROTATION"); ok {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && math.Abs(f) < 1e9 {
+			deg := int(f)
+			return wsireader.Rotation{Degrees: (deg%360 + 360) % 360 / 90 * 90, Source: wsireader.RotationSourceFile}
+		}
+	}
+	return wsireader.Rotation{Degrees: 90, Source: wsireader.RotationSourceConvention}
+}
+
+// labelRotation is the advisory turn that makes the label's text upright
+// (#37): 180 by convention when the slide has a label. 4 of the 5 sample
+// labels (CMU-1, -2, -3, Mirax2.2-1) are stored upside down; Mirax2.2-4's
+// is upright, so the convention is a default, not a measurement.
+func labelRotation(assoc []wsireader.AssociatedImage) wsireader.Rotation {
+	for _, a := range assoc {
+		if a.Type() == wsireader.AssociatedLabel {
+			return wsireader.Rotation{Degrees: 180, Source: wsireader.RotationSourceConvention}
+		}
+	}
+	return wsireader.Rotation{}
 }
 
 // associatedImage is a label, overview or thumbnail stored as a

@@ -75,6 +75,17 @@ type jsonAssociated struct {
 	ICCSize     int    `json:"icc_size"`     // bytes of that profile (API 1.2)
 }
 
+// jsonRotation is an advisory display turn (API 2.3): degrees clockwise,
+// and "none", "file" or "convention".
+type jsonRotation struct {
+	Degrees int    `json:"degrees"`
+	Source  string `json:"source"`
+}
+
+func rotationJSON(r wsireader.Rotation) jsonRotation {
+	return jsonRotation{Degrees: r.Degrees, Source: r.Source.String()}
+}
+
 type jsonMetadata struct {
 	APIVersion          [2]int            `json:"api_version"`
 	Format              string            `json:"format"`
@@ -84,6 +95,8 @@ type jsonMetadata struct {
 	Writer              string            `json:"writer"`
 	AcquisitionDateTime *string           `json:"acquisition_datetime"`
 	ImageDescription    string            `json:"image_description"`
+	SlideRotation       jsonRotation      `json:"slide_rotation"` // API 2.3
+	LabelRotation       jsonRotation      `json:"label_rotation"` // API 2.3
 	Properties          map[string]string `json:"properties"`
 	Levels              []jsonLevel       `json:"levels"`
 	Pyramids            []jsonPyramid     `json:"pyramids"`
@@ -122,6 +135,8 @@ func metadataJSON(s *wsireader.Slide) ([]byte, error) {
 		},
 		Writer:           md.Writer,
 		ImageDescription: md.ImageDescription,
+		SlideRotation:    rotationJSON(md.SlideRotation),
+		LabelRotation:    rotationJSON(md.LabelRotation),
 		Properties:       md.Properties,
 		Levels:           []jsonLevel{},
 		Pyramids:         []jsonPyramid{},

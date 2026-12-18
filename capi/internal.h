@@ -150,6 +150,10 @@ _Static_assert(sizeof(wr__channel_display_v2_1) == offsetof(wr__channel_display_
 _Static_assert(offsetof(wr_pyramid_info, extended_depth_of_field) >= sizeof(wr__pyramid_info_v2_0),
                "wr_pyramid_info 2.2 field inside the 2.0 layout");
 
+/* Fields appended in API 2.3. */
+_Static_assert(offsetof(wr_slide_info, slide_rotation) >= sizeof(wr__slide_info_v2_0),
+               "wr_slide_info 2.3 fields inside the 2.0 layout");
+
 /* The public structs only ever grow: each keeps its first layout (2.0, or
  * the version that added it) as a prefix. */
 #define WR__SAME_PREFIX(pub, frozen, last) \

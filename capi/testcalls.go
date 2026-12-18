@@ -122,6 +122,22 @@ func testPyramidInfo(s uint64, pyramid int32) (focalPlanes, nominal, status int)
 	return int(v.focal_plane_count), int(v.nominal_focal_plane), int(st)
 }
 
+// testSlideRotation is wr_slide_info_get's rotations (API 2.3): slide and
+// label degrees and sources, and what a 2.0-sized struct gets in them (the
+// fields untouched, so all 7).
+func testSlideRotation(s uint64) (got, old [4]int, status int) {
+	v := C.wr_slide_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_slide_info{}))}
+	st := wr_slide_info_get(C.wr_slide(s), &v)
+	o := C.wr_slide_info{struct_size: C.uint32_t(C.sizeof_wr__slide_info_v2_0),
+		slide_rotation: 7, slide_rotation_source: 7, label_rotation: 7, label_rotation_source: 7}
+	if st2 := wr_slide_info_get(C.wr_slide(s), &o); st2 != statusOK {
+		return got, old, int(st2)
+	}
+	got = [4]int{int(v.slide_rotation), int(v.slide_rotation_source), int(v.label_rotation), int(v.label_rotation_source)}
+	old = [4]int{int(o.slide_rotation), int(o.slide_rotation_source), int(o.label_rotation), int(o.label_rotation_source)}
+	return got, old, int(st)
+}
+
 // testPyramidEDF is wr_pyramid_info_get's extended_depth_of_field (API
 // 2.2), and what a 2.0-sized struct gets: the field untouched.
 func testPyramidEDF(s uint64, pyramid int32) (edf, edfOld, status int) {

@@ -103,6 +103,22 @@ type Metadata struct {
 	//
 	// Added in v0.20.
 	Writer string
+
+	// SlideRotation is the turn that shows the slide the right way up: the
+	// glass landscape with the label on the left, as Aperio stores it
+	// (#37). Advisory; see Rotation. MIRAX: VIMSLIDE_SLIDE_ROTATION when
+	// present (RotationSourceFile; 360 is 0), else 90 by convention, since
+	// MIRAX stores the slide portrait. Other formats: 0, RotationSourceNone.
+	SlideRotation Rotation
+
+	// LabelRotation is the turn that makes the label image's text lines
+	// horizontal and upright, independent of SlideRotation (#37). Advisory;
+	// see Rotation. MIRAX: 180 by convention (4 of the 5 sample labels are
+	// stored upside down; Mirax2.2-4's is upright), so a text-orientation
+	// detector, such as openscope-qt's, knows better for a given slide.
+	// 0, RotationSourceNone when the slide has no label, and for other
+	// formats.
+	LabelRotation Rotation
 }
 
 // SetMPPSymmetric is a shim for readers that set per-axis MPP fields before

@@ -218,6 +218,41 @@ same level sizes, so a viewer tells them apart by this flag.
 pyramid of a series: an EDF pyramid and a Z-stack of 10 levels each count
 20.
 
+## API 2.3: advisory display rotation
+
+`wr_slide_info` gains `slide_rotation`, `slide_rotation_source`,
+`label_rotation` and `label_rotation_source`. They are appended, so a
+2.0–2.2 caller's smaller `struct_size` doesn't receive them. The metadata
+JSON gains `"slide_rotation"` and `"label_rotation"`, each
+`{"degrees": 90, "source": "convention"}`.
+
+- **Degrees:** 0, 90, 180 or 270, clockwise.
+- **Source:** a `WR_ROTATION_SOURCE_*` value:
+  - `FILE`: read from the slide;
+  - `CONVENTION`: the format's usual layout, which can be wrong for a given
+    slide;
+  - `NONE` (and 0): the format says nothing.
+- **What they're for:**
+  - `slide_rotation` shows the slide landscape with its label on the left,
+    as Aperio stores it;
+  - `label_rotation` makes the label's text upright.
+
+They're advisory (#37): wsireader never turns pixels, sizes or coordinates.
+
+- **MIRAX:** the slide is stored portrait.
+  - **Slide:** its `VIMSLIDE_SLIDE_ROTATION` when present (360 is 0), else
+    90 by convention.
+  - **Label:** 180 by convention, wrong for some slides (Mirax2.2-4's label
+    is stored upright).
+- **Other formats:** 0, `WR_ROTATION_SOURCE_NONE`.
+
+```c
+wr_slide_info si = {sizeof si};
+wr_slide_info_get(s, &si);
+if (si.slide_rotation_source != WR_ROTATION_SOURCE_NONE)
+    view_rotate(si.slide_rotation);   /* 90 for a MIRAX slide without the key */
+```
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF

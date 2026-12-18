@@ -37,7 +37,7 @@ one by UID::
             ...
 
 Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
-:class:`Channel`, :class:`FocalPlane`, :class:`ChannelDisplay`,
+:class:`Channel`, :class:`FocalPlane`, :class:`ChannelDisplay`, :class:`Rotation`,
 :class:`WSIReaderError`, :func:`color_management_available`,
 :func:`dicom_list_series` and :func:`open` (not in ``__all__``, so
 ``from wsireader import *`` doesn't shadow the builtin ``open``).
@@ -54,7 +54,7 @@ class WSIReaderError(Exception):
     """
 
 
-from .slide import Slide, Pyramid, Plane, Level, Channel, FocalPlane, ChannelDisplay  # noqa: E402
+from .slide import Slide, Pyramid, Plane, Level, Channel, FocalPlane, ChannelDisplay, Rotation  # noqa: E402
 from . import _ffi  # noqa: E402
 
 
@@ -106,6 +106,6 @@ def dicom_list_series(path):
     return _ffi.dicom_list_series(path)
 
 
-__all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "ChannelDisplay",
+__all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "ChannelDisplay", "Rotation",
            "WSIReaderError", "color_management_available", "dicom_list_series",
            "__version__"]

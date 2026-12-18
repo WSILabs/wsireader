@@ -58,6 +58,13 @@ var colorSourceCodes = map[wsireader.ColorSource]int32{
 	wsireader.ColorSourceSlide:   3,
 }
 
+// rotationSourceCodes are the WR_ROTATION_SOURCE_* values (API 2.3).
+var rotationSourceCodes = map[wsireader.RotationSource]int32{
+	wsireader.RotationSourceNone:       0,
+	wsireader.RotationSourceFile:       1,
+	wsireader.RotationSourceConvention: 2,
+}
+
 // combineCodes are the WR_COMBINE_* modes of wr_render_composite (API 2.1).
 var combineCodes = map[wsireader.Combine]int32{
 	wsireader.CombineAdd: 0,
@@ -90,6 +97,8 @@ func compressionCode(c wsireader.Compression) int32 { return compressionCodes[c]
 func overlapCode(m wsireader.OverlapMode) int32 { return overlapCodes[m] }
 
 func colorSourceCode(c wsireader.ColorSource) int32 { return colorSourceCodes[c] }
+
+func rotationSourceCode(s wsireader.RotationSource) int32 { return rotationSourceCodes[s] }
 
 // pixelFormat is the format wr_decode_opts' samples and bits ask for: the
 // zero value (the source's native format) when both are 0. ok is false when
