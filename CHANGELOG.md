@@ -15,6 +15,17 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **BigTIFF rationals stored inline** (found by the QPTIFF reader, #13).
+  A BigTIFF IFD entry holds one RATIONAL in its 8-byte cell, which the TIFF
+  parser read as a file offset, so `XResolution`/`YResolution` read as
+  missing. The two Grundium BigTIFF generic-TIFF samples now report MPP
+  0.2506 µm (was 0), and `RenderMacro` works for them instead of failing;
+  `TIFFTags` lists those rationals on BigTIFF directories (BIF, OME-TIFF,
+  Leica SCN, BigTIFF SVS). Nothing else read differs on the 147 local
+  samples. A mistyped resolution tag (two SHORTs, say) now reads as missing.
+
 ## [0.89.0] — 2026-12-19
 
 ### Added
