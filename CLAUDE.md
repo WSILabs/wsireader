@@ -404,6 +404,23 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   since v0.82.0 (the v0.85.0 notes said otherwise); it now fetches them
   from wsi-fixtures v16. Lesson: a test that skips on a missing fixture is
   invisible in CI — check that it ran (capi 0.06 s → ~1 s was the tell).
+- **v0.88.0 (2026-12-18):** **how an EDF image was made** (#96, for
+  wsitools) **+ NDPI focal planes refused** (#94). `Pyramid.EDFFocalPlanes`
+  / `EDFFocalPlaneSpacingMicrons`: the planes the scanner combined into an
+  EDF pyramid and their spacing, which a DICOM writer needs for EDF = YES
+  (PS3.3 C.8.12.4). DICOM reads Number of / Distance Between Focal Planes
+  (0048,0013/0014) from every instance of the pyramid's levels; 0 unless
+  all agree on a usable value (3DHISTECH: 5 planes, 1 µm). Not the stored
+  planes (`FocalPlanes`), nor Total Pixel Matrix Focal Planes / Spacing
+  Between Slices. **C API 2.4** (`wr_pyramid_info` gains `int32` at 32 and
+  `double` at 40, size 48; JSON + Python fields). #94: the NDPI reader
+  appends every `mag > 0` page as a level, so a Z-stack would open with
+  bogus extra levels; now two or more level pages of one size are refused
+  (`ErrUnsupportedFormat`, naming size and each ZOffsetFromSlideCenter),
+  offsets equal or not — at least wherever tifffile's page-hash grouping
+  makes a Z axis. Measured first: 22 NDPI files (4 models) all store one
+  level page per size at offset 0 and open unchanged. #12 (real NDPI Z)
+  still waits on a sample.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

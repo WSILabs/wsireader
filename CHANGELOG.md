@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.88.0] — 2026-12-18
+
 ### Added
 
 - **How an extended-depth-of-field image was made** (#96, for wsitools).
