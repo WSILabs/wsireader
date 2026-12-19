@@ -72,6 +72,11 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	if err != nil {
 		return nil, err
 	}
+	// Several level pages at one size are focal planes, which would
+	// otherwise be read as extra levels (#94, until #12).
+	if err := checkFocalPlanes(pages); err != nil {
+		return nil, err
+	}
 
 	// Resolve the requested tile size and snap to native strip width.
 	// Native strip dimensions are only discoverable by parsing the embedded
