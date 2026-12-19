@@ -20,9 +20,11 @@ const propPrefix = "qptiff."
 // buildMetadata reads the cross-format metadata from the first directory:
 // its TIFF tags and its ImageDescription (d). mpp is level 0's.
 //
-//   - Magnification: ScanProfile's ScanResolution Magnification, the
-//     magnification that goes with the pixel size (plan §7); failing that,
-//     the leading number of Objective ("20x"); else 0.
+//   - Magnification: ScanProfile's ScanResolution Magnification (the
+//     first ScanResolution that has one), the magnification that goes with
+//     the pixel size (plan §7); failing that, the leading number of
+//     Objective ("20x"); else 0.
+//   - ImageDescription: the first directory's, as UTF-8 (descriptionText).
 //   - ScannerSoftware and Writer: AcquisitionSoftware.
 //   - Properties: qptiff.<Element> for every leaf element of the
 //     description but ScanProfile and ValidationCode, qptiff.ScanResolution.
@@ -37,7 +39,7 @@ func buildMetadata(p *tiff.Page, d *node, mpp wsireader.MPP) wsireader.Metadata 
 		Properties:          map[string]string{},
 	}
 	if v, ok := p.ImageDescription(); ok {
-		md.ImageDescription = strings.TrimSpace(v)
+		md.ImageDescription = strings.TrimSpace(descriptionText(v))
 	}
 	if v, ok := p.ASCII(tiff.TagDateTime); ok {
 		if ts, err := time.Parse("2006:01:02 15:04:05", strings.TrimSpace(v)); err == nil {
@@ -59,8 +61,11 @@ func buildMetadata(p *tiff.Page, d *node, mpp wsireader.MPP) wsireader.Metadata 
 			md.Properties[propPrefix+c.name] = c.text
 		}
 	}
-	res := d.child("ScanProfile").find("ScanResolution")
-	if res != nil {
+	// ScanProfile's serializer writes an object once and refers back to it
+	// by an empty element with a ref attribute, so the first ScanResolution
+	// may be such a reference: take the first with content.
+	profile := d.child("ScanProfile")
+	if res := profile.find(func(n *node) bool { return n.name == "ScanResolution" && !n.leaf() }); res != nil {
 		for _, c := range res.children {
 			// V is the serializer's version of the object, on every
 			// object in ScanProfile: not scan metadata.
@@ -70,6 +75,10 @@ func buildMetadata(p *tiff.Page, d *node, mpp wsireader.MPP) wsireader.Metadata 
 			}
 		}
 	}
+	res := profile.find(func(n *node) bool {
+		_, ok := n.value("Magnification")
+		return n.name == "ScanResolution" && ok
+	})
 	if v, ok := res.value("Magnification"); ok {
 		if m, err := strconv.ParseFloat(v, 64); err == nil && m > 0 {
 			md.Magnification = m

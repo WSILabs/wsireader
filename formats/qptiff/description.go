@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // descriptionRoot is the root element of every directory's ImageDescription
@@ -24,14 +27,31 @@ type node struct {
 	children []*node
 }
 
+// descriptionText is an ImageDescription's text as UTF-8. The TIFF tag
+// holds bytes in no stated encoding: they are taken as UTF-8 when they are
+// valid UTF-8, else as Windows-1252, tifffile's fallback, so a name such as
+// "Präparat" written by a Windows writer reads instead of failing the XML
+// parse.
+func descriptionText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	t, err := charmap.Windows1252.NewDecoder().String(s)
+	if err != nil {
+		return s // unreachable: every byte has a Windows-1252 decoding
+	}
+	return t
+}
+
 // parseDescription parses an ImageDescription into its root element, which
 // must be <PerkinElmer-QPI-ImageDescription>.
 //
 // The samples declare encoding="utf-16" but store single-byte text: the
 // writer serializes a string and the TIFF ASCII tag holds its bytes. The
-// declaration is ignored and the bytes read as they are.
+// declaration is ignored: the text, made UTF-8 by descriptionText, is read
+// as it is.
 func parseDescription(s string) (*node, error) {
-	d := xml.NewDecoder(strings.NewReader(s))
+	d := xml.NewDecoder(strings.NewReader(descriptionText(s)))
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	for {
 		tok, err := d.Token()
@@ -101,17 +121,17 @@ func (n *node) value(name string) (string, bool) {
 	return c.text, true
 }
 
-// find returns the first element named name below n in document order, or
-// nil.
-func (n *node) find(name string) *node {
+// find returns the first element below n, in document order, for which ok
+// holds, or nil.
+func (n *node) find(ok func(*node) bool) *node {
 	if n == nil {
 		return nil
 	}
 	for _, c := range n.children {
-		if c.name == name {
+		if ok(c) {
 			return c
 		}
-		if f := c.find(name); f != nil {
+		if f := c.find(ok); f != nil {
 			return f
 		}
 	}

@@ -2,9 +2,9 @@ package qptiff
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"iter"
+	"math"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/tiff"
@@ -27,25 +27,34 @@ type tiledLevel struct {
 	reader  io.ReaderAt
 }
 
-func newTiledLevel(index int, p *tiff.Page, r io.ReaderAt) (*tiledLevel, error) {
+// newTiledLevel builds the level of a tiled directory of a file of
+// fileSize bytes. Every tile must lie inside the file: a byte count is
+// untrusted, and Tile allocates it.
+func newTiledLevel(index int, p *tiff.Page, r io.ReaderAt, fileSize int64) (*tiledLevel, error) {
 	size, err := pageSize(p)
 	if err != nil {
 		return nil, err
 	}
 	gx, gy, err := p.TileGrid()
 	if err != nil {
-		return nil, err
+		return nil, invalid("%v", err)
+	}
+	if gx > math.MaxInt/gy {
+		return nil, invalid("a %dx%d tile grid", gx, gy)
 	}
 	offsets, err := p.TileOffsets64()
 	if err != nil {
-		return nil, err
+		return nil, invalid("TileOffsets: %v", err)
 	}
 	counts, err := p.TileByteCounts64()
 	if err != nil {
-		return nil, err
+		return nil, invalid("TileByteCounts: %v", err)
 	}
 	if len(offsets) != gx*gy || len(counts) != gx*gy {
-		return nil, fmt.Errorf("%d tile offsets and %d byte counts for a %dx%d grid", len(offsets), len(counts), gx, gy)
+		return nil, invalid("%d tile offsets and %d byte counts for a %dx%d grid", len(offsets), len(counts), gx, gy)
+	}
+	if err := checkInFile("tile", offsets, counts, fileSize); err != nil {
+		return nil, err
 	}
 	comp, ok := p.Compression()
 	if !ok {
@@ -66,6 +75,37 @@ func newTiledLevel(index int, p *tiff.Page, r io.ReaderAt) (*tiledLevel, error) 
 		maxSize:     int(maxCount),
 		reader:      r,
 	}, nil
+}
+
+// checkInFile checks that every tile or strip (kind) of a data table lies
+// inside a file of fileSize bytes, so no byte count read from the file
+// makes a reader allocate more than the file holds.
+func checkInFile(kind string, offsets, counts []uint64, fileSize int64) error {
+	size := uint64(max(fileSize, 0))
+	for i, n := range counts {
+		if n > size || offsets[i] > size-n || n > math.MaxInt {
+			return invalid("%s %d (%d bytes at offset %d) runs past the end of the file (%d bytes)", kind, i, n, offsets[i], fileSize)
+		}
+	}
+	return nil
+}
+
+// stripTable reads a strip directory's StripOffsets and StripByteCounts,
+// checked to match and to lie inside a file of fileSize bytes.
+func stripTable(p *tiff.Page, fileSize int64) (offsets, counts []uint64, err error) {
+	if offsets, err = p.ScalarArrayU64(tiff.TagStripOffsets); err != nil {
+		return nil, nil, invalid("StripOffsets: %v", err)
+	}
+	if counts, err = p.ScalarArrayU64(tiff.TagStripByteCounts); err != nil {
+		return nil, nil, invalid("StripByteCounts: %v", err)
+	}
+	if len(offsets) == 0 || len(offsets) != len(counts) {
+		return nil, nil, invalid("%d strip offsets and %d byte counts", len(offsets), len(counts))
+	}
+	if err := checkInFile("strip", offsets, counts, fileSize); err != nil {
+		return nil, nil, err
+	}
+	return offsets, counts, nil
 }
 
 // compressionOf maps the TIFF Compression values classify accepts.

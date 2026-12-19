@@ -36,10 +36,40 @@ type layout struct {
 	label     int
 }
 
+// Open errors take one of two sentinels. A file whose TIFF structure is
+// broken (a missing required tag, a data table that doesn't match its
+// image or runs past the end of the file) wraps wsireader.ErrInvalidTIFF;
+// a well-formed file laid out or stored in a way the reader doesn't read
+// wraps wsireader.ErrUnsupportedFormat.
+
 // refuse is an open error for a file the reader won't read: it wraps
 // wsireader.ErrUnsupportedFormat.
 func refuse(format string, args ...any) error {
 	return fmt.Errorf("qptiff: "+format+": %w", append(args, wsireader.ErrUnsupportedFormat)...)
+}
+
+// invalid is the cause of an open error for broken TIFF structure: it wraps
+// wsireader.ErrInvalidTIFF. reject adds the reader's prefix and where.
+func invalid(format string, args ...any) error {
+	return fmt.Errorf(format+": %w", append(args, wsireader.ErrInvalidTIFF)...)
+}
+
+// reject is the open error for directory where's cause err: err as it is
+// when it is broken structure (invalid), else a refusal.
+func reject(where string, err error) error {
+	if errors.Is(err, wsireader.ErrInvalidTIFF) {
+		return fmt.Errorf("qptiff: %s: %w", where, err)
+	}
+	return refuse("%s: %v", where, err)
+}
+
+// levelWhere names a pyramid directory in errors: its level, and its band
+// when the scan has bands.
+func levelWhere(dir, level, band int, rgb bool) string {
+	if rgb {
+		return fmt.Sprintf("directory %d (level %d)", dir, level)
+	}
+	return fmt.Sprintf("directory %d (level %d, band %d)", dir, level, band)
 }
 
 // describeType names a directory's ImageType in errors.
@@ -74,8 +104,8 @@ func checkComponentExport(pages []*tiff.Page, descs []*node) error {
 
 // classify assigns every directory its role from its ImageType, checking the
 // order the format note gives and every sample follows: N full-resolution
-// images (N = 1 for brightfield, one per band for fluorescence), the
-// thumbnail, levels of N reduced images each, then an overview and a label
+// images (one RGB image for brightfield, one per band for fluorescence),
+// the thumbnail, levels of N reduced images each, then an overview and a label
 // in either order. Anything else is refused: the reader would be guessing.
 func classify(pages []*tiff.Page, descs []*node) (*layout, error) {
 	types := make([]string, len(descs))
@@ -90,7 +120,14 @@ func classify(pages []*tiff.Page, descs []*node) (*layout, error) {
 	if n == 0 {
 		return nil, refuse("directory 0 has %s, want %q", describeType(types[0]), typeFull)
 	}
-	lay := &layout{bands: n, rgb: n == 1, overview: -1, label: -1}
+	// The full-resolution images are bands (one sample each) or, when
+	// there is one image of more samples, a brightfield RGB image. A
+	// single band is a one-band fluorescence scan.
+	spp, ok := pages[0].SamplesPerPixel()
+	if !ok {
+		spp = 1 // the TIFF default
+	}
+	lay := &layout{bands: n, rgb: n == 1 && spp != 1, overview: -1, label: -1}
 	level0 := make([]int, n)
 	for b := range level0 {
 		level0[b] = b
@@ -143,7 +180,8 @@ func classify(pages []*tiff.Page, descs []*node) (*layout, error) {
 // checkPyramid checks the pyramid directories: what each band holds, how it
 // is stored, that the bands of a level share size and storage, that each
 // level halves the one above, and that the bands keep level 0's names in
-// order.
+// order. Name is optional (the format note) and the bands are positional,
+// so names are compared only where both directories give one.
 func checkPyramid(pages []*tiff.Page, descs []*node, lay *layout) error {
 	var prev wsireader.Size
 	for l, lv := range lay.levels {
@@ -151,23 +189,16 @@ func checkPyramid(pages []*tiff.Page, descs []*node, lay *layout) error {
 		var tile wsireader.Size
 		for b, di := range lv {
 			p := pages[di]
-			where := fmt.Sprintf("directory %d (level %d", di, l)
-			if !lay.rgb {
-				where += fmt.Sprintf(", band %d", b)
-			}
-			where += ")"
+			where := levelWhere(di, l, b, lay.rgb)
 			if err := checkSamples(p, lay.rgb); err != nil {
-				if l == 0 && lay.rgb {
-					return refuse("%s: a single full-resolution image must be a brightfield RGB image: %v", where, err)
-				}
-				return refuse("%s: %v", where, err)
+				return reject(where, err)
 			}
 			if err := checkStorage(p, lay.rgb); err != nil {
-				return refuse("%s: %v", where, err)
+				return reject(where, err)
 			}
 			sz, err := pageSize(p)
 			if err != nil {
-				return refuse("%s: %v", where, err)
+				return reject(where, err)
 			}
 			ts := tileSizeOf(p)
 			if b == 0 {
@@ -180,7 +211,7 @@ func checkPyramid(pages []*tiff.Page, descs []*node, lay *layout) error {
 			if l > 0 {
 				name, _ := descs[di].value("Name")
 				want, _ := descs[lay.levels[0][b]].value("Name")
-				if name != want {
+				if name != "" && want != "" && name != want {
 					return refuse("%s is named %q where level 0's band %d is %q", where, name, b, want)
 				}
 			}
@@ -253,6 +284,12 @@ const (
 	compJPEG = 7
 )
 
+// maxTileEdge bounds a pyramid directory's TileWidth and TileLength (512 in
+// every sample). Level 0's tile size is also the virtual tile size of the
+// strip level, whose tiles are allocated whole, so a hostile tile size
+// mustn't reach it.
+const maxTileEdge = 4096
+
 // checkStorage checks a pyramid directory is stored in a way the reader
 // reads: tiles or strips of JPEG, LZW or uncompressed data, no Predictor,
 // self-contained JPEGs. JPEG strips are read for RGB only (internal/
@@ -275,14 +312,18 @@ func checkStorage(p *tiff.Page, rgb bool) error {
 		return errors.New("JPEG with shared JPEGTables: not supported until a sample needs it")
 	}
 	if tw, ok := p.TileWidth(); ok && tw > 0 {
-		if tl, ok := p.TileLength(); !ok || tl == 0 {
-			return errors.New("TileWidth without TileLength")
+		tl, ok := p.TileLength()
+		if !ok || tl == 0 {
+			return invalid("TileWidth without TileLength")
+		}
+		if tw > maxTileEdge || tl > maxTileEdge {
+			return fmt.Errorf("%dx%d tiles: tiles over %dx%d aren't supported", tw, tl, maxTileEdge, maxTileEdge)
 		}
 		return nil
 	}
 	offs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
 	if err != nil || len(offs) == 0 {
-		return errors.New("neither tiles nor strips")
+		return invalid("neither tiles nor strips")
 	}
 	if comp == compJPEG {
 		if !rgb {
@@ -319,7 +360,7 @@ func pageSize(p *tiff.Page) (wsireader.Size, error) {
 	w, okW := p.ImageWidth()
 	h, okH := p.ImageLength()
 	if !okW || !okH || w == 0 || h == 0 {
-		return wsireader.Size{}, fmt.Errorf("image size %s x %s", describeU32(w, okW), describeU32(h, okH))
+		return wsireader.Size{}, invalid("image size %s x %s", describeU32(w, okW), describeU32(h, okH))
 	}
 	return wsireader.Size{W: int(w), H: int(h)}, nil
 }

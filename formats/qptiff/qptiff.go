@@ -132,11 +132,12 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	}
 	baseSize, err := pageSize(pages[0])
 	if err != nil {
-		return nil, refuse("directory 0: %v", err)
+		return nil, reject("directory 0", err)
 	}
 	mpp := baseMPP(pages[0])
 	strips := striplevel.NewCache(striplevel.DefaultCacheBytes)
 	r := file.ReaderAt()
+	fileSize := file.Size()
 
 	// Planes are numbered in band order: the image id the (image, level)
 	// read methods take.
@@ -147,9 +148,9 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	for b := 0; b < lay.bands; b++ {
 		for l, lv := range lay.levels {
 			p := pages[lv[b]]
-			eng, value, err := buildLevel(l, p, tileSize, baseSize, mpp, r, strips)
+			eng, value, err := buildLevel(l, p, tileSize, baseSize, mpp, r, fileSize, strips)
 			if err != nil {
-				return nil, fmt.Errorf("qptiff: directory %d (level %d): %w", lv[b], l, err)
+				return nil, reject(levelWhere(lv[b], l, b, lay.rgb), err)
 			}
 			engines[b] = append(engines[b], eng)
 			planeLevels[b] = append(planeLevels[b], value)
@@ -175,9 +176,9 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if a.dir < 0 {
 			continue
 		}
-		img, err := newAssociatedImage(a.typ, pages[a.dir], r)
+		img, err := newAssociatedImage(a.typ, pages[a.dir], r, fileSize)
 		if err != nil {
-			return nil, refuse("directory %d (%s): %v", a.dir, a.typ, err)
+			return nil, reject(fmt.Sprintf("directory %d (%s)", a.dir, a.typ), err)
 		}
 		associated = append(associated, img)
 		specs = append(specs, dirSpec{page: pages[a.dir], typ: wsireader.DirAssociated, assoc: a.typ})
@@ -198,13 +199,13 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	}, nil
 }
 
-// buildLevel builds level index of a plane from its directory: tiled
-// directories read their stored tiles, strip directories are assembled by
-// internal/striplevel.
-func buildLevel(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, mpp wsireader.MPP, r io.ReaderAt, strips *striplevel.Cache) (levelEngine, wsireader.Level, error) {
+// buildLevel builds level index of a plane from its directory, in a file of
+// fileSize bytes: tiled directories read their stored tiles, strip
+// directories are assembled by internal/striplevel.
+func buildLevel(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, mpp wsireader.MPP, r io.ReaderAt, fileSize int64, strips *striplevel.Cache) (levelEngine, wsireader.Level, error) {
 	pred, _ := p.Predictor()
 	if ts := tileSizeOf(p); ts != (wsireader.Size{}) {
-		tl, err := newTiledLevel(index, p, r)
+		tl, err := newTiledLevel(index, p, r, fileSize)
 		if err != nil {
 			return nil, wsireader.Level{}, err
 		}
@@ -222,6 +223,11 @@ func buildLevel(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, mpp 
 	if !striplevel.IsMultiStripJPEG(p) && !striplevel.IsRawStrips(p, nil) {
 		// classify accepts only strips that striplevel reads.
 		return nil, wsireader.Level{}, errors.New("strips internal/striplevel doesn't read")
+	}
+	// striplevel reads the strip table when it assembles the level; check it
+	// now, so a broken one fails the open rather than every read.
+	if _, _, err := stripTable(p, fileSize); err != nil {
+		return nil, wsireader.Level{}, err
 	}
 	sl, err := striplevel.New(index, p, tileSize, baseSize, mpp, r, strips)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
@@ -62,11 +63,14 @@ func (t tg) count() int {
 }
 
 // ifd is one directory: its tags (without the data offsets and byte
-// counts) and its tiles or strips.
+// counts) and its tiles or strips. noData leaves the data tags out; patch,
+// when set, edits the data table once it is laid out.
 type ifd struct {
-	tags  []tg
-	tiled bool
-	data  [][]byte
+	tags   []tg
+	tiled  bool
+	data   [][]byte
+	noData bool
+	patch  func(offs, cnts []uint32)
 }
 
 // buildTIFF writes a classic little-endian TIFF: each IFD followed by its
@@ -80,7 +84,10 @@ func buildTIFF(ifds []ifd) []byte {
 			offTag, cntTag = 324, 325
 		}
 		offs, cnts := make([]uint32, len(d.data)), make([]uint32, len(d.data))
-		tags := append(append([]tg(nil), d.tags...), tg{num: offTag, typ: 4, vals: offs}, tg{num: cntTag, typ: 4, vals: cnts})
+		tags := append([]tg(nil), d.tags...)
+		if !d.noData {
+			tags = append(tags, tg{num: offTag, typ: 4, vals: offs}, tg{num: cntTag, typ: 4, vals: cnts})
+		}
 		sort.Slice(tags, func(i, j int) bool { return tags[i].num < tags[j].num })
 		ifdOff := len(out)
 		extra := ifdOff + 2 + 12*len(tags) + 4
@@ -95,6 +102,10 @@ func buildTIFF(ifds []ifd) []byte {
 		for i, b := range d.data {
 			offs[i], cnts[i] = uint32(pos), uint32(len(b))
 			pos += len(b)
+		}
+		data := append([]uint32(nil), offs...)
+		if d.patch != nil {
+			d.patch(offs, cnts)
 		}
 		pos += pos % 2
 		next := uint32(0)
@@ -117,7 +128,7 @@ func buildTIFF(ifds []ifd) []byte {
 		}
 		le.PutUint32(buf[2+12*len(tags):], next)
 		for i, b := range d.data {
-			copy(buf[int(offs[i])-ifdOff:], b)
+			copy(buf[int(data[i])-ifdOff:], b)
 		}
 		out = append(out, buf...)
 	}
@@ -148,7 +159,12 @@ type img struct {
 	profile   string
 	objective string // Objective; "" gives 20x
 	rawXML    string // the whole ImageDescription, replacing the built one
+	slideID   string // SlideID; "" gives synthetic
 	tags      []tg   // added or replacing default tags; typ 0 removes one
+	rows      int    // RowsPerStrip of a strip image; 0 gives stripRows
+	noData    bool   // leave the data offsets and byte counts out
+	extraData bool   // store one tile or strip more than the image has
+	patch     func(offs, cnts []uint32)
 }
 
 // description is a directory's ImageDescription, as the samples write it.
@@ -169,7 +185,8 @@ func (m img) description(first bool) string {
 	if m.typ != "" {
 		fmt.Fprintf(&b, "  <ImageType>%s</ImageType>\n", m.typ)
 	}
-	b.WriteString("  <Identifier>2264e79d-1f1a-4fd4-96cc-e7c3fe03d068</Identifier>\n  <SlideID>synthetic</SlideID>\n  <Barcode />\n")
+	b.WriteString("  <Identifier>2264e79d-1f1a-4fd4-96cc-e7c3fe03d068</Identifier>\n")
+	fmt.Fprintf(&b, "  <SlideID>%s</SlideID>\n  <Barcode />\n", or(m.slideID, "synthetic"))
 	fmt.Fprintf(&b, "  <IsUnmixedComponent>%s</IsUnmixedComponent>\n", map[bool]string{false: "False", true: "True"}[m.unmixed])
 	fmt.Fprintf(&b, "  <ExposureTime>%s</ExposureTime>\n  <SignalUnits>64</SignalUnits>\n", or(m.exposure, "10000"))
 	if m.name != "" {
@@ -237,7 +254,7 @@ func (m img) directory(first bool) ifd {
 		{num: 306, typ: 2, str: "2017:10:25 15:46:04"},
 		{num: 339, typ: 3, vals: shorts(1)},
 	}
-	d := ifd{tiled: m.tile > 0}
+	d := ifd{tiled: m.tile > 0, noData: m.noData, patch: m.patch}
 	if d.tiled {
 		tags = append(tags, tg{num: 322, typ: 4, vals: []uint32{uint32(m.tile)}}, tg{num: 323, typ: 4, vals: []uint32{uint32(m.tile)}})
 		for ty := 0; ty*m.tile < m.h; ty++ {
@@ -258,10 +275,14 @@ func (m img) directory(first bool) ifd {
 			}
 		}
 	} else {
-		tags = append(tags, tg{num: 278, typ: 4, vals: []uint32{stripRows}})
-		for y0 := 0; y0 < m.h; y0 += stripRows {
+		rows := m.rows
+		if rows == 0 {
+			rows = stripRows
+		}
+		tags = append(tags, tg{num: 278, typ: 4, vals: []uint32{uint32(rows)}})
+		for y0 := 0; y0 < m.h; y0 += rows {
 			var s []byte
-			for y := y0; y < min(y0+stripRows, m.h); y++ {
+			for y := y0; y < min(y0+rows, m.h); y++ {
 				for x := 0; x < m.w; x++ {
 					for c := 0; c < spp; c++ {
 						s = append(s, pixel(x, y, c, m.seed))
@@ -270,6 +291,9 @@ func (m img) directory(first bool) ifd {
 			}
 			d.data = append(d.data, lzw(s))
 		}
+	}
+	if m.extraData {
+		d.data = append(d.data, d.data[0])
 	}
 	for _, o := range m.tags {
 		kept := tags[:0]
@@ -642,11 +666,6 @@ func TestRefusals(t *testing.T) {
 			m[1].w = 41
 			return m
 		}, "directory 1 (level 0, band 1) is 41x30 where directory 0 of the same level is 40x30"},
-		{"gray single image", func() []img {
-			m := bf()
-			m[0].spp = 1
-			return m
-		}, "directory 0 (level 0): a single full-resolution image must be a brightfield RGB image: 1 samples per pixel, want 3 (RGB)"},
 		{"RGB band", func() []img {
 			m := fl()
 			m[2].spp = 3
@@ -677,6 +696,93 @@ func TestRefusals(t *testing.T) {
 			m[1].rawXML = "<OME/>"
 			return m
 		}, "directory 1: ImageDescription: root element <OME>, want <PerkinElmer-QPI-ImageDescription>"},
+		{"no ImageDescription", func() []img {
+			m := bf()
+			m[1].tags = []tg{{num: 270}}
+			return m
+		}, "directory 1 has no ImageDescription"},
+		{"directory 0 not full resolution", func() []img {
+			m := bf()
+			m[0].typ = "Thumbnail"
+			return m
+		}, `directory 0 has ImageType "Thumbnail", want "FullResolution"`},
+		{"16-bit band", func() []img {
+			m := fl()
+			m[0].tags = []tg{{num: 258, typ: 3, vals: []uint32{16}}}
+			return m
+		}, "directory 0 (level 0, band 0): 16 bits per sample, want 8"},
+		{"signed samples", func() []img {
+			m := bf()
+			m[0].tags = []tg{{num: 339, typ: 3, vals: []uint32{2, 2, 2}}}
+			return m
+		}, "directory 0 (level 0): SampleFormat 2, want 1 (unsigned integer)"},
+		{"RGB Photometric", func() []img {
+			m := bf()
+			m[2].tags = []tg{{num: 262, typ: 3, vals: []uint32{6}}}
+			return m
+		}, "directory 2 (level 1): PhotometricInterpretation 6, want 2 (RGB)"},
+		{"band Photometric", func() []img {
+			m := fl()
+			m[4].tags = []tg{{num: 262, typ: 3, vals: []uint32{0}}}
+			return m
+		}, "directory 4 (level 1, band 0): PhotometricInterpretation 0, want 1 (BlackIsZero)"},
+		{"RGB planar", func() []img {
+			m := bf()
+			m[0].tags = []tg{{num: 284, typ: 3, vals: []uint32{2}}}
+			return m
+		}, "directory 0 (level 0): PlanarConfiguration 2, want 1 (chunky)"},
+		{"tiles and strips in a level", func() []img {
+			m := fl()
+			m[5].tile = 0
+			return m
+		}, "directory 5 (level 1, band 1) is stored in strips where directory 4 of the same level is stored in 16x16 tiles"},
+		{"JPEG strips of a band", func() []img {
+			m := fl()
+			m[7].tags = []tg{{num: 259, typ: 3, vals: []uint32{7}}}
+			return m
+		}, "directory 7 (level 2, band 0): JPEG strips of a 1-sample band: not supported until a sample needs them"},
+		{"JPEG in one strip", func() []img {
+			m := bf()
+			m[3].rows = 13
+			m[3].tags = []tg{{num: 259, typ: 3, vals: []uint32{7}}}
+			return m
+		}, "directory 3 (level 2): a JPEG image in one strip: not supported until a sample needs it"},
+		{"tiled associated image", func() []img {
+			m := bf()
+			m[5].tile = 16
+			return m
+		}, "directory 5 (label): stored in tiles: not supported until a sample needs it"},
+		{"gray associated image", func() []img {
+			m := bf()
+			m[5].spp = 1
+			return m
+		}, "directory 5 (label): 1 samples per pixel, want 3 (RGB)"},
+		{"associated image Predictor", func() []img {
+			m := bf()
+			m[1].tags = []tg{{num: 317, typ: 3, vals: []uint32{2}}}
+			return m
+		}, "directory 1 (thumbnail): Predictor 2: not supported until a sample needs it"},
+		{"two overviews", func() []img {
+			m := bf()
+			m[5].typ = "Overview"
+			return m
+		}, "two Overview directories (4 and 5)"},
+		{"huge tiles", func() []img {
+			m := bf()
+			m[0].tags = []tg{{num: 322, typ: 4, vals: []uint32{8192}}, {num: 323, typ: 4, vals: []uint32{8192}}}
+			return m
+		}, "directory 0 (level 0): 8192x8192 tiles: tiles over 4096x4096 aren't supported"},
+		{"huge associated image", func() []img {
+			m := bf()
+			m[4].tags = []tg{{num: 256, typ: 4, vals: []uint32{20000}}, {num: 257, typ: 4, vals: []uint32{20000}}}
+			return m
+		}, "directory 4 (overview): 20000x20000 is 1200000000 bytes decoded, over the 536870912-byte limit"},
+		{"huge strip level", func() []img {
+			return []img{
+				{typ: "FullResolution", w: 40, h: 30, spp: 3, tags: []tg{{num: 256, typ: 4, vals: []uint32{20000}}, {num: 257, typ: 4, vals: []uint32{20000}}}},
+				{typ: "Thumbnail", w: 8, h: 6, spp: 3},
+			}
+		}, "directory 0 (level 0): strip level 20000x20000: 1200000000 bytes decoded exceeds the 536870912-byte limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := buildQPTIFF(tc.imgs())
@@ -685,10 +791,161 @@ func TestRefusals(t *testing.T) {
 				s.Close()
 				t.Fatal("opened")
 			}
-			if !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), tc.want) {
+			if !errors.Is(err, wsireader.ErrUnsupportedFormat) || errors.Is(err, wsireader.ErrInvalidTIFF) || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v\nwant ErrUnsupportedFormat containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestBrokenStructure: files whose TIFF structure is broken (a missing
+// tag, a data table that doesn't fit its image or the file) are refused
+// with ErrInvalidTIFF, saying where.
+func TestBrokenStructure(t *testing.T) {
+	bf := brightfield
+	for _, tc := range []struct {
+		name string
+		imgs func() []img
+		want string
+	}{
+		{"TileWidth without TileLength", func() []img {
+			m := bf()
+			m[0].tags = []tg{{num: 323}}
+			return m
+		}, "directory 0 (level 0): TileWidth without TileLength"},
+		{"neither tiles nor strips", func() []img {
+			m := bf()
+			m[3].noData = true
+			return m
+		}, "directory 3 (level 2): neither tiles nor strips"},
+		{"zero image size", func() []img {
+			m := bf()
+			m[2].tags = []tg{{num: 256, typ: 4, vals: []uint32{0}}}
+			return m
+		}, "directory 2 (level 1): image size 0 x 25"},
+		{"no TileOffsets", func() []img {
+			m := bf()
+			m[2].noData = true
+			return m
+		}, "directory 2 (level 1): TileOffsets: "},
+		{"tile table longer than the grid", func() []img {
+			m := bf()
+			m[0].extraData = true
+			return m
+		}, "directory 0 (level 0): 7 tile offsets and 7 byte counts for a 3x2 grid"},
+		{"tile past the end of the file", func() []img {
+			m := bf()
+			m[0].patch = func(offs, cnts []uint32) { cnts[0] = 1 << 30 }
+			return m
+		}, "directory 0 (level 0): tile 0 (1073741824 bytes at offset "},
+		{"level strip past the end of the file", func() []img {
+			m := bf()
+			m[3].patch = func(offs, cnts []uint32) { offs[1] = 1 << 31 }
+			return m
+		}, "directory 3 (level 2): strip 1 ("},
+		{"associated strip past the end of the file", func() []img {
+			m := bf()
+			m[5].patch = func(offs, cnts []uint32) { cnts[2] = 0xFFFFFFFF }
+			return m
+		}, "directory 5 (label): strip 2 (4294967295 bytes at offset "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := buildQPTIFF(tc.imgs())
+			s, err := wsireader.Open(bytes.NewReader(b), int64(len(b)))
+			if err == nil {
+				s.Close()
+				t.Fatal("opened")
+			}
+			if !errors.Is(err, wsireader.ErrInvalidTIFF) || errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v\nwant ErrInvalidTIFF containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A single full-resolution image of one sample is a one-band fluorescence
+// scan, not a brightfield one; a level whose band has no Name matches level
+// 0's by position.
+func TestSingleBand(t *testing.T) {
+	s := openQPTIFF(t, []img{
+		{typ: "FullResolution", w: 40, h: 30, spp: 1, tile: 16, seed: 0, name: "DAPI", color: "0,0,255"},
+		{typ: "Thumbnail", w: 8, h: 6, spp: 3, seed: 5},
+		{typ: "ReducedResolution", w: 20, h: 15, spp: 1, tile: 16, seed: 1, name: "DAPI"},
+		{typ: "ReducedResolution", w: 10, h: 8, spp: 1, seed: 2},
+	})
+	pyr := s.Pyramids()[0]
+	if len(pyr.Planes) != 1 || len(pyr.Channels) != 1 {
+		t.Fatalf("%d planes, %d channels", len(pyr.Planes), len(pyr.Channels))
+	}
+	ch := pyr.Channels[0]
+	if ch.Name != "DAPI" || ch.Color == nil || *ch.Color != (wsireader.RGB{B: 255}) || ch.Samples != 1 {
+		t.Errorf("channel %+v", ch)
+	}
+	plane := s.Default()
+	if plane.Format() != decoder.Gray8 {
+		t.Fatalf("format %v", plane.Format())
+	}
+	for k := range plane.Levels {
+		lv, _ := plane.Level(k)
+		checkPixels(t, lv, 1, k)
+	}
+}
+
+// PlanarConfiguration 2, the format note's value for band images, stores a
+// 1-sample image as 1 does.
+func TestPlanarBands(t *testing.T) {
+	m := fluorescence()
+	for i := range m {
+		if m[i].spp == 1 {
+			m[i].tags = []tg{{num: 284, typ: 3, vals: []uint32{2}}}
+		}
+	}
+	pyr := openQPTIFF(t, m).Pyramids()[0]
+	for c := range pyr.Planes {
+		for k := range pyr.Planes[c].Levels {
+			lv, _ := pyr.Planes[c].Level(k)
+			checkPixels(t, lv, 1, 10*k+c)
+		}
+	}
+}
+
+// An ImageDescription that isn't UTF-8 reads as Windows-1252: 0xE4 is ä,
+// 0x96 an en dash (a control character in Latin-1).
+func TestWindows1252Description(t *testing.T) {
+	m := fluorescence()
+	m[0].slideID = "Pr\xe4parat"
+	for i := range m {
+		if m[i].name == "FITC" {
+			m[i].name = "CD8 \x96 FITC"
+		}
+	}
+	s := openQPTIFF(t, m)
+	md := s.Metadata()
+	if got := md.Properties["qptiff.SlideID"]; got != "Präparat" {
+		t.Errorf("SlideID %q", got)
+	}
+	if !utf8.ValidString(md.ImageDescription) || !strings.Contains(md.ImageDescription, "<SlideID>Präparat</SlideID>") {
+		t.Errorf("ImageDescription isn't the description as UTF-8")
+	}
+	if got := s.Pyramids()[0].Channels[1].Name; got != "CD8 – FITC" {
+		t.Errorf("channel 1 name %q", got)
+	}
+}
+
+// ScanProfile's serializer refers back to an object it has written with an
+// empty element: Magnification and the ScanResolution properties come from
+// the first ScanResolution with content.
+func TestScanResolutionReference(t *testing.T) {
+	m := brightfield()
+	m[0].objective = "10x"
+	m[0].profile = `<root><ScanResolution ref="ref2" /><MsiResolution><Magnification>40</Magnification></MsiResolution>
+      <ScanResolution ref="ref2"><V>1</V><Magnification>20</Magnification><ObjectiveName>10x</ObjectiveName></ScanResolution></root>`
+	md := openQPTIFF(t, m).Metadata()
+	if md.Magnification != 20 {
+		t.Errorf("Magnification %v, want 20", md.Magnification)
+	}
+	if got := md.Properties["qptiff.ScanResolution.ObjectiveName"]; got != "10x" {
+		t.Errorf("ScanResolution.ObjectiveName %q", got)
 	}
 }
 

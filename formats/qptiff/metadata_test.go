@@ -56,7 +56,7 @@ func TestParseDescription(t *testing.T) {
 	if _, ok := d.value("Responsivity"); ok {
 		t.Error("Responsivity read as a leaf")
 	}
-	if d.find("Filter").child("Name").text != "other" {
+	if d.find(func(n *node) bool { return n.name == "Filter" }).child("Name").text != "other" {
 		t.Error("find")
 	}
 	if _, err := parseDescription("<PerkinElmer-QPI-ImageDescription><a>"); err == nil {

@@ -107,12 +107,17 @@ var scans = []struct {
 		tiles: []tileHash{
 			{0, 0, 24, 34, "f541d3481587098f"}, {1, 0, 24, 34, "c48795bd2956a96f"}, {2, 0, 24, 34, "60f8bc6954a12830"},
 			{3, 0, 24, 34, "3a495290eb0df18c"}, {4, 0, 24, 34, "ccbac9a1a0ab2d12"},
-			{0, 0, 48, 67, "3a3ed164e42500a1"}, {4, 0, 48, 67, "3a3ed164e42500a1"},
+			// Edge tiles with content (the corner tile (48, 67) is blank in
+			// every band, so it can't tell a read from a fill): the right
+			// column, 384 wide, in every band; the bottom row, 256 high.
+			{0, 0, 48, 34, "13ab4ca91b09bab7"}, {1, 0, 48, 34, "dbe876084f205bc4"}, {2, 0, 48, 34, "57751a012ad913be"},
+			{3, 0, 48, 34, "d356f8d1a86fbec2"}, {4, 0, 48, 34, "58f06d97be3af984"},
+			{0, 0, 18, 67, "317ada05ad4fc84a"}, {4, 0, 19, 67, "afdc63dcf2b12632"},
 			{0, 3, 3, 4, "52ca50ae18a3acac"}, {3, 3, 3, 4, "c7eb56f14d943066"},
 			{0, 5, 0, 0, "7a96d4fa41b23250"}, {1, 5, 0, 0, "f5831e670c03dfbe"}, {2, 5, 0, 0, "352cfa529ef5600b"},
 			{3, 5, 0, 0, "bbe29cd63dadaeb8"}, {4, 5, 0, 0, "ff9fb9c3d4d9063b"},
-			{0, 5, 1, 2, "dbe0eab948c257e4"}, {1, 5, 1, 2, "2d322105c4915ea4"}, {3, 5, 1, 2, "f197b8499a3dcca2"},
-			{4, 5, 1, 2, "267c5aedd6a35aab"},
+			{0, 5, 1, 2, "dbe0eab948c257e4"}, {3, 5, 1, 2, "f197b8499a3dcca2"}, {4, 5, 1, 2, "267c5aedd6a35aab"},
+			{1, 5, 1, 1, "65e1a90794dbea3e"}, {1, 5, 0, 2, "c6707abbcadbc744"},
 		},
 	},
 }

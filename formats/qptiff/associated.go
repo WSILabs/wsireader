@@ -52,7 +52,15 @@ func checkAssociated(p *tiff.Page) error {
 	return nil
 }
 
-func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*associatedImage, error) {
+// maxAssociatedBytes bounds an associated image, decoded (RGB) and its
+// strips together, as internal/striplevel bounds an assembled level: a
+// hostile size or byte count mustn't make a read allocate without limit.
+// The samples' largest, the overview, is 25 MB decoded.
+const maxAssociatedBytes = 512 << 20
+
+// newAssociatedImage builds the associated image of directory p of a file
+// of fileSize bytes.
+func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*associatedImage, error) {
 	if err := checkAssociated(p); err != nil {
 		return nil, err
 	}
@@ -60,16 +68,20 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 	if err != nil {
 		return nil, err
 	}
-	offs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
-	if err != nil {
-		return nil, fmt.Errorf("StripOffsets: %w", err)
+	if n := int64(size.W) * int64(size.H) * 3; n > maxAssociatedBytes {
+		return nil, fmt.Errorf("%dx%d is %d bytes decoded, over the %d-byte limit", size.W, size.H, n, maxAssociatedBytes)
 	}
-	counts, err := p.ScalarArrayU64(tiff.TagStripByteCounts)
+	offs, counts, err := stripTable(p, fileSize)
 	if err != nil {
-		return nil, fmt.Errorf("StripByteCounts: %w", err)
+		return nil, err
 	}
-	if len(offs) == 0 || len(offs) != len(counts) {
-		return nil, fmt.Errorf("%d strip offsets and %d byte counts", len(offs), len(counts))
+	var total uint64
+	for _, n := range counts {
+		// Each count is at most the file size, so the sum stops short of
+		// overflow.
+		if total += n; total > maxAssociatedBytes {
+			return nil, fmt.Errorf("strips totaling more than the %d-byte limit", maxAssociatedBytes)
+		}
 	}
 	comp, ok := p.Compression()
 	if !ok {
