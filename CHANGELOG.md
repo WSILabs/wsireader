@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.89.0] — 2026-12-19
+
 ### Added
 
 - **`Validate` reports a DICOM EDF image that doesn't say how it was

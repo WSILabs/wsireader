@@ -421,6 +421,18 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   makes a Z axis. Measured first: 22 NDPI files (4 models) all store one
   level page per size at offset 0 and open unchanged. #12 (real NDPI Z)
   still waits on a sample.
+- **v0.89.0 (2026-12-19):** **`Validate` checks how a DICOM EDF image was
+  made** (follow-up to #96). An instance whose Extended Depth of Field
+  (0048,0012) is YES without Number of or Distance Between Focal Planes
+  (0048,0013/0014), which PS3.3 C.8.12.4 then requires (Type 1C), is a
+  `missing-metadata` Warning at its pyramid and level (−1/−1 for a label,
+  overview or thumbnail), naming the file and what it lacks; concatenation
+  parts are checked one by one. A Warning, not an Error: reading is
+  unchanged, and the matching `EDFFocalPlanes` /
+  `EDFFocalPlaneSpacingMicrons` is 0. Presence only: the standard gives no
+  range. Every local EDF instance records both (ValidateFile identical
+  before and after on 16 series). wsitools writes EDF = YES only with both,
+  so for `wsitools validate` it is a regression guard.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
