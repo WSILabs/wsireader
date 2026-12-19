@@ -2,8 +2,10 @@ package dicom
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/wsilabs/wsireader"
+	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
 
 // Validate checks each level's frames against its instance file. DICOM is
@@ -24,7 +26,14 @@ import (
 //   - a single-frame label, overview or thumbnail whose Total Pixel Matrix
 //     doesn't fit in its frame (CheckNonConformantFormat, at pyramid and
 //     level -1). The reader takes the frame's size; readers that trust the
-//     Total Pixel Matrix report the wrong one (#87).
+//     Total Pixel Matrix report the wrong one (#87);
+//   - an instance whose Extended Depth of Field (0048,0012) is YES without
+//     Number of Focal Planes (0048,0013) or Distance Between Focal Planes
+//     (0048,0014), which PS3.3 C.8.12.4 then requires (CheckMissingMetadata,
+//     a Warning, at its pyramid and level; at -1 and -1 for a label,
+//     overview or thumbnail). The slide reads the same, but nothing can say
+//     how its EDF image was made: Pyramid.EDFFocalPlanes and
+//     EDFFocalPlaneSpacingMicrons are 0 (#96).
 //
 // Sparse DICOM (TILED_SPARSE): absent tile positions have no tileMap entry
 // and no frame, so the frames walked are exactly the ones on disk.
@@ -37,9 +46,19 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 		p.Flag(wsireader.CheckInconsistentPyramid, n.pyr, -1, n.msg)
 	}
 	for _, a := range t.associated {
-		if ai, ok := a.(*associatedImage); ok && ai.mismatch != "" {
+		ai, ok := a.(*associatedImage)
+		if !ok {
+			continue
+		}
+		if ai.mismatch != "" {
 			p.Flag(wsireader.CheckNonConformantFormat, -1, -1, ai.mismatch)
 		}
+		if ai.edfMissing != "" {
+			p.Flag(wsireader.CheckMissingMetadata, -1, -1, ai.edfMissing)
+		}
+	}
+	for _, f := range t.edfFindings() {
+		p.Flag(wsireader.CheckMissingMetadata, f.pyr, f.level, f.msg)
 	}
 	// A Z-stack's focal planes share their levels' frames: check each
 	// level's frames once.
@@ -94,6 +113,69 @@ func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e 
 			}
 		}
 	}
+}
+
+// edfFinding is a level instance that says it is an extended-depth-of-field
+// image but not how it was made (missingEDF).
+type edfFinding struct {
+	pyr, level int
+	msg        string
+}
+
+// edfFindings lists the series' level instances, concatenation parts
+// included and each once, for which missingEDF reports something.
+func (t *Tiler) edfFindings() []edfFinding {
+	var out []edfFinding
+	seen := map[string]bool{}
+	for plane, engines := range t.planes {
+		pyr, _ := t.pyramidOf(plane)
+		for level, e := range engines {
+			parts := e.info.parts
+			if len(parts) == 0 {
+				parts = []idicom.Instance{e.info.inst}
+			}
+			for _, in := range parts {
+				if seen[in.Path] {
+					continue
+				}
+				seen[in.Path] = true
+				m := missingEDF(in)
+				if m == "" {
+					continue
+				}
+				where := fmt.Sprintf("level %d", level)
+				if len(t.pyrs) > 1 {
+					where = fmt.Sprintf("pyramid %d %s", pyr, where)
+				}
+				out = append(out, edfFinding{pyr, level, fmt.Sprintf("%s (%s): %s", where, in.Path, m)})
+			}
+		}
+	}
+	return out
+}
+
+// missingEDF describes what an instance whose Extended Depth of Field
+// (0048,0012) is YES lacks of Number of Focal Planes (0048,0013) and
+// Distance Between Focal Planes (0048,0014), which PS3.3 C.8.12.4 then
+// requires (Type 1C: present, with a value). "" when it lacks neither, or
+// isn't EDF. Only presence is checked: the standard gives no range for
+// either value.
+func missingEDF(in idicom.Instance) string {
+	if !in.ExtendedDepthOfField {
+		return ""
+	}
+	var missing []string
+	if !in.HasEDFFocalPlanes {
+		missing = append(missing, "Number of Focal Planes (0048,0013)")
+	}
+	if !in.HasEDFFocalPlaneDistance {
+		missing = append(missing, "Distance Between Focal Planes (0048,0014)")
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Extended Depth of Field (0048,0012) is YES without %s, which PS3.3 C.8.12.4 then requires (Type 1C)",
+		strings.Join(missing, " or "))
 }
 
 // pyramidOf returns the pyramid of image id plane and the plane's index in

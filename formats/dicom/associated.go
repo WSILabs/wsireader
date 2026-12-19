@@ -24,6 +24,7 @@ type associatedImage struct {
 	planar      int    // PlanarConfiguration (0028,0006): 1 = color-by-plane (native color only)
 	icc         []byte // the instance's own ICC Profile (0028,2000); nil if none
 	mismatch    string // the Total Pixel Matrix, when it doesn't fit in the frame; reported by Validate
+	edfMissing  string // what an EDF instance lacks that says how it was made (missingEDF); reported by Validate
 }
 
 func (a *associatedImage) Type() wsireader.AssociatedType     { return a.typ }
@@ -153,6 +154,10 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		if mismatch != "" {
 			mismatch = fmt.Sprintf("%s (%s): %s", typ, a.inst.Path, mismatch)
 		}
+		edf := missingEDF(a.inst)
+		if edf != "" {
+			edf = fmt.Sprintf("%s (%s): %s", typ, a.inst.Path, edf)
+		}
 		out = append(out, &associatedImage{
 			typ:         typ,
 			size:        size,
@@ -163,6 +168,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 			planar:      a.inst.PlanarConfig,
 			icc:         a.inst.ICCProfile,
 			mismatch:    mismatch,
+			edfMissing:  edf,
 		})
 	}
 	return out
