@@ -1,7 +1,8 @@
 # QPTIFF (Akoya / PerkinElmer Vectra) reader — plan (#13)
 
-Status: **draft, awaiting review.** Phase 0 (measuring the samples) is done:
-[`docs/formats/qptiff.md`](../../formats/qptiff.md). Nothing is built yet.
+Status: **reviewed 2026-12-19** (decisions in §7). Phase 0 (measuring the
+samples) is done: [`docs/formats/qptiff.md`](../../formats/qptiff.md).
+Phase 1 is next.
 
 ## 1. Why, and what "support" means
 
@@ -12,7 +13,7 @@ container. Today wsireader opens brightfield scans as generic-TIFF with the
 coarsest level missing and the associated images misnamed, and doesn't open
 inForm exports at all.
 
-**Proposed scope (v1): whole-slide scans.**
+**Scope: whole-slide scans only** (§7).
 - Detection by the `Software` tag (`PerkinElmer-QPI`), registered before
   generic-TIFF. Classic TIFF and BigTIFF (the LuCa scan is BigTIFF).
 - Brightfield (N = 1, RGB): one pyramid, one RGB8 plane. JPEG or LZW tiles.
@@ -26,16 +27,20 @@ inForm exports at all.
 - Associated images: thumbnail, overview and label, by `ImageType`.
 - Metadata: level-0 MPP from `XResolution` (the calibrated value, as the
   format note says; ScanProfile's nominal `PixelSizeMicrons` goes into
-  properties), magnification (§7), scanner software (`AcquisitionSoftware`),
-  acquisition date (`DateTime`), and every ImageDescription element of the
-  first directory as `qptiff.*` properties.
+  properties), magnification (`ScanResolution` `Magnification`; the
+  objective goes into properties, §7), scanner software
+  (`AcquisitionSoftware`), acquisition date (`DateTime`), and every
+  ImageDescription element of the first directory as `qptiff.*` properties.
 - Format enum `FormatQPTIFF` ("qptiff"), C API 2.5 `WR_FORMAT_QPTIFF` (14),
   Python, `Validate`, docs, CHANGELOG.
 
-**inForm component exports** (float32) are the open question in §7.
+**inForm component exports** (float32 unmixed components,
+`IsUnmixedComponent` `True`) are refused with an error wrapping
+`ErrUnsupportedFormat`: they are analysis output, not slides (§7).
 
-**Out of scope:** writing QPTIFF; `DescriptionVersion` 3–4 files beyond
-what the structural checks below accept (no sample).
+**Out of scope:** inForm component exports; a float32 pixel format; writing
+QPTIFF; `DescriptionVersion` 3–4 files beyond what the structural checks
+below accept (no sample).
 
 ## 2. Ground rules
 
@@ -100,22 +105,12 @@ what the structural checks below accept (no sample).
 - **Large uncompressed-equivalent levels:** the gates decode tile by tile,
   never a whole level (a 30,720 × 26,640 RGB level is 2.4 GB).
 
-## 7. Open decisions
+## 7. Review decisions (2026-12-19)
 
-1. **inForm component exports (float32).** wsireader's planes are 8- or
-   16-bit integers. Options:
-   - **(a) Scans now, components as a follow-up step** (recommended): v1
-     refuses component exports with a clear error; a later step adds a
-     float32 pixel format (Go, C API, Python, composites, resampling), as
-     16-bit was its own step of #42.
-   - (b) Both in v1: a larger first release.
-   - (c) Refuse components indefinitely (they are analysis output, not
-     slides).
-2. **`Metadata.Magnification`.** The LuCa scan used a 10x objective
-   (`Objective`), recorded as a 20x scan resolution (`ScanResolution`
-   `Magnification`), at 0.5 µm per pixel; the H&E scans say 20 in both.
-   - **(a) The scan resolution's `Magnification`** (recommended): it agrees
-     with the pixel size, which is what a viewer uses magnification for;
-     the objective goes into properties.
-   - (b) The objective, as Bio-Formats reports it (and as wsireader reports
-     the OME-TIFF it wrote): 10 for LuCa.
+1. **Whole-slide scans only.** inForm component exports (float32) are
+   refused with a clear error; no float32 pixel format is planned.
+2. **`Metadata.Magnification` is the scan resolution's `Magnification`**
+   (20 for every sample): it goes with the pixel size. The objective
+   (`Objective`, 10x for LuCa, which Bio-Formats reports) goes into
+   properties. Chosen by default (the user didn't pick); a one-line change
+   if wanted.
