@@ -153,12 +153,23 @@ func (e Entry) decodeASCII(b *byteReader, cell []byte) (string, error) {
 	return strings.TrimRight(string(data), "\x00"), nil
 }
 
-// decodeRational reads the uint32 numerator/denominator pairs.
+// decodeRational reads the uint32 numerator/denominator pairs. A BigTIFF
+// entry holds one rational in its 8-byte cell (XResolution in the LuCa
+// QPTIFF scan); that cell used to be read as an offset, so every such tag
+// read as missing.
 func (e Entry) decodeRational(b *byteReader) ([][2]uint32, error) {
 	n := int64(e.Count) * 8
-	buf, err := b.bytes(int64(e.valueOrOffset), int(n))
-	if err != nil {
-		return nil, err
+	var buf []byte
+	if e.fitsInline() {
+		buf = e.valueBytes[:n]
+	} else {
+		if n > int64(^uint(0)>>1) {
+			return nil, fmt.Errorf("tiff: tag %d: value size %d exceeds platform int range", e.Tag, n)
+		}
+		var err error
+		if buf, err = b.bytes(int64(e.valueOrOffset), int(n)); err != nil {
+			return nil, err
+		}
 	}
 	out := make([][2]uint32, 0, e.Count)
 	for i := uint64(0); i < e.Count; i++ {
