@@ -78,11 +78,12 @@ access is about 4% slower. Decoded-pixel reads (`DecodedTile`, `ReadRegion`,
 
 ## What's not supported
 
-None of our 3 local NDPI fixtures (`CMU-1.ndpi`, `OS-2.ndpi`, `Hamamatsu-1.ndpi`) hits any unsupported path. Documented limitations:
+None of the 22 NDPI files measured for #94 (4 scanner models; the 4 public ones in `sample_files/ndpi` and 18 local-only) hits any unsupported path: each stores one level page per size, every one at focal offset 0. Documented limitations:
 
 | Capability | Status |
 |---|---|
-| Multi-Z / multi-T NDPI files | ❌ — wsireader targets 2D pathology slides only. When several pages share the top magnification, Hamamatsu's viewer is reported to take the one with the smallest \|ZOffsetFromSlideCenter\| (65424) as the base plane; unmeasured, as no sample has more than one plane (#12) |
+| Focal planes (Z-stacks) | ❌ **Refused at open** (#94) until a sample shows how they are stored (#12). tifffile makes level pages of one shape and encoding (its page hash) a Z axis, with ZOffsetFromSlideCenter (65424, nm) as each plane's offset; this reader would read each one as another level. So when two or more pages with `Magnification` > 0 share a size (at least wherever tifffile would build a Z axis), open fails with an error wrapping `ErrUnsupportedFormat` that names the size and each page's offset, whether or not the offsets differ. A nonzero offset on its own isn't refused. Hamamatsu's viewer is reported to take the plane with the smallest \|ZOffsetFromSlideCenter\| as the base plane; unmeasured |
+| Multi-T NDPI files | ❌ — no sample |
 
 ## Parity
 

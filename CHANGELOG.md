@@ -37,6 +37,19 @@ is archived.
     `edf_focal_plane_spacing_microns`; Python's `Pyramid` gains the same
     two attributes.
 
+### Changed
+
+- **NDPI focal planes are refused at open** (#94). An NDPI with two or
+  more level pages (`Magnification` > 0) of one size would open as a
+  pyramid with extra, bogus levels, one per focal plane, and nothing would
+  report it; wsitools' `convert` would write them out as levels. tifffile
+  makes such pages (one shape and encoding) a Z axis; the guard refuses at
+  least wherever it would. Until a sample shows how NDPI stores focal planes (#12),
+  open now fails with an error wrapping `ErrUnsupportedFormat` that names
+  the size and each page's ZOffsetFromSlideCenter (65424). A nonzero
+  offset on its own isn't refused. All 22 NDPI files measured (4 scanner
+  models) store one level page per size and open unchanged.
+
 ## [0.87.0] — 2026-12-18
 
 ### Added
