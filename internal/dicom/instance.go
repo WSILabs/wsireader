@@ -77,6 +77,11 @@ type Instance struct {
 	// separately (PS3.3 C.8.12.4, the notes under each).
 	EDFFocalPlanes        int
 	EDFFocalPlaneDistance float64
+	// HasEDFFocalPlanes and HasEDFFocalPlaneDistance report that the
+	// attribute is present with a value, as Type 1C requires when
+	// ExtendedDepthOfField is YES; Validate reports one missing.
+	HasEDFFocalPlanes        bool
+	HasEDFFocalPlaneDistance bool
 	// SpacingBetweenSlices (0018,0088, mm) from the shared Pixel Measures:
 	// the distance between the image's focal planes. 0 when absent.
 	SpacingBetweenSlices float64
@@ -275,6 +280,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.ExtendedDepthOfField = cleanStr(firstStr(ds, tag.Tag{Group: 0x0048, Element: 0x0012})) == "YES"
 	in.EDFFocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0013})
 	in.EDFFocalPlaneDistance = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0014})
+	in.HasEDFFocalPlanes = hasNumber(ds, tag.Tag{Group: 0x0048, Element: 0x0013})
+	in.HasEDFFocalPlaneDistance = hasNumber(ds, tag.Tag{Group: 0x0048, Element: 0x0014})
 	in.SpacingBetweenSlices = nestedDS(ds, tag.Tag{Group: 0x0018, Element: 0x0088})
 	in.OpticalPathIDs = parseOpticalPathIDs(ds)
 	in.OpticalPaths = parseOpticalPaths(ds)
@@ -487,6 +494,25 @@ func firstInt(ds dicom.Dataset, t tag.Tag) int {
 		return v[0]
 	}
 	return 0
+}
+
+// hasNumber reports whether ds holds the top-level numeric element t with
+// at least one value: present and not empty, as a Type 1 attribute must be
+// (PS3.5 §7.4.1).
+func hasNumber(ds dicom.Dataset, t tag.Tag) bool {
+	e, err := ds.FindElementByTag(t)
+	if err != nil {
+		return false
+	}
+	switch v := e.Value.GetValue().(type) {
+	case []int:
+		return len(v) > 0
+	case []float64:
+		return len(v) > 0
+	case []float32:
+		return len(v) > 0
+	}
+	return false
 }
 
 // firstFL returns the first value of a top-level FL/FD element, or 0.
