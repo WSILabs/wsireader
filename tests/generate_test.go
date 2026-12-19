@@ -210,7 +210,7 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 				out.SampledTileSHA256 = make(map[string]tests.SampledTile)
 			}
 			for _, p := range positions {
-				h, err := tests.TileHash(&lvl, p.X, p.Y)
+				h, err := tests.TileHash(tiler, &lvl, p.X, p.Y)
 				if err != nil {
 					return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", p.X, p.Y, imageIdx, i, err)
 				}
@@ -222,7 +222,7 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 		} else {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					h, err := tests.TileHash(&lvl, x, y)
+					h, err := tests.TileHash(tiler, &lvl, x, y)
 					if err != nil {
 						return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", x, y, imageIdx, i, err)
 					}

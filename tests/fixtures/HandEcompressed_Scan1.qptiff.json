@@ -264,43 +264,43 @@
       "reason": "bottom-right corner; OOB fill in both axes"
     },
     "4:0:0": {
-      "sha256": "336c9a9966f5c3bb15a9e2826fd9b1118c6429190060c9999c56b4b5e914a93f",
+      "sha256": "decoded:7228c7f16db59ee26eb3e4b4889d0d20087514e963f59353486244958c86959b",
       "reason": "top-left corner"
     },
     "4:0:3": {
-      "sha256": "03ca3961fb79512372f429ca3b5d70a2c8895f690a42f2abc78f994b0920feb4",
+      "sha256": "decoded:6c183139f272826458469e5842eae1501f2039b275d4fdf1f38fd5927459eb5c",
       "reason": "bottom-left corner; OOB fill in y"
     },
     "4:1:1": {
-      "sha256": "6dd79c055092165cd6a24e4540181b66503bb07cfae562b7e345e54d38150cfb",
+      "sha256": "decoded:d983bdc915f4eef791beb02ee5eff8bfb5ab30a6d7f3ca96673e401d751bf4c9",
       "reason": "interior diagonal q1"
     },
     "4:1:2": {
-      "sha256": "582d85d7cd189893fdfae2c229c6f3ba076d4877930122a2e34fe2051ff4c479",
+      "sha256": "decoded:0ab2ebe7307a14f5cde78e93c0d7274e62f98899db119068cb7460e28f954465",
       "reason": "near-left mid-row"
     },
     "4:2:1": {
-      "sha256": "2d9250158797cb77461f09b4b841b708011b3c44095659b9d143b9a4239b2c15",
+      "sha256": "decoded:5b2e72b59d37da6028872d68188388f78b89b2a713f6510c2e30feb8c5586108",
       "reason": "near-top mid-column"
     },
     "4:2:2": {
-      "sha256": "2debc50a7a9fd801312ffb375cb979afd3f16be85e3283f79cfa877a4917ecf7",
+      "sha256": "decoded:c47abf7b5f2a06451543975b3b9fe30bb260a8ac833d28e202639e05b6700656",
       "reason": "interior diagonal q2 (center)"
     },
     "4:2:3": {
-      "sha256": "e74eb4010fb5bf2f8fa211952d1b15a10ec1d2d0c7aa3bb433756799e134d440",
+      "sha256": "decoded:0c0531bf9bff1bc208ed5639f6b4bb6dbd16fb8a477a7d5430e480b18b062bc2",
       "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
     },
     "4:3:0": {
-      "sha256": "39fceaaa5af3dace3eeda6a5ce2486c8709594327d7ac1bc0357e6c2e156ea2b",
+      "sha256": "decoded:18d533c5a7a13ab7143a195c622be8751cf3158e6f0585f81dc78f6eda900129",
       "reason": "top-right corner; OOB fill in x"
     },
     "4:3:2": {
-      "sha256": "55a134dff0395516a19e0abe2cc6ef597c174130b125560240017c0d3588511b",
+      "sha256": "decoded:77e6c8f6b154b9912f390324c41f591fd64c04fabc2e21f956c3bbe5e56c97f8",
       "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
     },
     "4:3:3": {
-      "sha256": "6b6739af394b9e4d3601cef99b8a040cb89fde8b8c655128f95ace20b7da4ced",
+      "sha256": "decoded:c2c476b5e3f59753664a45f45cac4beb93f37e11e31d159ea6df2be4f91433da",
       "reason": "bottom-right corner; OOB fill in both axes"
     }
   },

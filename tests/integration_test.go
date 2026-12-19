@@ -364,7 +364,7 @@ func checkLevels(
 		if len(fixTileSHA) > 0 {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					got, err := tests.TileHash(&lvl, x, y)
+					got, err := tests.TileHash(tiler, &lvl, x, y)
 					testutil.SkipIfNoDecode(t, err)
 					if err != nil {
 						t.Errorf("%sImageRawTile(%d,%d) level %d: %v", labelPrefix, x, y, i, err)
@@ -388,7 +388,7 @@ func checkLevels(
 		for i, lvl := range levels {
 			positions := tests.SamplePositions(lvl.Grid, lvl.Size, lvl.TileSize)
 			for _, p := range positions {
-				got, err := tests.TileHash(&lvl, p.X, p.Y)
+				got, err := tests.TileHash(tiler, &lvl, p.X, p.Y)
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Errorf("%ssampled ImageRawTile(%d,%d) level %d: %v", labelPrefix, p.X, p.Y, i, err)
