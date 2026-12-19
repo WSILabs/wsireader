@@ -25,11 +25,12 @@ import (
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/fastpath"
+	"github.com/wsilabs/wsireader/internal/striplevel"
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
-// omeLevel is an internal interface for tile-read dispatch. Both
-// *tiledImage and *oneframe.Image satisfy it. Stored in tiler.levels
+// omeLevel is an internal interface for tile-read dispatch. *tiledImage,
+// *oneframe.Image and *striplevel.Level satisfy it. Stored in tiler.levels
 // as [image][level] for (image, level, tx, ty) dispatch.
 type omeLevel interface {
 	Tile(x, y int) ([]byte, error)
@@ -138,7 +139,7 @@ func levelPagesOf(file *tiff.File, basePage *tiff.Page) ([]*tiff.Page, error) {
 // tile-read engine slice, both in page order.
 // Dispatches per-page on TileWidth: tiled pages → tiledImage,
 // non-tiled JPEG pages in several strips (#60) and LZW / Deflate /
-// uncompressed strips (#42) → stripImage, other non-tiled pages →
+// uncompressed strips (#42) → striplevel.Level, other non-tiled pages →
 // oneframe.Image.
 func buildLevels(
 	file *tiff.File,
@@ -146,7 +147,7 @@ func buildLevels(
 	baseSize wsireader.Size,
 	baseMPP wsireader.MPP,
 	oneFrameTileSize wsireader.Size,
-	strips *stripCache,
+	strips *striplevel.Cache,
 ) ([]wsireader.Level, []omeLevel, error) {
 	valueLevels := make([]wsireader.Level, 0, len(pages))
 	engines := make([]omeLevel, 0, len(pages))
@@ -168,19 +169,19 @@ func buildLevels(
 				Downsample:  float64(baseSize.W) / float64(ti.size.W),
 			})
 			engines = append(engines, ti)
-		} else if isMultiStripJPEG(p) || isRawStrips(p) {
-			si, err := newStripImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), strips)
+		} else if striplevel.IsMultiStripJPEG(p) || striplevel.IsRawStrips(p, checkIntensityPalette) {
+			si, err := striplevel.New(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), strips)
 			if err != nil {
 				return nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
 			}
 			valueLevels = append(valueLevels, wsireader.Level{
-				Index:       si.index,
-				Size:        si.size,
-				TileSize:    si.tileSize,
-				Grid:        si.grid,
-				Compression: si.compression(),
-				MPP:         si.mpp,
-				Downsample:  float64(baseSize.W) / float64(si.size.W),
+				Index:       si.Index(),
+				Size:        si.Size(),
+				TileSize:    si.TileSize(),
+				Grid:        si.Grid(),
+				Compression: si.Compression(),
+				MPP:         si.MPP(),
+				Downsample:  float64(baseSize.W) / float64(si.Size().W),
 			})
 			engines = append(engines, si)
 		} else {
@@ -240,17 +241,17 @@ type tiler struct {
 	// file is retained for Validate; may be nil for unit-test tilers.
 	file *tiff.File
 
-	// strips is the cache of assembled strip levels the stripImage levels
-	// share; nil for unit-test tilers.
-	strips *stripCache
+	// strips is the cache of assembled strip levels the striplevel.Level
+	// levels share; nil for unit-test tilers.
+	strips *striplevel.Cache
 }
 
 // SetReadBudget sizes the cache of assembled strip levels to
-// 1/stripCacheShare of the Slide's read memory budget
+// 1/striplevel.CacheShare of the Slide's read memory budget
 // (wsireader.WithMemoryBudget). The Slide calls it once at open.
 func (t *tiler) SetReadBudget(bytes int64) {
 	if t.strips != nil && bytes > 0 {
-		t.strips.setMaxBytes(bytes / stripCacheShare)
+		t.strips.SetMaxBytes(bytes / striplevel.CacheShare)
 	}
 }
 
@@ -404,17 +405,22 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	return 0, off, n, err
 }
 
-// ImageDecodedTile decodes strip levels (stripImage) from their assembled
-// pixels, exactly; other levels decline (fastpath.ErrUnsupported) and take
-// the raw-tile path.
+// ImageDecodedTile decodes strip levels (striplevel.Level) from their
+// assembled pixels, exactly; other levels decline (fastpath.ErrUnsupported)
+// and take the raw-tile path. A pixel-format error reads "ome: strip level:
+// …", as it did before the strip levels moved to internal/striplevel.
 func (t *tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	eng, err := t.engine(image, level)
 	if err != nil {
 		return nil, err
 	}
-	si, ok := eng.(*stripImage)
+	si, ok := eng.(*striplevel.Level)
 	if !ok {
 		return nil, fastpath.ErrUnsupported
 	}
-	return si.decodedTile(tx, ty, opts)
+	img, err := si.DecodedTile(tx, ty, opts)
+	if _, ok := err.(*striplevel.PixelFormatError); ok {
+		return nil, fmt.Errorf("ome: %w", err)
+	}
+	return img, err
 }

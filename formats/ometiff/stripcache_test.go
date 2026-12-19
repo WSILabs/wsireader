@@ -4,102 +4,19 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"sync"
-	"sync/atomic"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/format"
+	"github.com/wsilabs/wsireader/internal/striplevel"
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
-func grayLoad(n int, calls *atomic.Int32) func() (*decoder.Image, error) {
-	return func() (*decoder.Image, error) {
-		calls.Add(1)
-		return decoder.NewImageFormat(n, 1, decoder.Gray8), nil
-	}
-}
-
-// Least recently used levels go first; an evicted level loads again.
-func TestStripCacheEvictsLRU(t *testing.T) {
-	c := newStripCache(100)
-	a, b, d := &stripImage{}, &stripImage{}, &stripImage{}
-	var la, lb, ld atomic.Int32
-	c.get(a, grayLoad(40, &la))
-	c.get(b, grayLoad(40, &lb))
-	c.get(a, grayLoad(40, &la)) // a is now the most recent
-	c.get(d, grayLoad(40, &ld)) // 120 > 100: b goes
-	if got := c.residentBytes(); got != 80 {
-		t.Errorf("resident %d bytes, want 80", got)
-	}
-	c.get(a, grayLoad(40, &la))
-	c.get(b, grayLoad(40, &lb))
-	if la.Load() != 1 || lb.Load() != 2 || ld.Load() != 1 {
-		t.Errorf("loads a %d b %d d %d, want 1, 2, 1", la.Load(), lb.Load(), ld.Load())
-	}
-	c.setMaxBytes(40)
-	if got := c.residentBytes(); got != 40 {
-		t.Errorf("after shrinking: resident %d bytes, want 40", got)
-	}
-}
-
-// A level larger than the cache is kept alone rather than reassembled for
-// every read.
-func TestStripCacheOversizeKeptAlone(t *testing.T) {
-	c := newStripCache(10)
-	a, b := &stripImage{}, &stripImage{}
-	var la, lb atomic.Int32
-	c.get(a, grayLoad(40, &la))
-	c.get(a, grayLoad(40, &la))
-	if la.Load() != 1 || c.residentBytes() != 40 {
-		t.Errorf("loads %d, resident %d; want 1 and 40", la.Load(), c.residentBytes())
-	}
-	c.get(b, grayLoad(30, &lb))
-	if c.residentBytes() != 30 {
-		t.Errorf("resident %d, want only the newest level's 30", c.residentBytes())
-	}
-}
-
-// Concurrent misses share one load; a failed load isn't kept.
-func TestStripCacheSharedLoadAndErrors(t *testing.T) {
-	c := newStripCache(1 << 20)
-	a := &stripImage{}
-	var calls atomic.Int32
-	slow := func() (*decoder.Image, error) {
-		calls.Add(1)
-		time.Sleep(20 * time.Millisecond)
-		return decoder.NewImageFormat(8, 8, decoder.Gray8), nil
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if img, err := c.get(a, slow); err != nil || img == nil {
-				t.Errorf("get: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	if calls.Load() != 1 {
-		t.Errorf("%d loads, want 1", calls.Load())
-	}
-
-	b := &stripImage{}
-	boom := errors.New("boom")
-	var fails atomic.Int32
-	fail := func() (*decoder.Image, error) { fails.Add(1); return nil, boom }
-	for i := 0; i < 2; i++ {
-		if _, err := c.get(b, fail); !errors.Is(err, boom) {
-			t.Errorf("err = %v, want boom", err)
-		}
-	}
-	if fails.Load() != 2 {
-		t.Errorf("%d failed loads, want 2 (errors aren't kept)", fails.Load())
-	}
-}
+// The strip cache's own unit tests are in internal/striplevel; these check
+// that the OME reader puts its strip levels on one cache sized by its read
+// budget.
 
 // openZStackTiler opens palette-zstack.ome.tif (every level in strips) as
 // the OME reader itself.
@@ -124,9 +41,9 @@ func openZStackTiler(t *testing.T) *tiler {
 // and its entry reused by later reads.
 func TestStripLevelsUseCache(t *testing.T) {
 	tl := openZStackTiler(t)
-	si, ok := tl.levels[0][0].(*stripImage)
-	if !ok || si.cache != tl.strips {
-		t.Fatalf("plane 0 level 0 is %T, not a stripImage on the tiler's cache", tl.levels[0][0])
+	si, ok := tl.levels[0][0].(*striplevel.Level)
+	if !ok || tl.strips == nil {
+		t.Fatalf("plane 0 level 0 is %T, not a striplevel.Level (tiler's cache %p)", tl.levels[0][0], tl.strips)
 	}
 	read := func() {
 		if _, err := tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{}); err != nil {
@@ -134,17 +51,14 @@ func TestStripLevelsUseCache(t *testing.T) {
 		}
 	}
 	read()
-	tl.strips.mu.Lock()
-	e := tl.strips.entries[si]
-	tl.strips.mu.Unlock()
-	if e == nil || e.pixels == nil || tl.strips.residentBytes() != 40*30 {
-		t.Fatalf("after one read: entry %v, %d bytes resident; want the 40 × 30 level cached", e, tl.strips.residentBytes())
+	// The level's pixels are in the tiler's cache only if the level is on
+	// that cache (a level on a cache of its own leaves the tiler's empty).
+	px := tl.strips.Cached(si)
+	if px == nil || tl.strips.ResidentBytes() != 40*30 {
+		t.Fatalf("after one read: cached pixels %v, %d bytes resident; want the 40 × 30 level cached on the tiler's cache", px != nil, tl.strips.ResidentBytes())
 	}
 	read()
-	tl.strips.mu.Lock()
-	again := tl.strips.entries[si]
-	tl.strips.mu.Unlock()
-	if again != e {
+	if again := tl.strips.Cached(si); again != px {
 		t.Error("a second read assembled the level again")
 	}
 }
@@ -154,13 +68,13 @@ func TestStripLevelsUseCache(t *testing.T) {
 // at most the budget's share, and the cache holds the latest levels.
 func TestStripCacheFollowsReadBudget(t *testing.T) {
 	tl := openZStackTiler(t)
-	tl.SetReadBudget(2500 * stripCacheShare)
+	tl.SetReadBudget(2500 * striplevel.CacheShare)
 	for id := range tl.levels {
 		for lv := range tl.levels[id] {
 			if _, err := tl.ImageDecodedTile(id, lv, 0, 0, decoder.DecodeOptions{}); err != nil {
 				t.Fatalf("plane %d level %d: %v", id, lv, err)
 			}
-			if got := tl.strips.residentBytes(); got > 2500 || got == 0 {
+			if got := tl.strips.ResidentBytes(); got > 2500 || got == 0 {
 				t.Fatalf("after plane %d level %d: %d bytes resident, want 1–2500", id, lv, got)
 			}
 		}
@@ -191,10 +105,31 @@ func TestReadBudgetReachesStripCache(t *testing.T) {
 	if tl == nil {
 		t.Fatal("no OME tiler behind the slide")
 	}
-	tl.strips.mu.Lock()
-	got := tl.strips.maxBytes
-	tl.strips.mu.Unlock()
-	if got != budget/stripCacheShare {
-		t.Errorf("cache holds %d bytes, want %d (1/%d of the budget)", got, budget/stripCacheShare, stripCacheShare)
+	got := tl.strips.MaxBytes()
+	if got != budget/striplevel.CacheShare {
+		t.Errorf("cache holds %d bytes, want %d (1/%d of the budget)", got, budget/striplevel.CacheShare, striplevel.CacheShare)
+	}
+}
+
+// A strip level's pixel-format error keeps the text it had while the strip
+// levels were OME's: "ome: strip level: …", the cause still reachable.
+func TestStripLevelPixelFormatErrorText(t *testing.T) {
+	tl := openZStackTiler(t)
+	_, err := tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{Format: decoder.Gray16})
+	if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) || !strings.HasPrefix(err.Error(), "ome: strip level: ") {
+		t.Errorf("Gray16 from a Gray8 strip level: %v; want ErrUnsupportedPixelFormat reading \"ome: strip level: …\"", err)
+	}
+	var pe *striplevel.PixelFormatError
+	if !errors.As(err, &pe) {
+		t.Errorf("%T doesn't wrap a *striplevel.PixelFormatError", err)
+	}
+	// Errors that weren't prefixed aren't now.
+	_, err = tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{Scale: 3})
+	if err != decoder.ErrUnsupportedScale {
+		t.Errorf("Scale 3: %v, want the bare ErrUnsupportedScale", err)
+	}
+	var te *wsireader.TileError
+	if _, err = tl.ImageDecodedTile(0, 0, 99, 0, decoder.DecodeOptions{}); !errors.As(err, &te) || strings.HasPrefix(err.Error(), "ome:") {
+		t.Errorf("out of grid: %v, want an unprefixed *wsireader.TileError", err)
 	}
 }

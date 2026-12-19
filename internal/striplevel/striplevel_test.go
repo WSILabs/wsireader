@@ -1,4 +1,4 @@
-package ometiff
+package striplevel
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/jpeg"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -126,11 +127,11 @@ func TestStripImagePlanar(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := tf.Pages()[0]
-	if !isMultiStripJPEG(p) {
-		t.Fatal("isMultiStripJPEG = false")
+	if !IsMultiStripJPEG(p) {
+		t.Fatal("IsMultiStripJPEG = false")
 	}
 	tile := wsireader.Size{W: 32, H: 32}
-	si, err := newStripImage(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file), nil)
+	si, err := New(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestStripImagePlanar(t *testing.T) {
 		t.Fatalf("grid %v pyramid index %d, want 2x1 and 2", si.grid, si.pyrIndex)
 	}
 	for tx := 0; tx < 2; tx++ {
-		img, err := si.decodedTile(tx, 0, decoder.DecodeOptions{Format: decoder.RGB8})
+		img, err := si.DecodedTile(tx, 0, decoder.DecodeOptions{Format: decoder.RGB8})
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
 			t.Fatal(err)
@@ -240,15 +241,15 @@ func TestStripImageRaw(t *testing.T) {
 						t.Fatal(err)
 					}
 					p := tf.Pages()[0]
-					if !isRawStrips(p) || isMultiStripJPEG(p) {
-						t.Fatalf("%s: isRawStrips %v isMultiStripJPEG %v", name, isRawStrips(p), isMultiStripJPEG(p))
+					if !IsRawStrips(p, nil) || IsMultiStripJPEG(p) {
+						t.Fatalf("%s: IsRawStrips %v IsMultiStripJPEG %v", name, IsRawStrips(p, nil), IsMultiStripJPEG(p))
 					}
-					si, err := newStripImage(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), nil)
+					si, err := New(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), nil)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if si.compression() != wsireader.CompressionLZW || si.grid != (wsireader.Size{W: 2, H: 2}) {
-						t.Fatalf("%s: %v grid %v", name, si.compression(), si.grid)
+					if si.Compression() != wsireader.CompressionLZW || si.grid != (wsireader.Size{W: 2, H: 2}) {
+						t.Fatalf("%s: %v grid %v", name, si.Compression(), si.grid)
 					}
 					checkRawStripTiles(t, name, si, pixels, w, h, spp, tile)
 				}
@@ -257,7 +258,7 @@ func TestStripImageRaw(t *testing.T) {
 	}
 }
 
-func checkRawStripTiles(t *testing.T, name string, si *stripImage, pixels []byte, w, h, spp int, tile wsireader.Size) {
+func checkRawStripTiles(t *testing.T, name string, si *Level, pixels []byte, w, h, spp int, tile wsireader.Size) {
 	t.Helper()
 	native := decoder.Gray8
 	bg := byte(0)
@@ -283,9 +284,9 @@ func checkRawStripTiles(t *testing.T, name string, si *stripImage, pixels []byte
 					}
 				}
 			}
-			img, err := si.decodedTile(tx, ty, decoder.DecodeOptions{})
+			img, err := si.DecodedTile(tx, ty, decoder.DecodeOptions{})
 			if err != nil {
-				t.Fatalf("%s: decodedTile(%d,%d): %v", name, tx, ty, err)
+				t.Fatalf("%s: DecodedTile(%d,%d): %v", name, tx, ty, err)
 			}
 			if img.Format != native || !bytes.Equal(img.Pix, want) {
 				t.Fatalf("%s: tile (%d,%d) %v differs from the stored pixels", name, tx, ty, img.Format)
@@ -304,12 +305,12 @@ func checkRawStripTiles(t *testing.T, name string, si *stripImage, pixels []byte
 				t.Fatalf("%s: raw tile (%d,%d) doesn't decode to the tile's pixels (%v)", name, tx, ty, err)
 			}
 			// Widened reads, into a caller's Dst too.
-			rgba, err := si.decodedTile(tx, ty, decoder.DecodeOptions{Format: decoder.RGBA8})
+			rgba, err := si.DecodedTile(tx, ty, decoder.DecodeOptions{Format: decoder.RGBA8})
 			if err != nil {
 				t.Fatal(err)
 			}
 			dst := decoder.NewImageFormat(tile.W, tile.H, decoder.RGBA8)
-			out, err := si.decodedTile(tx, ty, decoder.DecodeOptions{Format: decoder.RGBA8, Dst: dst})
+			out, err := si.DecodedTile(tx, ty, decoder.DecodeOptions{Format: decoder.RGBA8, Dst: dst})
 			if err != nil || out != dst || !bytes.Equal(dst.Pix, rgba.Pix) {
 				t.Fatalf("%s: RGBA8 into Dst: %v, wrote Dst %v", name, err, out == dst)
 			}
@@ -326,13 +327,21 @@ func checkRawStripTiles(t *testing.T, name string, si *stripImage, pixels []byte
 			}
 		}
 	}
-	if _, err := si.decodedTile(0, 0, decoder.DecodeOptions{Format: decoder.Gray16}); !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
+	_, err := si.DecodedTile(0, 0, decoder.DecodeOptions{Format: decoder.Gray16})
+	if !errors.Is(err, decoder.ErrUnsupportedPixelFormat) {
 		t.Errorf("%s: Gray16: %v, want ErrUnsupportedPixelFormat", name, err)
+	}
+	// A reader prefixes its name to a *PixelFormatError (OME: "ome: strip
+	// level: …"), so the message must start with "strip level: ".
+	var pe *PixelFormatError
+	if !errors.As(err, &pe) || !strings.HasPrefix(err.Error(), "strip level: ") {
+		t.Errorf("%s: Gray16: %T %q, want a *PixelFormatError reading \"strip level: …\"", name, err, err)
 	}
 }
 
-// Pages stripImage can't assemble keep the path they had: planar RGB, other
-// bit depths, palette, WhiteIsZero and floating-point samples.
+// Pages Level can't assemble keep the path they had: planar RGB, other
+// bit depths, palette (unless the reader's paletteOK accepts it),
+// WhiteIsZero and floating-point samples.
 func TestIsRawStrips(t *testing.T) {
 	base := func() []tiffEntry {
 		return []tiffEntry{
@@ -349,31 +358,36 @@ func TestIsRawStrips(t *testing.T) {
 		}
 		return append(es, tiffEntry{tag, 3, vals})
 	}
+	accept := func(*tiff.Page) error { return nil }
+	refuse := func(*tiff.Page) error { return errors.New("not an intensity ramp") }
 	for _, c := range []struct {
-		name    string
-		entries []tiffEntry
-		want    bool
+		name      string
+		entries   []tiffEntry
+		paletteOK func(*tiff.Page) error
+		want      bool
 	}{
-		{"gray LZW", base(), true},
-		{"gray Deflate", set(base(), 259, 8), true},
-		{"gray Adobe Deflate", set(base(), 259, 32946), true},
-		{"gray uncompressed", set(base(), 259, 1), true},
-		{"RGB chunky", set(set(set(base(), 277, 3), 258, 8, 8, 8), 262, 2), true},
-		{"RGB planar", set(set(set(set(base(), 277, 3), 258, 8, 8, 8), 262, 2), 284, 2), false},
-		{"JPEG", set(base(), 259, 7), false},
-		{"16-bit", set(base(), 258, 16), false},
-		{"palette", set(base(), 262, 3), false},
-		{"WhiteIsZero", set(base(), 262, 0), false},
-		{"signed", set(base(), 339, 2), false},
-		{"floating-point predictor", set(base(), 317, 3), false},
+		{"gray LZW", base(), nil, true},
+		{"gray Deflate", set(base(), 259, 8), nil, true},
+		{"gray Adobe Deflate", set(base(), 259, 32946), nil, true},
+		{"gray uncompressed", set(base(), 259, 1), nil, true},
+		{"RGB chunky", set(set(set(base(), 277, 3), 258, 8, 8, 8), 262, 2), nil, true},
+		{"RGB planar", set(set(set(set(base(), 277, 3), 258, 8, 8, 8), 262, 2), 284, 2), nil, false},
+		{"JPEG", set(base(), 259, 7), nil, false},
+		{"16-bit", set(base(), 258, 16), nil, false},
+		{"palette", set(base(), 262, 3), nil, false},
+		{"palette, paletteOK refuses", set(base(), 262, 3), refuse, false},
+		{"palette, paletteOK accepts", set(base(), 262, 3), accept, true},
+		{"WhiteIsZero", set(base(), 262, 0), accept, false},
+		{"signed", set(base(), 339, 2), nil, false},
+		{"floating-point predictor", set(base(), 317, 3), nil, false},
 	} {
 		file := stripTIFF(c.entries, [][]byte{make([]byte, 8)})
 		tf, err := tiff.Open(bytes.NewReader(file), int64(len(file)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := isRawStrips(tf.Pages()[0]); got != c.want {
-			t.Errorf("%s: isRawStrips = %v, want %v", c.name, got, c.want)
+		if got := IsRawStrips(tf.Pages()[0], c.paletteOK); got != c.want {
+			t.Errorf("%s: IsRawStrips = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

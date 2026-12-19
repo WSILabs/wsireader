@@ -230,10 +230,10 @@ Matches upstream Python opentile. SZI/DZI is the exception — its readers retur
 
 ## Strip-based (non-tiled) levels — the OneFrame boundary
 
-The reader dispatches **per page** on `TileWidth`: a page with `TileWidth` → `tiledImage`; a page without, stored as several JPEG strips (#60) or as LZW / Deflate / uncompressed strips (#42) → `stripImage`; any other page without → `internal/oneframe.Image`. So a pyramid may mix tiled and strip-based levels, and strip-based levels read fine — within two boundaries worth knowing:
+The reader dispatches **per page** on `TileWidth`: a page with `TileWidth` → `tiledImage`; a page without, stored as several JPEG strips (#60) or as LZW / Deflate / uncompressed strips (#42) → `striplevel.Level` (`internal/striplevel`); any other page without → `internal/oneframe.Image`. So a pyramid may mix tiled and strip-based levels, and strip-based levels read fine — within two boundaries worth knowing:
 
-- **`internal/oneframe` is JPEG-only**, and serves a tile by decoding the **entire level** to a padded full-frame JPEG (cached per level) and lossless-cropping the tile out of it. That is cheap for small upper levels (the usual OneFrame case) but **decodes the whole frame to serve one tile** — expensive for a large strip-based *base* level. It takes single-strip JPEG levels; multi-strip JPEG and raw strip levels go to `stripImage` instead.
-- **The OneFrame and strip tile size is derived from the first main pyramid's base `TileWidth`** (mirroring upstream's `defaultOneFrameTileSize`), or from the pyramid's own base when the first one's isn't tiled. Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based brightfield pyramid (non-tiled base page, and no tiled first pyramid to take a tile size from) is rejected at `Open`** with *"base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure. Since #42 step 5 a **channel or Z pyramid** stored only in strips (retina_large) opens instead, wherever it sits in the file, with the caller's `WithTileSize` or 512 × 512 (`stripTileSize`): its levels are all raw strips, which `stripImage` assembles, and no brightfield sample of this kind exists to say how one should open.
+- **`internal/oneframe` is JPEG-only**, and serves a tile by decoding the **entire level** to a padded full-frame JPEG (cached per level) and lossless-cropping the tile out of it. That is cheap for small upper levels (the usual OneFrame case) but **decodes the whole frame to serve one tile** — expensive for a large strip-based *base* level. It takes single-strip JPEG levels; multi-strip JPEG and raw strip levels go to `striplevel.Level` instead.
+- **The OneFrame and strip tile size is derived from the first main pyramid's base `TileWidth`** (mirroring upstream's `defaultOneFrameTileSize`), or from the pyramid's own base when the first one's isn't tiled. Consequently a *mixed* file — **tiled base + strip-based SubIFD levels** — is readable, but a **pure strip-based brightfield pyramid (non-tiled base page, and no tiled first pyramid to take a tile size from) is rejected at `Open`** with *"base page has no TileWidth — cannot default OneFrame tile size"*. This is an intentional, pinned boundary, not a silent failure. Since #42 step 5 a **channel or Z pyramid** stored only in strips (retina_large) opens instead, wherever it sits in the file, with the caller's `WithTileSize` or 512 × 512 (`stripTileSize`): its levels are all raw strips, which `striplevel.Level` assembles, and no brightfield sample of this kind exists to say how one should open.
 
 Both paths are covered end-to-end by a synthetic in-tree fixture in `ometiff_strip_oneframe_test.go` (`TestOMEStripBasedOneFrameLevel` for the mixed/readable case, `TestOMEStripOnlyBaseRejected` for the boundary).
 
@@ -243,7 +243,7 @@ Both paths are covered end-to-end by a synthetic in-tree fixture in `ometiff_str
 
 LuCa-7color stores levels 3–5 of each channel as LZW strips of one row each
 (level 3: 4,320 strips). Since #42 step 1, a non-tiled level stored as
-uncompressed, LZW or Deflate strips goes through `stripImage`, as JPEG strip
+uncompressed, LZW or Deflate strips goes through `striplevel.Level`, as JPEG strip
 levels do (#60). It takes 8-bit unsigned samples, either one (black as
 zero, or a palette of intensities as in [Focal planes](#focal-planes)) or
 three interleaved RGB, with Predictor 1 or 2 and any `RowsPerStrip`. Other raw strip pages, such as planar RGB or other bit
@@ -451,7 +451,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 - Our package: `formats/ometiff/`
 - Public API: `s.Pyramids() []*Pyramid` + `s.Pyramid(i) (*Pyramid, error)` (the `Pyramid` type, added in v0.6; since v0.81.0 a container of planes); `s.Default()` is pyramid 0's plane (channel 0, nominal focal plane).
 - Our metadata accessor: `ometiff.MetadataOf(wsireader.Tiler) (*OMEMetadata, bool)`.
-- Channel planes: `formats/ometiff/series.go` (`planeCounts`, `channelDirs`, `planeDirs`, `checkChannelPage`); strip levels: `formats/ometiff/stripimage.go`; planar strip decoding: `internal/tiffstrip/`.
+- Channel planes: `formats/ometiff/series.go` (`planeCounts`, `channelDirs`, `planeDirs`, `checkChannelPage`); strip levels: `internal/striplevel/` (moved from `formats/ometiff/stripimage.go` in #13); planar strip decoding: `internal/tiffstrip/`.
 - Shared OneFrame machinery: `internal/oneframe/`.
 - Upstream Python: [`opentile/formats/ometiff/`](https://github.com/imi-bigpicture/opentile/tree/main/opentile/formats/ome).
 - OME-XML schema reference: [openmicroscopy.org/Schemas/OME/2016-06](https://www.openmicroscopy.org/Schemas/OME/2016-06/).
