@@ -156,8 +156,13 @@ func (e Entry) decodeASCII(b *byteReader, cell []byte) (string, error) {
 // decodeRational reads the uint32 numerator/denominator pairs. A BigTIFF
 // entry holds one rational in its 8-byte cell (XResolution in the LuCa
 // QPTIFF scan); that cell used to be read as an offset, so every such tag
-// read as missing.
+// read as missing. Only RATIONAL and SRATIONAL entries are decoded: a
+// mistyped entry (XResolution as two SHORTs, say) is an error, not 8 bytes
+// read out of a smaller value.
 func (e Entry) decodeRational(b *byteReader) ([][2]uint32, error) {
+	if e.Type != DTRational && e.Type != DTSRational {
+		return nil, fmt.Errorf("tiff: tag %d: type %d, want RATIONAL or SRATIONAL", e.Tag, e.Type)
+	}
 	n := int64(e.Count) * 8
 	var buf []byte
 	if e.fitsInline() {
