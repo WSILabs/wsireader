@@ -23,15 +23,16 @@ func TestParseEDFProvenance(t *testing.T) {
 			t.Fatalf("%s: %v", e.Name(), err)
 		}
 		n, d := in.EDFFocalPlanes, in.EDFFocalPlaneDistance
+		hasN, hasD := in.HasEDFFocalPlanes, in.HasEDFFocalPlaneDistance
 		if in.ExtendedDepthOfField {
 			edf++
-			if n != 5 || d != 1 {
-				t.Errorf("%s (EDF): %d focal planes %g µm apart, want 5, 1", e.Name(), n, d)
+			if n != 5 || d != 1 || !hasN || !hasD {
+				t.Errorf("%s (EDF): %d focal planes %g µm apart, present %v %v; want 5, 1, both present", e.Name(), n, d, hasN, hasD)
 			}
 		} else {
 			other++
-			if n != 0 || d != 0 {
-				t.Errorf("%s (not EDF): %d focal planes %g µm apart, want 0, 0", e.Name(), n, d)
+			if n != 0 || d != 0 || hasN || hasD {
+				t.Errorf("%s (not EDF): %d focal planes %g µm apart, present %v %v; want neither", e.Name(), n, d, hasN, hasD)
 			}
 		}
 	}

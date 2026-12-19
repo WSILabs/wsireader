@@ -15,6 +15,21 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **`Validate` reports a DICOM EDF image that doesn't say how it was
+  made** (follow-up to #96). PS3.3 C.8.12.4 requires Number of Focal
+  Planes (0048,0013) and Distance Between Focal Planes (0048,0014) when
+  Extended Depth of Field is YES (Type 1C). An instance that says YES
+  without one of them, a level or a label, overview or thumbnail, is a
+  `missing-metadata` Warning naming the file and what it lacks (several at
+  one level, or several associated images, roll up into one finding with a
+  count, naming the first). Reading is unchanged; `EDFFocalPlanes` or
+  `EDFFocalPlaneSpacingMicrons` stays 0 when not every level records it.
+  Only presence is checked: the standard gives no range for the values.
+  Every EDF instance in the local DICOM samples (the 3DHISTECH Z-stack and
+  its crop) records both, so none gets a finding.
+
 ## [0.88.0] — 2026-12-18
 
 ### Added

@@ -1,9 +1,11 @@
 package dicom_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -90,5 +92,115 @@ func TestValidateZeroFilledBasicOffsetTable(t *testing.T) {
 		if string(got[i]) != string(want[i]) {
 			t.Fatalf("zeroed BOT: tile %d differs from the original", i)
 		}
+	}
+}
+
+// Validate reports an EDF instance that lacks Number of Focal Planes or
+// Distance Between Focal Planes (Type 1C when Extended Depth of Field is
+// YES, PS3.3 C.8.12.4), as a missing-metadata Warning. On a copy of the
+// 3DHISTECH crop, where every EDF instance records both, (0048,0013) is
+// cut from the EDF level 0 instance and (0048,0014) from the thumbnail
+// (also EDF). The slide still opens; the EDF pyramid's plane count, no
+// longer recorded on every level, is 0.
+func TestValidateEDFMissing(t *testing.T) {
+	base := os.Getenv("WSIREADER_TESTDIR")
+	if base == "" {
+		t.Skip("WSIREADER_TESTDIR not set")
+	}
+	src := filepath.Join(base, "dicom", "3DHISTECH-ZSTACK-crop")
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Skipf("fixture absent: %v", err)
+	}
+	// Explicit VR little endian headers of the two elements, and their
+	// value lengths (US 2, FL 4).
+	planes := []byte{0x48, 0, 0x13, 0, 'U', 'S', 2, 0}
+	dist := []byte{0x48, 0, 0x14, 0, 'F', 'L', 4, 0}
+	cut := func(b, hdr []byte, n int) []byte {
+		t.Helper()
+		if bytes.Count(b, hdr) != 1 {
+			t.Fatalf("setup: element %x appears %d times", hdr[:4], bytes.Count(b, hdr))
+		}
+		i := bytes.Index(b, hdr)
+		return append(b[:i:i], b[i+len(hdr)+n:]...)
+	}
+
+	dir := t.TempDir()
+	var level0, thumb string
+	level0Cols := 0
+	for _, e := range entries {
+		p := filepath.Join(src, e.Name())
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		in, err := idicom.ParseInstance(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !in.ExtendedDepthOfField || len(in.ImageType) < 3 {
+			continue
+		}
+		switch in.ImageType[2] {
+		case "THUMBNAIL":
+			thumb = e.Name()
+		case "VOLUME":
+			if in.TotalCols > level0Cols {
+				level0, level0Cols = e.Name(), in.TotalCols
+			}
+		}
+	}
+	if level0 == "" || thumb == "" {
+		t.Fatalf("setup: EDF level 0 %q, thumbnail %q", level0, thumb)
+	}
+	patch := func(name string, hdr []byte, n int) {
+		p := filepath.Join(dir, name)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, cut(b, hdr, n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch(level0, planes, 2)
+	patch(thumb, dist, 4)
+
+	r, err := wsireader.ValidateFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type want struct {
+		pyr, level int
+		msg        string
+	}
+	wants := []want{ // findings are ordered by level
+		{-1, -1, "thumbnail (" + filepath.Join(dir, thumb) + "): Extended Depth of Field (0048,0012) is YES without Distance Between Focal Planes (0048,0014), which PS3.3 C.8.12.4 then requires (Type 1C)"},
+		{0, 0, "pyramid 0 level 0 (" + filepath.Join(dir, level0) + "): Extended Depth of Field (0048,0012) is YES without Number of Focal Planes (0048,0013), which PS3.3 C.8.12.4 then requires (Type 1C)"},
+	}
+	var got []want
+	for _, f := range r.Findings {
+		if f.Code != wsireader.CheckMissingMetadata {
+			continue
+		}
+		if f.Severity != wsireader.Warning || f.Count != 1 {
+			t.Errorf("finding %+v: want one Warning", f)
+		}
+		got = append(got, want{f.Pyramid, f.Level, f.Message})
+	}
+	if !reflect.DeepEqual(got, wants) {
+		t.Errorf("missing-metadata findings:\n got %+v\nwant %+v", got, wants)
+	}
+
+	s, err := wsireader.OpenFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if p := s.Pyramids()[0]; p.EDFFocalPlanes != 0 || p.EDFFocalPlaneSpacingMicrons != 1 {
+		t.Errorf("EDF pyramid: %d planes %g µm apart; want 0 (not recorded on level 0), 1", p.EDFFocalPlanes, p.EDFFocalPlaneSpacingMicrons)
 	}
 }
