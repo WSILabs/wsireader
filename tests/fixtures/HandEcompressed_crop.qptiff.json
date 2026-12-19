@@ -1,0 +1,210 @@
+{
+  "slide": "HandEcompressed_crop.qptiff",
+  "format": "qptiff",
+  "levels": [
+    {
+      "index": 0,
+      "size": [
+        3840,
+        3520
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        8,
+        7
+      ],
+      "compression": "jpeg",
+      "mpp_um": 0.4988932051926137,
+      "pyramid_index": 0
+    },
+    {
+      "index": 1,
+      "size": [
+        1920,
+        1760
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "compression": "jpeg",
+      "mpp_um": 0.9977864103852274,
+      "pyramid_index": 0
+    },
+    {
+      "index": 2,
+      "size": [
+        960,
+        880
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        2,
+        2
+      ],
+      "compression": "jpeg",
+      "mpp_um": 1.9955728207704548,
+      "pyramid_index": 0
+    },
+    {
+      "index": 3,
+      "size": [
+        480,
+        440
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "jpeg",
+      "mpp_um": 3.9911456415409097,
+      "pyramid_index": 0
+    },
+    {
+      "index": 4,
+      "size": [
+        240,
+        220
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "jpeg",
+      "mpp_um": 7.982291283081819,
+      "pyramid_index": 0
+    }
+  ],
+  "metadata": {
+    "magnification": 20,
+    "scanner_manufacturer": "PerkinElmer",
+    "acquisition_rfc3339": "2017-10-25T15:46:04Z"
+  },
+  "tiles": {
+    "0:0:0": "b37ef2b41fd1ee7411dcafa86fda3ae9396ccb065e09b89745b99521fad61a64",
+    "0:0:1": "6a9e61123ab618218403fcd771b739c0fbb50725a7cfd70aeca0766a3dabcfba",
+    "0:0:2": "66b9768335e929b8102710b0a8a828e9c6fcdba8e36b55b3b604936bc8738cf3",
+    "0:0:3": "cce2d33739010a68d3a9db3415ab3c4f4e6c29e1e2809e3df1bde610354d4cc4",
+    "0:0:4": "39306d00d31c1cb574442b2dd8c565d6ea7f5989e0116adb17e1031aa66f0c73",
+    "0:0:5": "fca9b13bc9bdd5323e83df6d7d9501e119629d7c973ba698c1ff812181414511",
+    "0:0:6": "9c0ab93473af51f126a0f01d4c87ee346a6c7b92ce333f63c7019bbdeaad62c1",
+    "0:1:0": "eeb08f55a9460dfafc3511cc9a0d6ca83b6549195040910c18672e291da63bcf",
+    "0:1:1": "006b3b5cb259a07c911caea3109bd75dec4edced6c0c022618086208dcd2231b",
+    "0:1:2": "db60675cf2c5b7c3a3f0f38554a20ff3466149d6b90be7b7766630f194941ce1",
+    "0:1:3": "e61b316c9aee8b4a4ff0ab7d00bdfc36670445951eb9b588bcb9f471c52f8b1f",
+    "0:1:4": "1541635c28705784f0b4926d3bd7579471e85c9bce56cd187210c8073900af76",
+    "0:1:5": "7257fb940ba0a1da1f1ed6dcab48d807b78fcf04c594c96f724a75c473933a5d",
+    "0:1:6": "acf030a74e52d5bf6390cb73154f34e454d777bbf83d18cf2c93b97fb49cbfd9",
+    "0:2:0": "11a94e1f0d5b52fde10bd156fa95d26272bff5bdd0702db66eecad2492eeb88c",
+    "0:2:1": "c66bb87833085e6bc81a35d689daa356c40d4c19c8866c472956da2e0a6d53aa",
+    "0:2:2": "2f2fa938576e0d26e6b6cf7585b9f4bbfc2ad87f54e29a2127585f1425826ba8",
+    "0:2:3": "ef8e9be0cf1a3233225417ac5a46a10fe3ae99bdc9b9140fcb01c9bfeb9046d5",
+    "0:2:4": "0f3322732903e2324831af50cb40383953c94dac169255fb3daab1ee4457f764",
+    "0:2:5": "19b1d0bb050d2de6197db151e8e51129d1b18e8eb984d7f170b5afc25b1e0ab7",
+    "0:2:6": "4a4961c56ae0dbcb31e4d5d673b1033b4b5b0758a093b6cb2277f0a3822ee59a",
+    "0:3:0": "ff4133186a358945f573b39caff0d778416660101b412a438c00e16a79d64cb7",
+    "0:3:1": "d3a54a6aeae4eaec19ca76fcc0d5b07de82674a9deeec152570b7cb440b24805",
+    "0:3:2": "c0d07bf5248699aee19750ffe3ff2dae34a11cc546d82a22d22fc2f47e18784b",
+    "0:3:3": "c76ddd1fcb52a61e4a9cd2036a106d5bdd416ee6bb72c5cf009fb8d9bba8f650",
+    "0:3:4": "fde27b7d813328d0656254f0c4511d708fce3a68e9d56521e1964bc95d48a576",
+    "0:3:5": "089ef70e694bd69da4b24e26f237045a56de280ebef800bf995ba1a23a38c4f1",
+    "0:3:6": "263d6f88915acdd838d99c346e428c037eb289fe86796d8e08b412b273efeaf6",
+    "0:4:0": "40f8e5cd184eb69b331ebca32ece71840b252a254a46a4dea53dd9b13b606def",
+    "0:4:1": "8ce5eb8f372aae7b80324cb8c15f19de2b51dde1938cb2f062e77599a23db28f",
+    "0:4:2": "6c0b4e74bcfaf4d139d4513fb36cdf54bcbfa5ab01c8ab2a4856991ed105ce99",
+    "0:4:3": "f1742539d4ac64143bc597b48c3bf73e6e02ae4c0437dde20b2d0a7ea49f4e54",
+    "0:4:4": "f1fefa12a5e27158c0f3db1088a6203fe02cff762c98eae56732daabde94eec0",
+    "0:4:5": "7cf7f9b485b6e9a617ca2a59ecf06787efcd17be2940846fbd1bd00d7c4bc368",
+    "0:4:6": "a9384a395e3fbff8ab60d7b599eda1afd5092ecc563fa397b538608df95ed596",
+    "0:5:0": "e46d41eed72ecf02087458b3448d72dbdb4039cc8b11d5ed7886ac3a509d6ed0",
+    "0:5:1": "e55e59267e4d9865bf1be79f4ceaf684e215abe643cc3d307625e4610255f5db",
+    "0:5:2": "3ae83de25c1fdd747561aa5025ad2207c8c4c3f1135b5402128b608f4bd60781",
+    "0:5:3": "c561c128cdaa6a7aabd8134a97a4db9864597d39a474e6bd5c418628c919fdf4",
+    "0:5:4": "031cddc25ebdfc98f953d037f5e21015f8307fa8d7681601c5c2502ce6966af4",
+    "0:5:5": "decb891155284ac52b00e7da9e59ba49fc7dbd3343e6b7c5ceb888f268188239",
+    "0:5:6": "135f0dd354d74384fa152597a40846858344323eccdc581d52b59f8bcc3b7577",
+    "0:6:0": "1a1aa6d01ed0e968422c0083fedef4936936c102a9c01cc5775449f6d369a2cd",
+    "0:6:1": "50fd006fccff2c7ae3869cc2705d373154ec5ce1b2c7c778fb66f1de1f651f54",
+    "0:6:2": "64bdccb6f0bc194cd15ae0387cd239f538d87a70d223807773ece56efbfa1369",
+    "0:6:3": "a5065896513df48718ac2e7c4ebc3016856adac795506d7db3730e8e4875217e",
+    "0:6:4": "16ec1c28e626ee5d33746f928577d8d35bfbc258dbad7bb76d086c4de30c8034",
+    "0:6:5": "d63e599370af8c327297b5acd35349c887202a133f0cd1f5ffa119ca29a0fe2b",
+    "0:6:6": "58cfbf8e16b09ab59a01db859fa19f59fd63336469e9587aed57f0fc952b4609",
+    "0:7:0": "119e98d8bff3cf970612b8d06406f6ad4bc89d1e68754a2d3e7d5c7b613be530",
+    "0:7:1": "c561d5abfc36b8716017e5bc13a6eeef33d90c1bbe334bebe79a3030158ad76f",
+    "0:7:2": "db5905db39cb30d6d280597d91aa6dbc70a34112e351e5f439aef32472372c08",
+    "0:7:3": "e0cc7dcd11ebcc01c8d12c161257b9035b303d4493d6afea0a5ac24d9fce4755",
+    "0:7:4": "b0cd7b43302af1d6994b96a596d56e0429249762f79d1afd807a946e1d28a061",
+    "0:7:5": "b3a6c38f7425b3cb2cb62d7379355b9dfe659bd0cd59eb1e5e98437f42b9ba68",
+    "0:7:6": "942f7e50c81e19d862e5d3467e077ce9a22a14c154f4209435784120893261e3",
+    "1:0:0": "761357d72f91166e6f4b90a7b6791c58b757eeedb7e115ac21d044afd69b6ef6",
+    "1:0:1": "9fef18d6bd8e30c18bedc69467f2084a1b6a1e2bba4f52b8306365dbb27f80c0",
+    "1:0:2": "7b404536292ee82d2bb163f25aa418e9355f9e515e366b91b8271c7b9010d280",
+    "1:0:3": "cb1347020fac1735c021a1736951b0c87442ba47f8d1c9b5ffe364953b69ce1b",
+    "1:1:0": "7631ad80c7224eafad3fe4b01a7ca2d8d37786055702fe61aca1ef8dc6f4c1fb",
+    "1:1:1": "e686f1f8c1c7236ac2f49790f2ffb90bb48a8b0f22e2e4ccbd3d988f1b8fd492",
+    "1:1:2": "cc90a348fa53a1adc449ac8313038f00e73ac9f09386d5d54091ef02643d6175",
+    "1:1:3": "a12e567dae374feaa4a909dec1a73b6444666f4c3d33cec05488352caf5aa060",
+    "1:2:0": "4c5dab419522420c5021f4943e8f326dc684153be51859515ed544d022916022",
+    "1:2:1": "34b6e646562d8ab5ac44852426d00091c7cea0795275c94960a74c5ac3bb66cf",
+    "1:2:2": "f93fadd4ee7a5d22756b130dc75990802b2a3760838d550612e8c9692691ce30",
+    "1:2:3": "13d99040cc124fbef212dc9236b908e43ad98069f6d3d683e562942a9953e667",
+    "1:3:0": "ae282e0aeb0e48de548cbc44655f8b5911826cd125bf4f801ef5b09939bdbb3e",
+    "1:3:1": "f48e1a080393862b459f7f9fc30b7e04b644ccbaea3f02612e10152eccb5008a",
+    "1:3:2": "dac8c36f46ea0704763b66d8b6e44e5f3720e40d35001a825f7b6bca086fd63c",
+    "1:3:3": "549644d62ee7f6b5fa3e098dc02f718bc76c6f01682c605b67718c02f23fe845",
+    "2:0:0": "7eacbd012220370e7776ed67f587ce6e048cff7fbf058b8a0be20d895ef1a998",
+    "2:0:1": "9b01ecdb36b96066d8c286eb28a30f47e03d001bfe8932ae81847c4cdd6b5aa8",
+    "2:1:0": "6e4c399a8cef1e8b898fe7a872c01e042ceafcbf02f96e123f989226ed59c9a8",
+    "2:1:1": "3dae50fdb49a1a1f05b155663036af98932ded903430bf4880af2c5b351d603e",
+    "3:0:0": "546c5ae4fca31c639738c3b5b19189a5dacc7c8e7845e1991f6d871568b50ec3",
+    "4:0:0": "2c33023c12159e8a731b240649b5629518bb206be1e93f1352486a66c98535b6"
+  },
+  "associated": [
+    {
+      "type": "thumbnail",
+      "size": [
+        480,
+        416
+      ],
+      "compression": "lzw",
+      "sha256": "3a3db3c6276ab291107cf99397f44e1d6685afded30877da0d0256251d765c24"
+    },
+    {
+      "type": "overview",
+      "size": [
+        2084,
+        4024
+      ],
+      "compression": "lzw",
+      "sha256": "68dc916f9ee97ae21c464eccc6c196e60bc874b91fc5dc2156f9ec5792d386db"
+    },
+    {
+      "type": "label",
+      "size": [
+        521,
+        449
+      ],
+      "compression": "lzw",
+      "sha256": "9f233bd34ea87dda5339958c48c313e90ade03881344f55ace8af55e21bca6ce"
+    }
+  ]
+}

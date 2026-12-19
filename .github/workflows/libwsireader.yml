@@ -50,7 +50,7 @@ permissions:
   contents: read
 
 env:
-  FIXTURE_TAG: v16 # WSILabs/wsi-fixtures release holding the tests' slides
+  FIXTURE_TAG: v17 # WSILabs/wsi-fixtures release holding the tests' slides
 
 jobs:
   build:

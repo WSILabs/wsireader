@@ -55,8 +55,10 @@ is archived.
     associated image, decode identically to tifffile (31,013 hashes).
     LuCa's 22,460 tiles are identical to wsireader's reading of
     Bio-Formats' OME-TIFF conversion of the same scan. The four inForm
-    exports are refused. The samples are local only; a CI fixture is to
-    come.
+    exports are refused. CI runs on two crops from wsi-fixtures v17: the
+    JPEG H&E scan with the scanner's tiles byte for byte, and LuCa, which
+    matches the OME-TIFF crop pixel for pixel. Every tile of both is
+    checked against tifffile.
 - **C API 2.5:** `WR_FORMAT_QPTIFF` (14). No layout changes.
 
 ### Changed

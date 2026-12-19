@@ -115,6 +115,23 @@ Every size matches the server listing.
 
 All carry `DescriptionVersion` 2, the version the format note describes.
 
+**CI fixtures** (wsi-fixtures v17, `qptiff.tar`, CC BY 4.0): crops of two
+of the scans, cut by wsi-fixtures' `scripts/make_qptiff_crops.py`. Each
+keeps the source's directories, tags and descriptions in the source's
+order; only the image sizes and the offset and byte count tables change,
+and the image data follows directory by directory rather than interleaved.
+Their `.PROVENANCE` files say how they were cut.
+
+| Fixture | Size | Images |
+|---|---|---|
+| `qptiff/HandEcompressed_crop.qptiff` | 35.7 MB | RGB, classic TIFF, 3,840 × 3,520 → 240 × 220 (5 levels); levels 0–3 the scanner's JPEG tiles byte for byte, level 4 JPEG strips re-encoded with the scanner's settings and markers |
+| `qptiff/LuCa-7color_crop.qptiff` | 52.0 MB | 5 × 8-bit bands, BigTIFF, 2,528 × 2,656 → 79 × 83 (6 levels); LZW re-encoded, levels 0–4 in tiles, level 5 in strips |
+
+Both keep the whole slide's thumbnail, overview and label byte for byte.
+The LuCa crop is the rectangle of `ome-tiff/LuCa-7color_crop.ome.tiff`
+(Bio-Formats' OME-TIFF of the same scan) and decodes to the same pixels,
+band for band and level for level.
+
 ## Container
 
 - **Little-endian TIFF or BigTIFF.** The LuCa scan is **BigTIFF** though
@@ -296,7 +313,7 @@ block of fields) unmixed by inForm into stain or dye components.
 
 Measured 2026-12-19 by sorting each level's stored tiles (`TileLocations`)
 by offset (#66): every tiled level of the three scans, every band of LuCa,
-is **row-major**. The strip-stored coarsest level has no stored tiles
+is **row-major** (as are the CI crops, which `tests/` pins). The strip-stored coarsest level has no stored tiles
 (`ErrTileNotStored`). The levels themselves are not stored one after
 another: their data is interleaved through the file (see
 [Container](#container)).
@@ -329,3 +346,12 @@ strip rows, and every associated image to tifffile's (31,013 hashes:
 wsireader's reading of Bio-Formats' OME-TIFF conversion. The four inForm
 exports are refused. `formats/qptiff`'s tests pin sampled tiles of every
 band against tifffile, and `tests/` snapshots band 0's sampled raw tiles.
+
+**In CI**, on the two crops (see [Samples measured](#samples-measured)):
+every tile of every band and level, and every associated image, is checked
+against tifffile's hashes in `formats/qptiff/testdata` (78 tiles and 3
+images for H&E, 230 tiles and 3 images for LuCa); every LuCa tile against
+the OME-TIFF crop's; the H&E crop's stored JPEG tiles (component IDs R, G,
+B) against the bytes at the ranges `TileLocation` reports; and `tests/`
+snapshots every raw tile of band 0. Both crops are required public
+fixtures, so CI fails rather than skips when they are missing.

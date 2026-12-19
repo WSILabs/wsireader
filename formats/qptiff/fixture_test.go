@@ -19,16 +19,23 @@ import (
 
 // The OME sample set's QPTIFF files (CC BY 4.0, PerkinElmer), local only:
 // WSIREADER_TESTDIR/qptiff/{PKI_scans,PKI_fields}. docs/formats/qptiff.md
-// describes them.
+// describes them. Crops of two scans are public fixtures (crop_test.go).
 
-// sample returns a sample's path, or skips when it is absent.
+// sample returns a sample's path under WSIREADER_TESTDIR/qptiff, or skips
+// when it is absent.
 func sample(t *testing.T, rel string) string {
+	t.Helper()
+	return testdirFile(t, filepath.Join("qptiff", rel))
+}
+
+// testdirFile returns WSIREADER_TESTDIR/rel, or skips when it is absent.
+func testdirFile(t *testing.T, rel string) string {
 	t.Helper()
 	dir := os.Getenv("WSIREADER_TESTDIR")
 	if dir == "" {
 		t.Skip("WSIREADER_TESTDIR unset")
 	}
-	p := filepath.Join(dir, "qptiff", rel)
+	p := filepath.Join(dir, rel)
 	if _, err := os.Stat(p); err != nil {
 		t.Skipf("fixture missing: %s", p)
 	}
@@ -46,16 +53,22 @@ type tileHash struct {
 type assocWant struct {
 	typ  wsireader.AssociatedType
 	size wsireader.Size
-	hash string // tifffile's asarray(), as tileHash
+	hash string // tifffile's asarray(), as tileHash; "" when an oracle file has it
 }
 
 var (
 	handESizes = []wsireader.Size{{W: 30720, H: 26640}, {W: 15360, H: 13320}, {W: 7680, H: 6660}, {W: 3840, H: 3330}, {W: 1920, H: 1665}}
 	lucaSizes  = []wsireader.Size{{W: 24960, H: 34560}, {W: 12480, H: 17280}, {W: 6240, H: 8640}, {W: 3120, H: 4320}, {W: 1560, H: 2160}, {W: 780, H: 1080}}
+
+	// LuCa's bands, in file order, with their colors and exposure times (µs).
+	lucaBands     = []string{"DAPI", "FITC", "CY3", "Texas Red", "CY5"}
+	lucaColors    = []wsireader.RGB{{R: 0, G: 0, B: 255}, {R: 0, G: 255, B: 0}, {R: 255, G: 255, B: 0}, {R: 255, G: 128, B: 0}, {R: 255, G: 0, B: 0}}
+	lucaExposures = []string{"1592", "2021", "11621", "48317", "3180"}
 )
 
-var scans = []struct {
-	file        string
+// scanWant is what a scan, or a crop of one, opens as.
+type scanWant struct {
+	file        string // under WSIREADER_TESTDIR/qptiff
 	sizes       []wsireader.Size
 	compression wsireader.Compression // every level's
 	mpp         float64               // µm, to 4 decimals
@@ -63,8 +76,13 @@ var scans = []struct {
 	colors      []wsireader.RGB
 	exposures   []string
 	assoc       []assocWant
-	tiles       []tileHash
-}{
+	tiles       []tileHash // sampled tiles
+	// oracle names a testdata file holding tifffile's hash of every tile of
+	// every plane and level, and of every associated image (crop_test.go).
+	oracle string
+}
+
+var scans = []scanWant{
 	{
 		file: "PKI_scans/HandEcompressed_Scan1.qptiff", sizes: handESizes,
 		compression: wsireader.CompressionJPEG, mpp: 0.4989,
@@ -96,9 +114,7 @@ var scans = []struct {
 	{
 		file: "PKI_scans/LuCa-7color_Scan1.qptiff", sizes: lucaSizes,
 		compression: wsireader.CompressionLZW, mpp: 0.4980,
-		bands:     []string{"DAPI", "FITC", "CY3", "Texas Red", "CY5"},
-		colors:    []wsireader.RGB{{R: 0, G: 0, B: 255}, {R: 0, G: 255, B: 0}, {R: 255, G: 255, B: 0}, {R: 255, G: 128, B: 0}, {R: 255, G: 0, B: 0}},
-		exposures: []string{"1592", "2021", "11621", "48317", "3180"},
+		bands: lucaBands, colors: lucaColors, exposures: lucaExposures,
 		assoc: []assocWant{
 			{wsireader.AssociatedThumbnail, wsireader.Size{W: 195, H: 270}, "9d229acdf214817c"},
 			{wsireader.AssociatedOverview, wsireader.Size{W: 2090, H: 4036}, "ea49ea6da3dc0594"},
@@ -122,14 +138,25 @@ var scans = []struct {
 	},
 }
 
+// cropPix returns img's top-left w × h pixels, packed.
+func cropPix(img *decoder.Image, w, h int) []byte {
+	row := w * img.Format.BytesPerPixel()
+	out := make([]byte, 0, row*h)
+	for y := 0; y < h; y++ {
+		out = append(out, img.Pix[y*img.Stride:y*img.Stride+row]...)
+	}
+	return out
+}
+
 // hashCrop hashes img's top-left w × h pixels, packed, as tileHash.
 func hashCrop(img *decoder.Image, w, h int) string {
-	bpp := img.Format.BytesPerPixel()
-	s := sha256.New()
-	for y := 0; y < h; y++ {
-		s.Write(img.Pix[y*img.Stride : y*img.Stride+w*bpp])
-	}
-	return hex.EncodeToString(s.Sum(nil))[:16]
+	sum := sha256.Sum256(cropPix(img, w, h))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// inImage returns the part of tile (tx, ty) of lv inside the image.
+func inImage(lv *wsireader.Level, tx, ty int) (w, h int) {
+	return min(lv.TileSize.W, lv.Size.W-tx*lv.TileSize.W), min(lv.TileSize.H, lv.Size.H-ty*lv.TileSize.H)
 }
 
 // TestScans opens the three whole-slide scans and checks their structure,
@@ -138,113 +165,123 @@ func hashCrop(img *decoder.Image, w, h int) string {
 func TestScans(t *testing.T) {
 	for _, sc := range scans {
 		t.Run(filepath.Base(sc.file), func(t *testing.T) {
-			s, err := wsireader.OpenFile(sample(t, sc.file))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			if s.Format() != wsireader.FormatQPTIFF {
-				t.Errorf("Format = %q", s.Format())
-			}
-			pyrs := s.Pyramids()
-			if len(pyrs) != 1 {
-				t.Fatalf("%d pyramids, want 1", len(pyrs))
-			}
-			pyr := pyrs[0]
-			nPlanes := max(1, len(sc.bands))
-			if len(pyr.Planes) != nPlanes || len(pyr.Channels) != nPlanes {
-				t.Fatalf("%d planes, %d channels, want %d", len(pyr.Planes), len(pyr.Channels), nPlanes)
-			}
-			for c, ch := range pyr.Channels {
-				if sc.bands == nil {
-					if ch.Samples != 3 || ch.BitsStored != 8 || ch.Name != "" || ch.Color != nil {
-						t.Errorf("brightfield channel %+v", ch)
-					}
-					continue
-				}
-				if ch.Name != sc.bands[c] || ch.Color == nil || *ch.Color != sc.colors[c] || ch.Samples != 1 || ch.BitsStored != 8 {
-					t.Errorf("channel %d = %+v (color %v), want %q %v", c, ch, ch.Color, sc.bands[c], sc.colors[c])
-				}
-				if got := ch.Properties["qptiff.exposure_time"]; got != sc.exposures[c] {
-					t.Errorf("channel %d exposure %q, want %q", c, got, sc.exposures[c])
-				}
-			}
-			wantFormat := decoder.RGB8
-			if sc.bands != nil {
-				wantFormat = decoder.Gray8
-			}
-			for qi := range pyr.Planes {
-				q := &pyr.Planes[qi]
-				if q.C != qi || q.Format() != wantFormat {
-					t.Errorf("plane %d: C %d, format %v", qi, q.C, q.Format())
-				}
-				if len(q.Levels) != len(sc.sizes) {
-					t.Fatalf("plane %d: %d levels, want %d", qi, len(q.Levels), len(sc.sizes))
-				}
-				for k, lv := range q.Levels {
-					if lv.Size != sc.sizes[k] || lv.TileSize != (wsireader.Size{W: 512, H: 512}) || lv.Compression != sc.compression {
-						t.Errorf("plane %d level %d: %v tile %v %v, want %v tile 512x512 %v", qi, k, lv.Size, lv.TileSize, lv.Compression, sc.sizes[k], sc.compression)
-					}
-					if want := float64(sc.sizes[0].W) / float64(sc.sizes[k].W); lv.Downsample != want {
-						t.Errorf("plane %d level %d: downsample %v, want %v", qi, k, lv.Downsample, want)
-					}
-				}
-			}
-			md := s.Metadata()
-			if got := math.Round(md.MPP.X*1e4) / 1e4; got != sc.mpp || md.MPP.X != md.MPP.Y {
-				t.Errorf("MPP %v, want %.4f", md.MPP, sc.mpp)
-			}
-			if md.Magnification != 20 {
-				t.Errorf("Magnification %v, want 20", md.Magnification)
-			}
-			if md.ScannerManufacturer != "PerkinElmer" || md.Writer != "VectraPolaris 1.0" || len(md.ScannerSoftware) != 1 || md.ScannerSoftware[0] != "VectraPolaris 1.0" {
-				t.Errorf("scanner %q writer %q software %q", md.ScannerManufacturer, md.Writer, md.ScannerSoftware)
-			}
-			if md.AcquisitionDateTime.IsZero() {
-				t.Error("no AcquisitionDateTime")
-			}
-			if md.Properties["qptiff.DescriptionVersion"] != "2" || md.Properties["qptiff.ScanResolution.Magnification"] != "20" || md.Properties["qptiff.Software"] != "PerkinElmer-QPI" {
-				t.Errorf("properties %v", md.Properties)
-			}
-
-			assoc := s.AssociatedImages()
-			if len(assoc) != len(sc.assoc) {
-				t.Fatalf("%d associated images, want %d", len(assoc), len(sc.assoc))
-			}
-			for i, want := range sc.assoc {
-				a := assoc[i]
-				if a.Type() != want.typ || a.Size() != want.size || a.Compression() != wsireader.CompressionLZW {
-					t.Errorf("associated %d: %s %v %v, want %s %v LZW", i, a.Type(), a.Size(), a.Compression(), want.typ, want.size)
-					continue
-				}
-				img, err := a.Decode(decoder.DecodeOptions{})
-				if err != nil {
-					t.Errorf("%s: %v", want.typ, err)
-					continue
-				}
-				if got := hashCrop(img, want.size.W, want.size.H); got != want.hash {
-					t.Errorf("%s: hash %s, want %s", want.typ, got, want.hash)
-				}
-			}
-
-			for _, th := range sc.tiles {
-				lv, err := pyr.Planes[th.plane].Level(th.level)
-				if err != nil {
-					t.Fatal(err)
-				}
-				img, err := lv.DecodedTile(th.x, th.y)
-				testutil.SkipIfNoDecode(t, err)
-				if err != nil {
-					t.Errorf("plane %d level %d tile (%d, %d): %v", th.plane, th.level, th.x, th.y, err)
-					continue
-				}
-				w := min(lv.TileSize.W, lv.Size.W-th.x*lv.TileSize.W)
-				h := min(lv.TileSize.H, lv.Size.H-th.y*lv.TileSize.H)
-				if got := hashCrop(img, w, h); got != th.hash {
-					t.Errorf("plane %d level %d tile (%d, %d): hash %s, want %s", th.plane, th.level, th.x, th.y, got, th.hash)
-				}
-			}
+			checkScan(t, sc)
 		})
+	}
+}
+
+// checkScan opens sc.file and checks it against sc.
+func checkScan(t *testing.T, sc scanWant) {
+	s, err := wsireader.OpenFile(sample(t, sc.file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.Format() != wsireader.FormatQPTIFF {
+		t.Errorf("Format = %q", s.Format())
+	}
+	pyrs := s.Pyramids()
+	if len(pyrs) != 1 {
+		t.Fatalf("%d pyramids, want 1", len(pyrs))
+	}
+	pyr := pyrs[0]
+	nPlanes := max(1, len(sc.bands))
+	if len(pyr.Planes) != nPlanes || len(pyr.Channels) != nPlanes {
+		t.Fatalf("%d planes, %d channels, want %d", len(pyr.Planes), len(pyr.Channels), nPlanes)
+	}
+	for c, ch := range pyr.Channels {
+		if sc.bands == nil {
+			if ch.Samples != 3 || ch.BitsStored != 8 || ch.Name != "" || ch.Color != nil {
+				t.Errorf("brightfield channel %+v", ch)
+			}
+			continue
+		}
+		if ch.Name != sc.bands[c] || ch.Color == nil || *ch.Color != sc.colors[c] || ch.Samples != 1 || ch.BitsStored != 8 {
+			t.Errorf("channel %d = %+v (color %v), want %q %v", c, ch, ch.Color, sc.bands[c], sc.colors[c])
+		}
+		if got := ch.Properties["qptiff.exposure_time"]; got != sc.exposures[c] {
+			t.Errorf("channel %d exposure %q, want %q", c, got, sc.exposures[c])
+		}
+	}
+	wantFormat := decoder.RGB8
+	if sc.bands != nil {
+		wantFormat = decoder.Gray8
+	}
+	for qi := range pyr.Planes {
+		q := &pyr.Planes[qi]
+		if q.C != qi || q.Format() != wantFormat {
+			t.Errorf("plane %d: C %d, format %v", qi, q.C, q.Format())
+		}
+		if len(q.Levels) != len(sc.sizes) {
+			t.Fatalf("plane %d: %d levels, want %d", qi, len(q.Levels), len(sc.sizes))
+		}
+		for k, lv := range q.Levels {
+			if lv.Size != sc.sizes[k] || lv.TileSize != (wsireader.Size{W: 512, H: 512}) || lv.Compression != sc.compression {
+				t.Errorf("plane %d level %d: %v tile %v %v, want %v tile 512x512 %v", qi, k, lv.Size, lv.TileSize, lv.Compression, sc.sizes[k], sc.compression)
+			}
+			if want := float64(sc.sizes[0].W) / float64(sc.sizes[k].W); lv.Downsample != want {
+				t.Errorf("plane %d level %d: downsample %v, want %v", qi, k, lv.Downsample, want)
+			}
+		}
+	}
+	md := s.Metadata()
+	if got := math.Round(md.MPP.X*1e4) / 1e4; got != sc.mpp || md.MPP.X != md.MPP.Y {
+		t.Errorf("MPP %v, want %.4f", md.MPP, sc.mpp)
+	}
+	if md.Magnification != 20 {
+		t.Errorf("Magnification %v, want 20", md.Magnification)
+	}
+	if md.ScannerManufacturer != "PerkinElmer" || md.Writer != "VectraPolaris 1.0" || len(md.ScannerSoftware) != 1 || md.ScannerSoftware[0] != "VectraPolaris 1.0" {
+		t.Errorf("scanner %q writer %q software %q", md.ScannerManufacturer, md.Writer, md.ScannerSoftware)
+	}
+	if md.AcquisitionDateTime.IsZero() {
+		t.Error("no AcquisitionDateTime")
+	}
+	if md.Properties["qptiff.DescriptionVersion"] != "2" || md.Properties["qptiff.ScanResolution.Magnification"] != "20" || md.Properties["qptiff.Software"] != "PerkinElmer-QPI" {
+		t.Errorf("properties %v", md.Properties)
+	}
+
+	assoc := s.AssociatedImages()
+	if len(assoc) != len(sc.assoc) {
+		t.Fatalf("%d associated images, want %d", len(assoc), len(sc.assoc))
+	}
+	for i, want := range sc.assoc {
+		a := assoc[i]
+		if a.Type() != want.typ || a.Size() != want.size || a.Compression() != wsireader.CompressionLZW {
+			t.Errorf("associated %d: %s %v %v, want %s %v LZW", i, a.Type(), a.Size(), a.Compression(), want.typ, want.size)
+			continue
+		}
+		if want.hash == "" {
+			continue
+		}
+		img, err := a.Decode(decoder.DecodeOptions{})
+		if err != nil {
+			t.Errorf("%s: %v", want.typ, err)
+			continue
+		}
+		if got := hashCrop(img, want.size.W, want.size.H); got != want.hash {
+			t.Errorf("%s: hash %s, want %s", want.typ, got, want.hash)
+		}
+	}
+
+	for _, th := range sc.tiles {
+		lv, err := pyr.Planes[th.plane].Level(th.level)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := lv.DecodedTile(th.x, th.y)
+		testutil.SkipIfNoDecode(t, err)
+		if err != nil {
+			t.Errorf("plane %d level %d tile (%d, %d): %v", th.plane, th.level, th.x, th.y, err)
+			continue
+		}
+		w, h := inImage(lv, th.x, th.y)
+		if got := hashCrop(img, w, h); got != th.hash {
+			t.Errorf("plane %d level %d tile (%d, %d): hash %s, want %s", th.plane, th.level, th.x, th.y, got, th.hash)
+		}
+	}
+	if sc.oracle != "" {
+		checkOracle(t, s, pyr, sc.oracle)
 	}
 }
 

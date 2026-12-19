@@ -33,6 +33,12 @@ func TestTileOrderMeasured(t *testing.T) {
 		{"dicom/Leica-4", 0, ""},     // bottom row first
 		{"bif/Ventana-1.bif", 0, ""}, // DP 200: serpentine swaths
 		{"ndpi/CMU-1.ndpi", 0, "-"},
+		// The QPTIFF crops store tiles row-major, as the scans do; the
+		// coarsest level is strips.
+		{"qptiff/HandEcompressed_crop.qptiff", 0, "row-major"},
+		{"qptiff/HandEcompressed_crop.qptiff", 4, "-"},
+		{"qptiff/LuCa-7color_crop.qptiff", 0, "row-major"},
+		{"qptiff/LuCa-7color_crop.qptiff", 5, "-"},
 
 		{"svs/CMU-1.svs", 0, "column-major"},
 		{"svs/CMU-1.svs", 1, "row-major"},
