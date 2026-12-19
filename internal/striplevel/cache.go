@@ -1,4 +1,4 @@
-package ometiff
+package striplevel
 
 import (
 	"container/list"
@@ -7,9 +7,10 @@ import (
 	"github.com/wsilabs/wsireader/decoder"
 )
 
-// stripCacheShare is the share of the Slide's read memory budget
+// CacheShare is the share of the Slide's read memory budget
 // (wsireader.WithMemoryBudget) that a slide's assembled strip levels may
-// hold: 1/4, 256 MiB at the default 1 GiB.
+// hold: 1/4, 256 MiB at the default 1 GiB. A reader's SetReadBudget sizes
+// its Cache to the budget / CacheShare.
 //
 // A level stored in strips is assembled whole before any tile of it is
 // served. Each level used to keep its pixels for the slide's lifetime,
@@ -26,13 +27,13 @@ import (
 // all of LuCa's stripped levels and 80 of retina's 3.2 MB full-resolution
 // planes; LuCa's 5 level-3 channels (67.5 MB) fit down to a budget of about
 // 260 MiB.
-const stripCacheShare = 4
+const CacheShare = 4
 
-// stripCacheBytes is the cache size until SetReadBudget is called, as when
-// the reader is used without a wsireader.Slide.
-const stripCacheBytes = (1 << 30) / stripCacheShare
+// DefaultCacheBytes is the cache size until the reader's SetReadBudget is
+// called, as when the reader is used without a wsireader.Slide.
+const DefaultCacheBytes = (1 << 30) / CacheShare
 
-// stripCache keeps assembled strip levels, byte-bounded, least recently
+// Cache keeps assembled strip levels, byte-bounded, least recently
 // used out first. Concurrent misses on one level share one assembly (the
 // first caller loads, the rest wait). A failed assembly isn't kept: the
 // next read tries again and reports the same error.
@@ -42,16 +43,16 @@ const stripCacheBytes = (1 << 30) / stripCacheShare
 // alone, so reading it doesn't assemble it again for every tile. Levels
 // still being assembled aren't counted, so a composite's concurrent loads
 // can hold more than maxBytes until they finish.
-type stripCache struct {
+type Cache struct {
 	mu       sync.Mutex
 	maxBytes int64
 	curBytes int64
-	entries  map[*stripImage]*stripEntry
+	entries  map[*Level]*stripEntry
 	order    *list.List // values are *stripEntry; front = most recently used
 }
 
 type stripEntry struct {
-	key    *stripImage
+	key    *Level
 	ready  chan struct{} // closed once pixels/err are set
 	pixels *decoder.Image
 	err    error
@@ -59,24 +60,50 @@ type stripEntry struct {
 	elem   *list.Element // nil until loaded
 }
 
-func newStripCache(maxBytes int64) *stripCache {
-	return &stripCache{
+// NewCache returns an empty cache of at most maxBytes assembled pixels.
+func NewCache(maxBytes int64) *Cache {
+	return &Cache{
 		maxBytes: maxBytes,
-		entries:  make(map[*stripImage]*stripEntry),
+		entries:  make(map[*Level]*stripEntry),
 		order:    list.New(),
 	}
 }
 
-// setMaxBytes resizes the cache, evicting down to the new size.
-func (c *stripCache) setMaxBytes(n int64) {
+// SetMaxBytes resizes the cache, evicting down to the new size.
+func (c *Cache) SetMaxBytes(n int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.maxBytes = n
 	c.evictLocked()
 }
 
+// MaxBytes reports the cache's size (for tests).
+func (c *Cache) MaxBytes() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxBytes
+}
+
+// ResidentBytes reports the bytes the cache holds (for tests).
+func (c *Cache) ResidentBytes() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.curBytes
+}
+
+// Cached returns l's assembled pixels if the cache holds them, else nil (for
+// tests). It never assembles, nor waits for an assembly in progress.
+func (c *Cache) Cached(l *Level) *decoder.Image {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[l]; ok && e.elem != nil {
+		return e.pixels
+	}
+	return nil
+}
+
 // get returns l's assembled pixels, assembling them with load on a miss.
-func (c *stripCache) get(l *stripImage, load func() (*decoder.Image, error)) (*decoder.Image, error) {
+func (c *Cache) get(l *Level, load func() (*decoder.Image, error)) (*decoder.Image, error) {
 	c.mu.Lock()
 	if e, ok := c.entries[l]; ok {
 		if e.elem != nil {
@@ -110,18 +137,11 @@ func (c *stripCache) get(l *stripImage, load func() (*decoder.Image, error)) (*d
 // evictLocked drops least recently used levels until the cache fits,
 // keeping the most recent one even when it alone is too big. Levels still
 // loading aren't in order and are never evicted.
-func (c *stripCache) evictLocked() {
+func (c *Cache) evictLocked() {
 	for c.curBytes > c.maxBytes && c.order.Len() > 1 {
 		e := c.order.Remove(c.order.Back()).(*stripEntry)
 		e.elem = nil
 		c.curBytes -= e.bytes
 		delete(c.entries, e.key)
 	}
-}
-
-// residentBytes reports the bytes the cache holds (for tests).
-func (c *stripCache) residentBytes() int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.curBytes
 }

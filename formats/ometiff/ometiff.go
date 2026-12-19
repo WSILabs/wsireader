@@ -8,6 +8,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/format"
+	"github.com/wsilabs/wsireader/internal/striplevel"
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
@@ -113,7 +114,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 
 	// Planes are numbered in pyramid order, then channel order: the image id
 	// the (image, level) read methods take, and the index into engines.
-	strips := newStripCache(stripCacheBytes)
+	strips := striplevel.NewCache(striplevel.DefaultCacheBytes)
 	images := make([]wsireader.Pyramid, 0, len(cls.LevelImages))
 	var engines [][]omeLevel
 	var planeLevels [][]wsireader.Level
@@ -279,7 +280,7 @@ func planeName(pd planeDir, z int) string {
 var stripOnlyTileSize = wsireader.Size{W: 512, H: 512}
 
 // stripTileSize is the tile size of a pyramid's levels stored in strips
-// (stripImage) or as one frame, which have none of their own:
+// (striplevel.Level) or as one frame, which have none of their own:
 //
 //   - A channel or Z pyramid (planes) whose base page is stored in strips
 //     takes the caller's tile size (WithTileSize), else stripOnlyTileSize:
