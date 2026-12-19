@@ -133,16 +133,23 @@ var slideCandidates = []string{
 	"CMU-1-Saved-1_2.mrxs",
 	"CMU-1-Saved-1_16.mrxs",
 	"Mirax2.2-1.mrxs",
+	// QPTIFF (v0.90): Akoya/PerkinElmer Vectra scans from OME's public
+	// sample set (CC BY 4.0), in qptiff/PKI_scans: two brightfield (JPEG,
+	// LZW) and the 5-band fluorescence LuCa scan. Local only until the
+	// wsi-fixtures crops (#13).
+	"HandEcompressed_Scan1.qptiff",
+	"HandEuncompressed_Scan1.qptiff",
+	"LuCa-7color_Scan1.qptiff",
 }
 
 // resolveSlide looks up name in dir, dir/svs, dir/ndpi, dir/philips-tiff,
-// dir/ome-tiff, dir/bif, dir/ife, dir/generic-tiff, dir/scn, dir/szi, and
-// dir/dicom. Returns the first existing absolute path (including
-// directories, so DICOM series directories resolve correctly). Used so
-// WSIREADER_TESTDIR can be set to the repo sample_files root and cover
-// every supported format in one run.
+// dir/ome-tiff, dir/bif, dir/ife, dir/generic-tiff, dir/scn, dir/szi,
+// dir/cog-wsi, dir/dicom, dir/mrxs and dir/qptiff/PKI_scans. Returns the
+// first existing absolute path (including directories, so DICOM series
+// directories resolve correctly). Used so WSIREADER_TESTDIR can be set to
+// the repo sample_files root and cover every supported format in one run.
 func resolveSlide(dir, name string) (string, bool) {
-	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom", "mrxs"} {
+	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom", "mrxs", "qptiff/PKI_scans"} {
 		p := filepath.Join(dir, sub, name)
 		if _, err := os.Stat(p); err == nil {
 			return p, true
@@ -424,6 +431,8 @@ func fixtureJSONFor(slideFilename string) string {
 		return stem + ".szi.json"
 	case ".mrxs":
 		return stem + ".mrxs.json"
+	case ".qptiff":
+		return stem + ".qptiff.json"
 	case "":
 		// Extensionless entries are DICOM series directories.
 		return stem + ".dicom.json"

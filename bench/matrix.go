@@ -34,6 +34,7 @@ var Matrix = []FormatEntry{
 	{"szi", "szi/CMU-1.szi", false, false},
 	{"cog-wsi", "cog-wsi/CMU-1_cog-wsi.tiff", false, false},
 	{"mrxs", "mrxs/CMU-1.mrxs", true, false},
+	{"qptiff", "qptiff/PKI_scans/HandEcompressed_Scan1.qptiff", true, false},
 }
 
 // testDir returns the fixture root. Honors WSIREADER_TESTDIR (the

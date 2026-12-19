@@ -274,6 +274,23 @@ counts the planes a pyramid stores, and is 1 for an EDF pyramid.
   when its levels record different ones.
 - **Other formats:** 0.
 
+## API 2.5: QPTIFF
+
+`WR_FORMAT_QPTIFF` (14) is a PerkinElmer (now Akoya) Vectra QPTIFF scan
+(#13); the metadata JSON's `"format"` is `"qptiff"`. No layout changes.
+
+- **Brightfield:** one RGB plane.
+- **Fluorescence:** one gray plane per band (`wr_plane_get(s, 0, c, 0)`),
+  with the band's name and color in `wr_channel_info`, and its exposure
+  time in µs as the channel's `qptiff.exposure_time` property in the
+  metadata JSON. `wr_render_composite` and `wr_thumbnail` show the bands
+  together, as for OME-TIFF channels.
+- **The coarsest level is stored in strips:** wsireader cuts it into tiles,
+  so `wr_tile_raw` returns a re-encoded tile and `wr_tile_location_get`
+  gives `WR_ERR_NOT_STORED`.
+- **inForm component exports** (unmixed float32 components in the same
+  container) don't open: `WR_ERR_FORMAT`.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -320,7 +337,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 4], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 5], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To
@@ -350,8 +367,8 @@ When `wr_tile_prefix(lv, ...)` returns bytes (shared JPEG tables: SVS JPEG,
 generic TIFF, legacy BIF, Philips), splice them in before the body's first SOS
 marker (`FF DA`) to get exactly `wr_tile_raw`; otherwise the bytes are the
 tile. Tiles wsireader builds (every NDPI level, blank fills, one-frame
-OME-TIFF levels) and bare DZI give `WR_ERR_NOT_STORED` (-12); empty cells
-`WR_ERR_SPARSE`.
+OME-TIFF levels, levels assembled from strips: OME-TIFF, QPTIFF) and bare DZI
+give `WR_ERR_NOT_STORED` (-12); empty cells `WR_ERR_SPARSE`.
 
 ## Dev build
 

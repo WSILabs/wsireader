@@ -70,6 +70,9 @@ func sampledByDefault(slide string) bool {
 	// save (5.5 MB) is walked in full.
 	case "CMU-1.mrxs", "CMU-1-Saved-1_2.mrxs", "Mirax2.2-1.mrxs":
 		return true
+	// QPTIFF (v0.90): 422 MB, 2.76 GB and 2.09 GB.
+	case "HandEcompressed_Scan1.qptiff", "HandEuncompressed_Scan1.qptiff", "LuCa-7color_Scan1.qptiff":
+		return true
 	}
 	return false
 }

@@ -41,6 +41,12 @@ func TestTileOrderMeasured(t *testing.T) {
 		{"bif/OS-1.bif", 0, ""},
 		{"ife/cervix_2x_jpeg.iris", 0, ""},
 		{"szi/scan_618_grundium_SZI.szi", 0, "row-major"},
+		// QPTIFF: tiled levels row-major; the coarsest level is strips.
+		{"qptiff/PKI_scans/HandEcompressed_Scan1.qptiff", 0, "row-major"},
+		{"qptiff/PKI_scans/HandEcompressed_Scan1.qptiff", 3, "row-major"},
+		{"qptiff/PKI_scans/HandEcompressed_Scan1.qptiff", 4, "-"},
+		{"qptiff/PKI_scans/LuCa-7color_Scan1.qptiff", 0, "row-major"},
+		{"qptiff/PKI_scans/LuCa-7color_Scan1.qptiff", 5, "-"},
 	}
 	for _, c := range cases {
 		t.Run(fmt.Sprintf("%s/L%d", c.file, c.level), func(t *testing.T) {

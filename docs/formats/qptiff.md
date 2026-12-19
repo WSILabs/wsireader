@@ -1,10 +1,94 @@
 # QPTIFF (Akoya / PerkinElmer Vectra)
 
-**Status: not yet read — discovery** (#13; plan:
+**Status: supported (whole-slide scans), `formats/qptiff`, since v0.90**
+(#13; plan:
 [`docs/superpowers/plans/2026-12-19-qptiff-reader-plan.md`](../superpowers/plans/2026-12-19-qptiff-reader-plan.md)).
-This page records what was *measured* on real files, which a reader will be
-built on. Nothing here describes wsireader behavior yet, except the section
-"What wsireader does today".
+The first section says how the reader presents a slide; the rest records
+what was *measured* on real files, which the reader is built on.
+
+## Reading QPTIFF slides
+
+- **Detection:** a TIFF or BigTIFF whose first directory's `Software` tag
+  starts with `PerkinElmer-QPI`. `formats/all` registers the reader ahead
+  of generic-TIFF, which used to claim the brightfield scans (see
+  [Before the QPTIFF reader](#before-the-qptiff-reader-v089)). Open with
+  `wsireader.OpenFile` or `wsireader.Open`.
+- **Roles from `ImageType`:** every directory's ImageDescription is parsed
+  (one that isn't valid UTF-8 reads as Windows-1252, as in tifffile), and
+  the `ImageType`s must come in the order every sample follows: the
+  full-resolution images, the thumbnail, levels of reduced images (one per
+  band), then an overview and a label in either order. Roles are never
+  guessed from image sizes.
+- **Brightfield** (one RGB full-resolution image): one pyramid with one
+  RGB8 plane.
+- **Fluorescence** (one 8-bit, 1-sample image per band): one pyramid with
+  one Gray8 plane per band, in file order (`Plane.C` is the band). Each
+  `Channel` takes its band's `Name` and `Color` (`r,g,b`), and its
+  `ExposureTime` (µs) as the property `qptiff.exposure_time`. LuCa's bands
+  are `DAPI`, `FITC`, `CY3`, `Texas Red` and `CY5`. `DisplayDefaults`,
+  `RenderComposite` and the composite thumbnail work as for OME-TIFF
+  channels. A single 1-sample image opens as a one-band scan.
+- **Levels:** one per resolution, each the one above halved (`Downsample`
+  2, 4, 8, …); `MPP` is level 0's scaled to the level. Tiled levels (JPEG,
+  LZW or uncompressed; 512 × 512 in every sample) return their stored
+  tiles from `Level.Tile`, and `TileLocation` gives their byte ranges.
+- **The coarsest level is stored in strips.** `internal/striplevel`
+  (shared with OME-TIFF) assembles it on first read, in a cache of a
+  quarter of `WithMemoryBudget`, and serves it as tiles of level 0's tile
+  size. Decoded reads crop the assembled pixels exactly. `Level.Tile`
+  re-encodes the crop (JPEG strips as JPEG of quality 95, LZW or
+  uncompressed strips losslessly as LZW), and `TileLocation` reports
+  `ErrTileNotStored`. A scan stored only in strips takes `WithTileSize`,
+  else 512 × 512.
+- **Associated images:** `thumbnail`, `overview` and `label`, by
+  `ImageType`: RGB in LZW strips, decoded in pure Go. No sample carries an
+  ICC profile, on these or on the pyramid.
+- **Metadata:**
+  - `MPP`: level 0's `XResolution` / `YResolution` when `ResolutionUnit`
+    is cm, the scanner's calibrated pixel size (0.4989 µm for the H&E
+    scans, 0.4980 µm for LuCa). Any other unit means "unknown" in the
+    format note: `MPP` stays 0.
+  - `Magnification`: `ScanProfile`'s `ScanResolution` `Magnification` (20
+    in all three scans), the magnification that goes with the pixel size;
+    failing that, the number `Objective` starts with. The objective itself
+    is in the properties (`qptiff.Objective`,
+    `qptiff.ScanResolution.ObjectiveName`): `10x` for LuCa.
+  - `ScannerManufacturer` `PerkinElmer` (what the files say; Akoya took
+    over the Vectra line). `ScannerSoftware` and `Writer` from
+    `AcquisitionSoftware` (`VectraPolaris 1.0`). `AcquisitionDateTime` from
+    the TIFF `DateTime` tag, which has no time zone.
+  - Properties: `qptiff.<Element>` for every leaf element of the first
+    directory's description but `ScanProfile` and `ValidationCode`
+    (`SlideID`, `Identifier`, `ComputerName`, `CameraName`, …); in a
+    fluorescence scan that directory is band 0's, so `qptiff.Name`,
+    `qptiff.Color` and `qptiff.ExposureTime` are band 0's.
+    `qptiff.ScanResolution.<Element>` for `PixelSizeMicrons` (the nominal
+    0.5), `Magnification`, `ObjectiveName` and `Binning`, and
+    `qptiff.Software` for the `Software` tag. `Metadata.ImageDescription` is
+    the first directory's XML.
+  - `TIFFDirectories` lists every directory: levels by band and level,
+    associated images by type.
+- **`Validate`:** the TIFF byte-range checks (`offsets-out-of-bounds`), and
+  a `DescriptionVersion` other than 2 as `unverified-version` (a Warning:
+  such a file opens when its structure fits, read as version 2). The three
+  scans have no finding.
+- **Refused**, with an error naming the directory and what doesn't fit:
+  - **inForm component exports** (`IsUnmixedComponent` `True`, or float
+    samples in a pyramid image): analysis output, not slides. All four
+    sample exports are refused.
+  - **Layouts no sample shows:** `ImageType`s out of order; a level that
+    isn't the one above halved, or whose bands differ in size or storage,
+    or are named unlike level 0's; a second overview or label; samples
+    other than 8-bit chunky RGB or one 8-bit gray band per image; codecs
+    other than JPEG, LZW or none (LZW or none for associated images);
+    `Predictor`, shared `JPEGTables`, JPEG strips of a gray band or in a
+    single strip; tiles over 4,096 × 4,096 and associated images over
+    512 MiB decoded.
+  - Broken TIFF structure (missing size tags, tile or strip tables that
+    don't match the image or run past the end of the file) wraps
+    `ErrInvalidTIFF`; every other refusal wraps `ErrUnsupportedFormat`.
+- **Open cost:** every directory sits at the head of the file and is
+  parsed at open: 2 ms for the H&E scans, 9 ms for LuCa (warm cache).
 
 Sources: PerkinElmer's format note (*PerkinElmer image format*, P. Miller,
 2014, revised 2015; `PKI_Image Format.docx` in the OME sample set), the files
@@ -126,7 +210,7 @@ XML, one per directory. Elements seen, in order:
 | `ExposureTime` | µs: 10000 for the brightfield scan; per band for LuCa (1592, 2021, 11621, 48317, 3180); 50 for overviews and labels; 0 in inForm exports |
 | `SignalUnits` | 64 (scans: raw counts, peak), 68 (H&E components: OD, peak), 33 (LuCa components) |
 | `Name`, `Color` | per band image; absent on RGB images |
-| `Responsivity` | band images of LuCa and the inForm exports, always empty; not in the format note |
+| `Responsivity` | LuCa's band images: one `<Filter>` (`Name`, `Response`, `Date`, `FilterID`) for the band's filter, e.g. `DAPI`, `Semrock:FF02-409/LP-25 Emission / Semrock:FF01-387/11-25 Excitation`; the LuCa inForm exports: five `<Band>` entries, one per scan filter (`DAPI`, `FITC or AF488`, `Cy3 or TRITC`, `Texas Red or AF594`, `Cy5 or AF647`), the same in every component; absent from the H&E scans and exports; not in the format note |
 | `Objective` | `20x` (H&E), `10x` (LuCa), `20x [20x]` / `10x [10x]` (inForm); `WideFOV` on overview and label |
 | `CameraName` | every directory of the scans: `C11440-50U-53`; not in the format note |
 | `ScanProfile` | first directory only: a serialized scan protocol, 5–29 KB |
@@ -196,16 +280,30 @@ block of fields) unmixed by inForm into stain or dye components.
 - Values are unmixed signal, not counts: `SMaxSampleValue` 1.73–1.85 for
   H&E (optical density), 11–77 for LuCa.
 
-## What wsireader does today
+## Before the QPTIFF reader (v0.89)
 
-- **Brightfield scans open as generic-TIFF, wrongly:** levels 0–4 only (the
-  strip-stored coarsest level is missing), the thumbnail reported as a
-  `label`, the coarsest level and the overview as untyped `associated`
+- **Brightfield scans opened as generic-TIFF, wrongly:** levels 0–4 only
+  (the strip-stored coarsest level was missing), the thumbnail reported as
+  a `label`, the coarsest level and the overview as untyped `associated`
   images, and the real label as a second `label`.
-- **The fluorescence scan doesn't open** ("unknown format": its levels are
+- **The fluorescence scan didn't open** ("unknown format": its levels are
   1-sample band images, which generic-TIFF doesn't group).
-- **inForm exports don't open** ("unknown format": every directory is
-  float32 or strips, which generic-TIFF doesn't claim).
+- **inForm exports didn't open** ("unknown format": every directory is
+  float32 or strips, which generic-TIFF doesn't claim). The QPTIFF reader
+  refuses them by name.
+
+## Tile order in the file
+
+Measured 2026-12-19 by sorting each level's stored tiles (`TileLocations`)
+by offset (#66): every tiled level of the three scans, every band of LuCa,
+is **row-major**. The strip-stored coarsest level has no stored tiles
+(`ErrTileNotStored`). The levels themselves are not stored one after
+another: their data is interleaved through the file (see
+[Container](#container)).
+
+`Level.TileOrder` reports the order per level; `Level.TilesInFileOrder`
+lists the stored tiles by offset, for reading a file front to back whatever
+its order (#66).
 
 ## Oracles
 
@@ -217,5 +315,17 @@ block of fields) unmixed by inForm into stain or dye components.
   `Texas Red`, `CY5` (the per-directory `Name`s), colors from `Color`,
   `PhysicalSizeX` from `XResolution`, `NominalMagnification` 10 (the
   objective), and images `thumbnail`, `Overview`, `Label`. wsireader
-  already reads that OME-TIFF (#42 step 1), so the QPTIFF reader's LuCa
-  planes can be compared with it pixel for pixel.
+  reads that OME-TIFF (#42 step 1), so the QPTIFF reader's LuCa planes can
+  be compared with it pixel for pixel.
+- **OpenSlide 4.0.1** (black box) reads both kinds as generic TIFF:
+  HandEcompressed with levels 0–3 only (no strip level), LuCa as 21 levels
+  (band 0's full-resolution image, then every band of each tiled reduced
+  level as a level of its own).
+
+**Gates the reader passed:** every tile of every band and level of the
+three scans decodes identically to tifffile's decode of the same tile or
+strip rows, and every associated image to tifffile's (31,013 hashes:
+31,004 tiles and 9 associated images). LuCa's 22,460 tiles are identical to
+wsireader's reading of Bio-Formats' OME-TIFF conversion. The four inForm
+exports are refused. `formats/qptiff`'s tests pin sampled tiles of every
+band against tifffile, and `tests/` snapshots band 0's sampled raw tiles.
