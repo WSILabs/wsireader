@@ -57,6 +57,12 @@ const (
 	// Brightfield only; levels are stitched from overlapping camera frames
 	// (OverlapStitched). Added in v0.72.
 	FormatMRXS Format = "mrxs"
+	// FormatQPTIFF identifies a PerkinElmer (now Akoya) Vectra QPTIFF
+	// whole-slide scan: a TIFF or BigTIFF whose directories each describe
+	// themselves in PerkinElmer-QPI XML. Brightfield scans open as one RGB
+	// plane, fluorescence scans as one Gray8 plane per band; inForm component
+	// exports (unmixed float32 components) are refused. Added in v0.90.
+	FormatQPTIFF Format = "qptiff"
 	// FormatUnknown is the zero value of Format, used when a file did not
 	// open as any known format (e.g. Report.Format on an Unopenable file).
 	FormatUnknown Format = ""
