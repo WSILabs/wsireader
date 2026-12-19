@@ -192,6 +192,10 @@ type pyramidInfo struct {
 	spacing  float64
 	// edf: every level is an extended-depth-of-field image (0048,0012 YES).
 	edf bool
+	// edfPlanes and edfSpacing (µm): how an EDF pyramid was made
+	// (edfProvenance); 0 when unknown.
+	edfPlanes  int
+	edfSpacing float64
 }
 
 type series struct {
@@ -272,6 +276,9 @@ func assembleSeries(insts []idicom.Instance) (series, error) {
 			return series{}, err
 		}
 		p.edf = g.edf
+		if p.edf {
+			p.edfPlanes, p.edfSpacing = edfProvenance(p.planes)
+		}
 		for _, m := range dropped {
 			s.notLevels = append(s.notLevels, notLevel{pyr: len(s.pyrs), msg: m})
 		}

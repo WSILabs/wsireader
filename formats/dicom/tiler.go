@@ -60,7 +60,12 @@ func openSeriesFromInstances(insts []idicom.Instance, open instanceOpener) (*Til
 	}
 	t := &Tiler{}
 	for k, p := range s.pyrs {
-		pyr := wsireader.Pyramid{Index: k, ExtendedDepthOfField: p.edf}
+		pyr := wsireader.Pyramid{
+			Index:                       k,
+			ExtendedDepthOfField:        p.edf,
+			EDFFocalPlanes:              p.edfPlanes,
+			EDFFocalPlaneSpacingMicrons: p.edfSpacing,
+		}
 		for pi, plane := range p.planes {
 			var engines []*levelEngine
 			for i, li := range plane {

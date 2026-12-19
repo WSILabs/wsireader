@@ -150,6 +150,27 @@ func testPyramidEDF(s uint64, pyramid int32) (edf, edfOld, status int) {
 	return int(v.extended_depth_of_field), int(old.extended_depth_of_field), int(st)
 }
 
+// testPyramidEDFProvenance is wr_pyramid_info_get's edf_focal_planes and
+// edf_focal_plane_spacing_microns (API 2.4), and what a 2.2-sized struct
+// gets: extended_depth_of_field, and the two new fields untouched. The 2.2
+// size ends at extended_depth_of_field, from that field's offset, so the
+// test doesn't follow the new fields if they move.
+func testPyramidEDFProvenance(s uint64, pyramid int32) (n int, spacing float64, edf22, nOld int, spacingOld float64, status int) {
+	v := C.wr_pyramid_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_pyramid_info{}))}
+	st := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &v)
+	old := C.wr_pyramid_info{
+		struct_size:                     C.uint32_t(unsafe.Offsetof(v.extended_depth_of_field) + unsafe.Sizeof(v.extended_depth_of_field)),
+		extended_depth_of_field:         7,
+		edf_focal_planes:                7,
+		edf_focal_plane_spacing_microns: 7.5,
+	}
+	if st2 := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &old); st2 != statusOK {
+		return 0, 0, 0, 0, 0, int(st2)
+	}
+	return int(v.edf_focal_planes), float64(v.edf_focal_plane_spacing_microns), int(old.extended_depth_of_field),
+		int(old.edf_focal_planes), float64(old.edf_focal_plane_spacing_microns), int(st)
+}
+
 // testFocalPlaneInfo is wr_focal_plane_info_get's offset.
 func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int) {
 	v := C.wr_focal_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_focal_plane_info{}))}

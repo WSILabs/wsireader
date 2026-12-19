@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 3
+#define WR_API_VERSION_MINOR 4
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -225,6 +225,14 @@ typedef struct {
      * scanner combined from several focal planes. A DICOM series may store
      * one beside a Z-stack of the same slide; it is then pyramid 0. */
     int32_t  extended_depth_of_field;
+    /* Since API 2.4: how an extended-depth-of-field image was made: the
+     * number of focal planes the scanner combined and the distance between
+     * them in microns (DICOM 0048,0013 and 0048,0014). 0 when the pyramid
+     * isn't EDF, the file doesn't record them, or its levels disagree.
+     * Planes the scanner combined, not stored ones (those are
+     * focal_plane_count). */
+    int32_t  edf_focal_planes;
+    double   edf_focal_plane_spacing_microns;
 } wr_pyramid_info;
 
 /* One channel of a pyramid: the RGB samples of a brightfield slide, or one
@@ -372,7 +380,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 3], "series": [ ... ]}
+ *   {"api_version": [2, 4], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,

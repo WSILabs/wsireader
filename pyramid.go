@@ -85,6 +85,19 @@ type Pyramid struct {
 	// EDF pyramid is then pyramid 0 (#85).
 	ExtendedDepthOfField bool
 
+	// EDFFocalPlanes and EDFFocalPlaneSpacingMicrons say how an
+	// extended-depth-of-field pyramid was made: the number of focal planes
+	// the scanner combined, and the distance between them in µm (#96). 0
+	// when the pyramid isn't EDF, or when the file doesn't record them (or
+	// its levels disagree). They describe planes the scanner combined, not
+	// stored ones: FocalPlanes lists the planes a pyramid stores.
+	//
+	// DICOM: Number of Focal Planes (0048,0013) and Distance Between Focal
+	// Planes (0048,0014), which PS3.3 C.8.12.4 requires when Extended Depth
+	// of Field is YES. Other formats: 0.
+	EDFFocalPlanes              int
+	EDFFocalPlaneSpacingMicrons float64
+
 	// Planes lists every stored plane of the pyramid. Every plane has the
 	// same level count, and its levels the same Size and TileSize, as
 	// every other plane of the pyramid. Use Plane(c, z) to find one.

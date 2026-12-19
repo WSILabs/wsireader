@@ -36,6 +36,14 @@ def test_pyramids(zstack):
     assert zstack.default is edf.plane()
 
 
+def test_edf_provenance(zstack):
+    # #96: every EDF instance records Number of Focal Planes 5 and Distance
+    # Between Focal Planes 1 um; the Z-stack isn't EDF and reports neither.
+    edf, z = zstack.pyramids
+    assert (edf.edf_focal_planes, edf.edf_focal_plane_spacing_microns) == (5, 1.0)
+    assert (z.edf_focal_planes, z.edf_focal_plane_spacing_microns) == (0, 0.0)
+
+
 def test_plane_tile(zstack):
     # Focal plane 3, level 0, tile (5, 2): frame 117, the first of the
     # level's second concatenation part.

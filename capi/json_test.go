@@ -108,9 +108,11 @@ func TestPyramidJSON(t *testing.T) {
 				Properties: map[string]string{"emission_nm": "461"}},
 			{Name: "", Samples: 1, BitsStored: 8, Component: 2},
 		},
-		FocalPlanes:          []wsireader.FocalPlane{{OffsetMicrons: -1.5}, {OffsetMicrons: 0}, {OffsetMicrons: 1.5}},
-		NominalFocalPlane:    1,
-		ExtendedDepthOfField: true,
+		FocalPlanes:                 []wsireader.FocalPlane{{OffsetMicrons: -1.5}, {OffsetMicrons: 0}, {OffsetMicrons: 1.5}},
+		NominalFocalPlane:           1,
+		ExtendedDepthOfField:        true,
+		EDFFocalPlanes:              5,
+		EDFFocalPlaneSpacingMicrons: 0.5,
 		Planes: []wsireader.Plane{
 			{C: 0, Z: 0, Levels: levels(999)}, // not the nominal plane: its levels must not show
 			{C: 0, Z: 1, Levels: levels(256)},
@@ -131,6 +133,7 @@ func TestPyramidJSON(t *testing.T) {
 	}
 	for k, want := range map[string]any{
 		"index": float64(1), "name": "fluo", "nominal_focal_plane": float64(1), "extended_depth_of_field": true,
+		"edf_focal_planes": float64(5), "edf_focal_plane_spacing_microns": 0.5,
 		"channels": []any{
 			map[string]any{"name": "DAPI", "samples": float64(1), "bits_stored": float64(12),
 				"color": []any{float64(0), float64(0), float64(255)}, "component": float64(-1),

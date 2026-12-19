@@ -97,3 +97,33 @@ func focalPlaneOffsets(n int, spacing float64) ([]wsireader.FocalPlane, int) {
 	}
 	return out, nominal
 }
+
+// edfProvenance says how an extended-depth-of-field pyramid was made (#96):
+// Number of Focal Planes (0048,0013) and Distance Between Focal Planes
+// (0048,0014, µm), read from every instance of its levels, concatenation
+// parts included. Each is 0 unless every instance records the same usable
+// value (a count of at least 1; a finite distance above 0): when they
+// differ, which one describes the pyramid is ambiguous, so neither does.
+// The 3DHISTECH sample records 5 planes 1 µm apart on every EDF instance.
+func edfProvenance(planes [][]levelInfo) (n int, spacing float64) {
+	first, sameN, sameD := true, true, true
+	for _, plane := range planes {
+		for _, l := range plane {
+			for _, in := range l.parts {
+				if first {
+					n, spacing, first = in.EDFFocalPlanes, in.EDFFocalPlaneDistance, false
+					continue
+				}
+				sameN = sameN && in.EDFFocalPlanes == n
+				sameD = sameD && math.Abs(in.EDFFocalPlaneDistance-spacing) <= 1e-6*math.Abs(spacing)
+			}
+		}
+	}
+	if !sameN || n < 1 {
+		n = 0
+	}
+	if !sameD || !(spacing > 0) || math.IsInf(spacing, 0) {
+		spacing = 0
+	}
+	return n, spacing
+}

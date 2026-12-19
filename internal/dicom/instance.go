@@ -69,6 +69,14 @@ type Instance struct {
 	// EDF image beside a Z-stack of the same size in one series
 	// (3DHISTECH, #85).
 	ExtendedDepthOfField bool
+	// EDFFocalPlanes (0048,0013, US) and EDFFocalPlaneDistance (0048,0014,
+	// FL, µm): how an EDF image was made, the number of focal planes the
+	// scanner combined and the distance between them. Type 1C, required
+	// when ExtendedDepthOfField is YES; 0 when absent. Distinct from
+	// FocalPlanes and SpacingBetweenSlices, which describe planes stored
+	// separately (PS3.3 C.8.12.4, the notes under each).
+	EDFFocalPlanes        int
+	EDFFocalPlaneDistance float64
 	// SpacingBetweenSlices (0018,0088, mm) from the shared Pixel Measures:
 	// the distance between the image's focal planes. 0 when absent.
 	SpacingBetweenSlices float64
@@ -265,6 +273,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.NumOpticalPaths = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0302})
 	in.FocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0303})
 	in.ExtendedDepthOfField = cleanStr(firstStr(ds, tag.Tag{Group: 0x0048, Element: 0x0012})) == "YES"
+	in.EDFFocalPlanes = firstInt(ds, tag.Tag{Group: 0x0048, Element: 0x0013})
+	in.EDFFocalPlaneDistance = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0014})
 	in.SpacingBetweenSlices = nestedDS(ds, tag.Tag{Group: 0x0018, Element: 0x0088})
 	in.OpticalPathIDs = parseOpticalPathIDs(ds)
 	in.OpticalPaths = parseOpticalPaths(ds)
@@ -479,8 +489,6 @@ func firstInt(ds dicom.Dataset, t tag.Tag) int {
 	return 0
 }
 
-// nestedFloat finds the first DS-valued element with tag t anywhere
-// (including inside sequences) and parses it as a float.
 // firstFL returns the first value of a top-level FL/FD element, or 0.
 func firstFL(ds dicom.Dataset, t tag.Tag) float64 {
 	e, err := ds.FindElementByTag(t)
@@ -500,6 +508,8 @@ func firstFL(ds dicom.Dataset, t tag.Tag) float64 {
 	return 0
 }
 
+// nestedFloat finds the first DS-valued element with tag t anywhere
+// (including inside sequences) and parses it as a float.
 func nestedFloat(ds dicom.Dataset, t tag.Tag) float64 {
 	e, err := ds.FindElementByTagNested(t)
 	if err != nil {

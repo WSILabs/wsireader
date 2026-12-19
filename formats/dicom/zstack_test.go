@@ -279,3 +279,93 @@ func TestNotLevelPyramid(t *testing.T) {
 		t.Errorf("left out: %+v, want zx under pyramid 1", s.notLevels)
 	}
 }
+
+// How an EDF pyramid was made (#96): Number of Focal Planes and Distance
+// Between Focal Planes when every instance of its levels records the same
+// usable value, else 0; never on the Z-stack, even when its instances
+// carry them.
+func TestEDFProvenance(t *testing.T) {
+	set := func(insts []idicom.Instance, n int, d float64) {
+		for i := range insts {
+			insts[i].EDFFocalPlanes, insts[i].EDFFocalPlaneDistance = n, d
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		edit   func(insts []idicom.Instance)
+		wantN  int
+		wantD  float64
+		zN     int
+		zD     float64
+		single bool // one pyramid of EDF levels only
+	}{
+		{name: "recorded", edit: func(in []idicom.Instance) {
+			set(in, 5, 1)
+		}, wantN: 5, wantD: 1},
+		{name: "absent", edit: func([]idicom.Instance) {}},
+		{name: "planes differ", edit: func(in []idicom.Instance) {
+			set(in, 5, 0.5)
+			in[1].EDFFocalPlanes = 3 // e1
+		}, wantD: 0.5},
+		{name: "distance missing on one level", edit: func(in []idicom.Instance) {
+			set(in, 5, 1)
+			in[4].EDFFocalPlaneDistance = 0 // e0
+		}, wantN: 5},
+		{name: "zero and negative", edit: func(in []idicom.Instance) {
+			set(in, 0, -1)
+		}},
+		{name: "NaN", edit: func(in []idicom.Instance) {
+			set(in, 2, math.NaN())
+		}, wantN: 2},
+		{name: "EDF levels only", edit: func(in []idicom.Instance) {
+			set(in, 7, 2.5)
+		}, wantN: 7, wantD: 2.5, single: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			insts, _ := zSeries(t)
+			c.edit(insts)
+			if c.single {
+				insts = []idicom.Instance{insts[1], insts[4]} // e1, e0
+			}
+			s, err := assembleSeries(insts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := s.pyrs[0]
+			if !p.edf || p.edfPlanes != c.wantN || p.edfSpacing != c.wantD {
+				t.Errorf("EDF pyramid: edf %v, %d planes %g µm apart; want %d, %g", p.edf, p.edfPlanes, p.edfSpacing, c.wantN, c.wantD)
+			}
+			if c.single {
+				if len(s.pyrs) != 1 {
+					t.Errorf("%d pyramids, want 1", len(s.pyrs))
+				}
+				return
+			}
+			if z := s.pyrs[1]; z.edf || z.edfPlanes != 0 || z.edfSpacing != 0 {
+				t.Errorf("Z-stack: edf %v, %d planes %g µm apart; want none", z.edf, z.edfPlanes, z.edfSpacing)
+			}
+		})
+	}
+
+	// A concatenation part that disagrees with its first part.
+	a, b := zInst("a", 4, 2, 1, true), zInst("b", 4, 2, 1, true)
+	a.EDFFocalPlanes, a.EDFFocalPlaneDistance = 5, 1
+	b.EDFFocalPlanes, b.EDFFocalPlaneDistance = 5, 2
+	if n, d := edfProvenance([][]levelInfo{{{inst: a, parts: []idicom.Instance{a, b}}}}); n != 5 || d != 0 {
+		t.Errorf("parts disagreeing on the distance: %d, %g; want 5, 0", n, d)
+	}
+
+	// Through the tiler to the public Pyramid.
+	insts, blobs := zSeries(t)
+	set(insts, 5, 1)
+	tl, err := openSeriesFromInstances(insts, blobOpener(blobs, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tl.Close()
+	p := tl.Pyramids()
+	if p[0].EDFFocalPlanes != 5 || p[0].EDFFocalPlaneSpacingMicrons != 1 || p[1].EDFFocalPlanes != 0 || p[1].EDFFocalPlaneSpacingMicrons != 0 {
+		t.Errorf("pyramids: EDF %d, %g; Z-stack %d, %g; want 5, 1 and 0, 0",
+			p[0].EDFFocalPlanes, p[0].EDFFocalPlaneSpacingMicrons, p[1].EDFFocalPlanes, p[1].EDFFocalPlaneSpacingMicrons)
+	}
+}
