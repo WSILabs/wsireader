@@ -143,7 +143,8 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   value; it is 0 on a pyramid that isn't EDF. `Validate` reports an EDF
   instance (a level, or a label, overview or thumbnail; the sample's
   thumbnail is EDF) that lacks either attribute as a `missing-metadata`
-  Warning naming the file. Only presence is checked: the standard gives no
+  Warning naming the file (the first, when several at one level or several
+  associated images roll up into one finding). Only presence is checked: the standard gives no
   range for the values. Every EDF instance of the sample records both.
 - **Focal planes:** `FocalPlanes[z].OffsetMicrons` is (z − nominal) × the
   spacing, growing toward the coverslip. The file marks no plane in focus,

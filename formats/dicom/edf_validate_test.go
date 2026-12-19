@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/wsilabs/wsireader"
 	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
 
@@ -146,5 +147,25 @@ func TestEDFMissingAssociated(t *testing.T) {
 	}
 	if want := []string{"thumbnail (thumb): " + edfDistMsg}; !reflect.DeepEqual(got, want) {
 		t.Errorf("associated:\n got %q\nwant %q", got, want)
+	}
+}
+
+// A channel pyramid's findings name the channel plane, as validateLevel's
+// do; channels at one level share the pyramid and level.
+func TestEDFFindingsChannels(t *testing.T) {
+	eng := func(path string) *levelEngine {
+		in := idicom.Instance{Path: path, ExtendedDepthOfField: true, HasEDFFocalPlanes: true}
+		return &levelEngine{info: levelInfo{inst: in, parts: []idicom.Instance{in}}}
+	}
+	tl := &Tiler{
+		pyrs:   []wsireader.Pyramid{{Planes: make([]wsireader.Plane, 2)}},
+		planes: [][]*levelEngine{{eng("c0")}, {eng("c1")}},
+	}
+	want := []edfFinding{
+		{0, 0, "plane 0 level 0 (c0): " + edfDistMsg},
+		{0, 0, "plane 1 level 0 (c1): " + edfDistMsg},
+	}
+	if got := tl.edfFindings(); !reflect.DeepEqual(got, want) {
+		t.Errorf("findings:\n got %+v\nwant %+v", got, want)
 	}
 }

@@ -31,9 +31,11 @@ import (
 //     Number of Focal Planes (0048,0013) or Distance Between Focal Planes
 //     (0048,0014), which PS3.3 C.8.12.4 then requires (CheckMissingMetadata,
 //     a Warning, at its pyramid and level; at -1 and -1 for a label,
-//     overview or thumbnail). The slide reads the same, but nothing can say
-//     how its EDF image was made: Pyramid.EDFFocalPlanes and
-//     EDFFocalPlaneSpacingMicrons are 0 (#96).
+//     overview or thumbnail). The slide reads the same; when a level lacks
+//     one, the matching Pyramid field (EDFFocalPlanes or
+//     EDFFocalPlaneSpacingMicrons) is 0 (#96). Instances at one pyramid and
+//     level, or several associated ones, roll up into one finding naming
+//     the first.
 //
 // Sparse DICOM (TILED_SPARSE): absent tile positions have no tileMap entry
 // and no frame, so the frames walked are exactly the ones on disk.
@@ -74,11 +76,12 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 	}
 }
 
-// validateLevel checks one level's frame indexes. Messages name the
+// levelWhere names level `level` of image id plane in a message: with the
 // pyramid when the series has several (EDF and Z-stack), and a channel
-// plane when its pyramid has several; a Z-stack's focal planes share the
-// level's frames, so they are checked once, for the whole pyramid.
-func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e *levelEngine) {
+// plane when its pyramid has several. A Z-stack's focal planes share the
+// level's instances, so no focal plane is named. It returns the plane's
+// pyramid too.
+func (t *Tiler) levelWhere(plane, level int) (string, int) {
 	pyr, q := t.pyramidOf(plane)
 	where := fmt.Sprintf("level %d", level)
 	if pp := t.pyrs[pyr]; len(pp.Planes) > 1 && len(pp.FocalPlanes) <= 1 {
@@ -87,6 +90,14 @@ func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e 
 	if len(t.pyrs) > 1 {
 		where = fmt.Sprintf("pyramid %d %s", pyr, where)
 	}
+	return where, pyr
+}
+
+// validateLevel checks one level's frame indexes (levelWhere names it); a
+// Z-stack's focal planes share the level's frames, so they are checked
+// once, for the whole pyramid.
+func (t *Tiler) validateLevel(p *wsireader.ValidationProbe, plane, level int, e *levelEngine) {
+	where, pyr := t.levelWhere(plane, level)
 	{
 		for pi, fi := range e.frames.parts {
 			path := e.info.parts[pi].Path
@@ -128,7 +139,6 @@ func (t *Tiler) edfFindings() []edfFinding {
 	var out []edfFinding
 	seen := map[string]bool{}
 	for plane, engines := range t.planes {
-		pyr, _ := t.pyramidOf(plane)
 		for level, e := range engines {
 			parts := e.info.parts
 			if len(parts) == 0 {
@@ -143,10 +153,7 @@ func (t *Tiler) edfFindings() []edfFinding {
 				if m == "" {
 					continue
 				}
-				where := fmt.Sprintf("level %d", level)
-				if len(t.pyrs) > 1 {
-					where = fmt.Sprintf("pyramid %d %s", pyr, where)
-				}
+				where, pyr := t.levelWhere(plane, level)
 				out = append(out, edfFinding{pyr, level, fmt.Sprintf("%s (%s): %s", where, in.Path, m)})
 			}
 		}
