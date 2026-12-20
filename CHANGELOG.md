@@ -44,6 +44,15 @@ is archived.
     fuzzer finds (`tests/fuzz/testdata/fuzz/FuzzOpen`), once committed
     with their fix.
 
+### Fixed
+
+- **BIF pyramid levels must be numbered 0 to N−1** (#116, found by
+  fuzzing). A pyramid IFD whose ImageDescription said `level=-1` panicked
+  at open, and a repeated or missing level number indexed levels by the
+  wrong number. Now the levels must be numbered 0 to N−1, each once, in
+  any IFD order, or the file is refused. All six local BIF samples number
+  their levels so.
+
 ## [0.90.1] — 2026-12-20
 
 ### Fixed
