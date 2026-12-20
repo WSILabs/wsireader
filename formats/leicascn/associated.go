@@ -153,8 +153,8 @@ func newAssociatedImage(img Image, file *tiff.File, r io.ReaderAt) (*associatedI
 	}
 
 	// Read the single tile.
-	tileBytes := make([]byte, counts[0])
-	if err := tiff.ReadAtFull(r, tileBytes, int64(offsets[0])); err != nil {
+	tileBytes, err := tiff.ReadRange(r, file.Size(), offsets[0], counts[0])
+	if err != nil {
 		return nil, fmt.Errorf("leicascn: auxiliary %q IFD %d ReadAt: %w",
 			img.Name, lo.IFD, err)
 	}

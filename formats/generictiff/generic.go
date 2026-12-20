@@ -92,7 +92,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// pyrIndex is 0: generic-TIFF (and the cog-wsi reader that wraps
 		// it) build exactly one pyramid (Index 0). The level's pyramid
 		// index is the pyramid's index, NOT the level index.
-		lvl, err := newTiledImage(i, 0, pages[info.Index], r)
+		lvl, err := newTiledImage(i, 0, pages[info.Index], r, file.Size())
 		if err != nil {
 			return nil, fmt.Errorf("generic: level %d (page %d): %w", i, info.Index, err)
 		}
@@ -122,7 +122,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// the pre-v0.19 dimension/aspect heuristics otherwise.
 		imageType := ClassifyAssociatedFromPage(pages[info.Index], info, baseline)
 		src := associatedSourceInfoFromClassified(pages[info.Index], info)
-		a, err := newAssociatedImage(imageType, src, r, pages[info.Index])
+		a, err := newAssociatedImage(imageType, src, r, file.Size(), pages[info.Index])
 		if err != nil {
 			if errors.Is(err, errUnsupportedAssociatedShape) {
 				// Spec §6: silently drop unsupported IFDs (multi-strip

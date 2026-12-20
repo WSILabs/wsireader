@@ -20,9 +20,10 @@ type overviewImage struct {
 	offset      uint64
 	length      uint64
 	reader      io.ReaderAt
+	fileSize    int64 // size of the source; a strip past its end fails when read (#106)
 }
 
-func newOverviewImage(p *tiff.Page, r io.ReaderAt) (*overviewImage, error) {
+func newOverviewImage(p *tiff.Page, r io.ReaderAt, fileSize int64) (*overviewImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("ndpi: overview ImageWidth missing")
@@ -50,6 +51,7 @@ func newOverviewImage(p *tiff.Page, r io.ReaderAt) (*overviewImage, error) {
 		offset:      offsets[0],
 		length:      counts[0],
 		reader:      r,
+		fileSize:    fileSize,
 	}, nil
 }
 
@@ -78,8 +80,8 @@ func (o *overviewImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, erro
 }
 
 func (o *overviewImage) Bytes() ([]byte, error) {
-	buf := make([]byte, o.length)
-	if err := tiff.ReadAtFull(o.reader, buf, int64(o.offset)); err != nil {
+	buf, err := tiff.ReadRange(o.reader, o.fileSize, o.offset, o.length)
+	if err != nil {
 		return nil, fmt.Errorf("ndpi: read overview: %w", err)
 	}
 	return buf, nil

@@ -69,7 +69,7 @@ func TestLuCaPlanarAssociated(t *testing.T) {
 			if got, ok := pageByName[tc.name]; !ok || got != tc.page {
 				t.Fatalf("OME Image %q at page %d (found %v), want %d", tc.name, got, ok, tc.page)
 			}
-			a, err := newAssociatedImage(tc.typ, pages[tc.page], file.ReaderAt())
+			a, err := newAssociatedImage(tc.typ, pages[tc.page], file.ReaderAt(), file.Size())
 			if err != nil {
 				t.Fatalf("newAssociatedImage: %v", err)
 			}

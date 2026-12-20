@@ -20,14 +20,15 @@ type File struct {
 // Open parses the header and every IFD in r, producing a File ready for use by
 // format packages. Open does not read tile payloads. The caller retains
 // ownership of r; File does not close it (the io.ReaderAt contract does not
-// include Close). size is the total readable size of r in bytes and is stored
-// for future offset-bounds validation.
+// include Close). size is the total readable size of r in bytes: IFDs and
+// tag values that would lie past it fail to read, before anything is
+// allocated for them (#106).
 func Open(r io.ReaderAt, size int64) (*File, error) {
 	h, err := parseHeader(r)
 	if err != nil {
 		return nil, err
 	}
-	br := newByteReader(r, h.littleEndian)
+	br := newByteReader(r, h.littleEndian).bounded(size)
 	mode := modeClassic
 	if h.bigTIFF {
 		mode = modeBigTIFF

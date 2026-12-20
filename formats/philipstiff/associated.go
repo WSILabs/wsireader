@@ -33,6 +33,7 @@ type associatedImage struct {
 	predictor    int
 	rowsPerStrip int
 	reader       io.ReaderAt
+	fileSize     int64 // size of the source; strips past its end fail when read (#106)
 	tiffTags     wsireader.TIFFTags
 }
 
@@ -46,13 +47,9 @@ func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
 	if len(a.stripOffsets) == 0 {
 		return wsireader.AssociatedEncoding{}, false
 	}
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return wsireader.AssociatedEncoding{}, false
-		}
-		strips[i] = buf
+	strips, err := tiff.ReadStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return wsireader.AssociatedEncoding{}, false
 	}
 	return wsireader.AssociatedEncoding{
 		Strips:       strips,
@@ -100,8 +97,8 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 		return nil, fmt.Errorf("philips: associated %s has %d strips; multi-strip not yet supported",
 			a.imageType, len(a.stripOffsets))
 	}
-	buf := make([]byte, a.stripCounts[0])
-	if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[0])); err != nil {
+	buf, err := tiff.ReadRange(a.reader, a.fileSize, a.stripOffsets[0], a.stripCounts[0])
+	if err != nil {
 		return nil, fmt.Errorf("philips: read associated %s strip: %w", a.imageType, err)
 	}
 	if a.compression != wsireader.CompressionJPEG || len(a.jpegTables) == 0 {
@@ -118,7 +115,7 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 // label/macro/thumbnail page. Reads StripOffsets/StripByteCounts and
 // JPEGTables; the type label is supplied by the caller (mapped from
 // the description-substring classifier).
-func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*associatedImage, error) {
+func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*associatedImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("philips: associated %s missing ImageWidth", imageType)
@@ -165,6 +162,7 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 		predictor:    int(pred),
 		rowsPerStrip: int(rps),
 		reader:       r,
+		fileSize:     fileSize,
 		tiffTags:     wsireader.TIFFTagsFromPage(p),
 	}, nil
 }

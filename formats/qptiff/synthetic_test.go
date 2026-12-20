@@ -848,6 +848,20 @@ func TestBrokenStructure(t *testing.T) {
 			m[5].patch = func(offs, cnts []uint32) { cnts[2] = 0xFFFFFFFF }
 			return m
 		}, "directory 5 (label): strip 2 (4294967295 bytes at offset "},
+		{"associated strips overlapping", func() []img {
+			m := bf()
+			m[5].h, m[5].rows = 200, 1
+			m[5].patch = func(offs, cnts []uint32) { // each strip: all of the label's data
+				var all uint32
+				for _, n := range cnts {
+					all += n
+				}
+				for i := range offs {
+					offs[i], cnts[i] = offs[0], all
+				}
+			}
+			return m
+		}, "directory 5 (label): 200 strips total more than the file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := buildQPTIFF(tc.imgs())

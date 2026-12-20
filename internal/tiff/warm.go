@@ -20,7 +20,9 @@ var pageSize = int64(os.Getpagesize())
 // Returns the first non-EOF read error (nil on success). EOF on the
 // last page is silently swallowed because read-past-EOF on a tile
 // range that straddles the file's end isn't actually an error —
-// kernel readahead has handled what it can.
+// kernel readahead has handled what it can. The walk stops at the
+// first EOF, so a huge length read from a damaged file doesn't loop
+// over pages past the end (#106).
 //
 // Does no work for length <= 0. Safe to call concurrently from many
 // goroutines (each issues its own ReadAt; no shared state).
@@ -33,7 +35,10 @@ func TouchPages(r io.ReaderAt, offset, length int64) error {
 	// Round offset down to its page boundary.
 	start := offset &^ (pageSize - 1)
 	for p := start; p < end; p += pageSize {
-		if _, err := r.ReadAt(buf[:], p); err != nil && err != io.EOF {
+		if _, err := r.ReadAt(buf[:], p); err != nil {
+			if err == io.EOF {
+				return nil // every later page is past the end too
+			}
 			return err
 		}
 	}

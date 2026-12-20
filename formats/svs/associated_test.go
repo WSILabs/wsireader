@@ -54,6 +54,7 @@ func TestLabelMultiStripDecodesRestitchesEncodes(t *testing.T) {
 		rowsPerStrip: rowsPerStrip,
 		samples:      samples,
 		reader:       bytes.NewReader(src.Bytes()),
+		fileSize:     int64(src.Len()),
 	}
 	got, err := a.Bytes()
 	if err != nil {
@@ -81,6 +82,7 @@ func TestLabelSingleStripPassthrough(t *testing.T) {
 		size:         wsireader.Size{W: 10, H: 10},
 		compression:  wsireader.CompressionLZW,
 		reader:       bytes.NewReader(payload),
+		fileSize:     int64(len(payload)),
 	}
 	got, err := a.Bytes()
 	if err != nil {

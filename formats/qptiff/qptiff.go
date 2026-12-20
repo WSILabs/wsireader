@@ -229,7 +229,7 @@ func buildLevel(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, mpp 
 	if _, _, err := stripTable(p, fileSize); err != nil {
 		return nil, wsireader.Level{}, err
 	}
-	sl, err := striplevel.New(index, p, tileSize, baseSize, mpp, r, strips)
+	sl, err := striplevel.New(index, p, tileSize, baseSize, mpp, r, fileSize, strips)
 	if err != nil {
 		return nil, wsireader.Level{}, err
 	}

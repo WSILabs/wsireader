@@ -16,6 +16,10 @@ import (
 type byteReader struct {
 	r     io.ReaderAt
 	order binary.ByteOrder
+	// size, when sized, is the source's size: a read past it fails before
+	// allocating, since tag value counts come from the file (#106).
+	size  int64
+	sized bool
 }
 
 func newByteReader(r io.ReaderAt, littleEndian bool) *byteReader {
@@ -26,7 +30,16 @@ func newByteReader(r io.ReaderAt, littleEndian bool) *byteReader {
 	return &byteReader{r: r, order: order}
 }
 
+// bounded makes b refuse reads past a source of size bytes.
+func (b *byteReader) bounded(size int64) *byteReader {
+	b.size, b.sized = size, true
+	return b
+}
+
 func (b *byteReader) read(offset int64, n int) ([]byte, error) {
+	if n < 0 || offset < 0 || (b.sized && !InFile(b.size, uint64(offset), uint64(n))) {
+		return nil, fmt.Errorf("tiff: read %d bytes at %d: past the end of the %d-byte file: %w", n, offset, b.size, io.ErrUnexpectedEOF)
+	}
 	buf := make([]byte, n)
 	got, err := b.r.ReadAt(buf, offset)
 	if err != nil && !(errors.Is(err, io.EOF) && got == n) {

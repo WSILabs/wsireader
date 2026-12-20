@@ -548,10 +548,12 @@ func readImageBytes(r io.ReaderAt, off uint64, fileSize int64) (string, []byte, 
 	}
 	titleSize := binary.LittleEndian.Uint16(hdr[10:12])
 	imageSize := binary.LittleEndian.Uint32(hdr[12:16])
-	body := make([]byte, int64(titleSize)+int64(imageSize))
-	if int64(off)+imageBytesHeaderSize+int64(len(body)) > fileSize {
+	bodySize := int64(titleSize) + int64(imageSize)
+	// Checked before allocating: the sizes come from the file (up to 4 GiB).
+	if int64(off)+imageBytesHeaderSize+bodySize > fileSize {
 		return "", nil, fmt.Errorf("IMAGE_BYTES body past EOF")
 	}
+	body := make([]byte, bodySize)
 	if _, err := r.ReadAt(body, int64(off)+imageBytesHeaderSize); err != nil {
 		return "", nil, fmt.Errorf("read body: %w", err)
 	}

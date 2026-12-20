@@ -53,6 +53,7 @@ type associatedImage struct {
 	predictor    int
 	rowsPerStrip int
 	reader       io.ReaderAt
+	fileSize     int64 // size of the source; strips past its end fail when read (#106)
 	tiffTags     wsireader.TIFFTags
 }
 
@@ -66,13 +67,9 @@ func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
 	if len(a.stripOffsets) == 0 {
 		return wsireader.AssociatedEncoding{}, false // tiled / no strips
 	}
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return wsireader.AssociatedEncoding{}, false
-		}
-		strips[i] = buf
+	strips, err := tiff.ReadStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return wsireader.AssociatedEncoding{}, false
 	}
 	return wsireader.AssociatedEncoding{
 		Strips:       strips,
@@ -107,13 +104,9 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		if len(a.stripOffsets) == 0 {
 			break // tiled None/LZW unsupported; fall through to a clean error
 		}
-		strips := make([][]byte, len(a.stripOffsets))
-		for i := range a.stripOffsets {
-			buf := make([]byte, a.stripCounts[i])
-			if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-				return nil, fmt.Errorf("bif: read associated %s strip %d: %w", a.imageType, i, err)
-			}
-			strips[i] = buf
+		strips, err := tiff.ReadStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+		if err != nil {
+			return nil, fmt.Errorf("bif: read associated %s: %w", a.imageType, err)
 		}
 		return tiffstrip.Decode(tiffstrip.Params{
 			Width:        a.size.W,
@@ -138,8 +131,8 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 	switch {
 	case len(a.tileOffsets) == 1:
 		// Single-tile path (legacy iScan IFD 0/1).
-		b := make([]byte, a.tileCounts[0])
-		if err := tiff.ReadAtFull(a.reader, b, int64(a.tileOffsets[0])); err != nil {
+		b, err := tiff.ReadRange(a.reader, a.fileSize, a.tileOffsets[0], a.tileCounts[0])
+		if err != nil {
 			return nil, fmt.Errorf("bif: read associated %s tile: %w", a.imageType, err)
 		}
 		buf = b
@@ -154,10 +147,11 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 
 	default:
 		// Multi-strip path (spec-compliant IFD 0/1). Concatenate
-		// every strip's raw bytes in order.
-		total := uint64(0)
-		for _, c := range a.stripCounts {
-			total += c
+		// every strip's raw bytes in order. The strips are checked
+		// before their total is allocated (#106).
+		total, err := tiff.CheckStrips(a.fileSize, a.stripOffsets, a.stripCounts)
+		if err != nil {
+			return nil, fmt.Errorf("bif: read associated %s: %w", a.imageType, err)
 		}
 		b := make([]byte, total)
 		cursor := uint64(0)
@@ -188,7 +182,7 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 // IFD. The type label ("overview" / "probability" / "thumbnail") is
 // supplied by the caller per the IFD-classification table in spec
 // §5.3.
-func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*associatedImage, error) {
+func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*associatedImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("bif: associated %s missing ImageWidth", imageType)
@@ -213,6 +207,7 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 		predictor:    int(pred),
 		rowsPerStrip: int(rps),
 		reader:       r,
+		fileSize:     fileSize,
 	}
 
 	// Tile-based vs strip-based discrimination by tag presence.

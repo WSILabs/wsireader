@@ -131,7 +131,7 @@ func TestStripImagePlanar(t *testing.T) {
 		t.Fatal("IsMultiStripJPEG = false")
 	}
 	tile := wsireader.Size{W: 32, H: 32}
-	si, err := New(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file), nil)
+	si, err := New(2, p, tile, wsireader.Size{W: 4 * w, H: 4 * h}, wsireader.MPP{X: 0.5, Y: 0.5}, bytes.NewReader(file), int64(len(file)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestStripImageRaw(t *testing.T) {
 					if !IsRawStrips(p, nil) || IsMultiStripJPEG(p) {
 						t.Fatalf("%s: IsRawStrips %v IsMultiStripJPEG %v", name, IsRawStrips(p, nil), IsMultiStripJPEG(p))
 					}
-					si, err := New(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), nil)
+					si, err := New(1, p, tile, wsireader.Size{W: 2 * w, H: 2 * h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), int64(len(file)), nil)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -389,5 +389,41 @@ func TestIsRawStrips(t *testing.T) {
 		if got := IsRawStrips(tf.Pages()[0], c.paletteOK); got != c.want {
 			t.Errorf("%s: IsRawStrips = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A level whose strips overlap (each covering the rest of the file) is
+// refused before any strip is read: the level decodes every strip, so N
+// overlapping strips would cost N times the file (#106).
+func TestOverlappingStrips(t *testing.T) {
+	const w, h = 64, 64 // 64 strips of up to 4 KiB each: far more than the file
+	file := rawStripTIFF(t, w, h, 1, 1, 1, 1, make([]byte, w*h))
+	le := binary.LittleEndian
+	entries := int(le.Uint16(file[8:]))
+	var offsAt, countsAt int
+	for i := 0; i < entries; i++ {
+		e := file[10+12*i:]
+		switch le.Uint16(e) {
+		case 273:
+			offsAt = int(le.Uint32(e[8:]))
+		case 279:
+			countsAt = int(le.Uint32(e[8:]))
+		}
+	}
+	first := le.Uint32(file[offsAt:])
+	for s := 0; s < h; s++ { // every strip: from the first strip to the end
+		le.PutUint32(file[offsAt+4*s:], first)
+		le.PutUint32(file[countsAt+4*s:], uint32(len(file))-first)
+	}
+	tf, err := tiff.Open(bytes.NewReader(file), int64(len(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	si, err := New(1, tf.Pages()[0], wsireader.Size{W: 32, H: 32}, wsireader.Size{W: w, H: h}, wsireader.MPP{X: 1, Y: 1}, bytes.NewReader(file), int64(len(file)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := si.assembled(); err == nil || !strings.Contains(err.Error(), "total more than") {
+		t.Errorf("assembling overlapping strips: err = %v, want strips totaling more than the file", err)
 	}
 }

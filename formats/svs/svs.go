@@ -104,7 +104,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	var dirSpecs []svsDirSpec
 	seenPages := make(map[int]bool)
 	for levelIdx, pageIdx := range class.Levels {
-		lvl, err := newTiledImage(levelIdx, pages[pageIdx], baseSize, md.MPP, file.ReaderAt(), cfg)
+		lvl, err := newTiledImage(levelIdx, pages[pageIdx], baseSize, md.MPP, file.ReaderAt(), file.Size(), cfg)
 		if err != nil {
 			return nil, fmt.Errorf("svs: page %d (level %d): %w", pageIdx, levelIdx, err)
 		}
@@ -139,7 +139,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if spec.pageIdx < 0 {
 			continue
 		}
-		a, err := newAssociatedImage(spec.imageType, pages[spec.pageIdx], file.ReaderAt())
+		a, err := newAssociatedImage(spec.imageType, pages[spec.pageIdx], file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, fmt.Errorf("svs: associated %s (page %d): %w", spec.imageType, spec.pageIdx, err)
 		}

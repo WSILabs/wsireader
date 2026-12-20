@@ -150,12 +150,8 @@ func (p *Page) SubIFDOffsets() ([]uint64, bool) {
 
 // JPEGTables returns the JPEG tables blob used as a prefix for tiles, if present.
 //
-// Note: e.Count is uint64. On 32-bit platforms int(e.Count) truncates if
-// Count > 2 GiB. In practice JPEGTables is bounded by real-world tag
-// values (<1 MB on every Aperio / Hamamatsu slide we've seen), so the
-// truncation cannot fire on the 64-bit targets we support. If 32-bit
-// support is ever in scope, audit this site (and ICCProfile + Entry.Values64
-// in tag.go) and add explicit bounds checks.
+// Like XMP and ICCProfile, it reads Count bytes; a Count past the int
+// range or the file is missing, not truncated or allocated (#106).
 func (p *Page) JPEGTables() ([]byte, bool) {
 	e, ok := p.ifd.get(TagJPEGTables)
 	if !ok {
@@ -165,7 +161,11 @@ func (p *Page) JPEGTables() ([]byte, bool) {
 	if e.fitsInline() {
 		return append([]byte(nil), e.valueBytes[:e.Count]...), true
 	}
-	buf, err := p.br.bytes(int64(e.valueOrOffset), int(e.Count))
+	n, ok := e.countInt()
+	if !ok {
+		return nil, false
+	}
+	buf, err := p.br.bytes(int64(e.valueOrOffset), n)
 	if err != nil {
 		return nil, false
 	}
@@ -184,7 +184,11 @@ func (p *Page) XMP() ([]byte, bool) {
 	if e.fitsInline() {
 		return append([]byte(nil), e.valueBytes[:e.Count]...), true
 	}
-	buf, err := p.br.bytes(int64(e.valueOrOffset), int(e.Count))
+	n, ok := e.countInt()
+	if !ok {
+		return nil, false
+	}
+	buf, err := p.br.bytes(int64(e.valueOrOffset), n)
 	if err != nil {
 		return nil, false
 	}
@@ -200,7 +204,11 @@ func (p *Page) ICCProfile() ([]byte, bool) {
 	if e.fitsInline() {
 		return append([]byte(nil), e.valueBytes[:e.Count]...), true
 	}
-	buf, err := p.br.bytes(int64(e.valueOrOffset), int(e.Count))
+	n, ok := e.countInt()
+	if !ok {
+		return nil, false
+	}
+	buf, err := p.br.bytes(int64(e.valueOrOffset), n)
 	if err != nil {
 		return nil, false
 	}

@@ -11,7 +11,7 @@ import (
 // LuCa QPTIFF scan. Both read the same pair, through XResolution and
 // RawTags.
 func TestRationalInlineAndExternal(t *testing.T) {
-	const num, den = 4294967295, 214273
+	const num, den uint32 = 4294967295, 214273
 	le := binary.LittleEndian
 	pair := make([]byte, 8)
 	le.PutUint32(pair, num)

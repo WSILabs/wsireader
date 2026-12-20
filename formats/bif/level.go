@@ -73,7 +73,8 @@ type levelImpl struct {
 	// whitepaper §"Whole slide imaging process".
 	imageDepth int
 
-	reader io.ReaderAt // for SectionReader-based streaming
+	reader   io.ReaderAt // for SectionReader-based streaming
+	fileSize int64       // size of the source; tiles past its end fail when read (#106)
 
 	// maxTileSize is the cached upper bound for Tile/TileInto/tileAtZ
 	// output: max(counts) + JPEGTables splice overhead (when applicable),
@@ -122,6 +123,7 @@ func newLevelImpl(
 	gen Generation,
 	encodeInfo *bifxml.EncodeInfo,
 	reader io.ReaderAt,
+	fileSize int64,
 ) (*levelImpl, error) {
 	p := c.Page
 	iw, ok := p.ImageWidth()
@@ -190,9 +192,10 @@ func newLevelImpl(
 		tileOverlap = weightedAverageOverlap(encodeInfo)
 	}
 
+	// Only tiles inside the file count: one past its end fails when read.
 	var maxCount uint64
-	for _, c := range counts {
-		if c > maxCount {
+	for i, c := range counts {
+		if c > maxCount && tiff.InFile(fileSize, offsets[i], c) {
 			maxCount = c
 		}
 	}
@@ -261,6 +264,7 @@ func newLevelImpl(
 		scanWhitePoint: scanWhitePoint,
 		imageDepth:     imageDepth,
 		reader:         reader,
+		fileSize:       fileSize,
 		maxTileSize:    maxTileSize,
 		bodyMaxSize:    bodyMaxSize,
 		splicePrefix:   splicePrefix,
@@ -484,10 +488,8 @@ func (l *levelImpl) readTileAtIdx(idx, col, row int) ([]byte, error) {
 		}
 		return b, nil
 	}
-	length := l.counts[idx]
-	off := int64(l.offsets[idx])
-	buf := make([]byte, length)
-	if err := tiff.ReadAtFull(l.reader, buf, off); err != nil {
+	buf, err := tiff.ReadRange(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
 		return nil, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
 	}
 	if l.compression == wsireader.CompressionJPEG && len(l.jpegTables) > 0 {
@@ -573,6 +575,9 @@ func (l *levelImpl) TileBodyInto(x, y int, dst []byte) (int, error) {
 		}
 		return copy(dst, b), nil
 	}
+	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
 	length := int(l.counts[idx])
 	off := int64(l.offsets[idx])
 	if len(dst) < length {
@@ -648,6 +653,9 @@ func (l *levelImpl) readTileAtIdxInto(idx, col, row int, dst []byte) (int, error
 			return 0, io.ErrShortBuffer
 		}
 		return copy(dst, b), nil
+	}
+	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
+		return 0, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
 	}
 	length := int(l.counts[idx])
 	off := int64(l.offsets[idx])

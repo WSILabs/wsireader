@@ -79,19 +79,21 @@ type Image struct {
 	extendedSize wsireader.Size
 	extendedErr  error
 
-	reader io.ReaderAt
-	page   *tiff.Page
+	reader   io.ReaderAt
+	fileSize int64 // size of the source; a strip past its end fails when read (#106)
+	page     *tiff.Page
 }
 
-// New constructs a oneframe.Image over a single-strip JPEG page p.
-// Reads ImageWidth / ImageLength from p when opts.Size is zero;
-// otherwise uses opts.Size verbatim (for OME corrected dims).
+// New constructs a oneframe.Image over a single-strip JPEG page p, read
+// from r, a source of fileSize bytes. Reads ImageWidth / ImageLength
+// from p when opts.Size is zero; otherwise uses opts.Size verbatim (for
+// OME corrected dims).
 //
 // Errors when the page is missing dimension tags, opts.TileSize is
 // zero in either axis, or the page can't be reached for read at
 // construction time. Tile-payload reads happen lazily on first Tile()
 // call.
-func New(p *tiff.Page, r io.ReaderAt, opts Options) (*Image, error) {
+func New(p *tiff.Page, r io.ReaderAt, fileSize int64, opts Options) (*Image, error) {
 	if opts.TileSize.W <= 0 || opts.TileSize.H <= 0 {
 		return nil, fmt.Errorf("oneframe: tile size must be positive (got %v)", opts.TileSize)
 	}
@@ -119,6 +121,7 @@ func New(p *tiff.Page, r io.ReaderAt, opts Options) (*Image, error) {
 		pyrIndex:       opts.PyramidIdx,
 		firstStripOnly: opts.FirstStripOnly,
 		reader:         r,
+		fileSize:       fileSize,
 		page:           p,
 	}, nil
 }
@@ -279,8 +282,8 @@ func (l *Image) buildPaddedJPEG() ([]byte, error) {
 	if len(offsets) == 0 || len(counts) == 0 {
 		return nil, fmt.Errorf("oneframe: page has no strips")
 	}
-	buf := make([]byte, counts[0])
-	if err := tiff.ReadAtFull(l.reader, buf, int64(offsets[0])); err != nil {
+	buf, err := tiff.ReadRange(l.reader, l.fileSize, offsets[0], counts[0])
+	if err != nil {
 		return nil, fmt.Errorf("oneframe: read JPEG: %w", err)
 	}
 	// Determine MCU size from SOF inside buf.

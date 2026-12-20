@@ -36,6 +36,7 @@ type tiledImage struct {
 	counts     []uint64
 	jpegTables []byte // TIFF tag 347; nil for non-JPEG levels or JPEG-without-shared-tables
 	reader     io.ReaderAt
+	fileSize   int64 // size of the source; tiles past its end fail when read (#106)
 
 	// maxTileSize is the cached upper bound for Tile/TileInto output.
 	// max(counts) + len(splicePrefix) on the JPEG-splice path; just
@@ -56,8 +57,8 @@ type tiledImage struct {
 // newTiledImage constructs a generic-TIFF level from a tiff.Page
 // the validator has already classified as a pyramid IFD. pyrIndex
 // is the level's position in the validator-ordered Pyramid slice
-// (0 = baseline / largest).
-func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImage, error) {
+// (0 = baseline / largest). fileSize is the size of the source r.
+func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt, fileSize int64) (*tiledImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("generic level=%d: ImageWidth missing", index)
@@ -105,9 +106,10 @@ func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImag
 		}
 	}
 
+	// Only tiles inside the file count: one past its end fails when read.
 	var maxCount uint64
-	for _, c := range counts {
-		if c > maxCount {
+	for i, c := range counts {
+		if c > maxCount && tiff.InFile(fileSize, offsets[i], c) {
 			maxCount = c
 		}
 	}
@@ -136,6 +138,7 @@ func newTiledImage(index, pyrIndex int, p *tiff.Page, r io.ReaderAt) (*tiledImag
 		counts:       counts,
 		jpegTables:   jpegTables,
 		reader:       r,
+		fileSize:     fileSize,
 		maxTileSize:  maxTileSize,
 		bodyMaxSize:  bodyMaxSize,
 		splicePrefix: splicePrefix,
@@ -182,6 +185,9 @@ func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
 	count := int(l.counts[idx])
 	if len(dst) < count {
 		return 0, io.ErrShortBuffer
@@ -222,10 +228,8 @@ func (l *tiledImage) Tile(x, y int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	length := l.counts[idx]
-	off := int64(l.offsets[idx])
-	buf := make([]byte, length)
-	if err := tiff.ReadAtFull(l.reader, buf, off); err != nil {
+	buf, err := tiff.ReadRange(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
 		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	if l.compression == wsireader.CompressionJPEG && len(l.jpegTables) > 0 {
@@ -245,6 +249,9 @@ func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
 	idx, err := l.indexOf(x, y)
 	if err != nil {
 		return 0, err
+	}
+	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	length := int(l.counts[idx])
 	off := int64(l.offsets[idx])

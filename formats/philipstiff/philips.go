@@ -141,7 +141,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			il, _ := pages[pageIdx].ImageLength()
 			levelSize = wsireader.Size{W: int(iw), H: int(il)}
 		}
-		lvl, err := newTiledImage(k, pages[pageIdx], levelSize, baseSize, baseMPP, file.ReaderAt(), cfg)
+		lvl, err := newTiledImage(k, pages[pageIdx], levelSize, baseSize, baseMPP, file.ReaderAt(), file.Size(), cfg)
 		if err != nil {
 			return nil, fmt.Errorf("philips: page %d (level %d): %w", pageIdx, k, err)
 		}
@@ -175,7 +175,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if spec.pageIdx < 0 {
 			continue
 		}
-		a, err := newAssociatedImage(spec.imageType, pages[spec.pageIdx], file.ReaderAt())
+		a, err := newAssociatedImage(spec.imageType, pages[spec.pageIdx], file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, fmt.Errorf("philips: associated %s (page %d): %w", spec.imageType, spec.pageIdx, err)
 		}

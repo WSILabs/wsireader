@@ -212,7 +212,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if pi >= len(pages) {
 			return nil, fmt.Errorf("ome: associated %s OME Image %d is at TIFF page %d, but there are only %d top-level pages", spec.imageType, spec.omeIdx, pi, len(pages))
 		}
-		a, err := newAssociatedImage(spec.imageType, pages[pi], file.ReaderAt())
+		a, err := newAssociatedImage(spec.imageType, pages[pi], file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, fmt.Errorf("ome: associated %s: %w", spec.imageType, err)
 		}
