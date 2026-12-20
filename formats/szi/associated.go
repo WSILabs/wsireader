@@ -22,6 +22,7 @@ type associatedImage struct {
 	entry   *zip.File
 	width   int
 	height  int
+	size    int64 // the SZI file's size, bounding what the entry may declare
 }
 
 // Type returns the v0.15-aligned associated-image type. Per the
@@ -65,7 +66,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 
 // Bytes returns the raw JPEG bytes of the associated image.
 func (a *associatedImage) Bytes() ([]byte, error) {
-	return readZipEntry(a.entry)
+	return readZipEntry(a.entry, a.size, 0)
 }
 
 // decodeJPEGDims reads the JPEG header to extract dimensions. Returns
@@ -120,6 +121,7 @@ func (t *Tiler) buildAssociated() {
 			entry:   entry,
 			width:   w,
 			height:  h,
+			size:    t.size,
 		})
 	}
 }
