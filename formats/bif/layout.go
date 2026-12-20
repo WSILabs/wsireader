@@ -100,8 +100,8 @@ func parsePyramidDescription(desc string, out *classifiedIFD) {
 
 // inventory walks every IFD in file.Pages(), classifies each, and
 // returns:
-//   - levels sorted by parsed `level=N` ascending (so caller can
-//     index by pyramid level directly).
+//   - levels in order of their parsed `level=N`, which must number them
+//     0 to N−1 (so caller can index by pyramid level directly).
 //   - associated containing label / probability / thumbnail entries
 //     in IFD-index order.
 //   - unknown a slice of any IFDs that didn't match a known role
@@ -122,20 +122,28 @@ func inventory(file *tiff.File) (levels, associated, unknown []classifiedIFD, er
 	if len(levels) == 0 {
 		return nil, nil, nil, fmt.Errorf("bif: no pyramid levels found (no IFDs with ImageDescription matching `level=N mag=M quality=Q`)")
 	}
-	// Stable sort by Level ascending. Stable so IFDs with the same
-	// parsed level (anomalous; shouldn't happen) preserve their
-	// IFD-index order for deterministic behavior.
-	sortLevelsByLevel(levels)
+	levels, err = orderLevels(levels)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	return levels, associated, unknown, nil
 }
 
-// sortLevelsByLevel sorts levels in-place by Level ascending.
-// Insertion sort is fine — pyramid depth is bounded (≤ 10 in our
-// fixtures, ≤ 20 in any plausible BIF).
-func sortLevelsByLevel(levels []classifiedIFD) {
-	for i := 1; i < len(levels); i++ {
-		for j := i; j > 0 && levels[j-1].Level > levels[j].Level; j-- {
-			levels[j-1], levels[j] = levels[j], levels[j-1]
+// orderLevels returns levels ordered by their parsed `level=N`, which must
+// number them 0 to len(levels)−1, each once: the readers index levels by
+// that number (its MPP doubles per level, a reduced level's subtiles shift
+// by it). Every sample numbers its levels so, in IFD order. A negative,
+// repeated or missing number is refused (a negative one panicked).
+func orderLevels(levels []classifiedIFD) ([]classifiedIFD, error) {
+	out := make([]classifiedIFD, len(levels))
+	seen := make([]bool, len(levels))
+	for _, c := range levels {
+		if c.Level < 0 || c.Level >= len(levels) || seen[c.Level] {
+			return nil, fmt.Errorf("bif: pyramid IFD %d is level=%d: the %d pyramid levels must be numbered 0 to %d, each once",
+				c.Index, c.Level, len(levels), len(levels)-1)
 		}
+		seen[c.Level] = true
+		out[c.Level] = c
 	}
+	return out, nil
 }
