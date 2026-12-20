@@ -29,6 +29,8 @@ type metadataBuilder struct {
 	// Reuses synthLayer from synthetic_test.go; its tiles field is unused
 	// here (every tile points at one shared blob).
 	layers []synthLayer
+	// tile is the blob every tile points at; nil gives "TILE".
+	tile []byte
 }
 
 type kv struct {
@@ -69,6 +71,9 @@ func (mb *metadataBuilder) build() []byte {
 	toSize := uint64(blockHeaderValidation) + totalTiles*uint64(tileEntrySize)
 	tileBytesOff := toOff + toSize
 	tileBytes := []byte("TILE")
+	if mb.tile != nil {
+		tileBytes = mb.tile
+	}
 	mdOff := tileBytesOff + uint64(len(tileBytes))
 
 	// METADATA at mdOff. Compute sub-block offsets.

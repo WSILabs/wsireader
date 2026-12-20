@@ -1,4 +1,4 @@
-.PHONY: test cover parity vet bench bench-ndpi bench-ndpi-mt bench-svs bench-svs-mt bench-ndpi-mem capi capi-smoke
+.PHONY: test cover parity vet fuzz fuzz-seeds bench bench-ndpi bench-ndpi-mt bench-svs bench-svs-mt bench-ndpi-mem capi capi-smoke
 
 test:
 	go test ./... -race -count=1
@@ -13,6 +13,15 @@ parity:
 
 vet:
 	go vet ./...
+
+FUZZTIME ?= 10m
+FUZZPARALLEL ?= 2
+
+fuzz: ## Fuzz Open and the reads (tests/fuzz) for FUZZTIME with FUZZPARALLEL workers
+	go test ./tests/fuzz -run '^$$' -fuzz FuzzOpen -fuzztime $(FUZZTIME) -fuzzminimizetime 5s -parallel $(FUZZPARALLEL)
+
+fuzz-seeds: ## Rewrite tests/fuzz/testdata/seeds from the format packages' TestFuzzSeeds
+	WSIREADER_FUZZ_SEEDS=$(PWD)/tests/fuzz/testdata/seeds go test ./formats/... -run TestFuzzSeeds -count=1
 
 bench:
 	NDPI_BENCH_SLIDE=$(PWD)/sample_files/ndpi/CMU-1.ndpi \

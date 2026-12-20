@@ -15,6 +15,35 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **A fuzz harness for files from untrusted sources** (#114).
+  `tests/fuzz`'s `FuzzOpen` opens fuzzed bytes with `wsireader.Open`
+  and makes the reads a caller would: metadata, TIFF tags, `Validate`,
+  raw and decoded tiles, regions, scaled reads, strips, thumbnails,
+  composites and associated images.
+  - An input fails when a call panics, or allocates more than the input
+    and the pixels it decodes explain: a fixed 8 MiB, plus 1,100 bytes
+    per input byte (Deflate's ratio), plus 32 bytes per decoded pixel.
+    Decoded reads run only for images of at most a megapixel, so a file
+    that may legitimately declare a huge image is still opened and read
+    raw.
+  - Seeds: a small synthetic file of every format `Open` reads from
+    bytes (SVS, generic TIFF, COG-WSI classic and BigTIFF, NDPI stripped
+    and one-frame, Philips, BIF DP 200 and legacy, QPTIFF brightfield and
+    fluorescence, IFE, SZI), written by each format package's
+    `TestFuzzSeeds` (`make fuzz-seeds`), plus the committed OME-TIFF and
+    Leica SCN test files.
+  - `make fuzz` runs it (`FUZZTIME`, default 10m; `FUZZPARALLEL`,
+    default 2). On Windows each worker is capped at 2 GiB
+    (`WSIREADER_FUZZ_MEMLIMIT_MB`), so a memory bomb fails its input
+    instead of taking the machine with it. `WSIREADER_FUZZ_TRACE=1`
+    logs each call's allocation, time and error; `WSIREADER_FUZZ_ONLY`
+    keeps the seeds whose name contains a string.
+  - The seeds run with every `go test`, as do the failing inputs the
+    fuzzer finds (`tests/fuzz/testdata/fuzz/FuzzOpen`), once committed
+    with their fix.
+
 ## [0.90.1] — 2026-12-20
 
 ### Fixed
