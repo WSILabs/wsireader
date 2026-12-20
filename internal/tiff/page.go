@@ -356,6 +356,12 @@ func (p *Page) TileGrid() (int, int, error) {
 // RawTags enumerates every tag in this page's IFD, decoded, in ascending
 // tag-number order (deterministic). Used by the wsireader root package to
 // build the public TIFF-tag API.
+//
+// The page's out-of-line values are decoded up to the file's size in
+// total; a tag past that keeps its number, type and count but no values.
+// One page's values don't overlap in a valid file (the local samples' take
+// at most 0.86% of their file), so more means tags pointing at the same
+// bytes, which would let a small file cost many times its size (#110).
 func (p *Page) RawTags() []RawTag {
 	nums := make([]uint16, 0, len(p.ifd.entries))
 	for n := range p.ifd.entries {
@@ -363,8 +369,18 @@ func (p *Page) RawTags() []RawTag {
 	}
 	sort.Slice(nums, func(i, j int) bool { return nums[i] < nums[j] })
 	out := make([]RawTag, 0, len(nums))
+	budget := p.br.size
 	for _, n := range nums {
-		out = append(out, p.ifd.entries[n].decode(p.br))
+		e := p.ifd.entries[n]
+		if p.br.sized && !e.fitsInline() {
+			size, ok := e.valueSize()
+			if !ok || size > budget {
+				out = append(out, RawTag{Number: e.Tag, Type: e.Type, Count: int(e.Count)})
+				continue
+			}
+			budget -= size
+		}
+		out = append(out, e.decode(p.br))
 	}
 	return out
 }
