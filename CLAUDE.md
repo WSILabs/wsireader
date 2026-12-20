@@ -459,6 +459,35 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   `image/jpeg` encode the same pixels differently, so snapshots hash
   re-encoded tiles over decoded pixels (`decoded:`); never pin bytes from
   Go's encoder.
+- **v0.90.1 (2026-12-20):** **sizes read from a file are bounded by the
+  file** (#105, #106, #107, #110), found while building QPTIFF. A crafted
+  file could make a reader allocate far more than the file holds, or
+  panic:
+  - strips were inflated to the end of their stream, and the declared
+    raster allocated first (a 50 KB strip for a 1×1 label: 158 MiB);
+  - every TIFF reader allocated tile, strip and tag-value counts as stated
+    (1.4 KB SVS: 256 MiB per read; 26-byte TIFF: a 64 MiB ImageDescription;
+    BigTIFF counts overflowed and panicked);
+  - SZI trusted deflated metadata and declared entry sizes;
+  - repeated references multiplied every bounded read: SubIFDs, and
+    overlapping strips, tags or IFE images naming the same bytes.
+
+  Now reads are checked against the file at read time: a truncated file
+  still opens and only its damaged tiles fail. Strips decode only their
+  rows. One image's strips, a file's IFD tables and a page's tag values
+  may not total more than the file. Deflate's ~1032:1 limit bounds what
+  compressed data may declare. Every limit was measured on the samples
+  first: 867 strip and tile tables, none over its file; IFDs ≤ 0.73% of
+  their file; tag values ≤ 0.86%. Gates hashed every tile, associated
+  image and TIFF tag before and after: unchanged. Lessons:
+  - Independent reviews found real gaps in every round: panics, NDPI
+    frames, 32-bit, zero-length ranges.
+  - Bounding each read still needs a total bound wherever references can
+    repeat.
+  - Benchmark large valid images too: the first #105 fix grew rasters by
+    append, +10–20% time.
+
+  Next: a fuzz harness to find this class mechanically.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

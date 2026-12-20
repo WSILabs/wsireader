@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.90.1] — 2026-12-20
+
 ### Fixed
 
 - **Strip-stored associated images decode within their size** (#105).
