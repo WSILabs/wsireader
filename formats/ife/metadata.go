@@ -501,6 +501,10 @@ func readImageArray(r io.ReaderAt, off uint64, fileSize int64) ([]wsireader.Asso
 	}
 
 	out := make([]wsireader.AssociatedImage, 0, entryN)
+	// The images are read now and kept. One file's images don't share
+	// bytes, so together they may hold no more than the file: entries
+	// naming the same block would otherwise hold it once each (#110).
+	left := fileSize
 	for i := uint32(0); i < entryN; i++ {
 		base := i * uint32(entrySize)
 		bytesOff := binary.LittleEndian.Uint64(body[base : base+8])
@@ -510,10 +514,11 @@ func readImageArray(r io.ReaderAt, off uint64, fileSize int64) ([]wsireader.Asso
 		// body[base+17] = format (B8G8R8A8 etc.); informational only.
 		// body[base+18:base+20] = orientation (half-float); ignored.
 
-		title, imgBytes, err := readImageBytes(r, bytesOff, fileSize)
+		title, imgBytes, err := readImageBytes(r, bytesOff, fileSize, left)
 		if err != nil {
 			return nil, fmt.Errorf("image[%d]: %w", i, err)
 		}
+		left -= int64(len(title) + len(imgBytes))
 		comp, err := compressionFromImageEncoding(encoding)
 		if err != nil {
 			return nil, fmt.Errorf("image[%d]: %w", i, err)
@@ -531,7 +536,8 @@ func readImageArray(r io.ReaderAt, off uint64, fileSize int64) ([]wsireader.Asso
 
 // readImageBytes parses one IMAGE_BYTES block at off and returns
 // the title + the encoded image bytes (raw passthrough; not decoded).
-func readImageBytes(r io.ReaderAt, off uint64, fileSize int64) (string, []byte, error) {
+// Title and image together may hold at most limit bytes.
+func readImageBytes(r io.ReaderAt, off uint64, fileSize, limit int64) (string, []byte, error) {
 	if int64(off)+imageBytesHeaderSize > fileSize {
 		return "", nil, fmt.Errorf("IMAGE_BYTES hdr off 0x%x past EOF", off)
 	}
@@ -552,6 +558,9 @@ func readImageBytes(r io.ReaderAt, off uint64, fileSize int64) (string, []byte, 
 	// Checked before allocating: the sizes come from the file (up to 4 GiB).
 	if int64(off)+imageBytesHeaderSize+bodySize > fileSize {
 		return "", nil, fmt.Errorf("IMAGE_BYTES body past EOF")
+	}
+	if bodySize > limit {
+		return "", nil, fmt.Errorf("IMAGE_BYTES of %d bytes: the file's images total more than its %d bytes (repeated or overlapping blocks)", bodySize, fileSize)
 	}
 	body := make([]byte, bodySize)
 	if _, err := r.ReadAt(body, int64(off)+imageBytesHeaderSize); err != nil {

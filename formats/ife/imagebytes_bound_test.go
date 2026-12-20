@@ -21,7 +21,7 @@ func TestReadImageBytesPastEOF(t *testing.T) {
 
 	var err error
 	n := testutil.AllocatedBytes(func() {
-		_, _, err = readImageBytes(bytes.NewReader(file), off, int64(len(file)))
+		_, _, err = readImageBytes(bytes.NewReader(file), off, int64(len(file)), int64(len(file)))
 	})
 	if err == nil {
 		t.Fatal("IMAGE_BYTES claiming 64 MiB in a 28-byte file: no error")
@@ -33,7 +33,7 @@ func TestReadImageBytesPastEOF(t *testing.T) {
 	// The same block with sizes that fit reads its title and image.
 	binary.LittleEndian.PutUint32(hdr[12:16], 2)
 	copy(file[off+imageBytesHeaderSize:], "abXY")
-	title, img, err := readImageBytes(bytes.NewReader(file), off, int64(len(file)))
+	title, img, err := readImageBytes(bytes.NewReader(file), off, int64(len(file)), int64(len(file)))
 	if err != nil || title != "ab" || string(img) != "XY" {
 		t.Errorf("readImageBytes = %q, %q, %v; want \"ab\", \"XY\"", title, img, err)
 	}
