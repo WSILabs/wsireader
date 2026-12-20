@@ -44,6 +44,42 @@ is archived.
     longer fails the read.
   - Data past a strip's rows isn't read, so damage there (a Deflate
     checksum) goes unnoticed, as it already did for tiles.
+- **Sizes read from a TIFF are checked against the file before they are
+  allocated** (#106). The TIFF readers (SVS, NDPI, Philips, OME-TIFF, BIF,
+  Leica SCN, generic-TIFF, COG-WSI, QPTIFF) allocated a tile's or strip's
+  byte count as the file stated it, then read. A 1,436-byte SVS whose label
+  claimed 256 MiB allocated 256 MiB on every read, and a 64-bit BigTIFF
+  count could crash the process. Now:
+  - A tile or strip whose byte range runs past the end of the file fails
+    when read, before anything is allocated, with an error wrapping
+    `io.ErrUnexpectedEOF`. A truncated file still opens; only its damaged
+    tiles fail, as before. `TileMaxSize` and `TileBodyMaxSize` count only
+    tiles inside the file.
+  - Reading all of an image's strips, or all of an NDPI frame's, refuses
+    strips that together hold more than the file. One image's strips don't
+    share bytes, so more means overlapping ranges: a 15 KB SVS label of
+    1,024 overlapping strips allocated 16.8 MB per read. None of the 867
+    strip and tile tables in the local samples totals more than its file.
+    Tiles are still read one at a time, so legacy BIF files whose tiles
+    share data are unaffected.
+  - Tag values (ImageDescription, offset tables, ICC profiles…) whose
+    count runs past the file aren't allocated: a 26-byte TIFF claiming a
+    64 MiB ImageDescription allocated 64 MiB. A BigTIFF count whose byte
+    size overflows is an error, where it used to pass as an inline value
+    and panic.
+  - Generic-TIFF's 32 MB limit on an associated image no longer wraps
+    around on 64-bit counts.
+  - IFE associated images check their size (up to 4 GiB) before
+    allocating it.
+  - `WarmLevel` stops at the end of the file, where it used to step page
+    by page through a huge range.
+
+  Output is unchanged on every local sample: every tile, level size and
+  associated image hashed before and after. Behavior differs only for
+  damaged files: an out-of-file tile read through `TileInto` or
+  `TileBodyInto` returns the range error instead of `io.ErrShortBuffer`.
+  Still open: `Open` can decode the same bytes once per repeated
+  reference (#110).
 
 ## [0.90.0] — 2026-12-19
 
