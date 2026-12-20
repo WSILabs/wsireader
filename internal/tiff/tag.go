@@ -2,6 +2,7 @@ package tiff
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -57,13 +58,39 @@ type Entry struct {
 	inlineCap     int     // NEW — 4 for classic (default 0 treated as 4), 8 for BigTIFF
 }
 
+// valueSize is the entry's value size in bytes, Count × the type's size, and
+// false when that overflows an int64: Count comes from the file, and is 64
+// bits in BigTIFF (#106).
+func (e Entry) valueSize() (int64, bool) {
+	s := uint64(e.Type.Size())
+	if e.Count > math.MaxInt64/s {
+		return 0, false
+	}
+	return int64(e.Count * s), true
+}
+
+// countInt is Count as an int, and false past the int range (a 32-bit
+// build; a BigTIFF count is 64 bits), for values read a byte per count.
+func (e Entry) countInt() (int, bool) {
+	if e.Count > math.MaxInt {
+		return 0, false
+	}
+	return int(e.Count), true
+}
+
+// errValueSize is the error for an entry whose valueSize overflows.
+func (e Entry) errValueSize() error {
+	return fmt.Errorf("tiff: tag %d: %d values of type %d: value size out of range", e.Tag, e.Count, e.Type)
+}
+
 // fitsInline reports whether the tag value fits in the inline cell.
 func (e Entry) fitsInline() bool {
 	cap := e.inlineCap
 	if cap == 0 {
 		cap = 4 // defensive: treat uninitialized as classic TIFF
 	}
-	return int64(e.Count)*int64(e.Type.Size()) <= int64(cap)
+	n, ok := e.valueSize()
+	return ok && n <= int64(cap)
 }
 
 // decodeInline decodes the inline cell (cell) as a slice of uint32 values
@@ -83,7 +110,10 @@ func (e Entry) decodeInline(b *byteReader, cell []byte) ([]uint32, error) {
 
 // decodeExternal decodes values stored at e.valueOrOffset in the underlying file.
 func (e Entry) decodeExternal(b *byteReader) ([]uint32, error) {
-	n := int64(e.Count) * int64(e.Type.Size())
+	n, ok := e.valueSize()
+	if !ok {
+		return nil, e.errValueSize()
+	}
 	if n > int64(^uint(0)>>1) { // would truncate on int conversion
 		return nil, fmt.Errorf("tiff: tag %d: value size %d exceeds platform int range", e.Tag, n)
 	}
@@ -107,11 +137,19 @@ func (e Entry) Values(b *byteReader) ([]uint32, error) {
 // into uint32 values. Rational and unknown types return raw byte groups as
 // uint32s (use dedicated helpers for those cases).
 func (e Entry) decodeBuffer(b *byteReader, buf []byte) ([]uint32, error) {
-	need := int64(e.Count) * int64(e.Type.Size())
+	need, ok := e.valueSize()
+	if !ok {
+		return nil, e.errValueSize()
+	}
 	if int64(len(buf)) < need {
 		return nil, fmt.Errorf("tiff: tag %d: buffer %d < needed %d bytes", e.Tag, len(buf), need)
 	}
-	out := make([]uint32, 0, e.Count)
+	switch e.Type {
+	case DTByte, DTUndefined, DTShort, DTLong, DTIFD:
+	default:
+		return nil, fmt.Errorf("tiff: tag %d: unsupported type %d for uint decode", e.Tag, e.Type)
+	}
+	out := make([]uint32, 0, e.Count) // at most len(buf) values
 	switch e.Type {
 	case DTByte, DTUndefined:
 		for _, v := range buf[:e.Count] {
@@ -143,7 +181,11 @@ func (e Entry) decodeASCII(b *byteReader, cell []byte) (string, error) {
 	if e.fitsInline() {
 		data = cell[:e.Count]
 	} else {
-		buf, err := b.bytes(int64(e.valueOrOffset), int(e.Count))
+		n, ok := e.countInt()
+		if !ok {
+			return "", e.errValueSize()
+		}
+		buf, err := b.bytes(int64(e.valueOrOffset), n)
 		if err != nil {
 			return "", fmt.Errorf("tiff: tag %d: %w", e.Tag, err)
 		}
@@ -163,7 +205,10 @@ func (e Entry) decodeRational(b *byteReader) ([][2]uint32, error) {
 	if e.Type != DTRational && e.Type != DTSRational {
 		return nil, fmt.Errorf("tiff: tag %d: type %d, want RATIONAL or SRATIONAL", e.Tag, e.Type)
 	}
-	n := int64(e.Count) * 8
+	n, ok := e.valueSize() // RATIONAL and SRATIONAL are 8 bytes
+	if !ok {
+		return nil, e.errValueSize()
+	}
 	var buf []byte
 	if e.fitsInline() {
 		buf = e.valueBytes[:n]
@@ -200,7 +245,10 @@ type RawTag struct {
 // RawBytes returns the verbatim value payload for the entry (the bytes a
 // re-encoder would re-emit), in file byte order.
 func (e Entry) RawBytes(b *byteReader) ([]byte, error) {
-	need := int64(e.Count) * int64(e.Type.Size())
+	need, ok := e.valueSize()
+	if !ok {
+		return nil, e.errValueSize()
+	}
 	if need <= 0 {
 		return nil, nil
 	}
@@ -240,7 +288,10 @@ func (e Entry) decode(b *byteReader) RawTag {
 // IFD, and IFD8 entry types. Prefer this over Values for entries that might
 // carry BigTIFF LONG8 data (tile offsets, for instance).
 func (e Entry) Values64(b *byteReader) ([]uint64, error) {
-	need := int64(e.Count) * int64(e.Type.Size())
+	need, ok := e.valueSize()
+	if !ok {
+		return nil, e.errValueSize()
+	}
 	var buf []byte
 	if e.fitsInline() {
 		if e.Count == 1 && e.Type.Size() <= 8 {
@@ -262,8 +313,11 @@ func (e Entry) Values64(b *byteReader) ([]uint64, error) {
 		}
 		buf = payload
 	}
-	out := make([]uint64, 0, e.Count)
 	size := e.Type.Size()
+	if size != 2 && size != 4 && size != 8 {
+		return nil, fmt.Errorf("tiff: tag %d: unsupported type %d for uint64 decode", e.Tag, e.Type)
+	}
+	out := make([]uint64, 0, e.Count) // at most len(buf)/size values
 	switch size {
 	case 2:
 		for i := uint64(0); i < e.Count; i++ {
