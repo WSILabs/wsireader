@@ -390,6 +390,10 @@ func reconstructMultiStripLZW(strips [][]byte, info associatedSourceInfo) ([]byt
 	if samples == 0 {
 		samples = 1
 	}
+	// Before any arithmetic on the sizes (samples × strips per plane below).
+	if !tiffstrip.FitsInt(imgW, imgH, samples) {
+		return nil, fmt.Errorf("%dx%d image with %d samples: size out of range", imgW, imgH, samples)
+	}
 	rps := int(info.rowsPerStrip)
 	stripSamples, perPlane := samples, len(strips)
 	if info.isPlanar() {
@@ -412,27 +416,25 @@ func reconstructMultiStripLZW(strips [][]byte, info associatedSourceInfo) ([]byt
 		// the IFD has multiple strips with no RowsPerStrip — invalid.
 		return nil, fmt.Errorf("multi-strip LZW with no RowsPerStrip (got %d strips)", len(strips))
 	}
+	rps = min(rps, imgH)
+	needed := (imgH + rps - 1) / rps // strips the height needs, per plane
 	expectedTotal := imgH * imgW * samples
-	raster := make([]byte, 0, expectedTotal)
+	// Each strip decodes only as far as its rows (tiffstrip.Inflate), and the
+	// raster is reserved at what the strips can hold (tiffstrip.SizeHint), so
+	// the tags alone can't make this allocate.
+	raster := make([]byte, 0, tiffstrip.SizeHint(tiffstrip.CompLZW, strips, expectedTotal))
 
 	for i, strip := range strips {
-		dr := tifflzw.NewReader(bytes.NewReader(strip), tifflzw.MSB, 8)
-		decoded, err := io.ReadAll(dr)
-		dr.Close()
-		if err != nil {
-			return nil, fmt.Errorf("strip %d decode: %w", i, err)
-		}
-		// Last strip (of the image, or of a plane) may have fewer rows.
-		rowsThisStrip := rps
-		if start := (i % perPlane) * rps; start+rowsThisStrip > imgH {
-			rowsThisStrip = imgH - start
-		}
-		if rowsThisStrip <= 0 {
+		k := i % perPlane
+		if k >= needed {
 			continue // extra strips beyond image height — ignore
 		}
+		// Last strip (of the image, or of a plane) may have fewer rows.
+		rowsThisStrip := min(rps, imgH-k*rps)
 		expectedThisStrip := rowsThisStrip * imgW * stripSamples
-		if len(decoded) > expectedThisStrip {
-			decoded = decoded[:expectedThisStrip]
+		decoded, err := tiffstrip.Inflate(tiffstrip.CompLZW, strip, expectedThisStrip)
+		if err != nil {
+			return nil, fmt.Errorf("strip %d decode: %w", i, err)
 		}
 		if len(decoded) < expectedThisStrip {
 			return nil, fmt.Errorf("strip %d short: got %d bytes, want %d (rows=%d w=%d samples=%d)",

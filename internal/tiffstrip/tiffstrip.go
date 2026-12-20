@@ -18,6 +18,7 @@ import (
 	"compress/zlib"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/tifflzw"
@@ -83,6 +84,9 @@ func Decode(p Params, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if planar != PlanarChunky && planar != PlanarSeparate {
 		return nil, fmt.Errorf("tiffstrip: unsupported PlanarConfiguration %d", p.Planar)
 	}
+	if !FitsInt(p.Width, p.Height, 4) { // the raster and the RGBA8 output
+		return nil, fmt.Errorf("tiffstrip: %dx%d image: size out of range", p.Width, p.Height)
+	}
 
 	var raster []byte
 	if planar == PlanarSeparate && samples > 1 {
@@ -114,8 +118,7 @@ func decompressPlanar(p Params, samples int) ([]byte, error) {
 		return nil, fmt.Errorf("tiffstrip: planar image has %d strips, want %d planes × %d strips",
 			len(p.Strips), samples, perPlane)
 	}
-	n := p.Width * p.Height
-	raster := make([]byte, n*samples)
+	var raster []byte
 	for s := 0; s < samples; s++ {
 		first := s * perPlane
 		plane, err := decompress(p, p.Strips[first:first+perPlane], first, 1)
@@ -124,6 +127,11 @@ func decompressPlanar(p Params, samples int) ([]byte, error) {
 		}
 		if p.Predictor == 2 {
 			unapplyHorizontalPredictor(plane, p.Width, p.Height, 1)
+		}
+		if raster == nil {
+			// Made once plane 0 has decoded, so the declared size alone
+			// allocates nothing.
+			raster = make([]byte, len(plane)*samples)
 		}
 		for i, v := range plane {
 			raster[i*samples+s] = v
@@ -134,32 +142,32 @@ func decompressPlanar(p Params, samples int) ([]byte, error) {
 
 // decompress reads strips (strips[0] is strip number first, for errors),
 // clips each to its row count, and concatenates row-major into a full
-// Width*Height*samples 8-bit raster.
+// Width*Height*samples 8-bit raster. The raster is reserved at SizeHint,
+// so its memory is bounded by what the strips can hold, not by what the tags
+// declare.
 func decompress(p Params, strips [][]byte, first, samples int) ([]byte, error) {
 	rowBytes := p.Width * samples
 	total := rowBytes * p.Height
 	rps := p.RowsPerStrip
-	if rps <= 0 {
+	if rps <= 0 || rps > p.Height {
 		rps = p.Height // TIFF default: one strip = whole image
 	}
-	raster := make([]byte, 0, total)
+	if needed := (p.Height + rps - 1) / rps; len(strips) > needed {
+		strips = strips[:needed] // extra strips beyond image height — ignore
+	}
+	raster := make([]byte, 0, SizeHint(p.Compression, strips, total))
 	for i, strip := range strips {
-		dec, err := decompressStrip(p.Compression, strip)
+		start := i * rps
+		rows := min(rps, p.Height-start)
+		want := rows * rowBytes
+		dec, err := Inflate(p.Compression, strip, want)
 		if err != nil {
 			return nil, fmt.Errorf("tiffstrip: strip %d: %w", first+i, err)
 		}
-		rows := rps
-		if start := i * rps; start+rows > p.Height {
-			rows = p.Height - start
-		}
-		if rows <= 0 {
-			continue // extra strips beyond image height — ignore
-		}
-		want := rows * rowBytes
 		if len(dec) < want {
 			return nil, fmt.Errorf("tiffstrip: strip %d short: got %d bytes, want %d", first+i, len(dec), want)
 		}
-		raster = append(raster, dec[:want]...)
+		raster = append(raster, dec...)
 	}
 	if len(raster) != total {
 		return nil, fmt.Errorf("tiffstrip: raster %d != expected %d (w=%d h=%d samples=%d)",
@@ -168,24 +176,74 @@ func decompress(p Params, strips [][]byte, first, samples int) ([]byte, error) {
 	return raster, nil
 }
 
-func decompressStrip(comp int, strip []byte) ([]byte, error) {
+// Inflate decompresses one strip stored with TIFF Compression comp (none,
+// LZW or Deflate) and returns at most its first want bytes: the rows of the
+// image it holds. Decoding stops there, so a strip costs no more memory than
+// those rows, however far its data would inflate (LZW and Deflate expand
+// a run a thousandfold). A strip holding fewer bytes returns all it holds,
+// for the caller to refuse. One byte past want is decoded, so that a strip
+// of exactly want bytes reaches the end of its stream, where the decoder
+// checks it (zlib's Adler-32, for one); the rest of the stream is never
+// inflated, past the decoder's small read-ahead. For CompNone the result
+// shares strip's memory.
+func Inflate(comp int, strip []byte, want int) ([]byte, error) {
+	if want < 0 {
+		return nil, fmt.Errorf("tiffstrip: strip size %d out of range", want)
+	}
+	var r io.Reader
 	switch comp {
 	case CompNone, 0:
-		return strip, nil
+		return strip[:min(len(strip), want)], nil
 	case CompLZW:
-		r := tifflzw.NewReader(bytes.NewReader(strip), tifflzw.MSB, 8)
-		defer r.Close()
-		return io.ReadAll(r)
+		lr := tifflzw.NewReader(bytes.NewReader(strip), tifflzw.MSB, 8)
+		defer lr.Close()
+		r = lr
 	case CompDeflate, CompAdobeDeflate:
 		zr, err := zlib.NewReader(bytes.NewReader(strip))
 		if err != nil {
 			return nil, err
 		}
 		defer zr.Close()
-		return io.ReadAll(zr)
+		r = zr
 	default:
 		return nil, fmt.Errorf("tiffstrip: unsupported compression %d", comp)
 	}
+	dec, err := io.ReadAll(io.LimitReader(r, int64(want)+1))
+	if err != nil {
+		return nil, err
+	}
+	return dec[:min(len(dec), want)], nil
+}
+
+// maxInflateRatio is about the most one byte of Deflate data can decode to
+// (zlib's limit is 1032:1). An LZW strip can exceed it slightly; it only
+// sets how much of the raster SizeHint reserves up front.
+const maxInflateRatio = 1032
+
+// SizeHint is the capacity to reserve for the raster of an image of total
+// bytes stored in strips with TIFF Compression comp: total, or less when
+// the strips are too small to decode to that much. It's what lets a raster
+// be allocated once, at its size, without a declared size alone allocating
+// more than the strips could fill. A raster past it still grows as needed.
+func SizeHint(comp int, strips [][]byte, total int) int {
+	ratio := maxInflateRatio
+	if comp == CompNone || comp == 0 {
+		ratio = 1
+	}
+	n := 0
+	for _, s := range strips {
+		if len(s) > (total-n)/ratio {
+			return total
+		}
+		n += len(s) * ratio
+	}
+	return n
+}
+
+// FitsInt reports whether a w × h image of bpp bytes per pixel fits in an
+// int, so that sizes computed from tag values can't overflow.
+func FitsInt(w, h, bpp int) bool {
+	return w > 0 && h > 0 && bpp > 0 && w <= math.MaxInt/h/bpp
 }
 
 // unapplyHorizontalPredictor reverses TIFF Predictor=2 (8-bit horizontal

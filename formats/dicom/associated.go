@@ -65,6 +65,11 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		return assocdecode.ViaCodec(a.compression, a.data, opts)
 	}
 	w, h := a.size.W, a.size.H
+	// Before any arithmetic on the size (w*h*samples below): a Total Pixel
+	// Matrix past an int would wrap it. Non-positive sizes fail in tiffstrip.
+	if w > 0 && h > 0 && !tiffstrip.FitsInt(w, h, 4) {
+		return nil, fmt.Errorf("dicom: associated %s %dx%d: size out of range", a.typ, w, h)
+	}
 	samples := a.samples
 	if samples != 1 && samples != 3 && samples != 4 {
 		// No usable SamplesPerPixel — infer from length, tolerating the ≤1-byte
