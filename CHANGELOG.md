@@ -78,8 +78,6 @@ is archived.
   associated image hashed before and after. Behavior differs only for
   damaged files: an out-of-file tile read through `TileInto` or
   `TileBodyInto` returns the range error instead of `io.ErrShortBuffer`.
-  Still open: `Open` can decode the same bytes once per repeated
-  reference (#110).
 - **SZI entries are read within what the ZIP can hold** (#107).
   - `Open` read the manifest and scan-properties.xml in full, however far
     they inflated: a 131 KB SZI allocated 315 MiB at open.
@@ -93,6 +91,26 @@ is archived.
   scan-properties.xml may hold up to 16 MiB; the Grundium sample's are
   190 bytes and about 1 KB. Whole-entry reads still check the ZIP CRC.
   Output is unchanged on the local SZI sample.
+- **`Open` reads each piece of a file once, however often it is
+  referenced** (#110). Each read was already bounded by the file, but
+  repeated references multiplied them.
+  - **TIFF IFDs:** `File` caches pages by IFD offset, so a SubIFD offset
+    repeated N times is parsed once. IFD entry tables that together
+    exceed the file fail to open: 200 IFDs at distinct offsets over one
+    14 KB entry table used to parse without error. The local samples'
+    IFDs take at most 0.73% of their file.
+  - **Tag values:** a page's tag values (`TIFFTags`, which associated
+    images keep from `Open`) are decoded up to the file's size in total.
+    A tag past that keeps its number, type and count but no values: 200
+    tags pointing at one 8 KiB value in a 10.6 KB file decoded 9.9 MB.
+    The samples' pages use at most 0.86%.
+  - **IFE:** associated images, read and kept at `Open`, may total no
+    more than the file, so entries naming one block no longer hold it
+    once each.
+
+  Output is unchanged on every local sample: every TIFF tag of every
+  directory, every tile and every associated image hashed before and
+  after.
 
 ## [0.90.0] — 2026-12-19
 
