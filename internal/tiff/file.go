@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // File is a parsed TIFF file: a list of pages in IFD order, plus the reader
@@ -15,6 +16,12 @@ type File struct {
 	pages   []*Page
 	bigTIFF bool // true when file uses BigTIFF (magic 43, 8-byte offsets)
 	ndpi    bool // true when file was detected as Hamamatsu NDPI via SourceLens sniff
+
+	// byOffset holds every page parsed so far by IFD offset, so
+	// PageAtOffset parses each IFD once however often it is referenced
+	// (#110).
+	mu       sync.Mutex
+	byOffset map[int64]*Page
 }
 
 // Open parses the header and every IFD in r, producing a File ready for use by
@@ -73,10 +80,13 @@ func Open(r io.ReaderAt, size int64) (*File, error) {
 		return nil, err
 	}
 	pages := make([]*Page, 0, len(ifds))
+	byOffset := make(map[int64]*Page, len(ifds))
 	for _, i := range ifds {
-		pages = append(pages, newPage(i, br))
+		p := newPage(i, br)
+		pages = append(pages, p)
+		byOffset[i.offset] = p
 	}
-	return &File{r: r, size: size, reader: br, pages: pages, bigTIFF: h.bigTIFF, ndpi: h.ndpi}, nil
+	return &File{r: r, size: size, reader: br, pages: pages, bigTIFF: h.bigTIFF, ndpi: h.ndpi, byOffset: byOffset}, nil
 }
 
 // Pages returns the pages in IFD order. The slice is owned by File; do not mutate.
@@ -106,7 +116,14 @@ func (f *File) Size() int64 { return f.size }
 // Picks the classic vs BigTIFF IFD layout based on the file's mode (set
 // at Open time). Does not advance any walker; returns one Page per call.
 // Caller validates the resulting Page (ImageWidth/ImageLength etc.).
+// An offset already parsed (in the walk or an earlier call) returns that
+// page, so a repeated SubIFD offset costs nothing (#110).
 func (f *File) PageAtOffset(off uint64) (*Page, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p, ok := f.byOffset[int64(off)]; ok {
+		return p, nil
+	}
 	var ifd *ifd
 	var err error
 	if f.bigTIFF {
@@ -118,7 +135,12 @@ func (f *File) PageAtOffset(off uint64) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPage(ifd, f.reader), nil
+	p := newPage(ifd, f.reader)
+	if f.byOffset == nil {
+		f.byOffset = make(map[int64]*Page)
+	}
+	f.byOffset[int64(off)] = p
+	return p, nil
 }
 
 // readSingleClassicIFD reads one classic-TIFF IFD at offset and returns it.
@@ -129,6 +151,9 @@ func readSingleClassicIFD(b *byteReader, offset int64) (*ifd, error) {
 	count, err := b.uint16(offset)
 	if err != nil {
 		return nil, fmt.Errorf("tiff: SubIFD entry count at %d: %w", offset, err)
+	}
+	if err := b.chargeIFD(offset, 2+int64(count)*12+4); err != nil {
+		return nil, err
 	}
 	body, err := b.bytes(offset+2, int(count)*12+4)
 	if err != nil {
@@ -154,6 +179,9 @@ func readSingleBigIFD(b *byteReader, offset int64) (*ifd, error) {
 		return nil, fmt.Errorf("tiff: BigTIFF SubIFD entry count %d implausibly large at %d", count64, offset)
 	}
 	count := int(count64)
+	if err := b.chargeIFD(offset, 8+int64(count)*20+8); err != nil {
+		return nil, err
+	}
 	body, err := b.bytes(offset+8, count*20+8)
 	if err != nil {
 		return nil, fmt.Errorf("tiff: BigTIFF SubIFD body at %d: %w", offset, err)

@@ -79,6 +79,9 @@ func walkClassicIFDs(b *byteReader, offset int64) ([]*ifd, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tiff: IFD entry count at %d: %w", offset, err)
 		}
+		if err := b.chargeIFD(offset, 2+int64(count)*12+4); err != nil {
+			return nil, err
+		}
 		body, err := b.bytes(offset+2, int(count)*12+4)
 		if err != nil {
 			return nil, fmt.Errorf("tiff: IFD body at %d: %w", offset, err)

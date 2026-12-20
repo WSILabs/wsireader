@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 )
 
 // byteReader reads fixed-width integers at arbitrary offsets in a ReaderAt
@@ -20,6 +21,24 @@ type byteReader struct {
 	// allocating, since tag value counts come from the file (#106).
 	size  int64
 	sized bool
+	// ifdBytes is the bytes of IFD entry tables parsed so far (walk and
+	// PageAtOffset); see chargeIFD.
+	ifdBytes atomic.Int64
+}
+
+// chargeIFD accounts for an IFD entry table of n bytes at offset before it
+// is parsed. A valid file's IFDs don't overlap, so tables totaling more than
+// the file mean IFDs parsed more than once over the same bytes (overlapping
+// or repeated SubIFDs), which would let a small file cost many times its
+// size (#110). The local samples' IFDs take at most 0.73% of their file.
+func (b *byteReader) chargeIFD(offset, n int64) error {
+	if !b.sized {
+		return nil
+	}
+	if total := b.ifdBytes.Add(n); total > b.size {
+		return fmt.Errorf("%w: IFD at %d: IFD tables total more than the %d-byte file (overlapping IFDs)", ErrInvalidTIFF, offset, b.size)
+	}
+	return nil
 }
 
 func newByteReader(r io.ReaderAt, littleEndian bool) *byteReader {

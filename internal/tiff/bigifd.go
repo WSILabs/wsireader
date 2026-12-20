@@ -29,6 +29,9 @@ func walkBigIFDs(b *byteReader, offset int64) ([]*ifd, error) {
 			return nil, fmt.Errorf("tiff: BigTIFF IFD entry count %d implausibly large at %d", count64, offset)
 		}
 		count := int(count64)
+		if err := b.chargeIFD(offset, 8+int64(count)*20+8); err != nil {
+			return nil, err
+		}
 		body, err := b.bytes(offset+8, count*20+8)
 		if err != nil {
 			return nil, fmt.Errorf("tiff: BigTIFF IFD body at %d: %w", offset, err)

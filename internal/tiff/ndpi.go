@@ -39,6 +39,9 @@ func walkNDPIIFDs(b *byteReader, offset int64) ([]*ifd, error) {
 		count := int(count16)
 		// Body: 12*count entries + 8 next-IFD + 4*count hi-bits.
 		bodyLen := 12*count + 8 + 4*count
+		if err := b.chargeIFD(offset, 2+int64(bodyLen)); err != nil {
+			return nil, err
+		}
 		body, err := b.bytes(offset+2, bodyLen)
 		if err != nil {
 			return nil, fmt.Errorf("tiff: NDPI IFD body at %d: %w", offset, err)
