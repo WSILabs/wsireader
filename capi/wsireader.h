@@ -2,7 +2,7 @@
  *
  * Reads tiles, regions and metadata from whole-slide images (SVS, NDPI,
  * Philips-TIFF, OME-TIFF, BIF, Leica-SCN, generic-TIFF, COG-WSI, IFE, SZI,
- * DICOM-WSI, DZI, MIRAX) and decodes them with native codecs.
+ * DICOM-WSI, DZI, MIRAX, QPTIFF) and decodes them with native codecs.
  *
  * Conventions (docs/superpowers/specs/2026-11-23-capi-design.md):
  *   - Every function returns an int status: WR_OK (0) or a negative WR_ERR_*.
@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 4
+#define WR_API_VERSION_MINOR 5
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -106,6 +106,7 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_FORMAT_DICOM        11
 #define WR_FORMAT_DZI          12
 #define WR_FORMAT_MRXS         13  /* since API 1.3 */
+#define WR_FORMAT_QPTIFF       14  /* since API 2.5 */
 
 #define WR_COMPRESSION_UNKNOWN  0
 #define WR_COMPRESSION_NONE     1
@@ -380,7 +381,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 4], "series": [ ... ]}
+ *   {"api_version": [2, 5], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,

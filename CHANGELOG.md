@@ -15,6 +15,59 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Akoya (PerkinElmer) QPTIFF reader** (#13), `wsireader.FormatQPTIFF`
+  (`"qptiff"`), the 14th format: Vectra whole-slide scans, brightfield and
+  multiplex fluorescence, in classic TIFF or BigTIFF. Detected by the first
+  directory's `Software` tag (`PerkinElmer-QPI`). Clean-room, from
+  PerkinElmer's format note and the OME sample scans, with tifffile as
+  reference reader and pixel oracle.
+  - Every directory's XML description names its `ImageType`. The reader
+    checks that they come in the order the format note gives and every
+    sample follows, and refuses a file that departs from it rather than
+    guess roles from sizes.
+  - A brightfield scan opens as one RGB8 plane. A fluorescence scan opens
+    as one Gray8 plane per band, named and colored from the band's `Name`
+    and `Color`, with its exposure time as the `qptiff.exposure_time`
+    channel property (LuCa-7color: `DAPI`, `FITC`, `CY3`, `Texas Red`,
+    `CY5`). Composites and composite thumbnails work as for OME-TIFF
+    channels.
+  - Tiled levels (JPEG, LZW or uncompressed) return their stored tiles,
+    with byte locations. The coarsest level is stored in strips: it is
+    assembled through `internal/striplevel` (moved out of the OME-TIFF
+    reader) and served in level 0's tile size; its raw tiles are
+    re-encoded, and `TileLocation` reports `ErrTileNotStored`.
+  - Thumbnail, overview and label. `MPP` from `XResolution` in cm (the
+    scanner's calibrated pixel size), `Magnification` from `ScanProfile`'s
+    scan resolution (20 in every sample; the objective, 10x for LuCa, is in
+    the properties), scanner software and `Writer`, acquisition date, and
+    the first directory's description elements as `qptiff.*` properties.
+  - `Validate` runs the TIFF offset checks and flags a
+    `DescriptionVersion` other than 2 as `unverified-version`.
+  - Refused with an error wrapping `ErrUnsupportedFormat` that names the
+    directory and what doesn't fit: inForm component exports (unmixed
+    float32 components: analysis output, not slides), and layouts, sample
+    kinds and codecs no sample shows. Broken TIFF structure wraps
+    `ErrInvalidTIFF`.
+  - Gates: every tile of every band and level of the three OME sample
+    scans (two H&E, JPEG and LZW; LuCa-7color, 5 bands), and every
+    associated image, decode identically to tifffile (31,013 hashes).
+    LuCa's 22,460 tiles are identical to wsireader's reading of
+    Bio-Formats' OME-TIFF conversion of the same scan. The four inForm
+    exports are refused. CI runs on two crops from wsi-fixtures v17: the
+    JPEG H&E scan with the scanner's tiles byte for byte, and LuCa, which
+    matches the OME-TIFF crop pixel for pixel. Every tile of both is
+    checked against tifffile.
+- **C API 2.5:** `WR_FORMAT_QPTIFF` (14). No layout changes.
+
+### Changed
+
+- **Brightfield QPTIFF files open as `qptiff`.** They used to open as
+  generic-TIFF: missing their strip-stored coarsest level, with the
+  thumbnail reported as a label and the overview untyped. The fluorescence
+  scan didn't open at all.
+
 ### Fixed
 
 - **BigTIFF rationals stored inline** (found by the QPTIFF reader, #13).

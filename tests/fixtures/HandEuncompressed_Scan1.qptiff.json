@@ -1,0 +1,336 @@
+{
+  "slide": "HandEuncompressed_Scan1.qptiff",
+  "format": "qptiff",
+  "levels": [
+    {
+      "index": 0,
+      "size": [
+        30720,
+        26640
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        60,
+        53
+      ],
+      "compression": "lzw",
+      "mpp_um": 0.4988932051926137,
+      "pyramid_index": 0
+    },
+    {
+      "index": 1,
+      "size": [
+        15360,
+        13320
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        30,
+        27
+      ],
+      "compression": "lzw",
+      "mpp_um": 0.9977864103852274,
+      "pyramid_index": 0
+    },
+    {
+      "index": 2,
+      "size": [
+        7680,
+        6660
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        15,
+        14
+      ],
+      "compression": "lzw",
+      "mpp_um": 1.9955728207704548,
+      "pyramid_index": 0
+    },
+    {
+      "index": 3,
+      "size": [
+        3840,
+        3330
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        8,
+        7
+      ],
+      "compression": "lzw",
+      "mpp_um": 3.9911456415409097,
+      "pyramid_index": 0
+    },
+    {
+      "index": 4,
+      "size": [
+        1920,
+        1665
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        4,
+        4
+      ],
+      "compression": "lzw",
+      "mpp_um": 7.982291283081819,
+      "pyramid_index": 0
+    }
+  ],
+  "metadata": {
+    "magnification": 20,
+    "scanner_manufacturer": "PerkinElmer",
+    "acquisition_rfc3339": "2017-10-25T15:59:00Z"
+  },
+  "sampled_tiles": {
+    "0:0:0": {
+      "sha256": "ac397eb27447e83f2c90981b8154b23ebb78bb9ba5e3934b08f461e34bb83674",
+      "reason": "top-left corner"
+    },
+    "0:0:52": {
+      "sha256": "01d8258d2dce32691d742d3c511e47fbc70675dd525adbf355ecf87f4decb8de",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "0:15:13": {
+      "sha256": "cfd952dc36953c0e123beac3961857d0d8e3a1fa09893d105e28b01a4ba1afde",
+      "reason": "interior diagonal q1"
+    },
+    "0:1:26": {
+      "sha256": "0a5bf9f3407ba2952b5aa7ec634d4fb4b9b8f0b53ff3c28356cd33c32a346a6d",
+      "reason": "near-left mid-row"
+    },
+    "0:30:1": {
+      "sha256": "1b0e060b72aea2eca200510ee1698d5c823a3096a11079ef01ad2339395c3cb7",
+      "reason": "near-top mid-column"
+    },
+    "0:30:26": {
+      "sha256": "8f4096f87d772b0f97c7ddd7db3d1c2ab6bc7ba6150409de40fbaaf7a400efeb",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "0:30:52": {
+      "sha256": "9916a8e2a7c143706dc767724317552ebef295f92a3404de7234a419b1f4858d",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "0:45:39": {
+      "sha256": "b13d6fb17e8462b5017a79eb0ae17f83ba194a45772acbc28309a9b776ba01e5",
+      "reason": "interior diagonal q3"
+    },
+    "0:59:0": {
+      "sha256": "0838a1d9c40358004c6446a31bc0b1a6fe865b4335417c8843070c0294658c70",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "0:59:52": {
+      "sha256": "b3653446af409f2cd20d944fa8ef7e52271f2149a2d181b298914733bf19e416",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "1:0:0": {
+      "sha256": "0be3e22ebb5ae25922d71aa6255652e97a5109f66cf4ae4cf63bfc8c17438a11",
+      "reason": "top-left corner"
+    },
+    "1:0:26": {
+      "sha256": "cf0610447f4b32e732eed21c79ddf8b7ca86cf9750fa3da894345272e7074c71",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "1:15:1": {
+      "sha256": "933abc7b02fe8345b800317efffbadcc7a1afbd7df201ac92b6d3f4e09065f8d",
+      "reason": "near-top mid-column"
+    },
+    "1:15:13": {
+      "sha256": "434ed3a9f77d11776c246a2115012fafc1062ddbb8b9f450be89a91b0e719868",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "1:15:26": {
+      "sha256": "557628876accc0c934eb634dccd96c379490ed2eb88683a61791d920cef6f57e",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "1:1:13": {
+      "sha256": "2f8988c568ee0967b3414dabc2c9f4c6bfabbc6e861391a836ae9b2f7fe4b915",
+      "reason": "near-left mid-row"
+    },
+    "1:22:20": {
+      "sha256": "cad721c0444dc3e886ff63fdcd5a1bc5ee3a659f092917378ddd0728b9bce7fc",
+      "reason": "interior diagonal q3"
+    },
+    "1:29:0": {
+      "sha256": "e0228d213c4b80d89a368c2caf937d4c69a3dee1331e1b4f222fd242908faed8",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "1:29:26": {
+      "sha256": "1a30a779aa55e7caafd3f78a812a98d08af7701442785d72085b35e1de9d6672",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "1:7:6": {
+      "sha256": "9548b1381571a71648741747f4f285f162ff80fa31daf41d69ad2d695c4de02d",
+      "reason": "interior diagonal q1"
+    },
+    "2:0:0": {
+      "sha256": "f51fc17e1cc26935713ed6f8cc8a6bf65ad47f1e1b5b93b66c4be70dd0c38607",
+      "reason": "top-left corner"
+    },
+    "2:0:13": {
+      "sha256": "afbe4ddde9da1a8376e3dc2c1b3d13f2bf622f152f956a8e64d76e02d48b39ab",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "2:11:10": {
+      "sha256": "df7d901d0881a5841acfc28d6e4263f439eb07baf3cf23876bc0e8fa6663a934",
+      "reason": "interior diagonal q3"
+    },
+    "2:14:0": {
+      "sha256": "8f628850ee803aa0a258a739066cbb4b1a7c54eaca3c0c686c8d99c4526b0f5e",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "2:14:13": {
+      "sha256": "744009e7e5ffaa9bed529d3c9d35a87c46c6c08203f840c55a88eeb67f38ab80",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "2:1:7": {
+      "sha256": "035e1002aaf56aab305205eb3b8baae5d5fcdb0595b9bd1440e32ab9bd62064c",
+      "reason": "near-left mid-row"
+    },
+    "2:3:3": {
+      "sha256": "d2732bfa6e039fd36c2b7911ee231743e2e317ebee3835a2ada47d252d10e8f2",
+      "reason": "interior diagonal q1"
+    },
+    "2:7:1": {
+      "sha256": "976f0bb90764c7adfc0f170a8b24dd9d8125ad62bcbd9a48773af59913b9bced",
+      "reason": "near-top mid-column"
+    },
+    "2:7:13": {
+      "sha256": "66f36c77d0872bd370c96833e8fe5cc84e6c3e17ea8e0269c8945618d05c2c1e",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "2:7:7": {
+      "sha256": "8d380a1163640dc4a646ed0b920fdea740cd4fca257cde9cea93ac8e054ef57e",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "3:0:0": {
+      "sha256": "3a8a8de6955b917659e126b0d327f22d81faa071c1c7f07c782972d6acb3c873",
+      "reason": "top-left corner"
+    },
+    "3:0:6": {
+      "sha256": "96caeee83a7cd96bc5ea5078b0fae7fc7435bc5a540360d530b5286645424dee",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "3:1:3": {
+      "sha256": "8aeaed6477428a083afc3473ceaa85c9efc4e96a73c2c37452d280b518beeb0b",
+      "reason": "near-left mid-row"
+    },
+    "3:2:1": {
+      "sha256": "da37002919727528226923d4ed8fc291c52f50d6d360f135b0fc00a092fb012d",
+      "reason": "interior diagonal q1"
+    },
+    "3:4:1": {
+      "sha256": "d92ef63c9781fd3693adf398eaf04ab8dee62b24003e643dafbfc504e957f673",
+      "reason": "near-top mid-column"
+    },
+    "3:4:3": {
+      "sha256": "3f921fb8cfa168bb525780e021508843b5bb40132ebd2d74f969c5c7be901273",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "3:4:6": {
+      "sha256": "36347e99a2df6e80e6b53b084658df605c6d5d524e99d4f5e8e6b74ff71f8db1",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "3:6:5": {
+      "sha256": "273a231101ce1106d2f96030d062433812cd59b756647c3c70ded98eead55a99",
+      "reason": "interior diagonal q3"
+    },
+    "3:7:0": {
+      "sha256": "310d6b2981c64de09467de138951f957f6a050776e17ff1a1bc05b1e6c66ced7",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "3:7:3": {
+      "sha256": "e53088a912cc9bafecfe9ba471dbb112a32dee7bc2f546a22b58f70e55a1b2dc",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "3:7:6": {
+      "sha256": "525712ac28a495886685ef93d320215c833fc927d96245b5647428a05a8709dd",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    },
+    "4:0:0": {
+      "sha256": "d48e5b0bada0f95654585592e0b7f38482e6725176765be0a2c1a759cfa40896",
+      "reason": "top-left corner"
+    },
+    "4:0:3": {
+      "sha256": "5fdc6c68d60b1a12917964384c4239076a9bc621f21f74a987c37102fe11467a",
+      "reason": "bottom-left corner; OOB fill in y"
+    },
+    "4:1:1": {
+      "sha256": "37788d2ddb49ced2f3f3774daeff84d7e933d9a0b4e87e07c50e71168105adc8",
+      "reason": "interior diagonal q1"
+    },
+    "4:1:2": {
+      "sha256": "06d8d73d5318e74c29a34a24dbb5deeff1052e80be5d2d20277d51352c74e6aa",
+      "reason": "near-left mid-row"
+    },
+    "4:2:1": {
+      "sha256": "61b8a7aabaf1f975ed027337d11561e5b73e51ff976241fb7698e22f367a157e",
+      "reason": "near-top mid-column"
+    },
+    "4:2:2": {
+      "sha256": "d3e47e89f4798b3a835ac0b0d47d03ac53cda06b21729d99bc9f86c45b5ea88d",
+      "reason": "interior diagonal q2 (center)"
+    },
+    "4:2:3": {
+      "sha256": "ed828a3ed37b97fe322b772a6bd2d3e45d1693a7c3cb1b8214f7ce180e0258fa",
+      "reason": "bottom-edge mid-row; OOB fill in y via 'below image' callback"
+    },
+    "4:3:0": {
+      "sha256": "c9b18fbbee9801b8ea44468b02e62cf765ddbde747e8f9fad4ac5c014ff87405",
+      "reason": "top-right corner; OOB fill in x"
+    },
+    "4:3:2": {
+      "sha256": "196c25d5569f2ad28ac2121fc5636287915de1e9c9e9c01c046e2df8387a5c34",
+      "reason": "right-edge mid-column; OOB fill in x via 'right of image' callback"
+    },
+    "4:3:3": {
+      "sha256": "a134d631f3c3b06e1f52c37707770a947e7861ae213cd75bd9c29fa17c3c5c36",
+      "reason": "bottom-right corner; OOB fill in both axes"
+    }
+  },
+  "associated": [
+    {
+      "type": "thumbnail",
+      "size": [
+        480,
+        416
+      ],
+      "compression": "lzw",
+      "sha256": "6b6443a026735eac7b1759048ec594be67139f67d3950c698b5943160bd096ab"
+    },
+    {
+      "type": "overview",
+      "size": [
+        2084,
+        4024
+      ],
+      "compression": "lzw",
+      "sha256": "7b169cafde4713257d334513f43196a410051244be79171a61f09c4f70cf2a15"
+    },
+    {
+      "type": "label",
+      "size": [
+        521,
+        449
+      ],
+      "compression": "lzw",
+      "sha256": "94edc9a4485b9e90d3cb711d8ce5725dc55ad83b4dbab0592f7dd71795d9ea6a"
+    }
+  ]
+}

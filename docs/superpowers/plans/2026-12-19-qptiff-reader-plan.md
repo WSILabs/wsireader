@@ -1,8 +1,13 @@
 # QPTIFF (Akoya / PerkinElmer Vectra) reader — plan (#13)
 
-Status: **reviewed 2026-12-19** (decisions in §7). Phase 0 (measuring the
-samples) is done: [`docs/formats/qptiff.md`](../../formats/qptiff.md).
-Phase 1 is next.
+Status: **built 2026-12-19** (decisions in §7). Phases 0–5 are done: the
+samples measured ([`docs/formats/qptiff.md`](../../formats/qptiff.md)),
+strip levels shared (`internal/striplevel`), `formats/qptiff` reading
+both kinds of scan (the gate results are under
+[Oracles](../../formats/qptiff.md#oracles)), C API 2.5, docs and parity
+snapshots, and the CI fixture: crops of the JPEG H&E and LuCa scans in
+wsi-fixtures v17 (`qptiff.tar`), required in CI, every tile checked
+against tifffile.
 
 ## 1. Why, and what "support" means
 

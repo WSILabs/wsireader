@@ -70,6 +70,9 @@ func sampledByDefault(slide string) bool {
 	// save (5.5 MB) is walked in full.
 	case "CMU-1.mrxs", "CMU-1-Saved-1_2.mrxs", "Mirax2.2-1.mrxs":
 		return true
+	// QPTIFF (v0.90): 422 MB, 2.76 GB and 2.09 GB.
+	case "HandEcompressed_Scan1.qptiff", "HandEuncompressed_Scan1.qptiff", "LuCa-7color_Scan1.qptiff":
+		return true
 	}
 	return false
 }
@@ -207,7 +210,7 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 				out.SampledTileSHA256 = make(map[string]tests.SampledTile)
 			}
 			for _, p := range positions {
-				h, err := tests.TileHash(&lvl, p.X, p.Y)
+				h, err := tests.TileHash(tiler, &lvl, p.X, p.Y)
 				if err != nil {
 					return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", p.X, p.Y, imageIdx, i, err)
 				}
@@ -219,7 +222,7 @@ func generateImageFixture(out *tests.ImageFixture, levels []wsireader.Level, til
 		} else {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					h, err := tests.TileHash(&lvl, x, y)
+					h, err := tests.TileHash(tiler, &lvl, x, y)
 					if err != nil {
 						return fmt.Errorf("Tile(%d,%d) image %d level %d: %w", x, y, imageIdx, i, err)
 					}

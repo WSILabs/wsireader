@@ -7,7 +7,7 @@ import (
 )
 
 // publicFixtures is every fixture in the public WSILabs/wsi-fixtures corpus
-// (v12; its manifest.json is authoritative), as paths under WSIREADER_TESTDIR.
+// (v17; its manifest.json is authoritative), as paths under WSIREADER_TESTDIR.
 // DICOM series are folders; a MIRAX slide is its .mrxs file (its data folder
 // sits beside it).
 var publicFixtures = []string{
@@ -41,6 +41,8 @@ var publicFixtures = []string{
 	"mrxs/CMU-1-Saved-1_2",
 	"mrxs/CMU-1-Saved-1_16.mrxs",
 	"mrxs/CMU-1-Saved-1_16",
+	"qptiff/HandEcompressed_crop.qptiff",
+	"qptiff/LuCa-7color_crop.qptiff",
 }
 
 // TestPublicFixturesPresent fails when CI's fixture corpus is missing a

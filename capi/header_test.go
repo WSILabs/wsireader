@@ -186,6 +186,7 @@ func TestHeaderConstants(t *testing.T) {
 		wsireader.FormatSVS, wsireader.FormatNDPI, wsireader.FormatPhilipsTIFF, wsireader.FormatOMETIFF,
 		wsireader.FormatBIF, wsireader.FormatIFE, wsireader.FormatGenericTIFF, wsireader.FormatLeicaSCN,
 		wsireader.FormatSZI, wsireader.FormatCOGWSI, wsireader.FormatDICOM, wsireader.FormatDZI,
+		wsireader.FormatMRXS, wsireader.FormatQPTIFF,
 	} {
 		if _, ok := formatCodes[f]; !ok {
 			t.Errorf("format %q has no WR_FORMAT_ code", f)

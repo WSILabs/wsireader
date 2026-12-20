@@ -1,0 +1,196 @@
+{
+  "slide": "LuCa-7color_crop.qptiff",
+  "format": "qptiff",
+  "levels": [
+    {
+      "index": 0,
+      "size": [
+        2528,
+        2656
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        5,
+        6
+      ],
+      "compression": "lzw",
+      "mpp_um": 0.49799447890790055,
+      "pyramid_index": 0
+    },
+    {
+      "index": 1,
+      "size": [
+        1264,
+        1328
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        3,
+        3
+      ],
+      "compression": "lzw",
+      "mpp_um": 0.9959889578158011,
+      "pyramid_index": 0
+    },
+    {
+      "index": 2,
+      "size": [
+        632,
+        664
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        2,
+        2
+      ],
+      "compression": "lzw",
+      "mpp_um": 1.9919779156316022,
+      "pyramid_index": 0
+    },
+    {
+      "index": 3,
+      "size": [
+        316,
+        332
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "lzw",
+      "mpp_um": 3.9839558312632044,
+      "pyramid_index": 0
+    },
+    {
+      "index": 4,
+      "size": [
+        158,
+        166
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "lzw",
+      "mpp_um": 7.967911662526409,
+      "pyramid_index": 0
+    },
+    {
+      "index": 5,
+      "size": [
+        79,
+        83
+      ],
+      "tile_size": [
+        512,
+        512
+      ],
+      "grid": [
+        1,
+        1
+      ],
+      "compression": "lzw",
+      "mpp_um": 15.935823325052818,
+      "pyramid_index": 0
+    }
+  ],
+  "metadata": {
+    "magnification": 20,
+    "scanner_manufacturer": "PerkinElmer",
+    "acquisition_rfc3339": "2017-10-05T09:23:03Z"
+  },
+  "tiles": {
+    "0:0:0": "0f9d58753060a2e3ee734399bad9ffac15b75da25089987152dc7d39355f0da7",
+    "0:0:1": "1829197905942a857fdbc2909802ecd86c68e544c738e7bfd0f6569c28758b6e",
+    "0:0:2": "3dc4391d8ca5db3058f62dc5df151307e19fe9270e58229e03953d414d96f604",
+    "0:0:3": "4d0f97139a59dbba9a160e901afd4da98956f8d91a94176200b218ed0fccffd3",
+    "0:0:4": "b4bfb35d1e252f6fd9ef1c1791237fe8a647f1c540b3952db97db1ab46e5a37a",
+    "0:0:5": "9b1df1d73307fd3f993c37d73ed7927e5d3cf1073d3b017638e5a3b0272c449a",
+    "0:1:0": "d84f5c70edcd7e33e75290c8407187d0e4a8c4cf54dc7454e051c322e10fe73f",
+    "0:1:1": "4e3d4f5ec449fb6470f54ce42858b57604a3d442a679338fd3c565933a6d8a9f",
+    "0:1:2": "38db065d594892c5fac83dd76f01755e51488a2e3800568518018e03f17ac3ea",
+    "0:1:3": "cd3ab0df1a301701f24e688f7661df9cb2ab7617fc492054be208e16ff8188a6",
+    "0:1:4": "de11d222b2728b820e2a29b4e45d267c3fdcf5312b59dac773a2434c24dc1c2f",
+    "0:1:5": "ccd5739ae277736e76df53515e59efc5df8193e51818ef6cc0ba8e49c2907281",
+    "0:2:0": "899662687006f0bfe5202fee9d945eaf5465ee070d11cecb535b27f28d7402f9",
+    "0:2:1": "20c0fe5dc781740dcf3140b0a63990df6ab2bf707477631c40a2290b4c962cef",
+    "0:2:2": "a523afa675b49eb8ff20739350967a94ea0c4bcc5a857b2f40356d21d5f71c53",
+    "0:2:3": "4a79d36752b1283a0938d3b4d211b07a4c6864c7aa61fd363973be628b8d9a3e",
+    "0:2:4": "e674d25c3fc51cc3b3496e270aa03191e34353e74346e90b1a8057a53144446f",
+    "0:2:5": "9c4edfa7826b7c5c7a9c4e5ab399a49be48a0446af5e0d68da2d94d72a2e8cf1",
+    "0:3:0": "9b6c8d9e7db3a40fb428b5607d76a2037fb2a6eb95aeaeb9d698450cd29bad39",
+    "0:3:1": "7531542a682bd4a929a2bd37e8a1c57616106407b444e94dc8c7943d3fd7d3d5",
+    "0:3:2": "840e76108e45a5a68464e23556ccf6a29cd824012d1f826db5f93f635013fbb2",
+    "0:3:3": "8d1160efa9256890b671350b472ee6ee75ebaf7dc744794aaeae18bbb171a5ab",
+    "0:3:4": "a7bf23778cff59fde1fe335b264bd5a2996581df9a48e1f24b39e87cb30e3af8",
+    "0:3:5": "b043ff64a6851cffd4d06d0d306a4e549979487539cdaac231f3539d4a62c270",
+    "0:4:0": "fb3d555ea256dbf36074116d8d49a932201d9241e45ea2545ba419d43ad71aa0",
+    "0:4:1": "4d2d9c24f72c27ccf6f1407793443ddeb46c2959b2531047e13689734218379e",
+    "0:4:2": "c35902e4a1bc1ab7d98e07c6459d6a819ec296a1377686b13474142e3c6e5c23",
+    "0:4:3": "365f8d1e65a654956ba8a823d81f9ac5a5f3bf529afa36204fa9617fc9e81b27",
+    "0:4:4": "e2c019921361273d2365aebd08ea16a52ed0fba40f74a96b8815fb3ef3d1679b",
+    "0:4:5": "ba78a4473a540a7a9132f86f1d189a6d91bd0edaa68df6d5d8816397ac155751",
+    "1:0:0": "af031725a598d01e8277569dd389f367a0c41aacc6f2206bce81dfc9b4a87de5",
+    "1:0:1": "0cbd31ba05323d4a4a486a76b76c2e8b060986f7294fecdf80ba223a12d1675b",
+    "1:0:2": "aec8aff22974040aa16cbb0cb9957591da2c173e8110f069c554a98d607f874b",
+    "1:1:0": "145be1b05aa5fa297b542be972138b5f74ac0412b2b8b557c82a89a43ac5c4b8",
+    "1:1:1": "330869b60f331a0590b6852c406986a74c65433f5cc4b1b66701df818afde0bb",
+    "1:1:2": "04614c19ae1d872ad40e89911112e778290ffd9e6cd8ebee7b7b39e07f3dcbe3",
+    "1:2:0": "8db3111541e036c077809d40d25adaa8b5e354d20b505560708948cef85023df",
+    "1:2:1": "e388bba5ae4d2fdaf30ce1078b8288ea5265a3d14e012b91e8379f2961ceeb30",
+    "1:2:2": "d69bb55e443ecf7ea0bf5b797e9fbf018445bf5ba5b7c110454b2183b5d5a928",
+    "2:0:0": "a7c67b2da996e37ee3942c736f0351bbda5388d22eaa5ed4eedbbcfbfdd653d1",
+    "2:0:1": "9f836ee8a4e27d221e862cc097b91bee2adf140e67b306b19145ee6782df71e4",
+    "2:1:0": "e106411055ddc6d9d922ec1b0f685b35eefb158f2fb1c87d3d80960d1ed83f4a",
+    "2:1:1": "8cd5822111e1db8a3038c7ee791037e4c1e288beca3be66f1412e00ecf26dd3c",
+    "3:0:0": "baa33670dc265f1a2fe30ecdae467c6c99354868954dd2746d33a1b012030bb4",
+    "4:0:0": "8af78626966b08ffe32255b50d0f14ddd01053664be9f2ba2c78b7345efdfca9",
+    "5:0:0": "4eb89b7e452ec4596c7709923929a1efe9b17fdd0d4f5fa852a1c98f9c76bbac"
+  },
+  "associated": [
+    {
+      "type": "thumbnail",
+      "size": [
+        195,
+        270
+      ],
+      "compression": "lzw",
+      "sha256": "e1f6473fe29bc948f07147dd77ec15e0b503c1d446a96dbdde09361dabe55cc2"
+    },
+    {
+      "type": "overview",
+      "size": [
+        2090,
+        4036
+      ],
+      "compression": "lzw",
+      "sha256": "36d6938b576c3e1082d3ee60b9d3818cc10edf49f293bb92ebe71ee43885398c"
+    },
+    {
+      "type": "label",
+      "size": [
+        522,
+        450
+      ],
+      "compression": "lzw",
+      "sha256": "5d328f0388b3a8a9eb70f05268b103e8b2595cbe0e9e2a1abae892f69156eb9f"
+    }
+  ]
+}

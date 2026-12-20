@@ -133,16 +133,25 @@ var slideCandidates = []string{
 	"CMU-1-Saved-1_2.mrxs",
 	"CMU-1-Saved-1_16.mrxs",
 	"Mirax2.2-1.mrxs",
+	// QPTIFF (v0.90): Akoya/PerkinElmer Vectra scans from OME's public
+	// sample set (CC BY 4.0), in qptiff/PKI_scans: two brightfield (JPEG,
+	// LZW) and the 5-band fluorescence LuCa scan, local only. Crops of the
+	// JPEG H&E and LuCa scans, in qptiff/, are public (wsi-fixtures v17).
+	"HandEcompressed_Scan1.qptiff",
+	"HandEuncompressed_Scan1.qptiff",
+	"LuCa-7color_Scan1.qptiff",
+	"HandEcompressed_crop.qptiff",
+	"LuCa-7color_crop.qptiff",
 }
 
 // resolveSlide looks up name in dir, dir/svs, dir/ndpi, dir/philips-tiff,
-// dir/ome-tiff, dir/bif, dir/ife, dir/generic-tiff, dir/scn, dir/szi, and
-// dir/dicom. Returns the first existing absolute path (including
-// directories, so DICOM series directories resolve correctly). Used so
-// WSIREADER_TESTDIR can be set to the repo sample_files root and cover
-// every supported format in one run.
+// dir/ome-tiff, dir/bif, dir/ife, dir/generic-tiff, dir/scn, dir/szi,
+// dir/cog-wsi, dir/dicom, dir/mrxs, dir/qptiff and dir/qptiff/PKI_scans.
+// Returns the first existing absolute path (including directories, so DICOM
+// series directories resolve correctly). Used so WSIREADER_TESTDIR can be set to
+// the repo sample_files root and cover every supported format in one run.
 func resolveSlide(dir, name string) (string, bool) {
-	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom", "mrxs"} {
+	for _, sub := range []string{"", "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "scn", "szi", "cog-wsi", "dicom", "mrxs", "qptiff", "qptiff/PKI_scans"} {
 		p := filepath.Join(dir, sub, name)
 		if _, err := os.Stat(p); err == nil {
 			return p, true
@@ -355,7 +364,7 @@ func checkLevels(
 		if len(fixTileSHA) > 0 {
 			for y := 0; y < lvl.Grid.H; y++ {
 				for x := 0; x < lvl.Grid.W; x++ {
-					got, err := tests.TileHash(&lvl, x, y)
+					got, err := tests.TileHash(tiler, &lvl, x, y)
 					testutil.SkipIfNoDecode(t, err)
 					if err != nil {
 						t.Errorf("%sImageRawTile(%d,%d) level %d: %v", labelPrefix, x, y, i, err)
@@ -379,7 +388,7 @@ func checkLevels(
 		for i, lvl := range levels {
 			positions := tests.SamplePositions(lvl.Grid, lvl.Size, lvl.TileSize)
 			for _, p := range positions {
-				got, err := tests.TileHash(&lvl, p.X, p.Y)
+				got, err := tests.TileHash(tiler, &lvl, p.X, p.Y)
 				testutil.SkipIfNoDecode(t, err)
 				if err != nil {
 					t.Errorf("%ssampled ImageRawTile(%d,%d) level %d: %v", labelPrefix, p.X, p.Y, i, err)
@@ -424,6 +433,8 @@ func fixtureJSONFor(slideFilename string) string {
 		return stem + ".szi.json"
 	case ".mrxs":
 		return stem + ".mrxs.json"
+	case ".qptiff":
+		return stem + ".qptiff.json"
 	case "":
 		// Extensionless entries are DICOM series directories.
 		return stem + ".dicom.json"

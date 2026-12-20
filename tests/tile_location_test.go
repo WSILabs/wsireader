@@ -20,6 +20,7 @@ var locatingFormats = map[wsireader.Format]bool{
 	wsireader.FormatOMETIFF: true, wsireader.FormatBIF: true,
 	wsireader.FormatCOGWSI: true, wsireader.FormatPhilipsTIFF: true,
 	wsireader.FormatLeicaSCN: true, wsireader.FormatDICOM: true, wsireader.FormatMRXS: true, wsireader.FormatIFE: true,
+	wsireader.FormatQPTIFF: true,
 }
 
 // neverLocating formats build every tile, so every location must be
@@ -34,7 +35,9 @@ var neverLocatingFixtures = map[string]bool{"ome-tiff/retina_large_crop.ome.tiff
 // locationFixtures adds local-only slides to the public corpus when present.
 var locationFixtures = append(append([]string{}, publicFixtures...),
 	"bif/OS-2.bif", "scn/Leica-Fluorescence-1.scn", "svs/CMU-2.svs",
-	"mrxs/CMU-1.mrxs", "mrxs/Mirax2.2-1.mrxs", "dicom/3DHISTECH-2", "ife/cervix_2x_jpeg.iris")
+	"mrxs/CMU-1.mrxs", "mrxs/Mirax2.2-1.mrxs", "dicom/3DHISTECH-2", "ife/cervix_2x_jpeg.iris",
+	"qptiff/PKI_scans/HandEcompressed_Scan1.qptiff", "qptiff/PKI_scans/HandEuncompressed_Scan1.qptiff",
+	"qptiff/PKI_scans/LuCa-7color_Scan1.qptiff")
 
 // TestTileLocationRoundTrip checks TileLocation's contract on every fixture
 // (#24): for sampled tiles of every level, the reported byte range of the

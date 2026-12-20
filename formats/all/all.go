@@ -20,6 +20,7 @@ import (
 	_ "github.com/wsilabs/wsireader/formats/ndpi"
 	_ "github.com/wsilabs/wsireader/formats/ometiff"
 	_ "github.com/wsilabs/wsireader/formats/philipstiff"
+	_ "github.com/wsilabs/wsireader/formats/qptiff"
 	_ "github.com/wsilabs/wsireader/formats/svs"
 	// SZI before generictiff so ZIP-magic detection runs first.
 	_ "github.com/wsilabs/wsireader/formats/szi"

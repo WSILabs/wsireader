@@ -203,7 +203,7 @@ type AssociatedImage interface {
 	// image, for in-place TIFF editing (e.g. raw IFD splice/replace).
 	// ok=false for non-TIFF formats, non-strip associated images, and
 	// formats where the implementation doesn't record the offset
-	// (currently only SVS and generic-TIFF return ok=true).
+	// (currently SVS, generic-TIFF and QPTIFF return ok=true).
 	IFDOffset() (int64, bool)
 }
 
