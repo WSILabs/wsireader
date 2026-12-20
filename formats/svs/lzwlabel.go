@@ -3,9 +3,9 @@ package svs
 import (
 	"bytes"
 	"fmt"
-	"io"
 
 	"github.com/wsilabs/wsireader/internal/tifflzw"
+	"github.com/wsilabs/wsireader/internal/tiffstrip"
 )
 
 // reconstructLZWLabel decodes each TIFF strip of an LZW-compressed label,
@@ -29,29 +29,27 @@ func reconstructLZWLabel(strips [][]byte, rowsPerStrip, imageHeight, imageWidth,
 		return nil, fmt.Errorf("svs: reconstructLZWLabel: invalid dimensions (rps=%d h=%d w=%d s=%d)",
 			rowsPerStrip, imageHeight, imageWidth, samples)
 	}
+	if !tiffstrip.FitsInt(imageWidth, imageHeight, samples) {
+		return nil, fmt.Errorf("svs: reconstructLZWLabel: %dx%d image with %d samples: size out of range",
+			imageWidth, imageHeight, samples)
+	}
 	expectedTotal := imageHeight * imageWidth * samples
-	raster := make([]byte, 0, expectedTotal)
+	rowsPerStrip = min(rowsPerStrip, imageHeight)
+	if needed := (imageHeight + rowsPerStrip - 1) / rowsPerStrip; len(strips) > needed {
+		strips = strips[:needed] // extra strips beyond what the height needs — ignore
+	}
+	// Each strip decodes only as far as its rows (tiffstrip.Inflate), and the
+	// raster is reserved at what the strips can hold (tiffstrip.SizeHint), so
+	// the tags alone can't make this allocate.
+	raster := make([]byte, 0, tiffstrip.SizeHint(tiffstrip.CompLZW, strips, expectedTotal))
 
 	for i, strip := range strips {
-		dr := tifflzw.NewReader(bytes.NewReader(strip), tifflzw.MSB, 8)
-		decoded, err := io.ReadAll(dr)
-		dr.Close()
+		// Last strip may have fewer rows.
+		rowsThisStrip := min(rowsPerStrip, imageHeight-i*rowsPerStrip)
+		expectedThisStrip := rowsThisStrip * imageWidth * samples
+		decoded, err := tiffstrip.Inflate(tiffstrip.CompLZW, strip, expectedThisStrip)
 		if err != nil {
 			return nil, fmt.Errorf("svs: lzw decode strip %d: %w", i, err)
-		}
-		// Last strip may have fewer rows: rowsThisStrip = min(rowsPerStrip,
-		// imageHeight - i*rowsPerStrip).
-		rowsThisStrip := rowsPerStrip
-		if start := i * rowsPerStrip; start+rowsThisStrip > imageHeight {
-			rowsThisStrip = imageHeight - start
-		}
-		if rowsThisStrip <= 0 {
-			// Extra strips beyond what the image height needs — ignore.
-			continue
-		}
-		expectedThisStrip := rowsThisStrip * imageWidth * samples
-		if len(decoded) > expectedThisStrip {
-			decoded = decoded[:expectedThisStrip]
 		}
 		if len(decoded) < expectedThisStrip {
 			return nil, fmt.Errorf("svs: lzw strip %d short: got %d bytes, want %d (rows=%d w=%d samples=%d)",
