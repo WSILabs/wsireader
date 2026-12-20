@@ -433,6 +433,32 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   range. Every local EDF instance records both (ValidateFile identical
   before and after on 16 series). wsitools writes EDF = YES only with both,
   so for `wsitools validate` it is a regression guard.
+- **v0.90.0 (2026-12-19):** **Akoya (PerkinElmer) QPTIFF reader** (#13),
+  the 14th format: Vectra whole-slide scans, brightfield (one RGB8 plane)
+  and multiplex fluorescence (one Gray8 plane per band, with name, color
+  and `qptiff.exposure_time`). Clean-room from PerkinElmer's format note
+  and the OME samples, tifffile as oracle. Detected by `Software`
+  `PerkinElmer-QPI`. Layout measured on every sample: N full-resolution
+  bands, the thumbnail, reduced levels in groups of N (exactly halved),
+  then overview/label; each directory's XML `ImageType` must follow that
+  order or the file is refused (no guessing roles from sizes). The
+  coarsest level is stored in 16-row strips, assembled through
+  `internal/striplevel` (moved out of OME-TIFF, #101), raw tiles
+  re-encoded, `ErrTileNotStored`. JPEG tiles are RGB-encoded (component
+  IDs R, G, B, no APP14). MPP from `XResolution` in px/cm; Magnification =
+  ScanProfile's scan resolution (20), the objective in properties. inForm
+  component exports (unmixed float32) are analysis output and refused.
+  **C API 2.5** (`WR_FORMAT_QPTIFF` 14). Found on the way (#102): a
+  BigTIFF RATIONAL stored inline in its 8-byte cell was read as an offset,
+  so Grundium BigTIFF generic-TIFF MPP was 0 (now 0.2506 µm) and
+  `RenderMacro` failed; mistyped resolution tags now read as missing.
+  Gates: 31,013 tile/associated hashes vs tifffile on the 3 scans, LuCa's
+  22,460 tiles identical to Bio-Formats' OME-TIFF conversion, hash gate
+  unchanged on the other 147 samples beyond the Grundium MPP.
+  wsi-fixtures v17 adds two crops. Lesson: Go 1.25 (CI) and 1.26 (local)
+  `image/jpeg` encode the same pixels differently, so snapshots hash
+  re-encoded tiles over decoded pixels (`decoded:`); never pin bytes from
+  Go's encoder.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

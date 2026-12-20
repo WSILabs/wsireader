@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.90.0] — 2026-12-19
+
 ### Added
 
 - **Akoya (PerkinElmer) QPTIFF reader** (#13), `wsireader.FormatQPTIFF`
