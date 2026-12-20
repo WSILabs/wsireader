@@ -15,6 +15,36 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Strip-stored associated images decode within their size** (#105).
+  Labels, thumbnails, overviews and NDPI map pages stored in strips
+  (SVS, generic-TIFF, BIF, OME-TIFF, QPTIFF, NDPI; uncompressed DICOM
+  associated images) took as much memory as their file chose:
+  - An LZW or Deflate strip was inflated to the end of its stream: a
+    50 KB strip for a 1×1 label inflated to 64 MiB and allocated 158 MiB,
+    and the decode still succeeded.
+  - The image was allocated at its declared size before any strip decoded:
+    8192 × 8192 over a 3-byte strip allocated 192 MiB.
+  - A size past an `int` panicked: in `Decode`, in the re-encoders behind
+    `Bytes()`, at open for a planar generic-TIFF image, in DICOM before
+    reaching the strip code, and on 32-bit builds for a RowsPerStrip far
+    past the height.
+
+  Now each strip decodes only as far as the rows it holds. The image is
+  reserved up front at its size, or at what its strips could decode to if
+  that is less (Deflate's limit is about 1032:1), so a valid image is still
+  allocated once. Out-of-range sizes are refused. The same applies to the SVS and
+  generic-TIFF LZW re-encoders behind `Bytes()`. Output is unchanged on
+  every local sample: 19,978 strip decodes, each exactly its rows, and
+  every associated image hashed before and after. Decode time and
+  allocation for valid images are unchanged too. Two cases now behave
+  differently:
+  - Strips past the image's height aren't decoded, so a damaged one no
+    longer fails the read.
+  - Data past a strip's rows isn't read, so damage there (a Deflate
+    checksum) goes unnoticed, as it already did for tiles.
+
 ## [0.90.0] — 2026-12-19
 
 ### Added
