@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"math"
 	"path"
 	"strings"
 
@@ -248,7 +249,7 @@ func (t *Tiler) loadManifest() error {
 		return errors.New("szi: no .dzi manifest found in archive")
 	}
 
-	data, err := readZipEntry(manifestEntry)
+	data, err := readZipEntry(manifestEntry, t.size, maxMetadataBytes)
 	if err != nil {
 		return fmt.Errorf("szi: read manifest %s: %w", manifestEntry.Name, err)
 	}
@@ -273,7 +274,7 @@ func (t *Tiler) loadScanProperties() error {
 	if !ok {
 		return fmt.Errorf("szi: missing %s", p)
 	}
-	data, err := readZipEntry(entry)
+	data, err := readZipEntry(entry, t.size, maxMetadataBytes)
 	if err != nil {
 		return fmt.Errorf("szi: read %s: %w", p, err)
 	}
@@ -300,16 +301,72 @@ func (t *Tiler) checkTileEntriesStored() error {
 	return nil
 }
 
-// readZipEntry reads a complete ZIP entry into memory. Used for
-// small metadata blobs (manifest, scan-properties.xml) — NOT for
-// tiles, which use a SectionReader fast path.
-func readZipEntry(f *zip.File) ([]byte, error) {
+// maxMetadataBytes bounds the manifest and scan-properties.xml, which Open
+// reads in full (190 bytes and about 1 KB in the Grundium sample) (#107).
+const maxMetadataBytes = 16 << 20
+
+// maxDeflateRatio is about the most one byte of Deflate data can decode
+// to (zlib's limit is 1032:1).
+const maxDeflateRatio = 1032
+
+// entrySize is the number of bytes reading entry f yields, as its header
+// declares it, once that is possible in a file of size bytes: a stored
+// entry holds exactly its stored bytes, which lie in the file, and Deflate
+// data can't decode to more than about 1032 times its size. A ZIP's sizes
+// come from the file, so without this an impossible one would be
+// allocated as declared (#107).
+func entrySize(f *zip.File, size int64) (int, error) {
+	n, c := f.UncompressedSize64, f.CompressedSize64
+	if c > uint64(max(size, 0)) {
+		return 0, fmt.Errorf("szi: entry %s: %d compressed bytes in a %d-byte file", f.Name, c, size)
+	}
+	switch f.Method {
+	case zip.Store:
+		if n != c {
+			return 0, fmt.Errorf("szi: stored entry %s declares %d bytes but stores %d", f.Name, n, c)
+		}
+	case zip.Deflate:
+		// c ≤ size < 2^63, so c*maxDeflateRatio can't wrap for any file
+		// under 8 PiB; the extra 258 covers a short stream's last match.
+		if c > (math.MaxUint64-258)/maxDeflateRatio || n > c*maxDeflateRatio+258 {
+			return 0, fmt.Errorf("szi: entry %s declares %d bytes from %d deflated", f.Name, n, c)
+		}
+	default:
+		return 0, fmt.Errorf("szi: entry %s: compression method %d not supported", f.Name, f.Method)
+	}
+	if n > math.MaxInt {
+		return 0, fmt.Errorf("szi: entry %s: %d bytes exceeds the platform's int range", f.Name, n)
+	}
+	return int(n), nil
+}
+
+// readZipEntry reads a whole ZIP entry from a file of size bytes: the
+// manifest, scan-properties.xml or an associated image, never a tile
+// (those use a SectionReader fast path). A positive limit caps its size.
+// It reads one byte past the declared size, so archive/zip reaches the end
+// of the entry and checks its CRC-32, as io.ReadAll did.
+func readZipEntry(f *zip.File, size int64, limit int) ([]byte, error) {
+	n, err := entrySize(f, size)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && n > limit {
+		return nil, fmt.Errorf("szi: entry %s: %d bytes, over the %d-byte limit", f.Name, n, limit)
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	buf := make([]byte, n+1)
+	got, err := io.ReadFull(rc, buf)
+	if got == n && (err == io.ErrUnexpectedEOF || err == io.EOF) {
+		return buf[:n:n], nil
+	}
+	if err == nil {
+		err = fmt.Errorf("more than its %d declared bytes", n)
+	}
+	return nil, fmt.Errorf("szi: read %s: %w", f.Name, err)
 }
 
 // Format returns wsireader.FormatSZI.

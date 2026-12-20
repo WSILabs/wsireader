@@ -80,6 +80,19 @@ is archived.
   `TileBodyInto` returns the range error instead of `io.ErrShortBuffer`.
   Still open: `Open` can decode the same bytes once per repeated
   reference (#110).
+- **SZI entries are read within what the ZIP can hold** (#107).
+  - `Open` read the manifest and scan-properties.xml in full, however far
+    they inflated: a 131 KB SZI allocated 315 MiB at open.
+  - Tiles and associated images were allocated at the size the ZIP
+    declared: a tile declaring 256 MiB over 3 stored bytes allocated
+    256 MiB, and a declared size past an `int` could panic in `TileInto`.
+
+  Now an entry's declared size must be possible. A stored entry holds
+  exactly its stored bytes, which lie in the file, and a deflated one
+  holds at most about 1032 times its compressed size. The manifest and
+  scan-properties.xml may hold up to 16 MiB; the Grundium sample's are
+  190 bytes and about 1 KB. Whole-entry reads still check the ZIP CRC.
+  Output is unchanged on the local SZI sample.
 
 ## [0.90.0] — 2026-12-19
 

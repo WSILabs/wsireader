@@ -100,12 +100,16 @@ func (l *level) Tile(x, y int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	n, err := entrySize(entry, l.t.size)
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	}
 	rc, err := entry.Open()
 	if err != nil {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
 	defer rc.Close()
-	buf := make([]byte, entry.UncompressedSize64)
+	buf := make([]byte, n)
 	if _, err := io.ReadFull(rc, buf); err != nil {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
@@ -120,7 +124,10 @@ func (l *level) TileInto(x, y int, dst []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	size := int(entry.UncompressedSize64)
+	size, err := entrySize(entry, l.t.size)
+	if err != nil {
+		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	}
 	if len(dst) < size {
 		return 0, io.ErrShortBuffer
 	}
