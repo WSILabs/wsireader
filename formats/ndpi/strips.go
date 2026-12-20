@@ -50,7 +50,10 @@ type StripInfo struct {
 //
 // Direct port of tifffile.TiffPage._gettags (tifffile.py:8239-8268) — the
 // NDPI-specific block that rewrites `dataoffsets`/`databytecounts`.
-func readStripes(p *tiff.Page, r io.ReaderAt) (*StripInfo, error) {
+//
+// fileSize is the size of the source r: the header prefix is read only
+// when it lies inside the file (#106).
+func readStripes(p *tiff.Page, r io.ReaderAt, fileSize int64) (*StripInfo, error) {
 	if !p.HasTag(tagMcuStarts) {
 		return nil, nil
 	}
@@ -103,8 +106,8 @@ func readStripes(p *tiff.Page, r io.ReaderAt) (*StripInfo, error) {
 	if hdrLen <= 0 {
 		return nil, fmt.Errorf("ndpi: invalid McuStarts[0]=%d", mcuStarts[0])
 	}
-	prefix := make([]byte, hdrLen)
-	if err := tiff.ReadAtFull(r, prefix, int64(stripOff[0])); err != nil {
+	prefix, err := tiff.ReadRange(r, fileSize, stripOff[0], mcuStarts[0])
+	if err != nil {
 		return nil, fmt.Errorf("ndpi: read JPEG header prefix: %w", err)
 	}
 	stripW, stripH, patched, err := jpeg.NDPIStripeJPEGHeader(prefix)

@@ -20,12 +20,15 @@ import (
 // JPEG-reassembly path). JPEG (tag 7) goes through the stripped-JPEG assembler;
 // every other codec (LZW / uncompressed / Deflate) goes through the
 // compression-aware strip path, which reverses the predictor and stacks strips.
-func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (wsireader.AssociatedImage, error) {
+//
+// fileSize is the size of the source r: a strip past its end fails when
+// read, without allocating its byte count first (#106).
+func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (wsireader.AssociatedImage, error) {
 	comp, _ := p.Compression()
 	if comp == 7 { // JPEG
-		return newStrippedJPEGAssociated(imageType, p, r)
+		return newStrippedJPEGAssociated(imageType, p, r, fileSize)
 	}
-	return newStrippedAssociated(imageType, p, r)
+	return newStrippedAssociated(imageType, p, r, fileSize)
 }
 
 // strippedJPEGAssociated is the SVS AssociatedImage implementation for
@@ -49,6 +52,7 @@ type strippedJPEGAssociated struct {
 	samples      int
 	photometric  int
 	reader       io.ReaderAt
+	fileSize     int64
 	ifdOffset    int64
 	tiffTags     wsireader.TIFFTags
 	slideColor   bool // built from the pyramid; see markSlideColor
@@ -89,12 +93,17 @@ func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*
 	}
 	dec := fac.New()
 	defer dec.Close()
+	// Strips are read one at a time, but all of them: check them together
+	// first (#106).
+	if _, err := tiff.CheckStrips(a.fileSize, a.stripOffsets, a.stripCounts); err != nil {
+		return nil, fmt.Errorf("svs: read associated strips: %w", err)
+	}
 	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
 	bpp := format.BytesPerPixel()
 	y0 := 0
 	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
+		buf, err := tiff.ReadRange(a.reader, a.fileSize, a.stripOffsets[i], a.stripCounts[i])
+		if err != nil {
 			return nil, fmt.Errorf("svs: read associated strip %d: %w", i, err)
 		}
 		data := buf
@@ -126,13 +135,9 @@ func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*
 }
 
 func (a *strippedJPEGAssociated) Bytes() ([]byte, error) {
-	fragments := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return nil, fmt.Errorf("svs: read associated strip %d: %w", i, err)
-		}
-		fragments[i] = buf
+	fragments, err := readStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return nil, err
 	}
 	if a.size.W > 0xFFFF || a.size.H > 0xFFFF {
 		return nil, fmt.Errorf("svs: associated %s %dx%d exceeds SOF uint16", a.imageType, a.size.W, a.size.H)
@@ -193,7 +198,7 @@ func parseFirstSOF(frag []byte) (*jpeg.SOF, error) {
 // faithful standalone re-emission (opentile-go#22). A consumer writes the strips +
 // tag 347 (JPEGTables) verbatim into a fresh IFD.
 func (a *strippedJPEGAssociated) Encoding() (wsireader.AssociatedEncoding, bool) {
-	strips, err := readStrips(a.reader, a.stripOffsets, a.stripCounts)
+	strips, err := readStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
 	if err != nil {
 		return wsireader.AssociatedEncoding{}, false
 	}
@@ -223,7 +228,7 @@ func (a *strippedJPEGAssociated) IFDOffset() (int64, bool) {
 	return a.ifdOffset, true
 }
 
-func newStrippedJPEGAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*strippedJPEGAssociated, error) {
+func newStrippedJPEGAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*strippedJPEGAssociated, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("svs: associated %s ImageWidth missing", imageType)
@@ -254,8 +259,8 @@ func newStrippedJPEGAssociated(imageType wsireader.AssociatedType, p *tiff.Page,
 	// strip happens to lack a SOF (unusual but possible if a vendor strips
 	// per-strip headers) we fall back to 16x16 — the Aperio 4:2:0 default —
 	// which preserves v0.2 behavior on those inputs.
-	firstStripe := make([]byte, counts[0])
-	if err := tiff.ReadAtFull(r, firstStripe, int64(offsets[0])); err != nil {
+	firstStripe, err := tiff.ReadRange(r, fileSize, offsets[0], counts[0])
+	if err != nil {
 		return nil, fmt.Errorf("svs: read first stripe for MCU detection: %w", err)
 	}
 	mcuW, mcuH := 16, 16
@@ -289,6 +294,7 @@ func newStrippedJPEGAssociated(imageType wsireader.AssociatedType, p *tiff.Page,
 		samples:      int(spp),
 		photometric:  int(photo),
 		reader:       r,
+		fileSize:     fileSize,
 		ifdOffset:    p.IFDOffset(),
 		tiffTags:     wsireader.TIFFTagsFromPage(p),
 	}, nil
@@ -312,6 +318,7 @@ type strippedAssociated struct {
 	predictor    int
 	photometric  int
 	reader       io.ReaderAt
+	fileSize     int64
 	ifdOffset    int64
 	tiffTags     wsireader.TIFFTags
 	slideColor   bool // built from the pyramid; see markSlideColor
@@ -327,13 +334,9 @@ func (a *strippedAssociated) Compression() wsireader.Compression { return a.comp
 // as RGB(A) (opentile-go#20). Strip-based codecs only (LZW / Deflate / none); the
 // CMU Aperio labels are LZW + Predictor=2.
 func (a *strippedAssociated) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return nil, fmt.Errorf("svs: read %s strip %d: %w", a.imageType, i, err)
-		}
-		strips[i] = buf
+	strips, err := readStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return nil, err
 	}
 	return tiffstrip.Decode(tiffstrip.Params{
 		Width:        a.size.W,
@@ -362,19 +365,15 @@ func (a *strippedAssociated) Bytes() ([]byte, error) {
 	}
 	if len(a.stripOffsets) == 1 {
 		// Single-strip image: decode-restitch is a no-op; return as-is.
-		buf := make([]byte, a.stripCounts[0])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[0])); err != nil {
+		buf, err := tiff.ReadRange(a.reader, a.fileSize, a.stripOffsets[0], a.stripCounts[0])
+		if err != nil {
 			return nil, fmt.Errorf("svs: read %s strip 0: %w", a.imageType, err)
 		}
 		return buf, nil
 	}
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return nil, fmt.Errorf("svs: read %s strip %d: %w", a.imageType, i, err)
-		}
-		strips[i] = buf
+	strips, err := readStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return nil, err
 	}
 	switch a.compression {
 	case wsireader.CompressionLZW:
@@ -402,7 +401,7 @@ func (a *strippedAssociated) Bytes() ([]byte, error) {
 // standalone re-emission (opentile-go#22). The label keeps Predictor (typically 2);
 // a consumer MUST emit tag 317 or the differencing isn't reversed.
 func (a *strippedAssociated) Encoding() (wsireader.AssociatedEncoding, bool) {
-	strips, err := readStrips(a.reader, a.stripOffsets, a.stripCounts)
+	strips, err := readStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
 	if err != nil {
 		return wsireader.AssociatedEncoding{}, false
 	}
@@ -432,7 +431,7 @@ func (a *strippedAssociated) IFDOffset() (int64, bool) {
 	return a.ifdOffset, true
 }
 
-func newStrippedAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*strippedAssociated, error) {
+func newStrippedAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*strippedAssociated, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("svs: %s ImageWidth missing", imageType)
@@ -465,6 +464,7 @@ func newStrippedAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r i
 		photometric:  int(photo),
 		samples:      int(spp),
 		reader:       r,
+		fileSize:     fileSize,
 		ifdOffset:    p.IFDOffset(),
 		tiffTags:     wsireader.TIFFTagsFromPage(p),
 	}, nil
@@ -492,15 +492,12 @@ func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 	return wsireader.CompressionUnknown
 }
 
-// readStrips reads the strips at the given offsets/counts into memory.
-func readStrips(r io.ReaderAt, offsets, counts []uint64) ([][]byte, error) {
-	strips := make([][]byte, len(offsets))
-	for i := range offsets {
-		buf := make([]byte, counts[i])
-		if err := tiff.ReadAtFull(r, buf, int64(offsets[i])); err != nil {
-			return nil, fmt.Errorf("svs: read associated strip %d: %w", i, err)
-		}
-		strips[i] = buf
+// readStrips reads the strips at the given offsets/counts from r, a source
+// of fileSize bytes, into memory (see tiff.ReadStrips).
+func readStrips(r io.ReaderAt, fileSize int64, offsets, counts []uint64) ([][]byte, error) {
+	strips, err := tiff.ReadStrips(r, fileSize, offsets, counts)
+	if err != nil {
+		return nil, fmt.Errorf("svs: read associated strips: %w", err)
 	}
 	return strips, nil
 }

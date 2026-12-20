@@ -75,7 +75,7 @@ func TestAssociated_Planar(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("comp%d/rps%d", tc.comp, tc.rps), func(t *testing.T) {
 			info, file, planes, rgb := planarSource(t, w, h, tc.rps, tc.comp)
-			a, err := newAssociatedImage(TypeLabel, info, bytes.NewReader(file), nil)
+			a, err := newAssociatedImage(TypeLabel, info, bytes.NewReader(file), int64(len(file)), nil)
 			if err != nil {
 				t.Fatalf("newAssociatedImage: %v", err)
 			}

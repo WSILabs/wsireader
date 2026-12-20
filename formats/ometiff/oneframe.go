@@ -24,6 +24,7 @@ func newOneFrameImage(
 	baseSize wsireader.Size,
 	baseMPP wsireader.MPP,
 	r io.ReaderAt,
+	fileSize int64,
 ) (*oneframe.Image, error) {
 	iw, _ := p.ImageWidth()
 	il, _ := p.ImageLength()
@@ -38,7 +39,7 @@ func newOneFrameImage(
 	}
 	mpp := scaleMPP(baseMPP, baseSize, size)
 
-	return oneframe.New(p, r, oneframe.Options{
+	return oneframe.New(p, r, fileSize, oneframe.Options{
 		Index:          index,
 		PyramidIdx:     pyr,
 		MPP:            mpp,

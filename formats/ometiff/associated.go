@@ -34,6 +34,7 @@ type associatedImage struct {
 	planar       int // PlanarConfiguration (2 = separate R/G/B planes)
 	photometric  int
 	reader       io.ReaderAt
+	fileSize     int64 // size of the source; strips past its end fail when read (#106)
 	tiffTags     wsireader.TIFFTags
 }
 
@@ -48,13 +49,9 @@ func (a *associatedImage) Encoding() (wsireader.AssociatedEncoding, bool) {
 	if a.planar == 2 || len(a.stripOffsets) == 0 {
 		return wsireader.AssociatedEncoding{}, false
 	}
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return wsireader.AssociatedEncoding{}, false
-		}
-		strips[i] = buf
+	strips, err := a.readAllStrips()
+	if err != nil {
+		return wsireader.AssociatedEncoding{}, false
 	}
 	return wsireader.AssociatedEncoding{
 		Strips:       strips,
@@ -227,15 +224,18 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions, strip
 	return full, nil
 }
 
-// readAllStrips reads every strip of the associated image into memory.
+// readStrip reads strip i; one past the end of the file fails before its
+// byte count is allocated (#106).
+func (a *associatedImage) readStrip(i int) ([]byte, error) {
+	return tiff.ReadRange(a.reader, a.fileSize, a.stripOffsets[i], a.stripCounts[i])
+}
+
+// readAllStrips reads every strip of the associated image into memory
+// (see tiff.ReadStrips).
 func (a *associatedImage) readAllStrips() ([][]byte, error) {
-	strips := make([][]byte, len(a.stripOffsets))
-	for i := range a.stripOffsets {
-		buf := make([]byte, a.stripCounts[i])
-		if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[i])); err != nil {
-			return nil, fmt.Errorf("ome: read associated %s strip %d: %w", a.imageType, i, err)
-		}
-		strips[i] = buf
+	strips, err := tiff.ReadStrips(a.reader, a.fileSize, a.stripOffsets, a.stripCounts)
+	if err != nil {
+		return nil, fmt.Errorf("ome: read associated %s: %w", a.imageType, err)
 	}
 	return strips, nil
 }
@@ -286,6 +286,11 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 		return nil, fmt.Errorf("ome: planar strip count %d != %d planes x %d strips/plane",
 			len(a.stripOffsets), spp, stripsPerPlane)
 	}
+	// Strips are read one at a time, but all of them: check them together
+	// first (#106).
+	if _, err := tiff.CheckStrips(a.fileSize, a.stripOffsets, a.stripCounts); err != nil {
+		return nil, fmt.Errorf("ome: read associated %s: %w", a.imageType, err)
+	}
 	full := decoder.NewImageFormat(w, h, format)
 	bpp := format.BytesPerPixel()
 	planes := spp
@@ -295,8 +300,8 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 	for pl := 0; pl < planes; pl++ {
 		for s := 0; s < stripsPerPlane; s++ {
 			idx := pl*stripsPerPlane + s
-			buf := make([]byte, a.stripCounts[idx])
-			if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[idx])); err != nil {
+			buf, err := a.readStrip(idx)
+			if err != nil {
 				return nil, fmt.Errorf("ome: read planar strip %d: %w", idx, err)
 			}
 			data := buf
@@ -336,12 +341,9 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 	// (WSILabs/wsitools#61: returning strip 0 alone gave a 574×16 JPEG for a
 	// 574×768 thumbnail).
 	if a.compression == wsireader.CompressionJPEG && a.planar != 2 && len(a.stripOffsets) > 1 {
-		strips := make([][]byte, len(a.stripOffsets))
-		for i := range a.stripOffsets {
-			strips[i] = make([]byte, a.stripCounts[i])
-			if err := tiff.ReadAtFull(a.reader, strips[i], int64(a.stripOffsets[i])); err != nil {
-				return nil, fmt.Errorf("ome: read associated %s strip %d: %w", a.imageType, i, err)
-			}
+		strips, err := a.readAllStrips()
+		if err != nil {
+			return nil, err
 		}
 		out, err := jpeg.JoinStrips(strips, a.size.W, a.size.H, a.jpegTables, a.photometric == 2)
 		if err != nil {
@@ -356,8 +358,8 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 	// _read_frame(0); we mirror that for byte parity. The other strips
 	// are dropped — listed as a deviation alongside multi-image OME
 	// exposure.
-	buf := make([]byte, a.stripCounts[0])
-	if err := tiff.ReadAtFull(a.reader, buf, int64(a.stripOffsets[0])); err != nil {
+	buf, err := a.readStrip(0)
+	if err != nil {
 		return nil, fmt.Errorf("ome: read associated %s strip: %w", a.imageType, err)
 	}
 	if a.compression != wsireader.CompressionJPEG || len(a.jpegTables) == 0 {
@@ -380,7 +382,7 @@ func (a *associatedImage) Bytes() ([]byte, error) {
 // → Type() == "overview" to keep our public AssociatedImage.Type()
 // semantics consistent across all formats (SVS / NDPI / Philips
 // already use "overview").
-func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt) (*associatedImage, error) {
+func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*associatedImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("ome: associated %s missing ImageWidth", imageType)
@@ -430,6 +432,7 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 		planar:       int(planar),
 		photometric:  int(photo),
 		reader:       r,
+		fileSize:     fileSize,
 		tiffTags:     wsireader.TIFFTagsFromPage(p),
 	}, nil
 }

@@ -181,7 +181,7 @@ func TestNewValidation(t *testing.T) {
 	defer reader.Reset(nil)
 
 	// Valid construction
-	img, err := New(page, reader, Options{
+	img, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -194,7 +194,7 @@ func TestNewValidation(t *testing.T) {
 	}
 
 	// Test with zero tile size
-	if _, err := New(page, reader, Options{
+	if _, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 0, H: 128},
@@ -202,7 +202,7 @@ func TestNewValidation(t *testing.T) {
 		t.Fatal("expected error for zero TileSize.W")
 	}
 
-	if _, err := New(page, reader, Options{
+	if _, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 0},
@@ -216,7 +216,7 @@ func TestNewReadsImageDimensions(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 512, 256)
 
 	// New should read dims from page when opts.Size is zero
-	img, err := New(page, reader, Options{
+	img, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -230,7 +230,7 @@ func TestNewReadsImageDimensions(t *testing.T) {
 	}
 
 	// New should use opts.Size when provided (corrected dims)
-	img2, err := New(page, reader, Options{
+	img2, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -246,7 +246,7 @@ func TestNewReadsImageDimensions(t *testing.T) {
 
 func TestTileOverlap(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -259,7 +259,7 @@ func TestTileOverlap(t *testing.T) {
 
 func TestTilePrefix(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -272,7 +272,7 @@ func TestTilePrefix(t *testing.T) {
 
 func TestTileBodyInto(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -293,7 +293,7 @@ func TestTileBodyInto(t *testing.T) {
 
 func TestTileBodyMaxSize(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -312,7 +312,7 @@ func TestTileBodyMaxSize(t *testing.T) {
 
 func TestTileOutOfBounds(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -353,7 +353,7 @@ func isErrTileOutOfBounds(err error) bool {
 
 func TestTileIntoBufferTooSmall(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -372,7 +372,7 @@ func TestTileIntoBufferTooSmall(t *testing.T) {
 
 func TestTileReader(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -393,7 +393,7 @@ func TestTileReader(t *testing.T) {
 
 func TestTiles(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -418,7 +418,7 @@ func TestTiles(t *testing.T) {
 
 func TestTilesContextCancellation(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -441,7 +441,7 @@ func TestTilesContextCancellation(t *testing.T) {
 
 func TestWarm(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -472,7 +472,7 @@ func TestGridCalculation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, page := buildTIFFWithJPEGPage(t, tc.imgW, tc.imgH)
-			img, _ := New(page, reader, Options{
+			img, _ := New(page, reader, reader.Size(), Options{
 				Index:      0,
 				PyramidIdx: 0,
 				TileSize:   wsireader.Size{W: tc.tileW, H: tc.tileH},
@@ -493,7 +493,7 @@ func TestAccessors(t *testing.T) {
 		TileSize:   wsireader.Size{W: 64, H: 64},
 		MPP:        wsireader.MPP{X: 0.5, Y: 0.5},
 	}
-	img, _ := New(page, reader, opts)
+	img, _ := New(page, reader, reader.Size(), opts)
 
 	if img.Index() != 3 {
 		t.Errorf("Index: got %d, want 3", img.Index())
@@ -513,14 +513,14 @@ func TestAccessors(t *testing.T) {
 func TestFirstStripOnlyOption(t *testing.T) {
 	// Test that FirstStripOnly option is stored and accessible
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img1, _ := New(page, reader, Options{
+	img1, _ := New(page, reader, reader.Size(), Options{
 		Index:          0,
 		PyramidIdx:     0,
 		TileSize:       wsireader.Size{W: 128, H: 128},
 		FirstStripOnly: false,
 	})
 
-	img2, _ := New(page, reader, Options{
+	img2, _ := New(page, reader, reader.Size(), Options{
 		Index:          0,
 		PyramidIdx:     0,
 		TileSize:       wsireader.Size{W: 128, H: 128},
@@ -538,7 +538,7 @@ func TestFirstStripOnlyOption(t *testing.T) {
 
 func TestTileMaxSize(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -554,7 +554,7 @@ func TestTileMaxSize(t *testing.T) {
 func TestTileSize(t *testing.T) {
 	// Test that TileSize accessor works
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 64, H: 48},
@@ -572,7 +572,7 @@ func TestBuildPaddedJPEGNoSOF(t *testing.T) {
 	// For now, we'll test that buildPaddedJPEG is exercised through
 	// other paths (like when Tile() succeeds)
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -609,7 +609,7 @@ func TestRoundUp(t *testing.T) {
 // TestWarmPathCovered verifies warm() error path when strip arrays don't match
 func TestWarmWithMismatchedArrays(t *testing.T) {
 	reader, page := buildTIFFWithJPEGPage(t, 256, 256)
-	img, _ := New(page, reader, Options{
+	img, _ := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -661,7 +661,7 @@ func TestNewWithMissingImageWidth(t *testing.T) {
 	}
 
 	// Try to create Image with a page missing ImageWidth
-	_, err = New(pages[0], reader, Options{
+	_, err = New(pages[0], reader, int64(len(data)), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -696,7 +696,7 @@ func TestNewWithExplicitSizeIgnoresMissingDims(t *testing.T) {
 	}
 
 	// Should succeed when explicit Size is provided
-	img, err := New(pages[0], reader, Options{
+	img, err := New(pages[0], reader, int64(len(data)), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 128, H: 128},
@@ -781,7 +781,7 @@ func TestIntegrationWithOMETIFF(t *testing.T) {
 	// (we don't know which pages are JPEG-compressed, so try first page)
 	if len(pages) > 0 {
 		page := smallestPage(pages)
-		img, err := New(page, reader, Options{
+		img, err := New(page, reader, reader.Size(), Options{
 			Index:      0,
 			PyramidIdx: 0,
 			TileSize:   wsireader.Size{W: 256, H: 256},
@@ -835,7 +835,7 @@ func TestIntegrationTilesIteration(t *testing.T) {
 
 	// Try to create and use a oneframe image
 	page := smallestPage(pages)
-	img, err := New(page, reader, Options{
+	img, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 256, H: 256},
@@ -886,7 +886,7 @@ func TestIntegrationTileInto(t *testing.T) {
 	}
 
 	page := smallestPage(pages)
-	img, err := New(page, reader, Options{
+	img, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 256, H: 256},
@@ -935,7 +935,7 @@ func TestIntegrationTileReader(t *testing.T) {
 	}
 
 	page := smallestPage(pages)
-	img, err := New(page, reader, Options{
+	img, err := New(page, reader, reader.Size(), Options{
 		Index:      0,
 		PyramidIdx: 0,
 		TileSize:   wsireader.Size{W: 256, H: 256},

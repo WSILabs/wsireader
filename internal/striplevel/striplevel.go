@@ -67,8 +67,9 @@ type Level struct {
 	// for raw strips.
 	format decoder.PixelFormat
 
-	page   *tiff.Page
-	reader io.ReaderAt
+	page     *tiff.Page
+	reader   io.ReaderAt
+	fileSize int64 // size of the source; strips past its end fail when read (#106)
 
 	// cache holds the assembled pixels (format, size.W × size.H).
 	cache *Cache
@@ -158,9 +159,10 @@ func IsRawStrips(p *tiff.Page, paletteOK func(*tiff.Page) error) bool {
 	return err == nil && len(offs) > 0
 }
 
-// New builds the level of page p. cache is the slide's Cache;
-// nil gives the level a cache of its own.
-func New(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsireader.MPP, r io.ReaderAt, cache *Cache) (*Level, error) {
+// New builds the level of page p, read from r, a source of fileSize
+// bytes. cache is the slide's Cache; nil gives the level a cache of its
+// own.
+func New(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsireader.MPP, r io.ReaderAt, fileSize int64, cache *Cache) (*Level, error) {
 	iw, _ := p.ImageWidth()
 	il, _ := p.ImageLength()
 	size := wsireader.Size{W: int(iw), H: int(il)}
@@ -192,7 +194,7 @@ func New(index int, p *tiff.Page, tileSize, baseSize wsireader.Size, baseMPP wsi
 		mpp:    scaleMPP(baseMPP, baseSize, size),
 		comp:   comp,
 		format: format,
-		page:   p, reader: r,
+		page:   p, reader: r, fileSize: fileSize,
 		cache: cache,
 	}, nil
 }
@@ -236,7 +238,10 @@ func (l *Level) assembled() (*decoder.Image, error) {
 	})
 }
 
-// stripLayout reads the strip offsets, byte counts and rows per strip.
+// stripLayout reads the strip offsets, byte counts and rows per strip. The
+// strips must lie in the file and together hold no more than it
+// (tiff.CheckStrips): the level decodes every one, so overlapping ranges
+// would let a small file cost many times its size (#106).
 func (l *Level) stripLayout() (offs, counts []uint64, rps int, err error) {
 	p := l.page
 	if offs, err = p.ScalarArrayU64(tiff.TagStripOffsets); err != nil {
@@ -244,6 +249,9 @@ func (l *Level) stripLayout() (offs, counts []uint64, rps int, err error) {
 	}
 	if counts, err = p.ScalarArrayU64(tiff.TagStripByteCounts); err != nil {
 		return nil, nil, 0, err
+	}
+	if _, err = tiff.CheckStrips(l.fileSize, offs, counts); err != nil {
+		return nil, nil, 0, fmt.Errorf("strip level: %w", err)
 	}
 	r, ok := p.ScalarU32(tiff.TagRowsPerStrip)
 	if !ok || r == 0 || int(r) > l.size.H {
@@ -290,6 +298,9 @@ func (l *Level) assembleJPEG() (*decoder.Image, error) {
 	for s := range offs {
 		plane, row0 := s/perPlane, (s%perPlane)*rps
 		rows := min(rps, l.size.H-row0)
+		if err := tiff.CheckRange(l.fileSize, offs[s], counts[s]); err != nil {
+			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
+		}
 		if uint64(cap(buf)) < counts[s] {
 			buf = make([]byte, counts[s])
 		}
@@ -338,6 +349,9 @@ func (l *Level) assembleRaw() (*decoder.Image, error) {
 	for s := range offs {
 		row0 := s * rps
 		rows := min(rps, l.size.H-row0)
+		if err := tiff.CheckRange(l.fileSize, offs[s], counts[s]); err != nil {
+			return nil, fmt.Errorf("strip level: strip %d: %w", s, err)
+		}
 		if uint64(cap(buf)) < counts[s] {
 			buf = make([]byte, counts[s])
 		}

@@ -85,9 +85,10 @@ func (a *associatedImage) standaloneJPEG() ([]byte, error) {
 // vs multi-strip × compression) and reads the associated-image
 // bytes. Returns errUnsupportedAssociatedShape for the v0.10
 // out-of-scope variants (multi-strip JPEG / Deflate, tiled).
-// p is the backing TIFF page; may be nil (unit-test callers that build
-// without a real TIFF page will get ifdOffset=0 and tiffTags=nil).
-func newAssociatedImage(imageType wsireader.AssociatedType, info associatedSourceInfo, r io.ReaderAt, p *tiff.Page) (*associatedImage, error) {
+// fileSize is the size of the source r. p is the backing TIFF page; may
+// be nil (unit-test callers that build without a real TIFF page will get
+// ifdOffset=0 and tiffTags=nil).
+func newAssociatedImage(imageType wsireader.AssociatedType, info associatedSourceInfo, r io.ReaderAt, fileSize int64, p *tiff.Page) (*associatedImage, error) {
 	if info.tiled {
 		// Tiled associated images out of scope for v0.10.
 		return nil, fmt.Errorf("%w: tiled associated image", errUnsupportedAssociatedShape)
@@ -101,21 +102,25 @@ func newAssociatedImage(imageType wsireader.AssociatedType, info associatedSourc
 	}
 
 	// Read every strip into memory. Limit total to a sanity ceiling
-	// (32 MB) so a malicious / malformed page can't OOM us.
+	// (32 MB) so a malicious / malformed page can't OOM us. Every strip
+	// must lie inside the file, so each count is at most the file size
+	// and the running total can't wrap past the ceiling (#106).
 	const maxAssocBytes = 32 << 20
 	var total uint64
-	for _, c := range info.stripCounts {
-		total += c
-	}
-	if total > maxAssocBytes {
-		return nil, fmt.Errorf("generic: associated %s strips total %d bytes > %d max",
-			imageType, total, maxAssocBytes)
+	for i, c := range info.stripCounts {
+		if err := tiff.CheckRange(fileSize, info.stripOffsets[i], c); err != nil {
+			return nil, fmt.Errorf("generic: associated %s strip %d: %w", imageType, i, err)
+		}
+		if total += c; total > maxAssocBytes {
+			return nil, fmt.Errorf("generic: associated %s strips total more than %d bytes max",
+				imageType, maxAssocBytes)
+		}
 	}
 
 	stripBytes := make([][]byte, len(info.stripOffsets))
 	for i := range info.stripOffsets {
-		buf := make([]byte, info.stripCounts[i])
-		if _, err := r.ReadAt(buf, int64(info.stripOffsets[i])); err != nil {
+		buf, err := tiff.ReadRange(r, fileSize, info.stripOffsets[i], info.stripCounts[i])
+		if err != nil {
 			return nil, fmt.Errorf("generic: associated %s read strip %d: %w", imageType, i, err)
 		}
 		stripBytes[i] = buf

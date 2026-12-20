@@ -49,7 +49,7 @@ func openCMU1Generic(t *testing.T) ([]*tiledImage, func()) {
 
 	levels := make([]*tiledImage, len(res.Pyramid))
 	for i, info := range res.Pyramid {
-		level, err := newTiledImage(i, i, pages[info.Index], f)
+		level, err := newTiledImage(i, i, pages[info.Index], f, st.Size())
 		if err != nil {
 			f.Close()
 			t.Fatalf("newTiledImage L%d: %v", i, err)
@@ -238,7 +238,7 @@ func TestTiledImage_CMU1_BothBackings(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return newTiledImage(0, 0, pages[res.Pyramid[0].Index], reader)
+		return newTiledImage(0, 0, pages[res.Pyramid[0].Index], reader, size)
 	}
 
 	// pread backing.

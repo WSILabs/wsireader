@@ -75,6 +75,12 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 	if err != nil {
 		return nil, err
 	}
+	// The image's strips don't share bytes: more than the file means
+	// overlapping ranges, which would let a small file cost up to the cap
+	// on every read (#106).
+	if _, err := tiff.CheckStrips(fileSize, offs, counts); err != nil {
+		return nil, invalid("%d strips total more than the file (%d bytes): overlapping ranges", len(counts), fileSize)
+	}
 	var total uint64
 	for _, n := range counts {
 		// Each count is at most the file size, so the sum stops short of

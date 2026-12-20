@@ -26,13 +26,14 @@ const labelHeightDenom = 3
 // no backing IFD of its own, so Encoding / TIFFTags / IFDOffset report false,
 // and Compression() is None (Bytes is the cropped RGB raster).
 type labelImage struct {
-	r       io.ReaderAt
-	full    wsireader.Size // the collection photo at this IFD
-	tile    wsireader.Size
-	offsets []uint64
-	counts  []uint64
-	tables  []byte
-	size    wsireader.Size // the label crop at full resolution
+	r        io.ReaderAt
+	fileSize int64          // size of the source; tiles past its end fail when read (#106)
+	full     wsireader.Size // the collection photo at this IFD
+	tile     wsireader.Size
+	offsets  []uint64
+	counts   []uint64
+	tables   []byte
+	size     wsireader.Size // the label crop at full resolution
 }
 
 // newLabelImage builds the label from the largest stored dimension of a
@@ -79,7 +80,7 @@ func newLabelImage(img Image, file *tiff.File, r io.ReaderAt) (*labelImage, erro
 	}
 	tables, _ := page.JPEGTables()
 	return &labelImage{
-		r: r, full: full, tile: tile,
+		r: r, fileSize: file.Size(), full: full, tile: tile,
 		offsets: offsets, counts: counts, tables: tables,
 		size: wsireader.Size{W: full.W, H: h},
 	}, nil
@@ -142,8 +143,8 @@ func (l *labelImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) 
 }
 
 func (l *labelImage) decodeTile(i int, opts decoder.DecodeOptions) (*decoder.Image, error) {
-	b := make([]byte, l.counts[i])
-	if err := tiff.ReadAtFull(l.r, b, int64(l.offsets[i])); err != nil {
+	b, err := tiff.ReadRange(l.r, l.fileSize, l.offsets[i], l.counts[i])
+	if err != nil {
 		return nil, err
 	}
 	if len(l.tables) > 0 {

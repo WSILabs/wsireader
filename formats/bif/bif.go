@@ -87,7 +87,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	var l0Overlapping bool
 	gen := classifyGeneration(iscan)
 	for i, c := range levelIFDs {
-		l, err := newLevelImpl(i, c, iscan.ScanRes, scanWhite, gen, encodeInfo, file.ReaderAt())
+		l, err := newLevelImpl(i, c, iscan.ScanRes, scanWhite, gen, encodeInfo, file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +158,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			dirSpecs = append(dirSpecs, bifDirSpec{page: c.Page, typ: wsireader.DirOther})
 			continue
 		}
-		a, err := newAssociatedImage(imageType, c.Page, file.ReaderAt())
+		a, err := newAssociatedImage(imageType, c.Page, file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, err
 		}

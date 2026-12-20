@@ -99,7 +99,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if classifyPage(p) != pageLevel {
 			continue
 		}
-		si, err := readStripes(p, file.ReaderAt())
+		si, err := readStripes(p, file.ReaderAt(), file.Size())
 		if err != nil {
 			return nil, fmt.Errorf("ndpi: read strips for page: %w", err)
 		}
@@ -127,14 +127,14 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			// authoritative discriminator — present iff the level stores
 			// per-strip RSTn offsets inside the page's single JPEG.
 			if si := stripInfos[p]; si != nil {
-				lvl, err := newStrippedImage(levelIdx, p, adjusted, si, file.ReaderAt())
+				lvl, err := newStrippedImage(levelIdx, p, adjusted, si, file.ReaderAt(), file.Size())
 				if err != nil {
 					return nil, fmt.Errorf("ndpi: level %d: %w", levelIdx, err)
 				}
 				lvl.coefs = coefs
 				levelImpls = append(levelImpls, lvl)
 			} else {
-				lvl, err := newOneFrameImage(levelIdx, p, adjusted, file.ReaderAt())
+				lvl, err := newOneFrameImage(levelIdx, p, adjusted, file.ReaderAt(), file.Size())
 				if err != nil {
 					return nil, fmt.Errorf("ndpi: level %d: %w", levelIdx, err)
 				}
@@ -143,7 +143,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			dirSpecs = append(dirSpecs, ndpiDirSpec{page: p, typ: wsireader.DirLevel, level: levelIdx})
 			levelIdx++
 		case pageMacro:
-			ov, err := newOverviewImage(p, file.ReaderAt())
+			ov, err := newOverviewImage(p, file.ReaderAt(), file.Size())
 			if err != nil {
 				return nil, fmt.Errorf("ndpi: overview: %w", err)
 			}
@@ -156,7 +156,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			// Type() == "map". Deliberate Go-side extension — Python
 			// opentile 0.20.0 does not expose Map pages. See
 			// formats/ndpi/mappage.go for the rationale.
-			mp, err := newMapPage(p, file.ReaderAt())
+			mp, err := newMapPage(p, file.ReaderAt(), file.Size())
 			if err != nil {
 				return nil, fmt.Errorf("ndpi: map page: %w", err)
 			}

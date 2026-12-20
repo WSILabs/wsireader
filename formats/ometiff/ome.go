@@ -154,7 +154,7 @@ func buildLevels(
 	for li, p := range pages {
 		tw, _ := p.TileWidth()
 		if tw > 0 {
-			ti, err := newTiledImage(li, p, baseSize, baseMPP, file.ReaderAt())
+			ti, err := newTiledImage(li, p, baseSize, baseMPP, file.ReaderAt(), file.Size())
 			if err != nil {
 				return nil, nil, fmt.Errorf("level %d (tiled): %w", li, err)
 			}
@@ -170,7 +170,7 @@ func buildLevels(
 			})
 			engines = append(engines, ti)
 		} else if striplevel.IsMultiStripJPEG(p) || striplevel.IsRawStrips(p, checkIntensityPalette) {
-			si, err := striplevel.New(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), strips)
+			si, err := striplevel.New(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), file.Size(), strips)
 			if err != nil {
 				return nil, nil, fmt.Errorf("level %d (strips): %w", li, err)
 			}
@@ -185,7 +185,7 @@ func buildLevels(
 			})
 			engines = append(engines, si)
 		} else {
-			of, err := newOneFrameImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt())
+			of, err := newOneFrameImage(li, p, oneFrameTileSize, baseSize, baseMPP, file.ReaderAt(), file.Size())
 			if err != nil {
 				return nil, nil, fmt.Errorf("level %d (oneframe): %w", li, err)
 			}

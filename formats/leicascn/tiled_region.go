@@ -29,8 +29,10 @@ type tiledRegion struct {
 	perChannel []channelData
 
 	// Source reader (shared across channels — all IFDs come from the
-	// same TIFF file).
-	reader io.ReaderAt
+	// same TIFF file) and its size: tiles past its end fail when read
+	// (#106).
+	reader   io.ReaderAt
+	fileSize int64
 }
 
 // channelData holds the TIFF-IFD-derived state for one channel at
@@ -80,6 +82,7 @@ func newTiledRegion(rl RegionLevel, file *tiff.File, r io.ReaderAt) (*tiledRegio
 		pixelSize:  wsireader.Size{W: rl.PixelSizeX, H: rl.PixelSizeY},
 		perChannel: make([]channelData, len(rl.IFDPerChannel)),
 		reader:     r,
+		fileSize:   file.Size(),
 	}
 
 	for ch, ifdIdx := range rl.IFDPerChannel {
@@ -120,9 +123,11 @@ func newTiledRegion(rl RegionLevel, file *tiff.File, r io.ReaderAt) (*tiledRegio
 			jpegTables = tb
 		}
 
+		// Only tiles inside the file count: one past its end fails when
+		// read.
 		var maxCount uint64
-		for _, c := range counts {
-			if c > maxCount {
+		for i, c := range counts {
+			if c > maxCount && tiff.InFile(tr.fileSize, offsets[i], c) {
 				maxCount = c
 			}
 		}
@@ -190,6 +195,9 @@ func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 		return 0, err
 	}
 	cd := &r.perChannel[c]
+	if err := tiff.CheckRange(r.fileSize, cd.offsets[idx], cd.counts[idx]); err != nil {
+		return 0, err
+	}
 	count := int(cd.counts[idx])
 	if len(dst) < count {
 		return 0, io.ErrShortBuffer
@@ -226,10 +234,8 @@ func (r *tiledRegion) Tile(c, x, y int) ([]byte, error) {
 		return nil, err
 	}
 	cd := &r.perChannel[c]
-	length := cd.counts[idx]
-	off := int64(cd.offsets[idx])
-	buf := make([]byte, length)
-	if err := tiff.ReadAtFull(r.reader, buf, off); err != nil {
+	buf, err := tiff.ReadRange(r.reader, r.fileSize, cd.offsets[idx], cd.counts[idx])
+	if err != nil {
 		return nil, err
 	}
 	if len(cd.jpegTables) > 0 {
@@ -255,6 +261,9 @@ func (r *tiledRegion) TileInto(c, x, y int, dst []byte) (int, error) {
 		return 0, err
 	}
 	cd := &r.perChannel[c]
+	if err := tiff.CheckRange(r.fileSize, cd.offsets[idx], cd.counts[idx]); err != nil {
+		return 0, err
+	}
 	length := int(cd.counts[idx])
 	off := int64(cd.offsets[idx])
 

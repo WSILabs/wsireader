@@ -23,8 +23,9 @@ func newOneFrameImage(
 	p *tiff.Page,
 	tileSize wsireader.Size,
 	r io.ReaderAt,
+	fileSize int64,
 ) (*oneframe.Image, error) {
-	return oneframe.New(p, r, oneframe.Options{
+	return oneframe.New(p, r, fileSize, oneframe.Options{
 		Index:    index,
 		TileSize: tileSize,
 	})

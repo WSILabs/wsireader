@@ -39,6 +39,7 @@ type strippedImage struct {
 	compression wsireader.Compression
 	mpp         wsireader.MPP
 	reader      io.ReaderAt
+	fileSize    int64 // size of the source; strips past its end fail when read (#106)
 
 	// frameSize = max(tileSize, stripSize) — the default frame geometry
 	// for non-edge tiles. Stored so we don't recompute on every Tile call.
@@ -99,6 +100,7 @@ func newStrippedImage(
 	tileSize wsireader.Size,
 	strips *StripInfo,
 	r io.ReaderAt,
+	fileSize int64,
 ) (*strippedImage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
@@ -127,6 +129,7 @@ func newStrippedImage(
 		strips:             strips,
 		compression:        wsireader.CompressionJPEG,
 		reader:             r,
+		fileSize:           fileSize,
 		frameSize:          maxSize(tileSize, wsireader.Size{W: strips.StripW, H: strips.StripH}),
 		dcBackground:       dc,
 		headersByFrameSize: make(map[wsireader.Size][]byte),
@@ -587,27 +590,35 @@ func (l *strippedImage) assembleFrame(framePos, frameSize wsireader.Size) ([]byt
 		return nil, fmt.Errorf("ndpi: empty strip region for frame pos %v size %v", framePos, frameSize)
 	}
 
-	// Pre-size the output buffer. Header + strips + trailing EOI.
-	estSize := len(header) + 2
+	// Pre-size the output buffer. Header + strips + trailing EOI. The
+	// frame's strips are disjoint parts of one JPEG, so they must lie in
+	// the file and total no more than it before anything is allocated:
+	// overlapping ranges would let each strip row cost the file again (#106).
+	n := stripCountX * stripCountY
+	offs, counts := make([]uint64, 0, n), make([]uint64, 0, n)
 	for sy := stripStartY; sy < stripStartY+stripCountY; sy++ {
 		for sx := stripStartX; sx < stripStartX+stripCountX; sx++ {
 			idx := sy*l.strips.GridW + sx
-			estSize += int(l.strips.StripByteCounts[idx])
+			offs = append(offs, l.strips.StripOffsets[idx])
+			counts = append(counts, l.strips.StripByteCounts[idx])
 		}
 	}
-	out := make([]byte, 0, estSize)
+	total, err := tiff.CheckStrips(l.fileSize, offs, counts)
+	if err != nil {
+		return nil, fmt.Errorf("ndpi: frame at %v: %w", framePos, err)
+	}
+	out := make([]byte, 0, len(header)+2+int(total))
 	out = append(out, header...)
 
 	fragIdx := 0
 	for sy := stripStartY; sy < stripStartY+stripCountY; sy++ {
 		for sx := stripStartX; sx < stripStartX+stripCountX; sx++ {
 			idx := sy*l.strips.GridW + sx
-			count := int(l.strips.StripByteCounts[idx])
-			off := int64(l.strips.StripOffsets[idx])
-			buf := make([]byte, count)
-			if err := tiff.ReadAtFull(l.reader, buf, off); err != nil {
+			buf, err := tiff.ReadRange(l.reader, l.fileSize, l.strips.StripOffsets[idx], l.strips.StripByteCounts[idx])
+			if err != nil {
 				return nil, fmt.Errorf("ndpi: read strip (%d,%d) idx=%d: %w", sx, sy, idx, err)
 			}
+			count := len(buf)
 			// Each strip ends with FF RSTn — or FF D9 (EOI) on the very
 			// last strip of the level, which upstream opentile
 			// (Jpeg.concatenate_fragments) silently treats the same way:

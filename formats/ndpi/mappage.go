@@ -40,9 +40,10 @@ type mapPage struct {
 	samples     int
 	photometric int
 	reader      io.ReaderAt
+	fileSize    int64 // size of the source; a strip past its end fails when read (#106)
 }
 
-func newMapPage(p *tiff.Page, r io.ReaderAt) (*mapPage, error) {
+func newMapPage(p *tiff.Page, r io.ReaderAt, fileSize int64) (*mapPage, error) {
 	iw, ok := p.ImageWidth()
 	if !ok {
 		return nil, fmt.Errorf("ndpi: map ImageWidth missing")
@@ -85,6 +86,7 @@ func newMapPage(p *tiff.Page, r io.ReaderAt) (*mapPage, error) {
 		samples:     samples,
 		photometric: int(photo),
 		reader:      r,
+		fileSize:    fileSize,
 	}, nil
 }
 
@@ -110,8 +112,8 @@ func (m *mapPage) Compression() wsireader.Compression { return m.compression }
 // Encoding returns the single uncompressed strip + tags for faithful
 // standalone re-emission (opentile-go#22).
 func (m *mapPage) Encoding() (wsireader.AssociatedEncoding, bool) {
-	buf := make([]byte, m.length)
-	if err := tiff.ReadAtFull(m.reader, buf, int64(m.offset)); err != nil {
+	buf, err := m.readStrip()
+	if err != nil {
 		return wsireader.AssociatedEncoding{}, false
 	}
 	return wsireader.AssociatedEncoding{
@@ -142,8 +144,8 @@ func (m *mapPage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 		}
 		return assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts)
 	}
-	buf := make([]byte, m.length)
-	if err := tiff.ReadAtFull(m.reader, buf, int64(m.offset)); err != nil {
+	buf, err := m.readStrip()
+	if err != nil {
 		return nil, fmt.Errorf("ndpi: read map strip: %w", err)
 	}
 	return tiffstrip.Decode(tiffstrip.Params{
@@ -157,9 +159,15 @@ func (m *mapPage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 }
 
 func (m *mapPage) Bytes() ([]byte, error) {
-	buf := make([]byte, m.length)
-	if err := tiff.ReadAtFull(m.reader, buf, int64(m.offset)); err != nil {
+	buf, err := m.readStrip()
+	if err != nil {
 		return nil, fmt.Errorf("ndpi: read map: %w", err)
 	}
 	return buf, nil
+}
+
+// readStrip reads the map's strip; one past the end of the file fails
+// before its byte count is allocated (#106).
+func (m *mapPage) readStrip() ([]byte, error) {
+	return tiff.ReadRange(m.reader, m.fileSize, m.offset, m.length)
 }
