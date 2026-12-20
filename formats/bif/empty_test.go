@@ -2,9 +2,13 @@ package bif
 
 import (
 	"bytes"
+	"errors"
 	"image/jpeg"
+	"strings"
 	"testing"
 
+	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/testutil"
 	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
@@ -150,4 +154,87 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// TestEmptyTileOverLimit: an empty entry on a level whose tiles are larger
+// than a blank tile may be fails to read, without encoding anything (#118:
+// a 222-byte file with 4096 × 4096 tiles allocated 135 MB). The file still
+// opens, and its stored tiles still read.
+func TestEmptyTileOverLimit(t *testing.T) {
+	const tw, th = 8192, 8192
+	data := buildBIFLikeBigTIFF(t, []iFDSpec{
+		{xmp: []byte(`<iScan ScannerModel="VENTANA DP 200" ScanRes="0.25"/>`), description: "Label_Image"},
+		{
+			description: "level=0 mag=40 quality=95",
+			imageWidth:  2 * tw, imageLength: th,
+			tileWidth: tw, tileLength: th,
+			tileFill: 0xCC, tileByteCount: 16,
+			emptyTileIndices: []int{1},
+		},
+	})
+	f, err := tiff.Open(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("tiff.Open: %v", err)
+	}
+	tiler, err := New().Open(f, nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	lvl := tiler.levelImpls[0]
+	if b, err := lvl.Tile(0, 0); err != nil || !bytes.Equal(b, bytes.Repeat([]byte{0xCC}, 16)) {
+		t.Fatalf("stored tile: %x, %v", b, err)
+	}
+	dst := make([]byte, 1<<20)
+	reads := map[string]func() error{
+		"Tile":         func() error { _, err := lvl.Tile(1, 0); return err },
+		"TileInto":     func() error { _, err := lvl.TileInto(1, 0, dst); return err },
+		"TileBodyInto": func() error { _, err := lvl.TileBodyInto(1, 0, dst); return err },
+		"TileReader":   func() error { _, err := lvl.TileReader(1, 0); return err },
+	}
+	for name, read := range reads {
+		var err error
+		n := testutil.AllocatedBytes(func() { err = read() })
+		var te *wsireader.TileError
+		if !errors.As(err, &te) || te.X != 1 || te.Y != 0 || !strings.Contains(err.Error(), "pixels a blank tile may have") {
+			t.Errorf("%s: err = %v, want a TileError at (1, 0) naming the size limit", name, err)
+		}
+		if n > 1<<20 {
+			t.Errorf("%s allocated %d bytes", name, n)
+		}
+	}
+}
+
+// A slide's levels share one blank-tile cache, and slides don't share
+// theirs.
+func TestBlankTilesPerSlide(t *testing.T) {
+	open := func() *Tiler {
+		data := buildBIFLikeBigTIFF(t, []iFDSpec{
+			{xmp: []byte(`<iScan ScannerModel="VENTANA DP 200" ScanRes="0.25"/>`), description: "Label_Image"},
+			{description: "level=0 mag=40", imageWidth: 64, imageLength: 64, tileWidth: 32, tileLength: 32, emptyTileIndices: []int{0}},
+			{description: "level=1 mag=20", imageWidth: 32, imageLength: 32, tileWidth: 32, tileLength: 32},
+		})
+		f, err := tiff.Open(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatalf("tiff.Open: %v", err)
+		}
+		tiler, err := New().Open(f, nil)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		return tiler
+	}
+	a, b := open(), open()
+	if a.levelImpls[0].blanks == nil || a.levelImpls[0].blanks != a.levelImpls[1].blanks {
+		t.Error("levels of one slide don't share a blank-tile cache")
+	}
+	if a.levelImpls[0].blanks == b.levelImpls[0].blanks {
+		t.Error("two slides share a blank-tile cache")
+	}
+	if _, err := a.levelImpls[0].Tile(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.levelImpls[0].blanks.tiles) != 1 || len(b.levelImpls[0].blanks.tiles) != 0 {
+		t.Errorf("cached tiles: %d and %d, want 1 and 0",
+			len(a.levelImpls[0].blanks.tiles), len(b.levelImpls[0].blanks.tiles))
+	}
 }

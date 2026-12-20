@@ -86,8 +86,9 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	var l0Layout *Layout
 	var l0Overlapping bool
 	gen := classifyGeneration(iscan)
+	blanks := &blankTiles{}
 	for i, c := range levelIFDs {
-		l, err := newLevelImpl(i, c, iscan.ScanRes, scanWhite, gen, encodeInfo, file.ReaderAt(), file.Size())
+		l, err := newLevelImpl(i, c, iscan.ScanRes, scanWhite, gen, encodeInfo, file.ReaderAt(), file.Size(), blanks)
 		if err != nil {
 			return nil, err
 		}

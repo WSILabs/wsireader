@@ -185,6 +185,11 @@ type iFDSpec struct {
 	// tileFill until a richer use case justifies extending.
 	tileBytesOverride []byte
 
+	// tileByteCount, when non-zero, makes each stored tile this many
+	// bytes of tileFill instead of tileWidth × tileLength, so a level
+	// can declare large tiles without the test writing them.
+	tileByteCount uint64
+
 	// imageDepth, when > 1, makes this a volumetric pyramid IFD —
 	// the IFD writes IMAGE_DEPTH (32997) tag and the
 	// TileOffsets/TileByteCounts arrays grow by a factor of imageDepth
@@ -265,6 +270,9 @@ func buildBIFLikeBigTIFF(t *testing.T, ifds []iFDSpec) []byte {
 				m.tileBytes = append([]byte(nil), ifd.tileBytesOverride...)
 			} else {
 				tileSize := m.tw * m.th
+				if ifd.tileByteCount > 0 {
+					tileSize = ifd.tileByteCount
+				}
 				if depth > 1 {
 					// Per-Z-plane fill: byte(tileFill + zIndex) so each
 					// plane's tile content differs and tests can verify
