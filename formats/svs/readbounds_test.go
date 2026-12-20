@@ -15,7 +15,8 @@ import (
 	"github.com/wsilabs/wsireader/internal/tifflzw"
 )
 
-// tg is one IFD entry: TIFF type 2 (ASCII, str), 3 (SHORT) or 4 (LONG).
+// tg is one IFD entry: TIFF type 2 (ASCII, str), 3 (SHORT), 4 (LONG) or
+// 7 (UNDEFINED, str's bytes).
 type tg struct {
 	num  uint16
 	typ  uint16
@@ -28,6 +29,8 @@ func (t tg) payload() []byte {
 	switch t.typ {
 	case 2:
 		return append([]byte(t.str), 0)
+	case 7:
+		return []byte(t.str)
 	case 3:
 		b := make([]byte, 2*len(t.vals))
 		for i, v := range t.vals {
@@ -44,8 +47,11 @@ func (t tg) payload() []byte {
 }
 
 func (t tg) count() int {
-	if t.typ == 2 {
+	switch t.typ {
+	case 2:
 		return len(t.str) + 1
+	case 7:
+		return len(t.str)
 	}
 	return len(t.vals)
 }
