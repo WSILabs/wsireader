@@ -65,6 +65,9 @@ type levelImpl struct {
 	// slide where the attribute is absent fall back to 255 (true white).
 	scanWhitePoint uint8
 
+	// blanks is the slide's blank-tile cache, shared by its levels.
+	blanks *blankTiles
+
 	// imageDepth is the IMAGE_DEPTH (32997) tag value: count of
 	// Z-planes stored in TileOffsets/TileByteCounts. 1 for non-
 	// volumetric IFDs (every fixture in the local sample set
@@ -124,6 +127,7 @@ func newLevelImpl(
 	encodeInfo *bifxml.EncodeInfo,
 	reader io.ReaderAt,
 	fileSize int64,
+	blanks *blankTiles,
 ) (*levelImpl, error) {
 	p := c.Page
 	iw, ok := p.ImageWidth()
@@ -262,6 +266,7 @@ func newLevelImpl(
 		counts:         counts,
 		jpegTables:     jpegTables,
 		scanWhitePoint: scanWhitePoint,
+		blanks:         blanks,
 		imageDepth:     imageDepth,
 		reader:         reader,
 		fileSize:       fileSize,
@@ -482,7 +487,7 @@ func buildFrameIndex(ei *bifxml.EncodeInfo, cols, rows, depth int) map[[3]int]in
 // tileAtZ() so both paths are byte-identical.
 func (l *levelImpl) readTileAtIdx(idx, col, row int) ([]byte, error) {
 	if l.isEmpty(idx) {
-		b, err := blankTile(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
+		b, err := l.blankTile()
 		if err != nil {
 			return nil, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
 		}
@@ -566,7 +571,7 @@ func (l *levelImpl) TileBodyInto(x, y int, dst []byte) (int, error) {
 	}
 	if l.isEmpty(idx) {
 		// Synthesized blank tile: a complete self-contained JPEG.
-		b, err := blankTile(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
+		b, err := l.blankTile()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -645,7 +650,7 @@ func (l *levelImpl) TileInto(col, row int, dst []byte) (int, error) {
 // zero internal allocations.
 func (l *levelImpl) readTileAtIdxInto(idx, col, row int, dst []byte) (int, error) {
 	if l.isEmpty(idx) {
-		b, err := blankTile(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
+		b, err := l.blankTile()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
 		}
@@ -697,7 +702,7 @@ func (l *levelImpl) TileReader(col, row int) (io.ReadCloser, error) {
 		return nil, err
 	}
 	if l.isEmpty(idx) {
-		b, err := blankTile(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
+		b, err := l.blankTile()
 		if err != nil {
 			return nil, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
 		}
@@ -717,6 +722,12 @@ func (l *levelImpl) TileReader(col, row int) (io.ReadCloser, error) {
 
 // isEmpty reports whether the tile at TileOffsets index idx is the
 // spec-defined empty marker (offset == 0 AND bytecount == 0).
+// blankTile is the tile returned for an empty (unscanned) entry: the
+// level's tile size, filled with its scan white point.
+func (l *levelImpl) blankTile() ([]byte, error) {
+	return l.blanks.get(l.tileSize.W, l.tileSize.H, l.scanWhitePoint)
+}
+
 func (l *levelImpl) isEmpty(idx int) bool {
 	return l.offsets[idx] == 0 && l.counts[idx] == 0
 }

@@ -52,6 +52,22 @@ is archived.
   wrong number. Now the levels must be numbered 0 to N−1, each once, in
   any IFD order, or the file is refused. All six local BIF samples number
   their levels so.
+- **BIF blank tiles are bounded and cached per slide** (#118, found by
+  fuzzing). An empty (unscanned) BIF tile entry reads as a white JPEG of
+  the level's tile size, and that size comes from the file:
+  - Encoding it filled a raster of that size first: a 222-byte file with
+    4096 × 4096 tiles allocated 135 MB on the first read of an empty
+    tile, and 65535 × 65535 tiles would have needed about 33 GB.
+  - The tiles were cached in a package-level map, so each size a file
+    declared stayed in memory after the slide closed.
+
+  Now blank tiles are encoded without a raster. The bytes are identical;
+  a 1024 × 1360 tile takes 69 ms and 66 KB instead of 136 ms and 10 MB.
+  A blank tile may have at most 4096 × 4096 pixels, about 12 times the
+  largest real BIF tile. Reading an empty tile larger than that fails with
+  a `TileError`, and the file still opens. Each slide keeps its own blank
+  tiles. None of the six local BIF files has an empty tile, so their
+  output is unchanged.
 
 ## [0.90.1] — 2026-12-20
 
