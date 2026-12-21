@@ -308,23 +308,30 @@ func openFile(path string, opts ...Option) (*Slide, error) {
 func openFilePread(path string, opts []Option) (*Slide, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("wsireader: open %q: %w", path, err)
+		return nil, fmt.Errorf("wsireader: %w", err) // names the path: "open <path>: ..."
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("wsireader: stat %q: %w", path, err)
+		return nil, fmt.Errorf("wsireader: %w", err)
 	}
 	cfg := newConfig(opts)
 	cfg.backing = BackingPread
 	rdr, err := dispatchOpen(f, info.Size(), cfg)
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("wsireader: %s: %w", path, err)
+		return nil, pathError(path, err)
 	}
 	fc := &fileCloser{slideReader: rdr, f: f}
 	return newSlide(fc, info.Size(), cfg.resolveMemoryBudget())
 }
+
+// pathError puts the path before an error from opening the file's bytes,
+// once: the error itself already starts "wsireader:" (a sentinel such as
+// ErrUnknownFormat) or names its reader ("svs: ..."), so the path needs no
+// second "wsireader:" (WSILabs/wsitools#142: "wsireader: <path>: wsireader:
+// unknown format").
+func pathError(path string, err error) error { return fmt.Errorf("%s: %w", path, err) }
 
 // openMmap maps a file read-only; a variable so tests can make mapping fail.
 var openMmap = tiff.OpenMmap
@@ -340,16 +347,16 @@ func openFileMmap(path string, opts []Option) (*Slide, error) {
 		// not an mmap problem: report the open error itself.
 		var pe *fs.PathError
 		if errors.As(err, &pe) && pe.Op == "open" {
-			return nil, fmt.Errorf("wsireader: open %q: %w", path, err)
+			return nil, fmt.Errorf("wsireader: %w", err) // names the path: "open <path>: ..."
 		}
-		return nil, fmt.Errorf("wsireader: %s: %w: %v", path, ErrMmapUnavailable, err)
+		return nil, fmt.Errorf("%s: %w: %v", path, ErrMmapUnavailable, err)
 	}
 	cfg := newConfig(opts)
 	cfg.backing = BackingMmap
 	rdr, err := dispatchOpen(m, m.Size(), cfg)
 	if err != nil {
 		m.Close()
-		return nil, fmt.Errorf("wsireader: %s: %w", path, err)
+		return nil, pathError(path, err)
 	}
 	mc := &mmapCloser{slideReader: rdr, m: m}
 	return newSlide(mc, m.Size(), cfg.resolveMemoryBudget())
