@@ -44,6 +44,15 @@ is archived.
     port. Names must now also pass `filepath.IsLocal`. Every `[DATAFILE]`
     name is checked at open, since `Slide.Sources` lists them all: an
     unused `../Other.dat` used to be listed as a source.
+- **Philips sparse tiles read the same through `TileInto` as through
+  `Tile`.** `Tile` serves a sparse position's blank tile with the JPEG
+  tables spliced in a second time, as upstream opentile does; `TileInto`
+  served it without them. On Philips-4, all 16,840 sparse tiles came back
+  from `TileInto` with different bytes (4,654 against `Tile`'s 5,224).
+  `TileMaxSize` and `TileBodyMaxSize` now count the blank tile too: they
+  covered only stored tiles, and on a level of small tiles the blank one
+  can be larger (1,197 bytes against 743 on the fuzz seed). Found by a new
+  fuzz check that `TileInto` matches `Tile`.
 
 ## [0.92.0] — 2026-12-20
 

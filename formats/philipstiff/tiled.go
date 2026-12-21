@@ -49,21 +49,25 @@ type tiledImage struct {
 	reader      io.ReaderAt
 	fileSize    int64 // size of the source; tiles past its end fail when read (#106)
 	cfg         *format.Config
-	maxTileSize int // upper bound for Tile/TileInto output
+	maxTileSize int // upper bound for stored tiles' Tile/TileInto output
 	// bodyMaxSize is the cached upper bound for on-disk tile bytes:
 	//   max(counts). Strictly less than maxTileSize when the level
 	// carries shared JPEGTables (splice path). Used by TileBodyMaxSize.
-	// Sparse tiles (counts[i]==0) are excluded from the max; blank
-	// tile bytes fit within maxTile already.
+	// Sparse tiles (counts[i]==0) are excluded from both; TileMaxSize
+	// and TileBodyMaxSize add the blank tile when the level has any.
 	bodyMaxSize  int
 	splicePrefix []byte // tablesMid (no APP14 — Philips is YCbCr); nil for non-splice levels
+	sparse       bool   // some tile has counts[i]==0
 
 	// Lazy-built blank tile for sparse positions. Computed once on the
 	// first sparse-tile read; subsequent reads return the cached bytes.
 	// sync.Once ensures concurrent Tile() calls observe a single
-	// well-defined blank tile.
+	// well-defined blank tile. blank is the FillFrame output (the body
+	// TileBodyInto serves); blankFull is what Tile and TileInto serve:
+	// blank with the JPEGTables spliced in again, as upstream does.
 	blankOnce sync.Once
 	blank     []byte
+	blankFull []byte
 	blankErr  error
 }
 
@@ -162,9 +166,15 @@ func newTiledImage(
 		}
 		maxTileSize += len(splicePrefix)
 	}
-	// Sparse blank-tile path: blank-tile bytes are sized similarly
-	// (post-FillFrame they fit within a single tile envelope) so the
-	// max above already covers them.
+	// Sparse tiles are served from a blank tile built on first use, which
+	// needn't fit the stored tiles' max: TileMaxSize adds it.
+	sparse := false
+	for _, c := range counts {
+		if c == 0 {
+			sparse = true
+			break
+		}
+	}
 
 	return &tiledImage{
 		index:        index,
@@ -184,6 +194,7 @@ func newTiledImage(
 		maxTileSize:  maxTileSize,
 		bodyMaxSize:  bodyMaxSize,
 		splicePrefix: splicePrefix,
+		sparse:       sparse,
 	}, nil
 }
 
@@ -209,7 +220,17 @@ func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Poin
 // JPEG decoders accept duplicate tables; later definitions override
 // earlier ones.
 
-func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
+// TileMaxSize is the largest stored tile with its splice prefix, or the
+// blank tile served for sparse positions when that is larger (building
+// it on first use).
+func (l *tiledImage) TileMaxSize() int {
+	if l.sparse {
+		if _, full, err := l.blankTile(); err == nil {
+			return max(l.maxTileSize, len(full))
+		}
+	}
+	return l.maxTileSize
+}
 
 // TilePrefix returns the cached Philips splice prefix (DQT + DHT, no
 // APP14) or nil if this level doesn't carry shared JPEGTables.
@@ -241,8 +262,9 @@ func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
 	if l.counts[idx] == 0 {
 		// Sparse: serve the cached blank tile as the body. The blank
 		// tile is a complete self-contained JPEG (already spliced during
-		// construction via FillFrame), so body == full tile for this case.
-		b, err := l.blankTile()
+		// construction via FillFrame); Tile splices the tables into it
+		// once more.
+		b, _, err := l.blankTile()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -267,11 +289,18 @@ func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
 
 // TileBodyMaxSize returns max(counts) — the upper bound on on-disk tile
 // body bytes. Strictly less than TileMaxSize when the level carries
-// shared JPEGTables (splice path). Note: sparse blank tiles fit within
-// the same envelope, so no separate comparison is needed.
+// shared JPEGTables (splice path). A level with sparse tiles also counts the
+// blank tile served for them (built on first use).
 //
 // Specialized in v0.13.
-func (l *tiledImage) TileBodyMaxSize() int { return l.bodyMaxSize }
+func (l *tiledImage) TileBodyMaxSize() int {
+	if l.sparse {
+		if body, _, err := l.blankTile(); err == nil {
+			return max(l.bodyMaxSize, len(body))
+		}
+	}
+	return l.bodyMaxSize
+}
 
 // warm pre-faults the page-cache pages backing every tile on this
 // level. Sparse-tile entries (counts[i] == 0) carry no on-disk
@@ -293,20 +322,16 @@ func (l *tiledImage) Tile(x, y int) ([]byte, error) {
 	}
 	idx := y*l.grid.W + x
 
-	var raw []byte
 	if l.counts[idx] == 0 {
-		b, err := l.blankTile()
+		_, full, err := l.blankTile()
 		if err != nil {
 			return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
-		raw = make([]byte, len(b))
-		copy(raw, b)
-	} else {
-		b, err := tiff.ReadRange(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
-		if err != nil {
-			return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
-		}
-		raw = b
+		return bytes.Clone(full), nil
+	}
+	raw, err := tiff.ReadRange(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 
 	if l.compression == wsireader.CompressionJPEG && len(l.jpegTables) > 0 {
@@ -331,10 +356,9 @@ func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
 	idx := y*l.grid.W + x
 
 	if l.counts[idx] == 0 {
-		// Sparse: serve the cached blank tile. The blank tile has
-		// already been spliced (it's a complete JPEG produced via
-		// FillFrame on a spliced source); copy verbatim into dst.
-		b, err := l.blankTile()
+		// Sparse: the same bytes as Tile, the blank tile with the tables
+		// spliced in again.
+		_, b, err := l.blankTile()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -409,11 +433,22 @@ func (l *tiledImage) Tiles(ctx context.Context) iter.Seq2[wsireader.Point, wsire
 // non-sparse entry, read its raw bytes, splice JPEGTables (no APP14),
 // and run through FillFrame(luminance=1.0) to overwrite all DCT
 // coefficients with a white fill.
-func (l *tiledImage) blankTile() ([]byte, error) {
+//
+// It returns the FillFrame output (the body) and the tile Tile serves:
+// the body with JPEGTables spliced in once more, matching upstream's
+// get_tile, which splices unconditionally.
+func (l *tiledImage) blankTile() (body, full []byte, err error) {
 	l.blankOnce.Do(func() {
 		l.blank, l.blankErr = l.computeBlankTile()
+		if l.blankErr != nil {
+			return
+		}
+		l.blankFull = l.blank
+		if len(l.jpegTables) > 0 {
+			l.blankFull, l.blankErr = jpeg.InsertTables(l.blank, l.jpegTables)
+		}
 	})
-	return l.blank, l.blankErr
+	return l.blank, l.blankFull, l.blankErr
 }
 
 func (l *tiledImage) computeBlankTile() ([]byte, error) {
