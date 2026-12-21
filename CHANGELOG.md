@@ -76,6 +76,16 @@ is archived.
   fuzz target). The check is in the Slide's own structure checks, so it
   covers every format; the error wraps `ErrUnsupportedFormat` and names
   the level. Every local sample opens as before.
+- **A DICOM file can't make the parser allocate more than it holds.** The
+  dataset parser allocates each value at its declared length before
+  reading it, and the header walk checked only top-level lengths: an
+  element inside a defined-length sequence could declare up to 4 GB (a
+  6 KB fuzzed file allocated 32 MB). The walk now descends into
+  defined-length sequences and items and checks every length against its
+  container. A file the walk can't follow to its end, such as Big Endian
+  or Deflated, is refused instead of parsed whole; its pixels were never
+  located. All 936 local DICOM files parse as before. Found by the new
+  DICOM fuzz target.
 
 ## [0.92.0] — 2026-12-20
 

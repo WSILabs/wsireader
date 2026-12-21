@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/WSILabs/dicom/pkg/tag"
 )
 
 // UndefinedLength is the DICOM value length 0xFFFFFFFF: an encapsulated
@@ -193,6 +195,17 @@ type cursor struct {
 	off    int64
 	buf    []byte
 	bufOff int64
+	// end is the end of the defined-length sequence or item the cursor is
+	// in; 0 at the top level, where the file's end bounds values.
+	end int64
+}
+
+// limit is the first byte past the cursor's container.
+func (c *cursor) limit() int64 {
+	if c.end > 0 {
+		return c.end
+	}
+	return c.size
 }
 
 const windowSize = 64 << 10
@@ -259,10 +272,22 @@ func (c *cursor) header(implicit bool) (element, error) {
 }
 
 // skipValue advances past the value of el, whose header was just read.
+//
+// Every value length is checked against its container: the file, or the
+// defined-length sequence or item it sits in. The dataset parser
+// (github.com/WSILabs/dicom) allocates each value at its declared length
+// before reading it, so a length past its container made a 6 KB file
+// allocate 32 MB, and up to 4 GB is possible. Defined-length sequences and
+// items are therefore walked, not skipped: the parser descends into them,
+// so their elements are checked too. A sequence is what the parser takes
+// for one: VR SQ, or in Implicit VR a tag its dictionary lists as SQ.
 func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 	if el.length != UndefinedLength {
-		if int64(el.length) > c.size-c.off {
-			return fmt.Errorf("dicom: element (%04X,%04X) length %d overruns file: %w", el.tag>>16, el.tag&0xFFFF, el.length, io.ErrUnexpectedEOF)
+		if int64(el.length) > c.limit()-c.off {
+			return fmt.Errorf("dicom: element (%04X,%04X) length %d overruns its container: %w", el.tag>>16, el.tag&0xFFFF, el.length, io.ErrUnexpectedEOF)
+		}
+		if el.vr == "SQ" || (implicit && el.vr == "" && dictSequence(el.tag)) {
+			return c.checkItems(c.off+int64(el.length), implicit, depth+1)
 		}
 		c.off += int64(el.length)
 		return nil
@@ -275,6 +300,67 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		return fmt.Errorf("dicom: element (%04X,%04X) VR %s has undefined length", el.tag>>16, el.tag&0xFFFF, el.vr)
 	}
 	return c.skipItems(implicit, depth+1)
+}
+
+// dictSequence reports whether the parser's dictionary gives tag t the VR
+// SQ, which it reads an Implicit VR element as (its first listed VR).
+func dictSequence(t uint32) bool {
+	info, err := tag.Find(tag.Tag{Group: uint16(t >> 16), Element: uint16(t)})
+	return err == nil && len(info.VRs) > 0 && info.VRs[0] == "SQ"
+}
+
+// checkItems walks the items of a defined-length sequence ending at end.
+func (c *cursor) checkItems(end int64, implicit bool, depth int) error {
+	if depth > maxNesting {
+		return fmt.Errorf("dicom: sequences nested deeper than %d", maxNesting)
+	}
+	outer := c.end
+	c.end = end
+	defer func() { c.end = outer }()
+	for c.off < end {
+		it, err := c.header(true)
+		if err != nil {
+			return err
+		}
+		if it.tag != 0xFFFEE000 {
+			return fmt.Errorf("dicom: expected an item tag at %d, got (%04X,%04X)", c.off-8, it.tag>>16, it.tag&0xFFFF)
+		}
+		if err := c.checkItem(it, implicit, depth); err != nil {
+			return err
+		}
+	}
+	if c.off != end {
+		return fmt.Errorf("dicom: sequence items overrun its length by %d bytes", c.off-end)
+	}
+	return nil
+}
+
+// checkItem walks the elements of the item whose header was just read: up
+// to its length, or to its Item Delimitation Item.
+func (c *cursor) checkItem(it element, implicit bool, depth int) error {
+	if it.length == UndefinedLength {
+		return c.skipItemDataset(implicit, depth)
+	}
+	if int64(it.length) > c.limit()-c.off {
+		return fmt.Errorf("dicom: item length %d at %d overruns its container: %w", it.length, c.off, io.ErrUnexpectedEOF)
+	}
+	end := c.off + int64(it.length)
+	outer := c.end
+	c.end = end
+	defer func() { c.end = outer }()
+	for c.off < end {
+		el, err := c.header(implicit)
+		if err != nil {
+			return err
+		}
+		if err := c.skipValue(el, implicit, depth); err != nil {
+			return err
+		}
+	}
+	if c.off != end {
+		return fmt.Errorf("dicom: item elements overrun its length by %d bytes", c.off-end)
+	}
+	return nil
 }
 
 // skipItems skips a sequence's items up to and including its Sequence
@@ -292,14 +378,7 @@ func (c *cursor) skipItems(implicit bool, depth int) error {
 		case 0xFFFEE0DD: // Sequence Delimitation Item
 			return nil
 		case 0xFFFEE000: // Item
-			if it.length != UndefinedLength {
-				if int64(it.length) > c.size-c.off {
-					return fmt.Errorf("dicom: item length %d at %d overruns file: %w", it.length, c.off, io.ErrUnexpectedEOF)
-				}
-				c.off += int64(it.length)
-				continue
-			}
-			if err := c.skipItemDataset(implicit, depth); err != nil {
+			if err := c.checkItem(it, implicit, depth); err != nil {
 				return err
 			}
 		default:
