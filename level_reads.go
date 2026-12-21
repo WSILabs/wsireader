@@ -25,8 +25,9 @@ func (l *Level) Tile(tx, ty int) ([]byte, error) {
 	return l.slide.r.ImageRawTile(l.image(), l.Index, tx, ty)
 }
 
-// TileInto fills dst with the compressed tile bytes at (tx, ty) and
-// returns the byte count written.
+// TileInto fills dst with the compressed tile bytes at (tx, ty), the same
+// bytes Tile returns, and returns the byte count written. A dst too small
+// for the tile gets io.ErrShortBuffer (see TileMaxSize).
 func (l *Level) TileInto(tx, ty int, dst []byte) (int, error) {
 	return l.slide.r.ImageRawTileInto(l.image(), l.Index, tx, ty, dst)
 }
@@ -39,6 +40,12 @@ func (l *Level) TileReader(tx, ty int) (io.ReadCloser, error) {
 
 // TileMaxSize returns the upper bound on compressed tile byte size at
 // this level — for sizing buffers passed to TileInto.
+//
+// It bounds every stored tile (one TileLocation reports). For tiles
+// wsireader builds (NDPI crops, one-frame and strip-assembled levels) and
+// bare DZI tile files, which are separate files of any size, it is an
+// estimate that holds for scanner output; a tile it doesn't cover makes
+// TileInto return io.ErrShortBuffer, and Tile still reads it.
 func (l *Level) TileMaxSize() int {
 	return l.slide.r.ImageTileMaxSize(l.image(), l.Index)
 }
@@ -55,7 +62,8 @@ func (l *Level) TileBodyInto(tx, ty int, dst []byte) (int, error) {
 }
 
 // TileBodyMaxSize returns the upper bound on tile-body (no prefix) byte
-// size at this level.
+// size at this level, with TileMaxSize's caveat for tiles wsireader
+// builds and bare DZI tile files.
 func (l *Level) TileBodyMaxSize() int {
 	return l.slide.r.ImageTileBodyMaxSize(l.image(), l.Index)
 }

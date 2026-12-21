@@ -3,6 +3,7 @@ package fuzz
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -351,6 +352,9 @@ func (r *run) level(l *wsireader.Level) {
 			_, _ = l.TileBodyInto(0, 0, buf)
 		}
 	})
+	for _, c := range tiles {
+		r.tileInto(l, c[0], c[1])
+	}
 	r.do("tile iterators", 0, func() {
 		ctx := context.Background()
 		i := 0
@@ -398,6 +402,42 @@ func (r *run) level(l *wsireader.Level) {
 			Size:   wsireader.Size{W: w, H: h},
 		})))
 	})
+}
+
+// maxCheckBuffer is the largest TileMaxSize buffer tileInto allocates.
+const maxCheckBuffer = 64 << 20
+
+// tileInto checks TileInto and TileMaxSize against the tile Tile returns at
+// (x, y). A buffer one byte short gets io.ErrShortBuffer. A stored tile
+// (one with a TileLocation) fits TileMaxSize, and TileInto into a buffer of
+// that size gives Tile's bytes. A tile wsireader builds, or a bare DZI
+// tile file, may outgrow an estimate; TileInto then reports
+// io.ErrShortBuffer, which the one-short check covers.
+func (r *run) tileInto(l *wsireader.Level, x, y int) {
+	tile, err := l.Tile(x, y)
+	if err != nil || len(tile) == 0 {
+		return
+	}
+	if _, err := l.TileInto(x, y, make([]byte, len(tile)-1)); !errors.Is(err, io.ErrShortBuffer) {
+		r.t.Fatalf("TileInto(%d, %d) into %d bytes for a %d-byte tile: %v, want io.ErrShortBuffer",
+			x, y, len(tile)-1, len(tile), err)
+	}
+	n := l.TileMaxSize()
+	if len(tile) > n {
+		if _, err := l.TileLocation(x, y); err == nil {
+			r.t.Fatalf("stored tile (%d, %d) is %d bytes, over TileMaxSize %d", x, y, len(tile), n)
+		}
+		return
+	}
+	if n > maxCheckBuffer {
+		return
+	}
+	buf := make([]byte, n)
+	k, err := l.TileInto(x, y, buf)
+	if err != nil || !bytes.Equal(buf[:k], tile) {
+		r.t.Fatalf("TileInto(%d, %d) into TileMaxSize (%d) bytes: %d bytes, %v; Tile gave %d bytes",
+			x, y, n, k, err, len(tile))
+	}
 }
 
 func (r *run) associated(s *wsireader.Slide, a wsireader.AssociatedImage) {
