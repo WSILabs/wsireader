@@ -521,6 +521,44 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       per pixel (5.6 MB); hold it as a `color.Color`.
     - An `int64(w)*int64(h)` limit check overflows on crafted sizes; use
       `w > max/h`.
+- **v0.92.0 (2026-12-20):** **OME-TIFF brightfield Z-stacks** (#122, for
+  wsitools' `convert --to ome-tiff --z all`).
+  - **RGB focal planes:** an RGB Image with `SizeZ` > 1, one 3-sample
+    directory per focal plane (SubIFD levels), opens as one pyramid with
+    an RGB plane per focal plane. Every level of every plane must be 3
+    unsigned 8-bit samples.
+  - **The sample is a third-party conversion.** Bio-Formats 9.0.0's
+    `bfconvert -noflat -precompressed -tilex 1024` of the DICOM Z-stack
+    crop, run from bftools as a black-box tool. wsi-fixtures v18 has it.
+    Measured on it:
+    - Bio-Formats keeps DICOM's Z order, from the glass (#104, now
+      measured).
+    - It writes no `PhysicalSizeZ`. The fixture has it added with
+      `tiffcomment`. Z without it stays refused (decided 2026-12-20; #125
+      proposes a "spacing unknown" signal).
+    - Copied tiles carry 8 bytes after the EOI: the next DICOM item header.
+    - Both images are named `VOLUME`, and their original-metadata keys
+      collide.
+    - Its thumbnail follows the misstated Total Pixel Matrix (#87).
+  - **Two fixes the sample needed:**
+    - OME associated images in tiles (Bio-Formats' `-tilex` layout) failed
+      the whole open; JPEG tiles are now assembled, each decoded into a
+      tile-sized buffer.
+    - `Level.MPP` ignored `PhysicalSizeX/YUnit` (Bio-Formats writes mm:
+      1000× too small).
+  - **Gates:**
+    - every raw tile and decoded level of both pyramids, and each
+      associated image, equal tifffile;
+    - OME plane z = DICOM plane z where the tiles were copied;
+    - hash gate over every local OME-TIFF: only the new sample changed.
+  - **Lessons:**
+    - The independent review again found a crafted-size panic (a tiled
+      label's raster overflowing int) and a stale test.
+    - Converting a sample we hold with another tool is a quick way to get a
+      third-party file. Check what the tool leaves out (here
+      `PhysicalSizeZ`) before trusting it as the reference.
+    - Commit before mutation tests: `git checkout` of a mutated file
+      discards uncommitted work too.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

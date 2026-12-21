@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.92.0] — 2026-12-20
+
 ### Added
 
 - **OME-TIFF brightfield Z-stacks: RGB focal planes** (#122, for
@@ -36,6 +38,9 @@ is archived.
     - plane z decodes identically to the DICOM series' plane z wherever
       Bio-Formats copied the tiles (levels 0–2). So Bio-Formats keeps
       DICOM's order from the glass, as #104 assumed.
+  - The sample is public in wsi-fixtures v18, as
+    `ome-tiff/3DHISTECH-ZSTACK-crop.ome.tiff`. #125 proposes opening
+    Z-stacks without `PhysicalSizeZ`.
 
 ### Fixed
 
@@ -46,6 +51,11 @@ is archived.
   edge tiles are cut at the image's size. `Bytes` returns an error for
   these images (they are several JPEGs, not one stream), and `Encoding`
   reports `ok=false`.
+  - Each tile decodes into one tile-sized buffer, as level tiles do: a
+    tile whose JPEG has another size fails before that size is allocated.
+  - Every associated-image decode now refuses a declared size whose
+    raster overflows `int`. A crafted size used to panic, and the strip
+    paths shared the flaw.
 - **OME-TIFF `Level.MPP` ignored `PhysicalSizeXUnit`/`PhysicalSizeYUnit`**
   (#122). Level MPP took the number as µm while `Metadata.MPP` converted
   it, so Bio-Formats' conversions of DICOM, which give mm, had level MPPs
