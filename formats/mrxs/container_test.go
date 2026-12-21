@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -173,6 +174,12 @@ func TestOpenContainerRefusals(t *testing.T) {
 		{"data file of another slide", func(s *synthSlide) { s.dataID = strings.Repeat("F", 32) }, "another slide", false},
 		{"no positions", func(s *synthSlide) { s.skipPosRec = true }, "no camera positions", false},
 		{"positions miscounted", func(s *synthSlide) { s.positions = s.positions[:7] }, "7 entries", false},
+		// File names stay in the slide folder; an unused data file's name
+		// too, since Sources lists every one.
+		{"index file ..", func(s *synthSlide) { s.ini["HIERARCHICAL"]["INDEXFILE"] = ".." }, "INDEXFILE \"..\": not a file name", false},
+		{"index file in another folder", func(s *synthSlide) { s.ini["HIERARCHICAL"]["INDEXFILE"] = "../Index.dat" }, "INDEXFILE", false},
+		{"unused data file outside", func(s *synthSlide) { s.ini["DATAFILE"]["FILE_1"] = "../Other.dat" }, "FILE_1 \"../Other.dat\": not a file name", false},
+		{"data file ..", func(s *synthSlide) { s.ini["DATAFILE"]["FILE_0"] = ".." }, "FILE_0 \"..\": not a file name", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSynthSlide()
@@ -185,6 +192,28 @@ func TestOpenContainerRefusals(t *testing.T) {
 				t.Errorf("errors.Is(ErrUnsupportedFormat) = %v, want %v", !c.format, c.format)
 			}
 		})
+	}
+}
+
+// TestDeviceNamesRefused: on Windows, a device name opens the device in
+// any folder (`<folder>\NUL` reads as an empty file, CON is the console),
+// so Slidedat.ini may not name one.
+func TestDeviceNamesRefused(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("device names are ordinary file names here")
+	}
+	for _, c := range []struct{ section, key, name string }{
+		{"HIERARCHICAL", "INDEXFILE", "NUL"},
+		{"HIERARCHICAL", "INDEXFILE", "CON"},
+		{"DATAFILE", "FILE_0", "CON"},
+		{"DATAFILE", "FILE_0", "COM1"},
+	} {
+		s := newSynthSlide()
+		s.ini[c.section][c.key] = c.name
+		_, err := openContainer(s.write(t, t.TempDir()))
+		if want := fmt.Sprintf("%s %q: not a file name in the slide folder", c.key, c.name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %s: err = %v, want one mentioning %q", c.key, c.name, err, want)
+		}
 	}
 }
 

@@ -246,7 +246,7 @@ func (t *Tiler) ImageRawTileInto(imageIdx, level, tx, ty int, dst []byte) (int, 
 		return 0, err
 	}
 	if len(dst) < len(b) {
-		return 0, fmt.Errorf("dicom: dst too small (%d < %d)", len(dst), len(b))
+		return 0, io.ErrShortBuffer // as every reader reports it (TileMaxSize sizes dst)
 	}
 	return copy(dst, b), nil
 }

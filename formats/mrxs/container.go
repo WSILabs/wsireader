@@ -200,8 +200,19 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 		return nil, err
 	}
 	indexName := c.ini.str(h, "INDEXFILE")
-	if indexName == "" || filepath.Base(indexName) != indexName {
-		return nil, fmt.Errorf("mrxs: Slidedat.ini: bad [HIERARCHICAL] INDEXFILE %q", indexName)
+	if !localName(indexName) {
+		return nil, fmt.Errorf("mrxs: Slidedat.ini: bad [HIERARCHICAL] INDEXFILE %q: not a file name in the slide folder", indexName)
+	}
+	// Data files open when first read, and Sources lists them all: check
+	// every name now.
+	for n := 0; ; n++ {
+		name := c.ini.str("DATAFILE", fmt.Sprintf("FILE_%d", n))
+		if name == "" {
+			break
+		}
+		if !localName(name) {
+			return nil, fmt.Errorf("mrxs: Slidedat.ini: bad [DATAFILE] FILE_%d %q: not a file name in the slide folder", n, name)
+		}
 	}
 	indexBytes, err := os.ReadFile(filepath.Join(dir, indexName))
 	if err != nil {
@@ -377,7 +388,7 @@ func (c *container) file(n int) (*dataFile, error) {
 		return f, nil
 	}
 	name := c.ini.str("DATAFILE", fmt.Sprintf("FILE_%d", n))
-	if name == "" || filepath.Base(name) != name {
+	if !localName(name) {
 		return nil, fmt.Errorf("mrxs: no [DATAFILE] FILE_%d", n)
 	}
 	f, err := openDataFile(filepath.Join(c.dir, name), c.slideID, n, c.backing)
@@ -386,6 +397,13 @@ func (c *container) file(n int) (*dataFile, error) {
 	}
 	c.files[n] = f
 	return f, nil
+}
+
+// localName reports whether name, read from Slidedat.ini, names a file in
+// the slide folder: one path element, not "." or "..", and on Windows not a
+// device name such as CON or NUL, which opens the device in any folder.
+func localName(name string) bool {
+	return name != "" && name != "." && filepath.Base(name) == name && filepath.IsLocal(name)
 }
 
 // close closes every opened data file.

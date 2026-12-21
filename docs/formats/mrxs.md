@@ -91,7 +91,9 @@ regions each), every level within 0.31 px of OpenSlide.
 - **`X/Slidedat.ini`**: UTF-8 **with BOM**, CRLF, `KEY = VALUE` lines in
   `[SECTIONS]`. Lists every other file.
 - **`X/Index.dat`** (name from `[HIERARCHICAL] INDEXFILE`) and
-  **`X/DataNNNN.dat`** (names from `[DATAFILE] FILE_n`).
+  **`X/DataNNNN.dat`** (names from `[DATAFILE] FILE_n`). Each name must be one
+  file in `X/` (not `..`, not a Windows device name such as `NUL`), checked
+  at open for every `FILE_n`.
 
 ## Slidedat.ini keys a reader needs
 
