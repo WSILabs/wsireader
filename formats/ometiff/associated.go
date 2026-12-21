@@ -21,12 +21,22 @@ import (
 // typically single-strip stripped JPEGs; their pyramid (lower
 // resolutions via the page's own SubIFDs) is NOT exposed by upstream
 // or by us.
+//
+// Bio-Formats stores them in tiles when it writes a tiled OME-TIFF
+// (bfconvert -tilex: the label, overview and thumbnail of the DICOM Z-stack
+// crop, #122): JPEG tiles are decoded and assembled (decodeTiledJPEG), and
+// such an image has no single encoded stream for Bytes or Encoding.
 type associatedImage struct {
 	imageType    wsireader.AssociatedType
 	size         wsireader.Size
 	compression  wsireader.Compression
 	stripOffsets []uint64
 	stripCounts  []uint64
+	// tileSize is the page's TileWidth × TileLength, zero when it is in
+	// strips; tileOffsets/tileCounts are its tiles, row by row.
+	tileSize     wsireader.Size
+	tileOffsets  []uint64
+	tileCounts   []uint64
 	jpegTables   []byte
 	samples      int // SamplesPerPixel (planar JPEG reassembly)
 	rowsPerStrip int
@@ -82,6 +92,15 @@ func (a *associatedImage) IFDOffset() (int64, bool) { return 0, false }
 // Bytes() deliberately returns only strip 0 for Python byte-parity, so it
 // can't be used for decode. Other (single-strip) JPEGs decode via Bytes().
 func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
+	// Every path below but the single-strip one allocates the declared
+	// image: a size whose RGBA raster overflows int is refused, not passed
+	// to make (a crafted page panicked here, #122 review).
+	if !tiffstrip.FitsInt(a.size.W, a.size.H, 4) {
+		return nil, fmt.Errorf("ome: associated %s: %v is too large to decode", a.imageType, a.size)
+	}
+	if a.tiled() {
+		return a.decodeTiledJPEG(opts)
+	}
 	// Leica's macro is PlanarConfiguration=2 multi-strip JPEG (one grayscale
 	// JPEG per plane/row) — reassembled per channel.
 	if a.compression == wsireader.CompressionJPEG && a.planar == 2 && len(a.stripOffsets) > 1 {
@@ -224,6 +243,78 @@ func (a *associatedImage) decodeJPEGStripStack(opts decoder.DecodeOptions, strip
 	return full, nil
 }
 
+// tiled reports whether the image is stored in tiles.
+func (a *associatedImage) tiled() bool { return a.tileSize.W > 0 }
+
+// decodeTiledJPEG decodes a tiled associated image whose tiles are JPEGs,
+// each complete or abbreviated (tables in JPEGTables), and places them row
+// by row, cutting edge tiles at the image's size. Only JPEG tiles are read:
+// the one sample's (Bio-Formats) are; other codecs are refused here until a
+// sample needs them.
+//
+// Every tile decodes into one tile-sized buffer, as level tiles do: a JPEG
+// whose size isn't the page's TileWidth × TileLength (TIFF stores edge tiles
+// whole) fails before its pixels are allocated, rather than leave part of
+// its cell black or size the allocation from its own header.
+func (a *associatedImage) decodeTiledJPEG(opts decoder.DecodeOptions) (*decoder.Image, error) {
+	if a.compression != wsireader.CompressionJPEG {
+		return nil, fmt.Errorf("ome: associated %s: tiled %v images aren't read until a sample needs them: %w",
+			a.imageType, a.compression, wsireader.ErrUnsupportedFormat)
+	}
+	if opts.Scale > 1 {
+		return nil, decoder.ErrUnsupportedScale
+	}
+	if !tiffstrip.FitsInt(a.tileSize.W, a.tileSize.H, 4) {
+		return nil, fmt.Errorf("ome: associated %s: %v tiles are too large to decode", a.imageType, a.tileSize)
+	}
+	format, err := decoder.ResolveRGB8(opts.Format)
+	if err != nil {
+		return nil, fmt.Errorf("ome: %w", err)
+	}
+	// Every tile is read: check them together before reading any (#106).
+	if _, err := tiff.CheckStrips(a.fileSize, a.tileOffsets, a.tileCounts); err != nil {
+		return nil, fmt.Errorf("ome: read associated %s: %w", a.imageType, err)
+	}
+	fac, ok := decoder.GetByCompressionTag(7) // JPEG
+	if !ok {
+		return nil, fmt.Errorf("ome: no JPEG decoder: %w", decoder.ErrCodecUnavailable)
+	}
+	dec := fac.New()
+	defer dec.Close()
+	gw := (a.size.W + a.tileSize.W - 1) / a.tileSize.W
+	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
+	tile := decoder.NewImageFormat(a.tileSize.W, a.tileSize.H, format)
+	bpp := format.BytesPerPixel()
+	for i := range a.tileOffsets {
+		buf, err := tiff.ReadRange(a.reader, a.fileSize, a.tileOffsets[i], a.tileCounts[i])
+		if err != nil {
+			return nil, fmt.Errorf("ome: read associated %s tile %d: %w", a.imageType, i, err)
+		}
+		if len(a.jpegTables) > 0 {
+			if a.photometric == 2 { // RGB stored
+				buf, err = jpeg.InsertTablesAndAPP14(buf, a.jpegTables)
+			} else {
+				buf, err = jpeg.InsertTables(buf, a.jpegTables)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("ome: splice tables for associated %s tile %d: %w", a.imageType, i, err)
+			}
+		}
+		sub, err := dec.Decode(buf, decoder.DecodeOptions{Format: format, Dst: tile})
+		if err != nil {
+			return nil, fmt.Errorf("ome: decode associated %s tile %d: %w", a.imageType, i, err)
+		}
+		x0, y0 := (i%gw)*a.tileSize.W, (i/gw)*a.tileSize.H
+		w := min(a.tileSize.W, a.size.W-x0)
+		h := min(a.tileSize.H, a.size.H-y0)
+		for y := 0; y < h; y++ {
+			d := (y0+y)*full.Stride + x0*bpp
+			copy(full.Pix[d:d+w*bpp], sub.Pix[y*sub.Stride:y*sub.Stride+w*bpp])
+		}
+	}
+	return full, nil
+}
+
 // readStrip reads strip i; one past the end of the file fails before its
 // byte count is allocated (#106).
 func (a *associatedImage) readStrip(i int) ([]byte, error) {
@@ -333,6 +424,9 @@ func (a *associatedImage) decodePlanarJPEG(opts decoder.DecodeOptions) (*decoder
 }
 
 func (a *associatedImage) Bytes() ([]byte, error) {
+	if a.tiled() {
+		return nil, fmt.Errorf("ome: associated %s is stored in %d tiles, not one stream: use Decode", a.imageType, len(a.tileOffsets))
+	}
 	if len(a.stripOffsets) == 0 {
 		return nil, fmt.Errorf("ome: associated %s has no strips", a.imageType)
 	}
@@ -391,6 +485,9 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 	if !ok {
 		return nil, fmt.Errorf("ome: associated %s missing ImageLength", imageType)
 	}
+	if tw, _ := p.TileWidth(); tw > 0 {
+		return newTiledAssociatedImage(imageType, p, r, fileSize)
+	}
 	soffs, err := p.ScalarArrayU64(tiff.TagStripOffsets)
 	if err != nil {
 		return nil, fmt.Errorf("ome: associated %s StripOffsets: %w", imageType, err)
@@ -434,5 +531,59 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 		reader:       r,
 		fileSize:     fileSize,
 		tiffTags:     wsireader.TIFFTagsFromPage(p),
+	}, nil
+}
+
+// newTiledAssociatedImage builds an associated image from a tiled page
+// (Bio-Formats' tiled OME-TIFF, #122). Its tile table must hold one entry
+// per tile of the grid; the tiles are read when it is decoded.
+func newTiledAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.ReaderAt, fileSize int64) (*associatedImage, error) {
+	iw, _ := p.ImageWidth()
+	il, _ := p.ImageLength()
+	tl, _ := p.TileLength()
+	tw, _ := p.TileWidth()
+	gx, gy, err := p.TileGrid()
+	if err != nil {
+		return nil, fmt.Errorf("ome: associated %s: %w", imageType, err)
+	}
+	toffs, err := p.TileOffsets64()
+	if err != nil {
+		return nil, fmt.Errorf("ome: associated %s TileOffsets: %w", imageType, err)
+	}
+	tcnts, err := p.TileByteCounts64()
+	if err != nil {
+		return nil, fmt.Errorf("ome: associated %s TileByteCounts: %w", imageType, err)
+	}
+	if len(toffs) != len(tcnts) || uint64(len(toffs)) != uint64(gx)*uint64(gy) {
+		return nil, fmt.Errorf("ome: associated %s: %d tile offsets and %d byte counts for a %d × %d grid",
+			imageType, len(toffs), len(tcnts), gx, gy)
+	}
+	comp, _ := p.Compression()
+	ocomp := tiffCompressionToWSIReader(comp)
+	var jpegTables []byte
+	if ocomp == wsireader.CompressionJPEG {
+		if tb, ok := p.JPEGTables(); ok {
+			jpegTables = tb
+		}
+	}
+	spp, _ := p.SamplesPerPixel()
+	planar, _ := p.ScalarU32(284) // PlanarConfiguration
+	photo, _ := p.Photometric()
+	pred, _ := p.Predictor()
+	return &associatedImage{
+		imageType:   imageType,
+		size:        wsireader.Size{W: int(iw), H: int(il)},
+		compression: ocomp,
+		tileSize:    wsireader.Size{W: int(tw), H: int(tl)},
+		tileOffsets: toffs,
+		tileCounts:  tcnts,
+		jpegTables:  jpegTables,
+		samples:     int(spp),
+		predictor:   int(pred),
+		planar:      int(planar),
+		photometric: int(photo),
+		reader:      r,
+		fileSize:    fileSize,
+		tiffTags:    wsireader.TIFFTagsFromPage(p),
 	}, nil
 }

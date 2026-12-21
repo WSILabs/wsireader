@@ -106,9 +106,10 @@ type planeDir struct{ c, z, dir int }
 // imagePlanes maps the planes of a multi-plane main Image (c > 1 planes
 // along C, or z > 1 along Z) to the top-level TIFF directory holding each,
 // in channel order, then focal-plane order. Only planes in separate
-// 1-sample 8- or 16-bit directories at one time point are read; anything
-// else is refused with an error wrapping wsireader.ErrUnsupportedFormat
-// that names what is missing.
+// directories at one time point are read: 1-sample 8- or 16-bit channel and
+// focal planes, or the focal planes of an RGB Image, one 3-sample directory
+// each (#122). Anything else is refused with an error wrapping
+// wsireader.ErrUnsupportedFormat that names what is missing.
 //
 // i is the Image's index, spp its base directory's samples per pixel,
 // rootUUID the <OME UUID> and ndirs the number of top-level directories in
@@ -133,8 +134,8 @@ func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string, ndirs int) ([
 	switch {
 	case spp != 1 && c > 1:
 		parts = append(parts, fmt.Sprintf("%d channels of %d samples each stored as separate planes: not supported", c, spp))
-	case spp != 1 && z > 1:
-		parts = append(parts, fmt.Sprintf("%d focal planes of %d samples each: not supported until a sample needs it (#42)", z, spp))
+	case spp != 1 && spp != 3 && z > 1:
+		parts = append(parts, fmt.Sprintf("%d focal planes of %d samples each: only 1-sample and RGB (3-sample) focal planes are read (#42)", z, spp))
 	}
 	// Focal plane offsets come from PhysicalSizeZ: retina_large, the one Z
 	// sample, gives it (in µm) and no <Plane PositionZ>. A unit
@@ -376,6 +377,37 @@ func checkChannelPage(p *tiff.Page, littleEndian bool) (int, error) {
 		}
 	}
 	return int(bps), nil
+}
+
+// checkRGBPlanePage refuses a level page (any level) of an RGB Image's
+// focal plane (#122) that isn't 3 unsigned samples of 8 bits: every plane
+// must read as RGB8, as a brightfield Image does. The codec, photometric
+// interpretation and layout are left to the level engines, which read each
+// plane's directories as they read a single-plane RGB Image's.
+//
+// Measured on the one sample, Bio-Formats 9.0.0's OME-TIFF of the DICOM
+// Z-stack crop: 5 planes of JPEG (YCbCr) tiles with 9 SubIFD levels each.
+func checkRGBPlanePage(p *tiff.Page) error {
+	spp, ok := p.SamplesPerPixel()
+	if !ok {
+		spp = 1 // the TIFF default
+	}
+	if spp != 3 {
+		return fmt.Errorf("%d samples per pixel where the Image's base directory has 3 (RGB)", spp)
+	}
+	bps, err := p.ScalarArrayU64(tiff.TagBitsPerSample)
+	if err != nil {
+		bps = []uint64{1} // the TIFF default
+	}
+	for _, b := range bps {
+		if b != 8 {
+			return fmt.Errorf("BitsPerSample %v, want 8 per sample", bps)
+		}
+	}
+	if sf, ok := p.ScalarU32(339); ok && sf != 1 { // SampleFormat
+		return fmt.Errorf("SampleFormat %d, want 1 (unsigned)", sf)
+	}
+	return nil
 }
 
 // tagColorMap is the TIFF ColorMap tag (320): 3 × 2^BitsPerSample 16-bit
