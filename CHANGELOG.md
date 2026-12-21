@@ -53,6 +53,9 @@ is archived.
   covered only stored tiles, and on a level of small tiles the blank one
   can be larger (1,197 bytes against 743 on the fuzz seed). Found by a new
   fuzz check that `TileInto` matches `Tile`.
+- **DICOM `TileInto` reports a short buffer as `io.ErrShortBuffer`**, as
+  every other reader does; it returned a plain `dicom: dst too small`
+  error. Found by a new fuzz check.
 
 ## [0.92.0] — 2026-12-20
 
