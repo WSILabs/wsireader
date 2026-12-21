@@ -15,6 +15,19 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`TilesInFileOrder` and `TileOrder` follow the stored tiles, not the
+  declared grid.** They visited every cell of a level's grid, which a file
+  can declare far larger than it is: a 6 KB fuzzed DICOM file declaring 23
+  million sparse cells took 12 s and 2.2 GB, and a 7.6 KB NDPI declaring 8.4
+  million cells 4 s and 804 MB. A reader without tile locations (NDPI, bare
+  DZI) now answers `ErrTileNotStored` at once. DICOM, MRXS and Leica SCN
+  list the cells holding stored tiles, and OME-TIFF and QPTIFF levels
+  wsireader builds list none, so only those cells are visited. Results are
+  identical on every local sample (878 levels), about as fast overall, and
+  ten times faster on 3DHISTECH-2. Found by the fuzz targets.
+
 ## [0.94.0] — 2026-12-21
 
 ### Added

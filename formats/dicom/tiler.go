@@ -363,3 +363,18 @@ func (t *Tiler) ImageTileLocation(imageIdx, level, tx, ty int) (int, int64, int6
 	}
 	return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 }
+
+// ImageStoredCells lists the cells holding a frame: the level's tile map.
+// A sparse grid is declared by the Total Pixel Matrix, and the core's
+// TilesInFileOrder would otherwise visit every cell of it.
+func (t *Tiler) ImageStoredCells(imageIdx, level int) ([]wsireader.Point, bool) {
+	e, err := t.engine(imageIdx, level)
+	if err != nil {
+		return nil, false
+	}
+	out := make([]wsireader.Point, 0, len(e.tileMap))
+	for k := range e.tileMap {
+		out = append(out, wsireader.Point{X: k.tx, Y: k.ty})
+	}
+	return out, true
+}

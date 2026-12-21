@@ -455,3 +455,15 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	off, n, err := l.tileLocation(tx, ty)
 	return 0, off, n, err
 }
+
+// ImageStoredCells lists the composite cells a region covers; the gaps
+// between regions are blanks wsireader builds. The composite grid is
+// declared by the collection's size, and the core's TilesInFileOrder would
+// otherwise visit every cell of it.
+func (t *tiler) ImageStoredCells(image, level int) ([]wsireader.Point, bool) {
+	l, err := t.levelImpl(image, level)
+	if err != nil {
+		return nil, false
+	}
+	return l.storedCells(), true
+}

@@ -375,3 +375,31 @@ func (l *compositeLevel) tileLocation(x, y int) (int64, int64, error) {
 	cd := &r.perChannel[l.channel]
 	return int64(cd.offsets[idx]), int64(cd.counts[idx]), nil
 }
+
+// storedCells lists the cells tileLocation finds a region for: for each
+// region, the cells whose top-left pixel it covers and findRegion gives it
+// (an earlier region wins where two overlap). The work follows the
+// regions' own tile grids, which their tile tables bound: past a region's
+// grid by one cell at most, so a region whose declared size outruns its
+// tiles still yields the error the full walk met first.
+func (l *compositeLevel) storedCells() []wsireader.Point {
+	var out []wsireader.Point
+	tw, th := l.tileSize.W, l.tileSize.H
+	for i, b := range l.regionBounds {
+		if tw <= 0 || th <= 0 || b.PixelSizeX <= 0 || b.PixelSizeY <= 0 {
+			continue
+		}
+		x0, y0 := max((b.OffsetX+tw-1)/tw, 0), max((b.OffsetY+th-1)/th, 0)
+		rg := l.regions[i].grid
+		x1 := min((b.OffsetX+b.PixelSizeX-1)/tw, l.grid.W-1, x0+rg.W)
+		y1 := min((b.OffsetY+b.PixelSizeY-1)/th, l.grid.H-1, y0+rg.H)
+		for y := y0; y <= y1; y++ {
+			for x := x0; x <= x1; x++ {
+				if l.findRegion(x*tw, y*th) == i {
+					out = append(out, wsireader.Point{X: x, Y: y})
+				}
+			}
+		}
+	}
+	return out
+}
