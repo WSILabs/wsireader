@@ -70,7 +70,7 @@ func (a *strippedJPEGAssociated) Compression() wsireader.Compression {
 // decoding each strip's abbreviated JPEG independently and stacking them.
 func (a *strippedJPEGAssociated) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if data, err := a.Bytes(); err == nil {
-		if img, derr := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts); derr == nil {
+		if img, derr := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, a.Size(), opts); derr == nil {
 			return img, nil
 		}
 	}

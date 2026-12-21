@@ -82,7 +82,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(a.Compression(), data, opts)
+	return assocdecode.ViaCodec(a.Compression(), data, a.Size(), opts)
 }
 
 func (a *associatedImage) Bytes() ([]byte, error) {

@@ -136,7 +136,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		if err != nil {
 			return nil, err
 		}
-		return assocdecode.ViaCodec(a.compression, data, opts)
+		return assocdecode.ViaCodec(a.compression, data, a.size, opts)
 	}
 }
 
@@ -153,7 +153,7 @@ func (a *associatedImage) decodeJPEG(opts decoder.DecodeOptions) (*decoder.Image
 		if err != nil {
 			return nil, err
 		}
-		return assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts)
+		return assocdecode.ViaCodec(wsireader.CompressionJPEG, data, a.size, opts)
 	}
 	strips, err := a.readAllStrips()
 	if err != nil {
@@ -181,7 +181,7 @@ func (a *associatedImage) decodeJPEG(opts decoder.DecodeOptions) (*decoder.Image
 			data = patched
 		}
 	}
-	if img, derr := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts); derr == nil {
+	if img, derr := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, a.size, opts); derr == nil {
 		return img, nil
 	}
 	// Fall back to per-strip decode + stack (separate JPEGs the SOI sniff missed).

@@ -27,6 +27,17 @@ is archived.
   wsireader builds list none, so only those cells are visited. Results are
   identical on every local sample (878 levels), about as fast overall, and
   ten times faster on 3DHISTECH-2. Found by the fuzz targets.
+- **A codestream can't make an associated-image decode allocate far more
+  than its image.** A decoder allocates the size the codestream's own
+  header declares: a fuzzed 790-byte JPEG in a 48×32 BIF overview declared
+  about 3 million pixels (9 MB per decode), and JPEG allows 65535×65535
+  (13 GB). Associated images, and the PNG and BMP tiles of bare DZI, SZI
+  and MRXS, now have their JPEG, PNG or JPEG 2000 / HTJ2K header read
+  first. Each side may be at most twice the image's declared side, or that
+  side plus 1024 (Leica SCN stores a 101×291 overview in a 512×512 tile).
+  A larger header is refused with `decoder.ErrDestinationSize`. JPEG XL,
+  WebP and AVIF headers aren't read; no sample has such an associated
+  image. Every associated image of the local samples decodes as before.
 
 ## [0.94.0] — 2026-12-21
 

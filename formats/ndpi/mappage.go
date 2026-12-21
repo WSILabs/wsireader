@@ -142,7 +142,7 @@ func (m *mapPage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 		if err != nil {
 			return nil, err
 		}
-		return assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts)
+		return assocdecode.ViaCodec(wsireader.CompressionJPEG, data, m.size, opts)
 	}
 	buf, err := m.readStrip()
 	if err != nil {

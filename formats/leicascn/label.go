@@ -154,5 +154,5 @@ func (l *labelImage) decodeTile(i int, opts decoder.DecodeOptions) (*decoder.Ima
 		}
 		b = spliced
 	}
-	return assocdecode.ViaCodec(wsireader.CompressionJPEG, b, opts)
+	return assocdecode.ViaCodec(wsireader.CompressionJPEG, b, l.tile, opts)
 }
