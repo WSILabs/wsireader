@@ -5,6 +5,10 @@ sibling `<name>_files/<level>/<col>_<row>.<ext>` tile tree (the OpenSeadragon /
 Microsoft Deep Zoom layout). The filesystem sibling of [SZI](szi.md) (the
 ZIP-wrapped variant); both share `internal/dzi` for pyramid and tile math.
 
+The manifest's `Format` is the tiles' file extension (`<ext>`), so it must be
+ASCII letters and digits: anything else could name a file outside the tile
+folder, and the slide is refused.
+
 ## Opening
 
 Bare DZI is path-based, so it is opened via `wsireader.OpenFile` (not
