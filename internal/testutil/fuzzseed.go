@@ -15,22 +15,27 @@ import (
 // synthetic files to, as seed inputs for the fuzz targets in tests/fuzz.
 // To regenerate the committed seeds, from the module root:
 //
-//	WSIREADER_FUZZ_SEEDS=$PWD/tests/fuzz/testdata/seeds go test ./formats/... -run TestFuzzSeeds
+//	WSIREADER_FUZZ_SEEDS=$PWD/tests/fuzz/testdata/seeds go test ./formats/... ./internal/dicom -run TestFuzzSeeds
+//
+// (make fuzz-seeds.)
 const FuzzSeedEnv = "WSIREADER_FUZZ_SEEDS"
 
 // WriteFuzzSeed writes data as the seed file name in the directory
 // FuzzSeedEnv names, and skips t when the variable is unset (an ordinary
-// test run writes nothing).
+// test run writes nothing). A seed of a format opened from a path is a
+// folder holding a file per fuzz argument: name is then
+// "<format>/<seed>/<file>".
 func WriteFuzzSeed(t testing.TB, name string, data []byte) {
 	t.Helper()
 	dir := os.Getenv(FuzzSeedEnv)
 	if dir == "" {
 		t.Skipf("%s not set", FuzzSeedEnv)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+	if err := os.WriteFile(p, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

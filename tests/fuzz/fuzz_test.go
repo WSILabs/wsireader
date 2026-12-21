@@ -29,12 +29,13 @@ import (
 //
 // Seeds: every file in testdata/seeds (synthetic files of each format,
 // written by the format packages' TestFuzzSeeds; see testutil.FuzzSeedEnv)
-// and the committed OME-TIFF and Leica SCN test files.
+// and the committed OME-TIFF and Leica SCN test files. The folders there
+// hold seeds for the formats opened from a path (see path_test.go).
 //
 // Run it with a few workers; each is capped at 2 GiB on Windows
 // (WSIREADER_FUZZ_MEMLIMIT_MB to change it):
 //
-//	go test ./tests/fuzz -run '^$' -fuzz FuzzOpen -fuzztime 10m -fuzzminimizetime 5s -parallel 2
+//	go test ./tests/fuzz -run '^$' -fuzz '^FuzzOpen$' -fuzztime 10m -fuzzminimizetime 5s -parallel 2
 //
 // A failing input is written to testdata/fuzz/FuzzOpen and from then on
 // runs with every `go test`; commit it with the fix.
@@ -56,6 +57,9 @@ func FuzzOpen(f *testing.F) {
 			if only != "" && !strings.Contains(filepath.Base(p), only) {
 				continue
 			}
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				continue // a path format's seeds
+			}
 			b, err := os.ReadFile(p)
 			if err != nil {
 				f.Fatal(err)
@@ -67,23 +71,32 @@ func FuzzOpen(f *testing.F) {
 			f.Add(b)
 		}
 	}
-	if fuzzWorker() {
-		mb := uint64(2048)
-		if s := os.Getenv("WSIREADER_FUZZ_MEMLIMIT_MB"); s != "" {
-			v, err := strconv.ParseUint(s, 10, 64)
-			if err != nil {
-				f.Fatalf("WSIREADER_FUZZ_MEMLIMIT_MB: %v", err)
-			}
-			mb = v
-		}
-		if err := limitMemory(mb << 20); err != nil {
-			f.Logf("memory not capped: %v", err)
-		}
-	}
+	capWorker(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := &run{t: t, data: data}
-		r.slide()
+		r := &run{t: t, size: len(data)}
+		r.slide(func() (*wsireader.Slide, error) {
+			return wsireader.Open(bytes.NewReader(data), int64(len(data)))
+		})
 	})
+}
+
+// capWorker caps a fuzz worker's memory at 2 GiB, or
+// WSIREADER_FUZZ_MEMLIMIT_MB (Windows only).
+func capWorker(f *testing.F) {
+	if !fuzzWorker() {
+		return
+	}
+	mb := uint64(2048)
+	if s := os.Getenv("WSIREADER_FUZZ_MEMLIMIT_MB"); s != "" {
+		v, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			f.Fatalf("WSIREADER_FUZZ_MEMLIMIT_MB: %v", err)
+		}
+		mb = v
+	}
+	if err := limitMemory(mb << 20); err != nil {
+		f.Logf("memory not capped: %v", err)
+	}
 }
 
 // fuzzWorker reports whether this process runs fuzz inputs for a
@@ -120,8 +133,10 @@ const (
 var trace = os.Getenv("WSIREADER_FUZZ_TRACE") != ""
 
 type run struct {
-	t    *testing.T
-	data []byte
+	t *testing.T
+	// size is the input's bytes: the bytes given to Open, or every file
+	// written for a path format.
+	size int
 }
 
 // do runs op and fails the input when op allocates more than opBase, the
@@ -129,13 +144,13 @@ type run struct {
 func (r *run) do(name string, pixels int, op func()) {
 	start := time.Now()
 	got := testutil.AllocatedBytes(op)
-	limit := uint64(opBase) + perInputByte*uint64(len(r.data)) + perPixel*uint64(pixels)
+	limit := uint64(opBase) + perInputByte*uint64(r.size) + perPixel*uint64(pixels)
 	if trace {
 		r.t.Logf("%-24s %10d bytes, limit %10d (%d pixels), %v", name, got, limit, pixels, time.Since(start))
 	}
 	if got > limit {
 		r.t.Fatalf("%s allocated %d bytes for a %d-byte input, decoding %d pixels (limit %d)",
-			name, got, len(r.data), pixels, limit)
+			name, got, r.size, pixels, limit)
 	}
 }
 
@@ -174,11 +189,12 @@ func planePixels(p *wsireader.Plane) int {
 	return n
 }
 
-func (r *run) slide() {
+// slide opens a slide with open and makes every read.
+func (r *run) slide(open func() (*wsireader.Slide, error)) {
 	var s *wsireader.Slide
 	r.do("Open", 0, func() {
 		var err error
-		s, err = wsireader.Open(bytes.NewReader(r.data), int64(len(r.data)))
+		s, err = open()
 		if err != nil {
 			s = nil
 		}
@@ -195,9 +211,17 @@ func (r *run) slide() {
 		_ = s.Format()
 		_ = s.Metadata()
 		_ = s.ICCProfile()
-		_ = s.Sources()
 		_ = s.CheckSRGB()
 	})
+	// A slide opened from a path names its files relative to that path:
+	// none may be outside its folder.
+	var sources []string
+	r.do("Sources", 0, func() { sources = s.Sources() })
+	for _, src := range sources {
+		if src != "" && !filepath.IsLocal(filepath.FromSlash(src)) {
+			r.t.Fatalf("source %q is outside the slide's folder", src)
+		}
+	}
 	r.do("TIFFDirectories", 0, func() {
 		dirs, _ := s.TIFFDirectories()
 		for _, d := range dirs {
@@ -318,11 +342,11 @@ func (r *run) level(l *wsireader.Level) {
 		}
 		// A buffer of TileMaxSize, which reports stored tiles: bounded by
 		// the file.
-		if n := l.TileMaxSize(); n > 0 && n <= len(r.data) {
+		if n := l.TileMaxSize(); n > 0 && n <= r.size {
 			buf := make([]byte, n)
 			r.e("TileInto", errOf(l.TileInto(0, 0, buf)))
 		}
-		if n := l.TileBodyMaxSize(); n > 0 && n <= len(r.data) {
+		if n := l.TileBodyMaxSize(); n > 0 && n <= r.size {
 			buf := make([]byte, n)
 			_, _ = l.TileBodyInto(0, 0, buf)
 		}
