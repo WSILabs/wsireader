@@ -27,6 +27,12 @@ is archived.
   - Only the wording changes: `errors.Is` matches the same errors
     (`ErrUnknownFormat`, `ErrUnsupportedFormat`, `os.ErrNotExist`, …).
 
+### Fixed
+
+- **DICOM `TileInto` reports a short buffer as `io.ErrShortBuffer`**, as
+  every other reader does; it returned a plain `dicom: dst too small`
+  error. Found by a new fuzz check.
+
 ## [0.92.0] — 2026-12-20
 
 ### Added
