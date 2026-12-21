@@ -1,6 +1,9 @@
 package dzi
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseManifest_HappyPath(t *testing.T) {
 	const data = `<?xml version="1.0" encoding="UTF-8"?>
@@ -52,6 +55,26 @@ func TestParseManifest_PNGFormat(t *testing.T) {
 	}
 	if m.Format != "png" {
 		t.Errorf("Format = %q, want png", m.Format)
+	}
+}
+
+// TestParseManifest_FormatIsAnExtension: tile paths end in "." + Format, so
+// a Format holding a path separator or a dot could name a file outside the
+// tile folder ("jpeg/../../../x").
+func TestParseManifest_FormatIsAnExtension(t *testing.T) {
+	manifest := func(format string) []byte {
+		return []byte(`<Image xmlns="http://schemas.microsoft.com/deepzoom/2008" Format="` + format +
+			`" Overlap="0" TileSize="256"><Size Width="100" Height="100"/></Image>`)
+	}
+	for _, f := range []string{"jpeg", "jpg", "png", "JPEG", "webp", "jp2"} {
+		if m, err := ParseManifest(manifest(f)); err != nil || m.Format != f {
+			t.Errorf("Format %q: %+v, %v", f, m, err)
+		}
+	}
+	for _, f := range []string{"jpeg/../../../x", `jpeg\..\..\x`, "..", ".jpeg", "jpeg.", "jp eg", "jpeg:x", "jpeg%2F"} {
+		if _, err := ParseManifest(manifest(f)); err == nil || !strings.Contains(err.Error(), "want a file extension") {
+			t.Errorf("Format %q: err = %v, want a refusal", f, err)
+		}
 	}
 }
 
