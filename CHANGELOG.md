@@ -24,6 +24,9 @@ is archived.
   - **A file that can't be opened** used to give its path twice
     (`wsireader: open "<path>": open <path>: …`); it now reads `wsireader:
     open <path>: …`.
+  - **A Leica SCN layout the reader refuses** named the reader twice
+    (`leicascn: leicascn: unsupported SCN layout: …`, e.g. Leica-3); it
+    now names it once.
   - Only the wording changes: `errors.Is` matches the same errors
     (`ErrUnknownFormat`, `ErrUnsupportedFormat`, `os.ErrNotExist`, …).
 
