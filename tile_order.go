@@ -3,6 +3,7 @@ package wsireader
 import (
 	"context"
 	"errors"
+	"iter"
 	"sort"
 
 	"github.com/wsilabs/wsireader/tileorder"
@@ -39,6 +40,58 @@ var strategies = []tileorder.OrderStrategy{
 	tileorder.RowMajor, tileorder.ColumnMajor, tileorder.HilbertCurve, tileorder.Morton,
 }
 
+// storedCellLister is implemented by readers whose level grids aren't
+// bounded by a table of stored tiles (a sparse grid, or a level wsireader
+// builds) and that can list the cells holding stored tiles without
+// visiting every cell. ok is false when the reader can't for that level,
+// and its grid is walked.
+//
+// TilesInFileOrder must not walk a grid the file only declares: a 6 KB
+// DICOM file declaring 23 million sparse cells took 12 s and 2.2 GB there,
+// one error value per empty cell, and an MRXS or Leica SCN grid can be
+// declared far larger.
+type storedCellLister interface {
+	ImageStoredCells(image, level int) (cells []Point, ok bool)
+}
+
+// storedLocations yields the TileLocation of the level's tiles in
+// row-major order. Where the reader lists the cells holding stored tiles,
+// only those are visited (an empty list visits (0, 0), so a level of built
+// tiles still reports ErrTileNotStored); otherwise every cell of the grid.
+func (l *Level) storedLocations(ctx context.Context) iter.Seq2[Point, TileLocationResult] {
+	lister, ok := findInChain[storedCellLister](l.slide.r)
+	if !ok {
+		return l.TileLocations(ctx)
+	}
+	cells, ok := lister.ImageStoredCells(l.image(), l.Index)
+	if !ok {
+		return l.TileLocations(ctx)
+	}
+	if len(cells) == 0 {
+		cells = []Point{{}}
+	} else {
+		cells = append([]Point(nil), cells...)
+		sort.Slice(cells, func(i, j int) bool {
+			if cells[i].Y != cells[j].Y {
+				return cells[i].Y < cells[j].Y
+			}
+			return cells[i].X < cells[j].X
+		})
+	}
+	return func(yield func(Point, TileLocationResult) bool) {
+		for _, pt := range cells {
+			if err := ctx.Err(); err != nil {
+				yield(pt, TileLocationResult{Err: err})
+				return
+			}
+			loc, err := l.TileLocation(pt.X, pt.Y)
+			if !yield(pt, TileLocationResult{Location: loc, Err: err}) {
+				return
+			}
+		}
+	}
+}
+
 // levelKey keys a level: its plane's internal image id and its index.
 type levelKey struct{ image, level int }
 
@@ -52,10 +105,17 @@ type levelKey struct{ image, level int }
 // of the level has a stored byte range (NDPI, OME-TIFF one-frame levels:
 // wsireader builds those tiles) the error wraps ErrTileNotStored; any
 // other TileLocation error is returned as is.
+//
+// The work follows the stored tiles, not the declared grid: a sparse
+// level's empty cells and a level of built tiles aren't visited one by one.
 func (l *Level) TilesInFileOrder(ctx context.Context) ([]StoredTile, error) {
+	if _, ok := findInChain[tileLocator](l.slide.r); !ok {
+		// The reader stores no tile as a byte range (NDPI, bare DZI).
+		return nil, &TileError{Level: l.Index, Err: ErrTileNotStored}
+	}
 	var out []StoredTile
 	notStored := false
-	for pt, r := range l.TileLocations(ctx) {
+	for pt, r := range l.storedLocations(ctx) {
 		switch {
 		case r.Err == nil:
 			out = append(out, StoredTile{Tile: pt, Location: r.Location})

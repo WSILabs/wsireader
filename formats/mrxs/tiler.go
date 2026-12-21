@@ -407,3 +407,18 @@ func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	}
 	return it.file, int64(it.offset), int64(it.length), nil
 }
+
+// ImageStoredCells lists the cells holding a stored image. The grid is
+// declared by Slidedat.ini, and the core's TilesInFileOrder would otherwise
+// visit every cell of it.
+func (t *Tiler) ImageStoredCells(image, level int) ([]wsireader.Point, bool) {
+	tl, err := t.level(image, level)
+	if err != nil {
+		return nil, false
+	}
+	out := make([]wsireader.Point, 0, len(tl.grid))
+	for k := range tl.grid {
+		out = append(out, wsireader.Point{X: k[0], Y: k[1]})
+	}
+	return out, true
+}

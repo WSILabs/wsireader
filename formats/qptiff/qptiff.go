@@ -437,3 +437,17 @@ func (t *tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	}
 	return img, err
 }
+
+// ImageStoredCells reports the strip-assembled level as storing no tile, so
+// the core's TilesInFileOrder doesn't visit every cell of its declared
+// grid; a tiled level's grid is its tile table, walked as usual.
+func (t *tiler) ImageStoredCells(image, level int) ([]wsireader.Point, bool) {
+	eng, err := t.engine(image, level)
+	if err != nil {
+		return nil, false
+	}
+	if _, ok := eng.(*tiledLevel); ok {
+		return nil, false
+	}
+	return nil, true
+}
