@@ -147,5 +147,10 @@ func TestSyntheticChannelRefusals(t *testing.T) {
 		if !tc.format && !errors.Is(err, leicascn.ErrUnsupportedSCN) {
 			t.Errorf("%s: err %v, want ErrUnsupportedSCN", tc.file, err)
 		}
+		// The reader names itself once (ErrUnsupportedSCN carries the
+		// prefix already).
+		if n := strings.Count(err.Error(), "leicascn:"); n != 1 {
+			t.Errorf("%s: err %q names the reader %d times, want once", tc.file, err, n)
+		}
 	}
 }
