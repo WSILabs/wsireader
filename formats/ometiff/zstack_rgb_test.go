@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -367,6 +368,33 @@ func TestBFZStackMatchesDICOM(t *testing.T) {
 						t.Errorf("OME pyramid %d z %d level %d row %d differs from DICOM's", pair.ome, z, level, r)
 						break
 					}
+				}
+			}
+		}
+	}
+}
+
+// Level.MPP is in microns whatever unit PhysicalSizeX/Y give: Bio-Formats
+// writes mm for a DICOM source, which Level.MPP took as microns (1000×
+// too small) while Metadata.MPP converted it (#122).
+func TestLevelMPPInMicrons(t *testing.T) {
+	for _, tc := range []struct {
+		open     func(*testing.T) *wsireader.Slide
+		mpp      wsireader.MPP
+		pyramids int // the first pyramids, whose Images give PhysicalSizeX/Y
+	}{
+		{func(t *testing.T) *wsireader.Slide { return openSynthetic(t, "rgb-zstack.ome.tif") }, wsireader.MPP{X: 0.25, Y: 0.25}, 1},
+		{func(t *testing.T) *wsireader.Slide { return openLuCa(t, bfZStack) }, wsireader.MPP{X: 0.1912761783, Y: 0.19184946118}, 2},
+	} {
+		s := tc.open(t)
+		if got := s.Metadata().MPP; math.Abs(got.X-tc.mpp.X) > 1e-12 || math.Abs(got.Y-tc.mpp.Y) > 1e-12 {
+			t.Errorf("Metadata().MPP = %v, want %v", got, tc.mpp)
+		}
+		for _, pyr := range s.Pyramids()[:tc.pyramids] {
+			for _, l := range pyr.Planes[0].Levels {
+				want := wsireader.MPP{X: tc.mpp.X * l.Downsample, Y: tc.mpp.Y * l.Downsample}
+				if math.Abs(l.MPP.X-want.X) > 1e-9 || math.Abs(l.MPP.Y-want.Y) > 1e-9 {
+					t.Errorf("pyramid %d level %d: MPP %v, want %v", pyr.Index, l.Index, l.MPP, want)
 				}
 			}
 		}

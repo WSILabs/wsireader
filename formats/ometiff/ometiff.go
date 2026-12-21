@@ -128,8 +128,12 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		// Image (#122), each read as a brightfield pyramid is.
 		rgbZ := multi && spps[k] != 1
 		gray := multi && !rgbZ
-		// PhysicalSizeX/Y are already in µm (converted by crossMetadata/convertToMicrons).
-		baseMPP := wsireader.MPP{X: m.PhysicalSizeX, Y: m.PhysicalSizeY}
+		// PhysicalSizeX/Y are in their own units (µm when none is given);
+		// Bio-Formats writes mm for a DICOM source (#122).
+		baseMPP := wsireader.MPP{
+			X: convertToMicrons(m.PhysicalSizeX, m.PhysicalSizeXUnit),
+			Y: convertToMicrons(m.PhysicalSizeY, m.PhysicalSizeYUnit),
+		}
 		pyr := wsireader.Pyramid{Index: k, Name: m.Name}
 		oneFrameTileSize, err := stripTileSize(pages[planePages[k][0].dir], gray, firstTileSize, cfg)
 		if err != nil {
