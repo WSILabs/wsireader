@@ -15,6 +15,18 @@ is archived.
 
 ## [Unreleased]
 
+### Changed
+
+- **`OpenFile` errors name each piece once** (WSILabs/wsitools#142).
+  - **A file that isn't a slide** used to read `wsireader: <path>: wsireader:
+    unknown format`; it now reads `<path>: wsireader: unknown format`. A
+    reader's refusal reads `<path>: <reader>: …` the same way.
+  - **A file that can't be opened** used to give its path twice
+    (`wsireader: open "<path>": open <path>: …`); it now reads `wsireader:
+    open <path>: …`.
+  - Only the wording changes: `errors.Is` matches the same errors
+    (`ErrUnknownFormat`, `ErrUnsupportedFormat`, `os.ErrNotExist`, …).
+
 ## [0.92.0] — 2026-12-20
 
 ### Added

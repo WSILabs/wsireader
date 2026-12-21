@@ -104,3 +104,26 @@ func TestUnknownFormatError(t *testing.T) {
 		t.Error("format.ErrUnknownFormat is not wsireader.ErrUnknownFormat")
 	}
 }
+
+// OpenFile's errors say each piece once: the path, then the reason, with one
+// "wsireader:" (WSILabs/wsitools#142 showed "wsireader: <path>: wsireader:
+// unknown format", and a missing file's path twice).
+func TestOpenFileErrorText(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(path, []byte("not a whole-slide image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []wsireader.Backing{wsireader.BackingAuto, wsireader.BackingPread, wsireader.BackingMmap} {
+		_, err := wsireader.OpenFile(path, wsireader.WithBacking(b))
+		if want := path + ": wsireader: unknown format"; err == nil || err.Error() != want {
+			t.Errorf("backing %v, not a slide: err = %q, want %q", b, err, want)
+		}
+		missing := filepath.Join(dir, "missing.svs")
+		_, err = wsireader.OpenFile(missing, wsireader.WithBacking(b))
+		if !errors.Is(err, os.ErrNotExist) || strings.Count(err.Error(), missing) != 1 ||
+			strings.Count(err.Error(), "wsireader:") != 1 {
+			t.Errorf("backing %v, missing file: err = %q, want the path and \"wsireader:\" once each, matching os.ErrNotExist", b, err)
+		}
+	}
+}
