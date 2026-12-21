@@ -92,7 +92,9 @@ class FocalPlane:
     ----------
     offset_microns : float
         Distance from the nominal focal plane, in microns; ``0.0`` for a
-        slide without Z.
+        slide without Z. Positive is farther from the glass, toward the
+        coverslip: DICOM states the direction, and for OME-TIFF it is
+        assumed (OME gives Z no physical direction).
     """
 
     offset_microns: float

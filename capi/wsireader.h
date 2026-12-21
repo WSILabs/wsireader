@@ -259,7 +259,9 @@ typedef struct {
 /* One focal plane (z) of a pyramid. */
 typedef struct {
     uint32_t struct_size;
-    double   offset_microns;              /* distance from the nominal focal plane; 0 without Z */
+    double   offset_microns;              /* distance from the nominal focal plane; 0 without Z.
+                                             Positive is farther from the glass (toward the
+                                             coverslip): stated by DICOM, assumed for OME-TIFF */
 } wr_focal_plane_info;
 
 typedef struct {

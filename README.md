@@ -420,7 +420,11 @@ stack of 2 channels × 64 planes 0.2 µm apart). `FocalPlanes[z]` gives each
 plane's offset in µm from the nominal plane. OME marks no plane in focus,
 so the nominal plane is the middle one: `s.Default()`, the thumbnail and
 `DisplayDefaults(pyr.NominalFocalPlane)` start there. A composite combines
-the channels of one focal plane.
+the channels of one focal plane. A positive offset is farther from the
+glass, toward the coverslip. DICOM states that direction; OME gives Z none,
+so for OME-TIFF a higher Z index is assumed to be farther from the glass, as
+Bio-Formats does when it converts between DICOM and OME
+([details](./docs/formats/ometiff.md#focal-planes), #104).
 
 A DICOM Z-stack (#85; the sample is a 3DHISTECH brightfield scan of 5
 planes 1 µm apart) is read the same way, with the middle plane nominal and

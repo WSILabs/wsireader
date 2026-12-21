@@ -172,6 +172,32 @@ one Z sample we hold. Before step 5 it was refused at open.
   PhysicalSizeZ` (in µm, converted from `PhysicalSizeZUnit`): −6.2 … +6.4
   µm on retina_large, carrying the file's own float (0.19999999999999998).
   `<Plane PositionZ>` isn't read; no sample has `<Plane>` elements.
+- **Direction (#104): assumed, not stated.** wsireader takes a higher Z
+  index as farther from the glass, so offsets grow toward the coverslip,
+  the direction DICOM defines (see `FocalPlane`). OME gives Z no physical
+  direction (OME schema 2016-06):
+  - `TheZ` is an index, "numbered from 0".
+  - `PositionZ` is "the Z position of the stage", with no origin or sign.
+  - `PhysicalSizeZ` must be positive.
+  - `DimensionOrder` describes storage only.
+
+  An OME developer wrote in 2016 that "the Z origin isn't clearly defined
+  in the formal specification". The assumption matches Bio-Formats
+  (v9.0.0) converting between DICOM and OME:
+  - Its DICOM reader makes Z 0 the first focal plane of a TILED_FULL image,
+    the one nearest the glass, and sets neither `PositionZ` nor
+    `PhysicalSizeZ` for whole-slide images.
+  - Its DICOM writer writes Z 0 as the first focal plane.
+  - Its OME-TIFF reader and writer keep Z in file order and pass
+    `PositionZ` through.
+
+  So a DICOM Z-stack written to OME-TIFF in frame order keeps its offsets
+  through wsireader and Bio-Formats alike. An OME-TIFF stack stored the
+  other way, nearest the coverslip first, reads with its offsets reversed,
+  and nothing in the file says so. Bio-Formats keeps other formats' Z in
+  file order (NDPI, CZI, VSI, SCN; it reorders only BIF's near and far
+  planes), so their conversions carry the vendor's order, whose direction
+  is unknown. Which way retina_large runs is unknown.
 - **The nominal plane** is the middle one, `(SizeZ − 1) / 2` (31 of 64;
   the lower middle when `SizeZ` is even). OME marks no plane in focus, so
   this is a convention, BIF's (decided 2026-12-16): `s.Default()`, the
