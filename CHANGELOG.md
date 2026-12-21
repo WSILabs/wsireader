@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Fuzz targets for the formats opened from a path** (`tests/fuzz`):
+  `FuzzOpenDICOM`, `FuzzOpenMRXS` and `FuzzOpenDZI` write three fuzzed byte
+  strings as the format's files into a new folder, open it with `OpenFile`
+  and make every read `FuzzOpen` makes, under the same allocation limit.
+  Every slide's `Sources` must stay inside its folder. `make fuzz` takes
+  `FUZZTARGET`.
+- **The harness checks `TileInto` against `Tile`**: a buffer one byte short
+  gets `io.ErrShortBuffer`; a stored tile fits `TileMaxSize`, and a buffer
+  of that size gets `Tile`'s bytes. `Level.TileMaxSize` now documents where
+  it is an estimate (tiles wsireader builds, bare DZI tile files). Every
+  tile of the 878 levels of the local samples fits it.
+
 ### Changed
 
 - **`OpenFile` errors name each piece once** (WSILabs/wsitools#142).
