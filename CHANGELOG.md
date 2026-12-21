@@ -15,23 +15,41 @@ is archived.
 
 ## [Unreleased]
 
+## [0.93.0] — 2026-12-21
+
+### Security
+
+- **File names read from a slide stay in its folder** (#127).
+  - **Bare DZI:** the manifest's `Format` became the tiles' file
+    extension unchecked. A crafted `Format="jpeg/../../../../x"` opened,
+    and `Level.Tile` returned the bytes of a file outside the slide
+    folder. `Format` must now be ASCII letters and digits (DZI and SZI).
+  - **MRXS:** the index and data file names in `Slidedat.ini` were checked
+    to be one path element, which still let `..` and Windows device
+    names through. On Windows, `<folder>\NUL` opens the NUL device
+    (measured), so `CON` or `COM1` would open the console or a serial
+    port. Names must now also pass `filepath.IsLocal`. Every `[DATAFILE]`
+    name is checked at open, since `Slide.Sources` lists them all: an
+    unused `../Other.dat` used to be listed as a source.
+
 ### Added
 
-- **Fuzz targets for the formats opened from a path** (`tests/fuzz`):
+- **Fuzz targets for the formats opened from a path** (`tests/fuzz`, #132):
   `FuzzOpenDICOM`, `FuzzOpenMRXS` and `FuzzOpenDZI` write three fuzzed byte
   strings as the format's files into a new folder, open it with `OpenFile`
   and make every read `FuzzOpen` makes, under the same allocation limit.
   Every slide's `Sources` must stay inside its folder. `make fuzz` takes
   `FUZZTARGET`.
-- **The harness checks `TileInto` against `Tile`**: a buffer one byte short
-  gets `io.ErrShortBuffer`; a stored tile fits `TileMaxSize`, and a buffer
-  of that size gets `Tile`'s bytes. `Level.TileMaxSize` now documents where
-  it is an estimate (tiles wsireader builds, bare DZI tile files). Every
-  tile of the 878 levels of the local samples fits it.
+- **The harness checks `TileInto` against `Tile`** (#132): a buffer one
+  byte short gets `io.ErrShortBuffer`; a stored tile fits `TileMaxSize`,
+  and a buffer of that size gets `Tile`'s bytes. `Level.TileMaxSize` now
+  documents where it is an estimate (tiles wsireader builds, bare DZI
+  tile files). Every tile of the 878 levels of the local samples fits it.
 
 ### Changed
 
-- **`OpenFile` errors name each piece once** (WSILabs/wsitools#142).
+- **`OpenFile` errors name each piece once** (WSILabs/wsitools#142, #126,
+  #128).
   - **A file that isn't a slide** used to read `wsireader: <path>: wsireader:
     unknown format`; it now reads `<path>: wsireader: unknown format`. A
     reader's refusal reads `<path>: <reader>: …` the same way.
@@ -46,20 +64,8 @@ is archived.
 
 ### Fixed
 
-- **File names read from a slide stay in its folder.**
-  - **Bare DZI:** the manifest's `Format` became the tiles' file
-    extension unchecked. A crafted `Format="jpeg/../../../../x"` opened,
-    and `Level.Tile` returned the bytes of a file outside the slide
-    folder. `Format` must now be ASCII letters and digits (DZI and SZI).
-  - **MRXS:** the index and data file names in `Slidedat.ini` were checked
-    to be one path element, which still let `..` and Windows device
-    names through. On Windows, `<folder>\NUL` opens the NUL device
-    (measured), so `CON` or `COM1` would open the console or a serial
-    port. Names must now also pass `filepath.IsLocal`. Every `[DATAFILE]`
-    name is checked at open, since `Slide.Sources` lists them all: an
-    unused `../Other.dat` used to be listed as a source.
 - **Philips sparse tiles read the same through `TileInto` as through
-  `Tile`.** `Tile` serves a sparse position's blank tile with the JPEG
+  `Tile`** (#129). `Tile` serves a sparse position's blank tile with the JPEG
   tables spliced in a second time, as upstream opentile does; `TileInto`
   served it without them. On Philips-4, all 16,840 sparse tiles came back
   from `TileInto` with different bytes (4,654 against `Tile`'s 5,224).
@@ -67,18 +73,18 @@ is archived.
   covered only stored tiles, and on a level of small tiles the blank one
   can be larger (1,197 bytes against 743 on the fuzz seed). Found by a new
   fuzz check that `TileInto` matches `Tile`.
-- **DICOM `TileInto` reports a short buffer as `io.ErrShortBuffer`**, as
-  every other reader does; it returned a plain `dicom: dst too small`
-  error. Found by a new fuzz check.
-- **A level without a positive size and tile size fails at open.**
+- **DICOM `TileInto` reports a short buffer as `io.ErrShortBuffer`**
+  (#130), as every other reader does; it returned a plain `dicom: dst too
+  small` error. Found by a new fuzz check.
+- **A level without a positive size and tile size fails at open** (#131).
   Every read divides by the tile size: a DICOM instance with `Columns` 0
   opened, and `ReadRegion` panicked dividing by zero (found by the new DICOM
   fuzz target). The check is in the Slide's own structure checks, so it
   covers every format; the error wraps `ErrUnsupportedFormat` and names
   the level. Every local sample opens as before.
-- **A DICOM file can't make the parser allocate more than it holds.** The
-  dataset parser allocates each value at its declared length before
-  reading it, and the header walk checked only top-level lengths: an
+- **A DICOM file can't make the parser allocate more than it holds**
+  (#133). The dataset parser allocates each value at its declared length
+  before reading it, and the header walk checked only top-level lengths: an
   element inside a defined-length sequence could declare up to 4 GB (a
   6 KB fuzzed file allocated 32 MB). The walk now descends into
   defined-length sequences and items and checks every length against its

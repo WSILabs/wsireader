@@ -559,6 +559,41 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       `PhysicalSizeZ`) before trusting it as the reference.
     - Commit before mutation tests: `git checkout` of a mutated file
       discards uncommitted work too.
+- **v0.93.0 (2026-12-21):** **fuzzing the path formats, and what it found**
+  (#126–#133).
+  - **Fuzz targets:** `FuzzOpenDICOM`, `FuzzOpenMRXS` and `FuzzOpenDZI`
+    take three fuzzed byte strings, write them as the format's files into
+    a new folder and open it with `OpenFile`. Seeds live in
+    `tests/fuzz/testdata/seeds/<format>/<seed>/`. `make fuzz` takes
+    `FUZZTARGET`.
+  - **The `TileInto` contract (#132):** a buffer one byte short gets
+    `io.ErrShortBuffer`; a stored tile (one `TileLocation` reports) fits
+    `TileMaxSize`; a tile wsireader builds, or a bare DZI tile file, may
+    outgrow that estimate. Before choosing it, every tile of the 878
+    levels of the local samples was read: all fit.
+  - **Found and fixed:**
+    - #127, security: a bare DZI `Format` could name any file
+      (`Level.Tile` read it). MRXS names now pass `filepath.IsLocal`:
+      on Windows, `<folder>\NUL` opens the device (measured).
+    - #129: Philips sparse tiles. `TileInto` served different bytes from
+      `Tile` on all 16,840 of Philips-4's, and `TileMaxSize` didn't count
+      the blank tile.
+    - #130: DICOM `TileInto` didn't return `io.ErrShortBuffer`.
+    - #131: a DICOM `Columns` 0 divided by zero; `buildNavigation` now
+      refuses a nonpositive level size or tile size for every format.
+    - #133: `WSILabs/dicom` allocates each value at its declared length
+      before reading it, and the header walk skipped defined-length
+      sequences whole (a 6 KB file allocated 32 MB). The walk now checks
+      every nested length. The fork is unchanged: it's a tracking fork
+      for wsitools' writer.
+    - #126/#128: error messages that named the path or the reader twice.
+  - **Lessons:**
+    - Hash gates hash `Tile`, so a `TileInto` that disagreed with `Tile`
+      on real data went unseen. Check that equivalent APIs agree.
+    - A parser library can allocate before it reads. Check every length
+      it will see, nested ones included, not just the top level.
+    - A new fuzz target starts slowly (1–9 inputs/s) while Go minimizes
+      each new coverage input; the DICOM finds came in 2–4 minutes anyway.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
