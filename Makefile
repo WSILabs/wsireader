@@ -16,12 +16,13 @@ vet:
 
 FUZZTIME ?= 10m
 FUZZPARALLEL ?= 2
+FUZZTARGET ?= FuzzOpen
 
-fuzz: ## Fuzz Open and the reads (tests/fuzz) for FUZZTIME with FUZZPARALLEL workers
-	go test ./tests/fuzz -run '^$$' -fuzz FuzzOpen -fuzztime $(FUZZTIME) -fuzzminimizetime 5s -parallel $(FUZZPARALLEL)
+fuzz: ## Fuzz FUZZTARGET (FuzzOpen, FuzzOpenDICOM, FuzzOpenMRXS or FuzzOpenDZI in tests/fuzz) for FUZZTIME with FUZZPARALLEL workers
+	go test ./tests/fuzz -run '^$$' -fuzz '^$(FUZZTARGET)$$' -fuzztime $(FUZZTIME) -fuzzminimizetime 5s -parallel $(FUZZPARALLEL)
 
 fuzz-seeds: ## Rewrite tests/fuzz/testdata/seeds from the format packages' TestFuzzSeeds
-	WSIREADER_FUZZ_SEEDS=$(PWD)/tests/fuzz/testdata/seeds go test ./formats/... -run TestFuzzSeeds -count=1
+	WSIREADER_FUZZ_SEEDS=$(PWD)/tests/fuzz/testdata/seeds go test ./formats/... ./internal/dicom -run TestFuzzSeeds -count=1
 
 bench:
 	NDPI_BENCH_SLIDE=$(PWD)/sample_files/ndpi/CMU-1.ndpi \

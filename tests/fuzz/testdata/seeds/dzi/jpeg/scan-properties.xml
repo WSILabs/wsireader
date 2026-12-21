@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<image xmlns="http://www.pathozoom.com/SZI" date="2024-01-01" version="1.0">
+  <properties>
+    <property><name>ObjectiveMagnification</name><value>20</value></property>
+    <property><name>MicronsPerPixel</name><value>0.5</value></property>
+  </properties>
+</image>

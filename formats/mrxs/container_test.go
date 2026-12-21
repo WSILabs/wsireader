@@ -4,13 +4,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 // synthSlide describes a tiny synthetic MIRAX slide: an 8×4 image grid in
@@ -23,6 +26,7 @@ type synthSlide struct {
 	dataID     string // SLIDE_ID written into the data file header
 	skipPosRec bool   // write no position record
 	badImage   bool   // point the last image past the data file's end
+	pictures   bool   // store JPEG pictures (images 100×80, label 30×20), not text
 }
 
 func newSynthSlide() *synthSlide {
@@ -75,13 +79,21 @@ func (s *synthSlide) write(t *testing.T, dir string) string {
 	}
 	var hier [][]uint32
 	for _, im := range s.images {
-		r := blob([]byte(fmt.Sprintf("image %d", im)))
+		b := []byte(fmt.Sprintf("image %d", im))
+		if s.pictures {
+			b = testutil.JPEG(t, 100, 80, im*13)
+		}
+		r := blob(b)
 		hier = append(hier, []uint32{uint32(im), r[0], r[1], 0})
 	}
 	if s.badImage {
 		hier[len(hier)-1][1] = 1 << 30
 	}
-	label := blob([]byte("label"))
+	labelBytes := []byte("label")
+	if s.pictures {
+		labelBytes = testutil.JPEG(t, 30, 20, 3)
+	}
+	label := blob(labelBytes)
 	var posBytes []byte
 	for _, p := range s.positions {
 		f := byte(0)
@@ -106,8 +118,8 @@ func (s *synthSlide) write(t *testing.T, dir string) string {
 	ini.WriteString("\xEF\xBB\xBF")
 	for _, sec := range []string{"GENERAL", "HIERARCHICAL", "DATAFILE", "L0", "BC"} {
 		fmt.Fprintf(&ini, "[%s]\r\n", sec)
-		for k, v := range s.ini[sec] {
-			fmt.Fprintf(&ini, "%s = %s\r\n", k, v)
+		for _, k := range slices.Sorted(maps.Keys(s.ini[sec])) {
+			fmt.Fprintf(&ini, "%s = %s\r\n", k, s.ini[sec][k])
 		}
 	}
 	os.WriteFile(filepath.Join(folder, "Slidedat.ini"), []byte(ini.String()), 0o644)
