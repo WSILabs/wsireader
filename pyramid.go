@@ -86,6 +86,18 @@ type Pyramid struct {
 	// (in-focus) plane: 0 for a slide without Z.
 	NominalFocalPlane int
 
+	// FocalPlaneSpacingUnknown reports focal planes whose order the file
+	// gives but not their spacing: every FocalPlane's OffsetMicrons is then
+	// 0 and means nothing, and planes are told apart by index only. A
+	// consumer that needs distances (a DICOM writer's Spacing Between
+	// Slices) must not take the offsets as measured. False when the
+	// spacing is known, and for a pyramid with one focal plane.
+	//
+	// OME-TIFF: a Z-stack without PhysicalSizeZ, which the schema makes
+	// optional and Bio-Formats omits when it converts a DICOM Z-stack
+	// (#125). Other formats refuse a Z-stack without spacing.
+	FocalPlaneSpacingUnknown bool
+
 	// ExtendedDepthOfField reports an extended-depth-of-field (EDF) image:
 	// one the scanner combined from several focal planes. A DICOM series
 	// may store an EDF pyramid beside a Z-stack of the same slide; the

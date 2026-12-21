@@ -429,9 +429,9 @@ Bio-Formats does when it converts between DICOM and OME
 A brightfield OME-TIFF Z-stack, one RGB image per focal plane, opens the
 same way with one RGB plane per focal plane (#122; the sample is
 Bio-Formats' OME-TIFF of the DICOM Z-stack below). `PhysicalSizeZ` gives
-the spacing. Bio-Formats writes none when it converts DICOM, and an
-OME-TIFF Z-stack without one is refused, since its offsets would be
-unknown.
+the spacing. Bio-Formats writes none when it converts DICOM: an OME-TIFF
+Z-stack without one opens with `Pyramid.FocalPlaneSpacingUnknown` set and
+every offset 0, so tell its planes apart by `Z` (#125).
 
 A DICOM Z-stack (#85; the sample is a 3DHISTECH brightfield scan of 5
 planes 1 µm apart) is read the same way, with the middle plane nominal and

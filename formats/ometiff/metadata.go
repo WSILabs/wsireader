@@ -55,8 +55,12 @@ type OMEImage struct {
 	// PhysicalSizeZ is the distance between focal planes, in microns
 	// (converted from PhysicalSizeZUnit); 0 when absent (#42 step 5).
 	// PhysicalSizeZUnit is the unit as the file gives it.
-	PhysicalSizeZ     float64
-	PhysicalSizeZUnit string
+	// PhysicalSizeZGiven reports whether the file gives PhysicalSizeZ at
+	// all: the schema makes it optional, and Bio-Formats writes none when
+	// it converts a DICOM Z-stack (#125).
+	PhysicalSizeZ      float64
+	PhysicalSizeZUnit  string
+	PhysicalSizeZGiven bool
 
 	SizeX int
 	SizeY int
@@ -255,8 +259,9 @@ func parseOMEMetadata(xmlStr string) (OMEMetadata, error) {
 			PhysicalSizeY:       im.Pixels.PhysicalSizeY,
 			PhysicalSizeXUnit:   im.Pixels.PhysicalSizeXUnit,
 			PhysicalSizeYUnit:   im.Pixels.PhysicalSizeYUnit,
-			PhysicalSizeZ:       convertToMicrons(im.Pixels.PhysicalSizeZ, im.Pixels.PhysicalSizeZUnit),
+			PhysicalSizeZ:       convertToMicrons(deref(im.Pixels.PhysicalSizeZ), im.Pixels.PhysicalSizeZUnit),
 			PhysicalSizeZUnit:   im.Pixels.PhysicalSizeZUnit,
+			PhysicalSizeZGiven:  im.Pixels.PhysicalSizeZ != nil,
 			SizeX:               im.Pixels.SizeX,
 			SizeY:               im.Pixels.SizeY,
 			SizeZ:               im.Pixels.SizeZ,
@@ -365,7 +370,7 @@ type omePixels struct {
 	PhysicalSizeY     float64       `xml:"PhysicalSizeY,attr"`
 	PhysicalSizeXUnit string        `xml:"PhysicalSizeXUnit,attr"`
 	PhysicalSizeYUnit string        `xml:"PhysicalSizeYUnit,attr"`
-	PhysicalSizeZ     float64       `xml:"PhysicalSizeZ,attr"`
+	PhysicalSizeZ     *float64      `xml:"PhysicalSizeZ,attr"` // nil when absent
 	PhysicalSizeZUnit string        `xml:"PhysicalSizeZUnit,attr"`
 	SizeX             int           `xml:"SizeX,attr"`
 	SizeY             int           `xml:"SizeY,attr"`
@@ -565,6 +570,14 @@ func resolveInstrument(om OMEMetadata, refID string) (OMEInstrument, bool) {
 // U+03BC (GREEK SMALL LETTER MU) instead. We handle both, plus the
 // ASCII "u" alias and the long-form spellings, since OME-XML files in
 // the wild are inconsistent here.
+// deref is *p, or 0 when p is nil.
+func deref(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 func convertToMicrons(v float64, unit string) float64 {
 	if v == 0 {
 		return 0

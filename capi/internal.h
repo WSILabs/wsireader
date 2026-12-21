@@ -159,9 +159,13 @@ _Static_assert(offsetof(wr_slide_info, slide_rotation) >= sizeof(wr__slide_info_
 _Static_assert(offsetof(wr_pyramid_info, edf_focal_planes) >=
                    offsetof(wr_pyramid_info, extended_depth_of_field) + sizeof(int32_t),
                "wr_pyramid_info 2.4 fields inside the 2.2 layout");
-_Static_assert(sizeof(wr_pyramid_info) ==
+
+/* Field appended in API 2.6: where the 2.4 layout ended (it had no tail
+ * padding). 2.6 ends with 4 bytes of tail padding, so a later field starts
+ * at sizeof(wr_pyramid_info) of 2.6, not in that padding. */
+_Static_assert(offsetof(wr_pyramid_info, focal_plane_spacing_unknown) ==
                    offsetof(wr_pyramid_info, edf_focal_plane_spacing_microns) + sizeof(double),
-               "wr_pyramid_info 2.4 has tail padding");
+               "wr_pyramid_info 2.6 field not where the 2.4 layout ended");
 
 /* The public structs only ever grow: each keeps its first layout (2.0, or
  * the version that added it) as a prefix. */

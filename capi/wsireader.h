@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 5
+#define WR_API_VERSION_MINOR 6
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -234,6 +234,12 @@ typedef struct {
      * focal_plane_count). */
     int32_t  edf_focal_planes;
     double   edf_focal_plane_spacing_microns;
+    /* Since API 2.6: 1 when the file gives the focal planes' order but not
+     * their spacing: every wr_focal_plane_info.offset_microns is then 0 and
+     * means nothing, and planes are told apart by z only (OME-TIFF without
+     * PhysicalSizeZ). 0 when the spacing is known, and with one focal
+     * plane. */
+    int32_t  focal_plane_spacing_unknown;
 } wr_pyramid_info;
 
 /* One channel of a pyramid: the RGB samples of a brightfield slide, or one

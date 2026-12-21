@@ -140,8 +140,10 @@ func imagePlanes(m OMEImage, i, spp, c, z, t int, rootUUID string, ndirs int) ([
 	// Focal plane offsets come from PhysicalSizeZ: retina_large, the one Z
 	// sample, gives it (in µm) and no <Plane PositionZ>. A unit
 	// convertToMicrons doesn't know (pixel, Å, …) would be taken as µm, so
-	// it is refused here rather than give wrong offsets.
-	if z > 1 {
+	// it is refused here rather than give wrong offsets. Without the
+	// attribute the planes open with their spacing unknown (#125); a value
+	// the file gives must be usable.
+	if z > 1 && m.PhysicalSizeZGiven {
 		switch _, known := toMicrons(1, m.PhysicalSizeZUnit); {
 		case !(m.PhysicalSizeZ > 0) || math.IsInf(m.PhysicalSizeZ, 0):
 			parts = append(parts, fmt.Sprintf("%d focal planes without a finite, positive PhysicalSizeZ: not supported until a sample needs it (#42)", z))
@@ -222,15 +224,22 @@ func planeMissing(c, z, ci, zi int) string {
 func nominalFocalPlane(z int) int { return (z - 1) / 2 }
 
 // focalPlanes lists an Image's z focal planes, each PhysicalSizeZ from the
-// next, offset from the nominal plane.
+// next, offset from the nominal plane. Without PhysicalSizeZ every offset
+// is 0 and the pyramid's FocalPlaneSpacingUnknown says so (#125).
 func focalPlanes(m OMEImage, z int) []wsireader.FocalPlane {
 	nominal := nominalFocalPlane(z)
 	out := make([]wsireader.FocalPlane, z)
+	if !m.PhysicalSizeZGiven {
+		return out
+	}
 	for zi := range out {
 		out[zi].OffsetMicrons = float64(zi-nominal) * m.PhysicalSizeZ
 	}
 	return out
 }
+
+// spacingUnknown reports focal planes whose spacing the file doesn't give.
+func spacingUnknown(m OMEImage, z int) bool { return z > 1 && !m.PhysicalSizeZGiven }
 
 // uuidKey normalizes a UUID for comparison, as tifffile does.
 func uuidKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

@@ -171,6 +171,22 @@ func testPyramidEDFProvenance(s uint64, pyramid int32) (n int, spacing float64, 
 		int(old.edf_focal_planes), float64(old.edf_focal_plane_spacing_microns), int(st)
 }
 
+// testPyramidSpacingUnknown is wr_pyramid_info_get's
+// focal_plane_spacing_unknown (API 2.6), and what a 2.4-sized struct
+// (ending at edf_focal_plane_spacing_microns) gets: untouched.
+func testPyramidSpacingUnknown(s uint64, pyramid int32) (unknown, old, status int) {
+	v := C.wr_pyramid_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_pyramid_info{}))}
+	st := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &v)
+	o := C.wr_pyramid_info{
+		struct_size:                 C.uint32_t(unsafe.Offsetof(v.focal_plane_spacing_unknown)),
+		focal_plane_spacing_unknown: 7,
+	}
+	if st2 := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &o); st2 != statusOK {
+		return 0, 0, int(st2)
+	}
+	return int(v.focal_plane_spacing_unknown), int(o.focal_plane_spacing_unknown), int(st)
+}
+
 // testFocalPlaneInfo is wr_focal_plane_info_get's offset.
 func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int) {
 	v := C.wr_focal_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_focal_plane_info{}))}

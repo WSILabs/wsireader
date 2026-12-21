@@ -58,9 +58,12 @@ type jsonPyramid struct {
 	ExtendedDepthOfField bool `json:"extended_depth_of_field"`
 	// EDFFocalPlanes, EDFFocalPlaneSpacingMicrons: how an EDF image was
 	// made, 0 when unknown (API 2.4).
-	EDFFocalPlanes              int                `json:"edf_focal_planes"`
-	EDFFocalPlaneSpacingMicrons float64            `json:"edf_focal_plane_spacing_microns"`
-	Levels                      []jsonPyramidLevel `json:"levels"`
+	EDFFocalPlanes              int     `json:"edf_focal_planes"`
+	EDFFocalPlaneSpacingMicrons float64 `json:"edf_focal_plane_spacing_microns"`
+	// FocalPlaneSpacingUnknown: the focal planes' order is known but not
+	// their spacing; every offset is then 0 (API 2.6).
+	FocalPlaneSpacingUnknown bool               `json:"focal_plane_spacing_unknown"`
+	Levels                   []jsonPyramidLevel `json:"levels"`
 }
 
 type jsonScanner struct {
@@ -204,6 +207,7 @@ func pyramidJSON(pyr *wsireader.Pyramid) (jsonPyramid, error) {
 
 		EDFFocalPlanes:              pyr.EDFFocalPlanes,
 		EDFFocalPlaneSpacingMicrons: pyr.EDFFocalPlaneSpacingMicrons,
+		FocalPlaneSpacingUnknown:    pyr.FocalPlaneSpacingUnknown,
 	}
 	for _, ch := range pyr.Channels {
 		jc := jsonChannel{

@@ -133,7 +133,7 @@ func TestPyramidJSON(t *testing.T) {
 	}
 	for k, want := range map[string]any{
 		"index": float64(1), "name": "fluo", "nominal_focal_plane": float64(1), "extended_depth_of_field": true,
-		"edf_focal_planes": float64(5), "edf_focal_plane_spacing_microns": 0.5,
+		"edf_focal_planes": float64(5), "edf_focal_plane_spacing_microns": 0.5, "focal_plane_spacing_unknown": false,
 		"channels": []any{
 			map[string]any{"name": "DAPI", "samples": float64(1), "bits_stored": float64(12),
 				"color": []any{float64(0), float64(0), float64(255)}, "component": float64(-1),
