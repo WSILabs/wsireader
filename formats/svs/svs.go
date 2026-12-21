@@ -23,7 +23,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("svs", matchSVS, openSVS)
+	format.Register(wsireader.FormatSVS, matchSVS, openSVS)
 }
 
 // aperioPrefix is the literal prefix on the ImageDescription tag of Aperio SVS

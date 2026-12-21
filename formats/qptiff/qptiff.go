@@ -35,7 +35,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("qptiff", matchQPTIFF, openQPTIFF)
+	format.Register(wsireader.FormatQPTIFF, matchQPTIFF, openQPTIFF)
 }
 
 // softwarePrefix starts the Software tag of every QPTIFF directory (the

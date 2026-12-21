@@ -33,7 +33,7 @@ import (
 var _ format.Reader = (*Tiler)(nil)
 
 func init() {
-	format.Register("bif", matchBIF, openBIF)
+	format.Register(wsireader.FormatBIF, matchBIF, openBIF)
 }
 
 // matchBIF returns nil iff r is a BIF file (BigTIFF with at least one

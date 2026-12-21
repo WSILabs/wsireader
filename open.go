@@ -99,6 +99,18 @@ func SetMRXSPathOpenHookBacking(fn func(path string, b Backing) (any, error)) {
 	mrxsPathOpenHook = fn
 }
 
+// registeredFormatsHook is set by internal/format's bridge, like openAnyHook.
+// It lists the formats Open dispatches to, in order: the main registry, then
+// the fallbacks.
+var registeredFormatsHook func() (main, fallback []Format)
+
+// SetRegisteredFormatsHook registers the function [Formats] lists the
+// byte-dispatched formats with. Called once from internal/format's init()
+// via a bridge file; not for callers.
+func SetRegisteredFormatsHook(fn func() (main, fallback []Format)) {
+	registeredFormatsHook = fn
+}
+
 // SetOpenAnyHook registers the format dispatch function. Called once from
 // internal/format's init() via a bridge file. Must be called before any
 // Open/OpenFile call. Not safe for concurrent use during setup.

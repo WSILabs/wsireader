@@ -3,10 +3,12 @@ package format
 import (
 	"io"
 	"sync"
+
+	"github.com/wsilabs/wsireader"
 )
 
 type entry struct {
-	name   string
+	format wsireader.Format
 	match  Match
 	opener Opener
 }
@@ -20,20 +22,34 @@ var (
 // Register adds a format to the global registry. Called from each
 // format package's init() function. Registration order matters:
 // OpenAny dispatches in registration order; first Match wins.
-func Register(name string, match Match, opener Opener) {
+func Register(f wsireader.Format, match Match, opener Opener) {
 	regMu.Lock()
 	defer regMu.Unlock()
-	reg = append(reg, entry{name: name, match: match, opener: opener})
+	reg = append(reg, entry{format: f, match: match, opener: opener})
 }
 
 // RegisterFallback adds a format to the fallback registry. Fallback
 // formats are only considered by OpenAny when no main-registry format
 // matches. Use this for catch-all detectors (e.g. generic-tiff) that
 // must not shadow more-specific formats regardless of import order.
-func RegisterFallback(name string, match Match, opener Opener) {
+func RegisterFallback(f wsireader.Format, match Match, opener Opener) {
 	regMu.Lock()
 	defer regMu.Unlock()
-	regFallback = append(regFallback, entry{name: name, match: match, opener: opener})
+	regFallback = append(regFallback, entry{format: f, match: match, opener: opener})
+}
+
+// registered lists the registered formats in the order OpenAny tries them:
+// the main registry, then the fallbacks.
+func registered() (main, fallback []wsireader.Format) {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	for _, e := range reg {
+		main = append(main, e.format)
+	}
+	for _, e := range regFallback {
+		fallback = append(fallback, e.format)
+	}
+	return main, fallback
 }
 
 // OpenAny probes registered formats in registration order. The first

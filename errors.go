@@ -17,6 +17,13 @@ var (
 	ErrImageIndexOutOfRange   = errors.New("wsireader: image index out of range")
 	ErrInvalidTIFF            = errors.New("wsireader: invalid TIFF structure")
 
+	// ErrUnknownFormat is returned by Open and OpenFile when no format this
+	// build reads claims the input (see [Formats]). It also matches
+	// ErrUnsupportedFormat, which formats return when they recognize a file
+	// but refuse it, so errors.Is(err, ErrUnsupportedFormat) still catches
+	// every file that can't be opened. Exported in v0.91 (#109).
+	ErrUnknownFormat error = unknownFormatError{}
+
 	// ErrPyramidOutOfRange is returned by Slide.Pyramid when the index is
 	// past the slide's pyramids.
 	ErrPyramidOutOfRange = errors.New("wsireader: pyramid index out of range")
@@ -153,3 +160,11 @@ func (e *TileError) Error() string {
 }
 
 func (e *TileError) Unwrap() error { return e.Err }
+
+// unknownFormatError is ErrUnknownFormat's type: its own sentinel that also
+// matches ErrUnsupportedFormat under errors.Is.
+type unknownFormatError struct{}
+
+func (unknownFormatError) Error() string { return "wsireader: unknown format" }
+
+func (unknownFormatError) Is(target error) bool { return target == ErrUnsupportedFormat }

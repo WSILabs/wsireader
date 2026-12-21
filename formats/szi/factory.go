@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/format"
 )
 
@@ -11,7 +12,7 @@ import (
 var _ format.Reader = (*Tiler)(nil)
 
 func init() {
-	format.Register("szi", matchSZI, openSZIFormat)
+	format.Register(wsireader.FormatSZI, matchSZI, openSZIFormat)
 }
 
 // matchSZI returns nil iff r looks like an SZI file (ZIP local-file-

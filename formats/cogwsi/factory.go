@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/cog"
 	"github.com/wsilabs/wsireader/internal/format"
 	"github.com/wsilabs/wsireader/internal/tiff"
@@ -14,7 +15,7 @@ import (
 var _ format.Reader = (*Tiler)(nil)
 
 func init() {
-	format.Register("cogwsi", matchCOGWSI, openCOGWSIFormat)
+	format.Register(wsireader.FormatCOGWSI, matchCOGWSI, openCOGWSIFormat)
 }
 
 // matchCOGWSI returns nil iff r is a COG-WSI file (TIFF with a ghost
