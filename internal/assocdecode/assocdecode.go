@@ -9,6 +9,7 @@ package assocdecode
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/internal/boxhalve"
+	"github.com/wsilabs/wsireader/internal/jpeg"
 )
 
 // ViaCodec decodes faithful, standalone image-codec bytes (JPEG, JPEG 2000,
@@ -30,7 +32,21 @@ import (
 // images, e.g. IFE IMAGE_ENCODING_PNG=1 (opentile-go#74), and works under nocgo.
 // BMP (CompressionBMP, MIRAX BMP24 tiles) is decoded the same way, by
 // decodeBMP.
-func ViaCodec(comp wsireader.Compression, data []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
+//
+// size is the image's size as its file declares it outside the codestream
+// (an associated image's Size, a tile's extent). A decoder allocates the
+// size the codestream's own header declares, so a codestream claiming far
+// more is refused before decoding: a 790-byte JPEG in a 48×32 BIF overview
+// declared about 3 million pixels, and JPEG allows 65535×65535 (13 GB).
+// See fitsDeclared for the margin. JPEG, PNG and JPEG 2000 / HTJ2K headers
+// are read; other codecs are decoded unchecked.
+func ViaCodec(comp wsireader.Compression, data []byte, size wsireader.Size, opts decoder.DecodeOptions) (*decoder.Image, error) {
+	if w, h, ok, err := codestreamSize(comp, data); err != nil {
+		return nil, fmt.Errorf("assocdecode: %s header: %w", comp, err)
+	} else if ok && !fitsDeclared(w, h, size) {
+		return nil, fmt.Errorf("assocdecode: the %s codestream declares %d×%d, more than its image's %d×%d allows: %w",
+			comp, w, h, size.W, size.H, decoder.ErrDestinationSize)
+	}
 	switch comp {
 	case wsireader.CompressionPNG:
 		return decodePNG(data, opts)
@@ -45,6 +61,67 @@ func ViaCodec(comp wsireader.Compression, data []byte, opts decoder.DecodeOption
 	d := fac.New()
 	defer d.Close()
 	return d.Decode(data, opts)
+}
+
+// fitsDeclared reports whether a codestream of w×h fits an image declared
+// as size: each side at most twice the declared one, or the declared one
+// plus 1024, whichever is larger. A codestream may be padded past its
+// image: Leica SCN stores a 101×291 overview in a 512×512 tile (the only
+// mismatch among the 92 JPEG and PNG associated images of the local
+// samples, measured 2026-12-21).
+func fitsDeclared(w, h int, size wsireader.Size) bool {
+	limit := func(d int) int {
+		d = max(d, 0)
+		return max(2*d, d+1024)
+	}
+	return w <= limit(size.W) && h <= limit(size.H)
+}
+
+// codestreamSize reads the image size a codestream's header declares, for
+// JPEG (its first SOF of any kind), PNG (IHDR) and JPEG 2000 / HTJ2K (SIZ);
+// ok is false for other codecs. An error means the header can't be read,
+// which the decoder would fail on too.
+func codestreamSize(comp wsireader.Compression, data []byte) (w, h int, ok bool, err error) {
+	switch comp {
+	case wsireader.CompressionJPEG:
+		for seg, err := range jpeg.Scan(bytes.NewReader(data)) {
+			if err != nil {
+				return 0, 0, false, err
+			}
+			switch m := seg.Marker; {
+			case m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC:
+				sof, err := jpeg.ParseSOF(seg.Payload)
+				if err != nil {
+					return 0, 0, false, err
+				}
+				return int(sof.Width), int(sof.Height), true, nil
+			case m == jpeg.SOS:
+				return 0, 0, false, fmt.Errorf("no SOF before SOS")
+			}
+		}
+		return 0, 0, false, fmt.Errorf("no SOF")
+	case wsireader.CompressionPNG:
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return 0, 0, false, err
+		}
+		return cfg.Width, cfg.Height, true, nil
+	case wsireader.CompressionJP2K, wsireader.CompressionHTJ2K:
+		// SOC then SIZ: Lsiz, Rsiz, Xsiz, Ysiz, XOsiz, YOsiz (PS15444-1
+		// A.5.1), whether the codestream stands alone or sits in a JP2 box.
+		i := bytes.Index(data, []byte{0xFF, 0x4F, 0xFF, 0x51})
+		if i < 0 || len(data) < i+4+2+2+16 {
+			return 0, 0, false, fmt.Errorf("no SIZ marker")
+		}
+		p := data[i+8:]
+		be := binary.BigEndian
+		xs, ys, xo, yo := int64(be.Uint32(p)), int64(be.Uint32(p[4:])), int64(be.Uint32(p[8:])), int64(be.Uint32(p[12:]))
+		if xo > xs || yo > ys {
+			return 0, 0, false, fmt.Errorf("SIZ offset (%d, %d) past the size (%d, %d)", xo, yo, xs, ys)
+		}
+		return int(xs - xo), int(ys - yo), true, nil
+	}
+	return 0, 0, false, nil
 }
 
 // decodePNG decodes PNG bytes via image/png into a decoder.Image in the

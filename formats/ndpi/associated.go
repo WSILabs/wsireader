@@ -76,7 +76,7 @@ func (o *overviewImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, erro
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(o.compression, data, opts)
+	return assocdecode.ViaCodec(o.compression, data, o.size, opts)
 }
 
 func (o *overviewImage) Bytes() ([]byte, error) {
@@ -154,7 +154,7 @@ func (l *labelImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) 
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(l.overview.compression, data, opts)
+	return assocdecode.ViaCodec(l.overview.compression, data, l.overview.size, opts)
 }
 
 func (l *labelImage) Bytes() ([]byte, error) {

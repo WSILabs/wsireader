@@ -125,7 +125,7 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(a.comp, b, opts)
+	return assocdecode.ViaCodec(a.comp, b, a.Size(), opts)
 }
 
 // Encoding: not a TIFF strip image.

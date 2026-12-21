@@ -304,7 +304,7 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(tl.comp, b, opts)
+	return assocdecode.ViaCodec(tl.comp, b, wsireader.Size{W: tl.zl.imageW, H: tl.zl.imageH}, opts)
 }
 
 // The compositing layout: one unit per camera piece, addressed as

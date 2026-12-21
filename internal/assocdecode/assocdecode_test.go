@@ -33,7 +33,7 @@ func TestViaCodecPNG(t *testing.T) {
 	data := makePNG(t, 8, 6, color.RGBA{R: 10, G: 20, B: 30, A: 255})
 
 	t.Run("RGB", func(t *testing.T) {
-		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.RGB8})
+		img, err := ViaCodec(wsireader.CompressionPNG, data, wsireader.Size{}, decoder.DecodeOptions{Format: decoder.RGB8})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +49,7 @@ func TestViaCodecPNG(t *testing.T) {
 	})
 
 	t.Run("RGBA keeps alpha", func(t *testing.T) {
-		img, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Format: decoder.RGBA8})
+		img, err := ViaCodec(wsireader.CompressionPNG, data, wsireader.Size{}, decoder.DecodeOptions{Format: decoder.RGBA8})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +59,7 @@ func TestViaCodecPNG(t *testing.T) {
 	})
 
 	t.Run("scale 2 downsamples", func(t *testing.T) {
-		img, err := ViaCodec(wsireader.CompressionPNG, makePNG(t, 8, 8, color.RGBA{R: 200, A: 255}), decoder.DecodeOptions{Scale: 2})
+		img, err := ViaCodec(wsireader.CompressionPNG, makePNG(t, 8, 8, color.RGBA{R: 200, A: 255}), wsireader.Size{}, decoder.DecodeOptions{Scale: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,13 +69,13 @@ func TestViaCodecPNG(t *testing.T) {
 	})
 
 	t.Run("unsupported scale", func(t *testing.T) {
-		if _, err := ViaCodec(wsireader.CompressionPNG, data, decoder.DecodeOptions{Scale: 3}); !errors.Is(err, decoder.ErrUnsupportedScale) {
+		if _, err := ViaCodec(wsireader.CompressionPNG, data, wsireader.Size{}, decoder.DecodeOptions{Scale: 3}); !errors.Is(err, decoder.ErrUnsupportedScale) {
 			t.Errorf("scale=3 err = %v, want ErrUnsupportedScale", err)
 		}
 	})
 
 	t.Run("garbage bytes error", func(t *testing.T) {
-		if _, err := ViaCodec(wsireader.CompressionPNG, []byte("not a png"), decoder.DecodeOptions{}); err == nil {
+		if _, err := ViaCodec(wsireader.CompressionPNG, []byte("not a png"), wsireader.Size{}, decoder.DecodeOptions{}); err == nil {
 			t.Error("want error decoding non-PNG bytes")
 		}
 	})

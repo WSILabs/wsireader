@@ -229,7 +229,7 @@ func (t *Tiler) ImageDecodedTile(image, level, tx, ty int, opts decoder.DecodeOp
 	if err != nil {
 		return nil, err
 	}
-	return assocdecode.ViaCodec(lvl.Compression, raw, opts)
+	return assocdecode.ViaCodec(lvl.Compression, raw, tileExtent(lvl), opts)
 }
 
 // TileOrigin returns the content cell's top-left in level pixels for (level, col, row).
@@ -290,4 +290,11 @@ func (t *Tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 		return func(yield func(wsireader.Point, wsireader.TileResult) bool) {}
 	}
 	return eng.Tiles(ctx)
+}
+
+// tileExtent is the most pixels a tile of lvl holds: its tile size plus the
+// overlap on both sides. A tile's codestream may not declare much more
+// (assocdecode.ViaCodec).
+func tileExtent(lvl wsireader.Level) wsireader.Size {
+	return wsireader.Size{W: lvl.TileSize.W + 2*lvl.TileOverlap.X, H: lvl.TileSize.H + 2*lvl.TileOverlap.Y}
 }

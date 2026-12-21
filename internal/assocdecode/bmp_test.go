@@ -47,7 +47,7 @@ func TestDecodeBMP(t *testing.T) {
 	}{{24, false}, {24, true}, {32, false}, {32, true}} {
 		const w, h = 5, 3 // 15-byte rows pad to 16 at 24 bits
 		for _, f := range []decoder.PixelFormat{decoder.RGB8, decoder.RGBA8} {
-			img, err := ViaCodec(wsireader.CompressionBMP, makeBMP(w, h, c.bpp, c.topDown), decoder.DecodeOptions{Format: f})
+			img, err := ViaCodec(wsireader.CompressionBMP, makeBMP(w, h, c.bpp, c.topDown), wsireader.Size{}, decoder.DecodeOptions{Format: f})
 			if err != nil {
 				t.Fatalf("%d-bit top-down %v: %v", c.bpp, c.topDown, err)
 			}
@@ -66,7 +66,7 @@ func TestDecodeBMP(t *testing.T) {
 		}
 	}
 	// Scale halves like the PNG path.
-	img, err := ViaCodec(wsireader.CompressionBMP, makeBMP(8, 4, 24, false), decoder.DecodeOptions{Scale: 2})
+	img, err := ViaCodec(wsireader.CompressionBMP, makeBMP(8, 4, 24, false), wsireader.Size{}, decoder.DecodeOptions{Scale: 2})
 	if err != nil || img.Width != 4 || img.Height != 2 {
 		t.Errorf("scale 2: %v, %v", img, err)
 	}
@@ -88,7 +88,7 @@ func TestDecodeBMPRefuses(t *testing.T) {
 		"truncated":     good[:len(good)-1],
 		"zero width":    mut(func(b []byte) { binary.LittleEndian.PutUint32(b[18:], 0) }),
 	} {
-		if _, err := ViaCodec(wsireader.CompressionBMP, b, decoder.DecodeOptions{}); !errors.Is(err, errBMP) {
+		if _, err := ViaCodec(wsireader.CompressionBMP, b, wsireader.Size{}, decoder.DecodeOptions{}); !errors.Is(err, errBMP) {
 			t.Errorf("%s: err = %v, want a bmp refusal", name, err)
 		}
 	}

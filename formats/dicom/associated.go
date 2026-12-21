@@ -62,7 +62,7 @@ func (a *associatedImage) IFDOffset() (int64, bool) { return 0, false }
 // tolerated and trimmed (opentile-go#21).
 func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if a.compression != wsireader.CompressionNone {
-		return assocdecode.ViaCodec(a.compression, a.data, opts)
+		return assocdecode.ViaCodec(a.compression, a.data, a.Size(), opts)
 	}
 	w, h := a.size.W, a.size.H
 	// Before any arithmetic on the size (w*h*samples below): a Total Pixel

@@ -234,14 +234,14 @@ func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, er
 		if err != nil {
 			return nil, err
 		}
-		if img, err := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, opts); err == nil {
+		if img, err := assocdecode.ViaCodec(wsireader.CompressionJPEG, data, a.Size(), opts); err == nil {
 			return img, nil
 		}
 		// Fall back to per-strip decode + stack (separate JPEGs we couldn't
 		// detect from the SOI sniff).
 		return a.decodeJPEGStripStack(opts)
 	default:
-		return assocdecode.ViaCodec(a.compression, a.bytes, opts)
+		return assocdecode.ViaCodec(a.compression, a.bytes, a.Size(), opts)
 	}
 }
 
