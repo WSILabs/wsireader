@@ -240,6 +240,14 @@ func buildNavigation(s *Slide, src []Pyramid) ([]Pyramid, []*Plane, error) {
 			q.Levels = append([]Level(nil), src[pi].Planes[qi].Levels...)
 			for li := range q.Levels {
 				l := &q.Levels[li]
+				// Reads divide by the tile size and by level sizes: a
+				// level without a positive size and tile size can't be
+				// read (a DICOM instance with Columns 0 opened, and
+				// ReadRegion divided by zero).
+				if l.Size.W <= 0 || l.Size.H <= 0 || l.TileSize.W <= 0 || l.TileSize.H <= 0 {
+					return nil, nil, fmt.Errorf("%w: pyramid %d plane (c=%d, z=%d) level %d: size %v, tile size %v: not both positive",
+						ErrUnsupportedFormat, pi, q.C, q.Z, li, l.Size, l.TileSize)
+				}
 				l.slide = s
 				l.plane = q
 				// Normalize the level index from loop position when the
