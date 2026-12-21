@@ -15,7 +15,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("leicascn", matchLeicaSCN, openLeicaSCNFormat)
+	format.Register(wsireader.FormatLeicaSCN, matchLeicaSCN, openLeicaSCNFormat)
 }
 
 // matchLeicaSCN returns nil iff r is a Leica SCN BigTIFF (IFD 0's

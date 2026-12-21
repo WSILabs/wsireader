@@ -67,3 +67,51 @@ const (
 	// open as any known format (e.g. Report.Format on an Unopenable file).
 	FormatUnknown Format = ""
 )
+
+// FormatInfo describes one format this build can open; see [Formats].
+type FormatInfo struct {
+	// Format is the value Slide.Format reports for a file of this format.
+	Format Format
+
+	// PathOnly reports a format read from a path rather than from bytes:
+	// a DICOM folder, a bare DZI manifest beside its tile folder, a MIRAX
+	// .mrxs file beside its data folder. Only OpenFile opens these; Open,
+	// given an io.ReaderAt, can't.
+	PathOnly bool
+
+	// Fallback reports a catch-all format, tried only after every other
+	// format has declined the file (generic TIFF).
+	Fallback bool
+}
+
+// Formats lists the formats this build can open, in the order OpenFile
+// tries them: the path formats first, then the formats read from bytes,
+// then the fallbacks. Which formats are present depends on the format
+// packages imported (formats/all imports every one). A file no listed
+// format claims fails to open with [ErrUnknownFormat]. Added in v0.91
+// (#109).
+func Formats() []FormatInfo {
+	var out []FormatInfo
+	for _, p := range []struct {
+		set bool
+		f   Format
+	}{
+		{dicomPathOpenHook != nil, FormatDICOM},
+		{dziPathOpenHook != nil, FormatDZI},
+		{mrxsPathOpenHook != nil, FormatMRXS},
+	} {
+		if p.set {
+			out = append(out, FormatInfo{Format: p.f, PathOnly: true})
+		}
+	}
+	if registeredFormatsHook != nil {
+		main, fallback := registeredFormatsHook()
+		for _, f := range main {
+			out = append(out, FormatInfo{Format: f})
+		}
+		for _, f := range fallback {
+			out = append(out, FormatInfo{Format: f, Fallback: true})
+		}
+	}
+	return out
+}

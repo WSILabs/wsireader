@@ -17,7 +17,7 @@ var _ format.Reader = (*tiler)(nil)
 func init() {
 	// generictiff is the catch-all — registered as a fallback so vendor
 	// detectors win regardless of import order.
-	format.RegisterFallback("generictiff", matchGenericTIFF, openGenericTIFF)
+	format.RegisterFallback(wsireader.FormatGenericTIFF, matchGenericTIFF, openGenericTIFF)
 }
 
 // matchGenericTIFF returns nil iff r is a generic pyramidal TIFF per the

@@ -337,6 +337,7 @@ func TestCodeOf(t *testing.T) {
 		{fmt.Errorf("x: %w", wsireader.ErrTileNotStored), errNotStored},
 		{fmt.Errorf("x: %w", wsireader.ErrDICOMSeriesNotFound), errRange},
 		{wsireader.ErrUnsupportedFormat, errFormat},
+		{fmt.Errorf("x: %w", wsireader.ErrUnknownFormat), errFormat}, // #109: was WR_ERR
 		{&os.PathError{Op: "open", Path: "x", Err: os.ErrNotExist}, errIO},
 		{os.ErrClosed, errGeneric},
 	}

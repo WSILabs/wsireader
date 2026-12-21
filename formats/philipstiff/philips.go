@@ -17,7 +17,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("philipstiff", matchPhilips, openPhilips)
+	format.Register(wsireader.FormatPhilipsTIFF, matchPhilips, openPhilips)
 }
 
 // philipsSoftwarePrefix is the literal prefix on the Software tag (305)

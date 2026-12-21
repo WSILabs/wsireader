@@ -43,9 +43,28 @@ is archived.
   - The seeds run with every `go test`, as do the failing inputs the
     fuzzer finds (`tests/fuzz/testdata/fuzz/FuzzOpen`), once committed
     with their fix.
+- **`wsireader.Formats()` lists the formats a build can open** (#109, for
+  wsitools' capabilities report). Each `FormatInfo` gives the `Format`
+  that `Slide.Format` reports, whether only `OpenFile` can open it from a
+  path (DICOM, bare DZI, MIRAX), and whether it is the fallback tried last
+  (generic TIFF). The order is the order `OpenFile` tries them. The list
+  comes from the registrations themselves, so it reflects the format
+  packages actually imported; formats now register under their public
+  `Format` value.
+- **`wsireader.ErrUnknownFormat`** (#109). `Open` and `OpenFile` already
+  returned it when no format claims a file, but from an internal package,
+  so callers outside wsireader could only match its message. It is now
+  exported, keeps its message (`wsireader: unknown format`), and also
+  matches `ErrUnsupportedFormat` under `errors.Is`, so one check still
+  catches every file that can't be opened.
 
 ### Fixed
 
+- **The C API reports a file that isn't a slide as `WR_ERR_FORMAT`** (#109).
+  `wr_open` returned the generic `WR_ERR` (−1) for a file no format claims,
+  though `WR_ERR_FORMAT` (−6) is documented as "not a readable whole-slide
+  image"; only a file a format recognized and refused got it. Python is
+  unaffected: `WSIReaderError` carries the message, not the code.
 - **BIF pyramid levels must be numbered 0 to N−1** (#116, found by
   fuzzing). A pyramid IFD whose ImageDescription said `level=-1` panicked
   at open, and a repeated or missing level number indexed levels by the

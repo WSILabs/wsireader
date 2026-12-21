@@ -8,6 +8,7 @@ import (
 
 func init() {
 	wsireader.SetOpenAnyHook(bridgeOpenAny)
+	wsireader.SetRegisteredFormatsHook(registered)
 }
 
 // bridgeOpenAny translates wsireader's flat config arguments into a format.Config

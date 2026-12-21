@@ -16,7 +16,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("ometiff", matchOMETIFF, openOMETIFFFormat)
+	format.Register(wsireader.FormatOMETIFF, matchOMETIFF, openOMETIFFFormat)
 }
 
 // matchOMETIFF returns nil iff r is an OME TIFF (first page's

@@ -24,7 +24,7 @@ import (
 )
 
 func init() {
-	format.Register("ndpi", matchNDPI, openNDPI)
+	format.Register(wsireader.FormatNDPI, matchNDPI, openNDPI)
 }
 
 // tagMake is the standard TIFF Make tag (camera/scanner manufacturer).

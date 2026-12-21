@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/format"
 )
 
@@ -12,7 +13,7 @@ import (
 var _ format.Reader = (*tiler)(nil)
 
 func init() {
-	format.Register("ife", matchIFE, openIFEFormat)
+	format.Register(wsireader.FormatIFE, matchIFE, openIFEFormat)
 }
 
 // matchIFE probes the raw bytes for the IFE magic number

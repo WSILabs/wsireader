@@ -76,7 +76,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 
 \* Marks Go-side extensions beyond upstream Python opentile; see [Deviations](#deviations-from-upstream-python-opentile) below.
 
-**Detection** is automatic. `wsireader.OpenFile` walks the registered factories — first asking each for `SupportsRaw(r, size)` against the raw byte stream, then falling through to TIFF-parsed `Supports(file)` — and dispatches the first match. The two-stage dispatch lets non-TIFF formats (IFE) short-circuit before `tiff.Open`. The generic-TIFF reader registers LAST so vendor format detectors get first crack at any TIFF; it activates as a catch-all only when no vendor factory claims the file. Format packages register at import time via `_ "github.com/wsilabs/wsireader/formats/all"`.
+**Detection** is automatic. `wsireader.OpenFile` first offers the path to the formats read from a path (DICOM, bare DZI, MIRAX), then asks each format registered for bytes whether it claims the file, in registration order, and opens the first that does. The generic-TIFF reader is a fallback: it is asked only when no other format claims the file. `wsireader.Open`, given an `io.ReaderAt`, skips the path formats. A file nobody claims fails with `wsireader.ErrUnknownFormat`. Format packages register at import time via `_ "github.com/wsilabs/wsireader/formats/all"`, and `wsireader.Formats()` lists what a build can open, in that order, marking the path-only formats and the fallback.
 
 **Format coverage**: wsireader ports the four TIFF formats Python opentile 0.20.0 supports for tile extraction. 3DHistech TIFF (the fifth upstream format) is parked at [#2](https://github.com/WSILabs/wsireader/issues/2). Ventana BIF — the first beyond upstream's coverage — landed in v0.7. Iris IFE — the first non-TIFF format — landed in v0.8. Generic TIFF — a catch-all reader for tiled pyramidal TIFFs without vendor metadata — landed in v0.10. Leica SCN — the legacy SCN400/SCN400F format, including the first multi-channel fluorescence support — landed in v0.11. Smart Zoom Image (SZI) — a ZIP-wrapped Microsoft Deep Zoom pyramid backed by a shared `internal/dzi/` core — landed in v0.16. DICOM WSI — the first multi-file format, reading VL Whole Slide Microscopy Image series via `OpenFile` on a directory or any `.dcm` — landed in v0.32. Bare DZI — the filesystem sibling of SZI, reading a `.dzi` manifest + `_files/` tile tree via `OpenFile`, reusing `internal/dzi` — landed in v0.52. 3DHISTECH MIRAX — a `.mrxs` file plus a folder of index and data files, stitched from camera positions — landed in v0.72. Akoya (PerkinElmer) QPTIFF — Vectra whole-slide scans, brightfield or multiplex fluorescence, in a TIFF whose directories describe themselves in XML — landed in v0.90. Sakura SVSlide is parked at [#3](https://github.com/WSILabs/wsireader/issues/3).
 
@@ -127,7 +127,10 @@ instructions. (Self-contained wheels are in progress; for now build from source.
 
 ```go
 t, err := wsireader.OpenFile("slide.tiff")
-if err != nil { /* ErrUnsupportedFormat or open error */ }
+if errors.Is(err, wsireader.ErrUnsupportedFormat) {
+    // Not a slide this build reads: ErrUnknownFormat when no format claims
+    // the file, otherwise a format that recognized it and refused it.
+} else if err != nil { /* an I/O error */ }
 defer t.Close()
 
 fmt.Println("format:", t.Format())                 // "svs", "ndpi", "philips-tiff", "ome-tiff", "bif", "ife", "generic-tiff", "leica-scn", "szi", "cog-wsi", "dicom", "dzi", "mrxs", "qptiff"

@@ -471,6 +471,19 @@ int main(int argc, char** argv) {
     size_t elen;
     OK(wr_last_error(NULL, 0, &elen));
     CHECK(elen > 0, "empty error message");
+    {
+        /* A file no format claims is WR_ERR_FORMAT, not WR_ERR (#109). */
+        const char *junk = "wsireader-smoke-not-a-slide.txt";
+        FILE *f = fopen(junk, "wb");
+        CHECK(f != NULL, "create %s", junk);
+        if (f) {
+            fputs("not a whole-slide image\n", f);
+            fclose(f);
+            rc = wr_open(junk, NULL, &bad);
+            CHECK(rc == WR_ERR_FORMAT && wr_last_error_code() == WR_ERR_FORMAT, "open a text file: rc %d", rc);
+            remove(junk);
+        }
+    }
     CHECK(wr_close(12345) == WR_ERR_HANDLE, "close of bogus handle");
     {
         wr_plane_info bpi = {sizeof bpi};

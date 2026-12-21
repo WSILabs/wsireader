@@ -2,7 +2,6 @@ package format
 
 import (
 	"context"
-	"errors"
 	"io"
 	"iter"
 
@@ -74,5 +73,5 @@ type Opener func(r io.ReaderAt, size int64, cfg *Config) (Reader, error)
 type Match func(r io.ReaderAt, size int64) error
 
 // ErrUnknownFormat is returned by OpenAny when no registered format
-// claims the input.
-var ErrUnknownFormat = errors.New("wsireader: unknown format")
+// claims the input. It is wsireader.ErrUnknownFormat.
+var ErrUnknownFormat = wsireader.ErrUnknownFormat
