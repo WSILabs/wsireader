@@ -357,7 +357,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 5], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 6], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

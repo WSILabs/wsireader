@@ -26,6 +26,9 @@ is archived.
   `Z`. A writer that needs the spacing (DICOM's Spacing Between Slices)
   must refuse or ask for it. A `PhysicalSizeZ` the file gives but that
   can't be used (0, negative, an unconverted unit) is still refused.
+  A caller that doesn't check the flag, including a C caller built
+  against API 2.5 or older, now gets such a Z-stack with every offset 0
+  instead of a refusal.
   - **C API 2.6:** `wr_pyramid_info.focal_plane_spacing_unknown`, appended
     (a 2.0–2.5 caller's struct doesn't get it); the metadata JSON gains
     `"focal_plane_spacing_unknown"` (a boolean, never NaN).

@@ -106,6 +106,58 @@ func TestParseOMEMetadataMissingFields(t *testing.T) {
 	}
 }
 
+// TestParseOMEPhysicalSizeZGiven: an absent PhysicalSizeZ differs from one
+// the file gives, even as "" or "0" (#125): only absent means the spacing
+// is unknown; a given value must be usable.
+func TestParseOMEPhysicalSizeZGiven(t *testing.T) {
+	for _, c := range []struct {
+		attr  string
+		given bool
+		um    float64
+	}{
+		{``, false, 0},
+		{`PhysicalSizeZ=""`, true, 0},
+		{`PhysicalSizeZ="0"`, true, 0},
+		{`PhysicalSizeZ="0.001" PhysicalSizeZUnit="mm"`, true, 1},
+		{`PhysicalSizeZ="0.5"`, true, 0.5},
+	} {
+		xml := `<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"><Image><Pixels SizeX="1" SizeY="1" SizeZ="3" ` +
+			c.attr + `/></Image></OME>`
+		md, err := parseOMEMetadata(xml)
+		if err != nil {
+			t.Fatalf("%s: %v", c.attr, err)
+		}
+		if m := md.Images[0]; m.PhysicalSizeZGiven != c.given || m.PhysicalSizeZ != c.um {
+			t.Errorf("%q: given %v, %v µm; want %v, %v", c.attr, m.PhysicalSizeZGiven, m.PhysicalSizeZ, c.given, c.um)
+		}
+	}
+}
+
+// TestFocalPlanesSpacing: the offsets and the flag for every Image layout,
+// gray or RGB alike (focalPlanes takes no sample count).
+func TestFocalPlanesSpacing(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		m       OMEImage
+		z       int
+		offsets []float64
+		unknown bool
+	}{
+		{"given", OMEImage{PhysicalSizeZ: 0.2, PhysicalSizeZGiven: true}, 3, []float64{-0.2, 0, 0.2}, false},
+		{"absent", OMEImage{}, 3, []float64{0, 0, 0}, true},
+		{"absent, one plane", OMEImage{}, 1, []float64{0}, false},
+		{"given, one plane", OMEImage{PhysicalSizeZ: 0.2, PhysicalSizeZGiven: true}, 1, []float64{0}, false},
+	} {
+		var got []float64
+		for _, fp := range focalPlanes(c.m, c.z) {
+			got = append(got, fp.OffsetMicrons)
+		}
+		if !reflect.DeepEqual(got, c.offsets) || spacingUnknown(c.m, c.z) != c.unknown {
+			t.Errorf("%s: offsets %v, unknown %v; want %v, %v", c.name, got, spacingUnknown(c.m, c.z), c.offsets, c.unknown)
+		}
+	}
+}
+
 // TestParseOMEMetadataMalformedXML: malformed XML returns an error,
 // not a panic.
 func TestParseOMEMetadataMalformedXML(t *testing.T) {

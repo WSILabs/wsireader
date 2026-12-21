@@ -10,7 +10,7 @@
                            40 x 24 label in 16 x 16 JPEG tiles, each tile one
                            flat color, cut at the right and bottom edges.
   rgb-zstack-nophysz.ome.tif  rgb-zstack's Z Image without PhysicalSizeZ
-                           (refused: the offsets would be unknown).
+                           (opens with its spacing unknown, #125).
   rgba-zstack.ome.tif      2 focal planes of 4 samples (refused).
   rgb16-zstack.ome.tif     2 focal planes of 3 16-bit samples (refused).
   rgb-gray-zstack.ome.tif  2 focal planes, the first RGB, the second 1 gray

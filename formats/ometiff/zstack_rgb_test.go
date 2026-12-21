@@ -299,6 +299,10 @@ func TestBFZStackOpen(t *testing.T) {
 				t.Errorf("pyramid %d focal plane %d: offset %v µm, want %v", i, z, fp.OffsetMicrons, want)
 			}
 		}
+		// The fixture copy gives PhysicalSizeZ (#125).
+		if pyr.FocalPlaneSpacingUnknown {
+			t.Errorf("pyramid %d: FocalPlaneSpacingUnknown with PhysicalSizeZ given", i)
+		}
 		for _, l := range pyr.Planes[0].Levels {
 			if l.Compression != wsireader.CompressionJPEG {
 				t.Errorf("pyramid %d level %d: %v, want JPEG", i, l.Index, l.Compression)

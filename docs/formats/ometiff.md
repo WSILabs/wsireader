@@ -205,8 +205,9 @@ one Z sample we hold. Before step 5 it was refused at open.
   Measured since (#122): Bio-Formats 9.0.0's OME-TIFF of the DICOM Z-stack
   crop stores DICOM plane z as its Z z (every level-0 tile matches by its
   bytes, at its position) and writes no `PhysicalSizeZ`. So a DICOM
-  Z-stack written to OME-TIFF in frame order keeps its offsets through
-  wsireader and Bio-Formats alike. An OME-TIFF stack stored the
+  Z-stack written to OME-TIFF in frame order keeps its plane order through
+  wsireader and Bio-Formats alike; its spacing is lost, and it opens with
+  the spacing unknown (#125). An OME-TIFF stack stored the
   other way, nearest the coverslip first, reads with its offsets reversed,
   and nothing in the file says so. Bio-Formats keeps other formats' Z in
   file order (NDPI, CZI, VSI, SCN; it reorders only BIF's near and far

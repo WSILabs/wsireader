@@ -92,7 +92,9 @@ class FocalPlane:
     ----------
     offset_microns : float
         Distance from the nominal focal plane, in microns; ``0.0`` for a
-        slide without Z. Positive is farther from the glass, toward the
+        slide without Z, and for every plane when the pyramid's
+        :attr:`Pyramid.focal_plane_spacing_unknown` is set (tell planes
+        apart by ``z`` then). Positive is farther from the glass, toward the
         coverslip: DICOM states the direction, and for OME-TIFF it is
         assumed (OME gives Z no physical direction).
     """

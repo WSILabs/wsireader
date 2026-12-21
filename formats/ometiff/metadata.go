@@ -560,6 +560,14 @@ func resolveInstrument(om OMEMetadata, refID string) (OMEInstrument, bool) {
 	return OMEInstrument{}, false
 }
 
+// deref is *p, or 0 when p is nil.
+func deref(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 // convertToMicrons normalizes a PhysicalSize value + Unit attribute to
 // microns/pixel. OME-TIFF convention treats a missing Unit attribute
 // as "µm", so absent / blank / unrecognized units pass through
@@ -570,14 +578,6 @@ func resolveInstrument(om OMEMetadata, refID string) (OMEInstrument, bool) {
 // U+03BC (GREEK SMALL LETTER MU) instead. We handle both, plus the
 // ASCII "u" alias and the long-form spellings, since OME-XML files in
 // the wild are inconsistent here.
-// deref is *p, or 0 when p is nil.
-func deref(p *float64) float64 {
-	if p == nil {
-		return 0
-	}
-	return *p
-}
-
 func convertToMicrons(v float64, unit string) float64 {
 	if v == 0 {
 		return 0

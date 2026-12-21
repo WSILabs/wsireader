@@ -42,6 +42,8 @@ type FocalPlane struct {
 	// OffsetMicrons is the plane's distance from the nominal focal plane
 	// in microns. Each plane carries its own offset: Z spacing isn't
 	// necessarily uniform, and Z 0 isn't necessarily the nominal plane.
+	// When the pyramid's FocalPlaneSpacingUnknown is set, every plane's
+	// offset is 0 and means nothing: tell planes apart by Z (#125).
 	//
 	// A positive offset is farther from the glass, toward the coverslip,
 	// as DICOM defines it (PS3.3 C.8.12.2) (#104). For DICOM the file
