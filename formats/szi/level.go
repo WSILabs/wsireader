@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"sync"
 
 	"github.com/wsilabs/wsireader"
 	idzi "github.com/wsilabs/wsireader/internal/dzi"
@@ -37,6 +38,9 @@ type level struct {
 	overlap  int // manifest Overlap; 0 = clean grid (fast path)
 
 	compression wsireader.Compression
+
+	maxOnce sync.Once
+	maxTile int // the largest tile entry, found on the first TileMaxSize call
 }
 
 // Index returns the wsireader-side level index (0 = highest
@@ -69,14 +73,28 @@ func (l *level) Compression() wsireader.Compression { return l.compression }
 // T4 may revisit if scan-properties exposes a per-level MPP scale.
 func (l *level) MPP() wsireader.MPP { return wsireader.MPP{} }
 
-// TileMaxSize returns a conservative upper bound on tile bytes
-// produced by Tile / TileInto. Real on-disk JPEG / PNG tiles are
-// far smaller; this overstates safely. Used by buffer-pool
-// consumers that want a single pool sized for the worst case.
+// TileMaxSize returns the size of the level's largest tile, the most
+// Tile / TileInto produce. Every tile is a ZIP entry whose size the
+// central directory gives (checked by entrySize), so this is exact; it is
+// found on the first call, from the directory alone. It was tileSize² × 4,
+// an uncompressed RGBA tile, which a tile with overlap holding noisy RGBA
+// PNG exceeds. A tile whose entry is missing or impossible fails to read
+// and isn't counted.
 func (l *level) TileMaxSize() int {
-	// tileSize × tileSize × 4 bytes/pixel: conservative upper bound
-	// for an uncompressed RGBA tile. Compressed tiles are smaller.
-	return l.tileSize * l.tileSize * 4
+	l.maxOnce.Do(func() {
+		for y := 0; y < l.rows; y++ {
+			for x := 0; x < l.cols; x++ {
+				entry, ok := l.t.entries[idzi.TilePath(l.t.filesDir, l.dziLevel, x, y, l.t.manifest.Format)]
+				if !ok {
+					continue
+				}
+				if n, err := entrySize(entry, l.t.size); err == nil {
+					l.maxTile = max(l.maxTile, n)
+				}
+			}
+		}
+	})
+	return l.maxTile
 }
 
 // TilePrefix returns nil. SZI/DZI tiles are complete self-contained
