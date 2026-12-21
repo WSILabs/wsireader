@@ -488,6 +488,39 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     append, +10–20% time.
 
   Next: a fuzz harness to find this class mechanically.
+- **v0.91.0 (2026-12-20):** **a fuzz harness and what it found, plus the
+  format list for wsitools** (#114, #116, #118, #109, #104).
+  - **Fuzz harness (#114):** `tests/fuzz`'s `FuzzOpen` opens fuzzed bytes
+    and makes every read a caller would. An input fails on a panic, or on
+    allocating more than 8 MiB + 1,100 B per input byte + 32 B per decoded
+    pixel. Seeds are synthetic files of each byte-read format
+    (`make fuzz-seeds`). `make fuzz` caps each Windows worker at 2 GiB with
+    a job object. Runs compete with the wsitools session for memory: check
+    free commit first and use 2 workers.
+  - **Found in about 80 minutes of fuzzing, both BIF:**
+    - a `level=-1` panic at open (#116); levels must now be numbered 0 to
+      N−1, each once;
+    - blank tiles synthesized at any declared tile size, through a global
+      cache (#118). Now encoded from a uniform image (byte-identical, no
+      raster), at most 4096² pixels, cached per slide. No local BIF has an
+      empty tile.
+  - **`wsireader.Formats()` (#109, for wsitools' capabilities report):**
+    `FormatInfo{Format, PathOnly, Fallback}` in `OpenFile`'s order, built
+    from the registrations; formats register under their public `Format`.
+    The byte formats' order is Go's package init order, not `formats/all`'s
+    import order. `ErrUnknownFormat` is exported and also matches
+    `ErrUnsupportedFormat`, so the C API now returns `WR_ERR_FORMAT` for a
+    file that isn't a slide (it returned `WR_ERR`).
+  - **Focal-plane direction (#104), docs only:** a positive `OffsetMicrons`
+    is farther from the glass. DICOM states it; for OME-TIFF it is assumed,
+    matching Bio-Formats' DICOM ↔ OME mapping. Bio-Formats was read under
+    a new clean-room carve-out: an isolated agent reads its source and
+    reports behavior in prose only.
+  - **Lessons:**
+    - The allocation test caught the "raster-free" encoder boxing its color
+      per pixel (5.6 MB); hold it as a `color.Color`.
+    - An `int64(w)*int64(h)` limit check overflows on crafted sizes; use
+      `w > max/h`.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

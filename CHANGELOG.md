@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.91.0] — 2026-12-20
+
 ### Added
 
 - **A fuzz harness for files from untrusted sources** (#114).
