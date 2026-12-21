@@ -88,6 +88,18 @@ is archived.
   tiles. None of the six local BIF files has an empty tile, so their
   output is unchanged.
 
+### Documentation
+
+- **Which way focal-plane offsets point** (#104). A positive
+  `FocalPlane.OffsetMicrons` is farther from the glass, toward the
+  coverslip, as DICOM defines it. For DICOM the file states the direction.
+  For OME-TIFF it is assumed: OME gives Z no physical direction, and
+  wsireader's existing reading (offsets grow with the Z index) matches
+  Bio-Formats, whose DICOM reader and writer both map the glass-side plane
+  to Z 0. Documented on `FocalPlane`, `wr_focal_plane_info`, Python's
+  `FocalPlane`, and in the OME-TIFF and DICOM format notes. No reading
+  changes; `<Plane PositionZ>` stays unread until a sample has it.
+
 ## [0.90.1] — 2026-12-20
 
 ### Fixed

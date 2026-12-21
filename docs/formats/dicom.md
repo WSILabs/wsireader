@@ -147,7 +147,10 @@ tiles, 10 levels from 48128×68608 (~0.19 µm/px).
   associated images roll up into one finding). Only presence is checked: the standard gives no
   range for the values. Every EDF instance of the sample records both.
 - **Focal planes:** `FocalPlanes[z].OffsetMicrons` is (z − nominal) × the
-  spacing, growing toward the coverslip. The file marks no plane in focus,
+  spacing, growing toward the coverslip: the direction `FocalPlane`
+  documents for every format, which for DICOM the standard states (Z Offset
+  in Slide Coordinate System grows with distance from the glass, PS3.3
+  C.8.12.2) (#104). The file marks no plane in focus,
   so the nominal plane is the middle one, (Z − 1) / 2, as for OME-TIFF:
   z = 2, offsets −2 … +2 µm. On the sample, the middle plane is the
   sharpest on average (Laplacian variance over the tissue tiles of levels 1

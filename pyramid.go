@@ -42,6 +42,13 @@ type FocalPlane struct {
 	// OffsetMicrons is the plane's distance from the nominal focal plane
 	// in microns. Each plane carries its own offset: Z spacing isn't
 	// necessarily uniform, and Z 0 isn't necessarily the nominal plane.
+	//
+	// A positive offset is farther from the glass, toward the coverslip,
+	// as DICOM defines it (PS3.3 C.8.12.2) (#104). For DICOM the file
+	// states the direction. For OME-TIFF it is assumed: OME gives Z no
+	// physical direction, and wsireader takes a higher Z index as farther
+	// from the glass, as Bio-Formats does when it converts between DICOM
+	// and OME. See docs/formats/ometiff.md, "Focal planes".
 	OffsetMicrons float64
 }
 
