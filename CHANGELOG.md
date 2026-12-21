@@ -38,6 +38,14 @@ is archived.
   A larger header is refused with `decoder.ErrDestinationSize`. JPEG XL,
   WebP and AVIF headers aren't read; no sample has such an associated
   image. Every associated image of the local samples decodes as before.
+- **A decoded tile smaller than its place in the level can't make a read
+  panic.** `ReadRegion` copied an edge tile's pixels by the level's
+  geometry without checking the decoded image: a fuzzed Philips edge tile
+  whose codestream declared fewer pixels made the copy run past them (a
+  slice-bounds panic). The pixel copy every read goes through
+  (`ReadRegion`, `StitchedTile`, `ScaledStrips`, `RenderMacro`) now checks
+  both rectangles and returns an error wrapping `ErrCorruptTile`, naming
+  the tile.
 
 ## [0.94.0] — 2026-12-21
 

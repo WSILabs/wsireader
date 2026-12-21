@@ -258,7 +258,9 @@ func (s *Slide) imageReadRegionImpl(image, level, x, y int, dst *decoder.Image, 
 			srcH := iy1 - iy0
 			dstX := ix0 - x
 			dstY := iy0 - y
-			blitInto(src, srcX, srcY, srcW, srcH, dst, dstX, dstY)
+			if err := blitInto(src, srcX, srcY, srcW, srcH, dst, dstX, dstY); err != nil {
+				return fmt.Errorf("wsireader: tile (%d,%d) at level %d: %w", tx, ty, level, err)
+			}
 		}
 	}
 	return nil

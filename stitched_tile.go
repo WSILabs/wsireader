@@ -59,7 +59,9 @@ func compositeStitchedLoop(rl regionLayout, level, regionX, regionY, x0, y0, x1,
 		if ix0 >= ix1 || iy0 >= iy1 {
 			continue
 		}
-		blitInto(src, cropX+(ix0-tileX), cropY+(iy0-tileY), ix1-ix0, iy1-iy0, dst, ix0-regionX, iy0-regionY)
+		if err := blitInto(src, cropX+(ix0-tileX), cropY+(iy0-tileY), ix1-ix0, iy1-iy0, dst, ix0-regionX, iy0-regionY); err != nil {
+			return fmt.Errorf("wsireader: tile (%d,%d): %w", srcCol, srcRow, err)
+		}
 	}
 	return nil
 }

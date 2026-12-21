@@ -316,9 +316,8 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		if ax0 >= ax1 || ay0 >= ay1 {
 			return nil
 		}
-		blitInto(tileImg, cropX+(ax0-tileLevelX), cropY+(ay0-tileLevelY), ax1-ax0, ay1-ay0,
+		return blitInto(tileImg, cropX+(ax0-tileLevelX), cropY+(ay0-tileLevelY), ax1-ax0, ay1-ay0,
 			intermediate, ax0-cx0, ay0-cy0)
-		return nil
 	}
 
 	// Layout-aware tile iteration (opentile-go#60): for readers with a non-regular tile
@@ -382,7 +381,9 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		// copy the gathered pixels into place, whatever the kernel. Resampling
 		// here was slow (seconds per wide strip) and, with the context margin,
 		// not exact (Lanczos changed most rows).
-		blitInto(intermediate, 0, 0, intermediate.Width, intermediate.Height, stripImg, cx0-levelX0, cy0-levelY0)
+		if err := blitInto(intermediate, 0, 0, intermediate.Width, intermediate.Height, stripImg, cx0-levelX0, cy0-levelY0); err != nil {
+			return nil, err
+		}
 		return stripImg, nil
 	}
 
