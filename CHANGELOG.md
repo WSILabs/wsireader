@@ -27,6 +27,15 @@ is archived.
   - Only the wording changes: `errors.Is` matches the same errors
     (`ErrUnknownFormat`, `ErrUnsupportedFormat`, `os.ErrNotExist`, …).
 
+### Fixed
+
+- **A level without a positive size and tile size fails at open.**
+  Every read divides by the tile size: a DICOM instance with `Columns` 0
+  opened, and `ReadRegion` panicked dividing by zero (found by the new DICOM
+  fuzz target). The check is in the Slide's own structure checks, so it
+  covers every format; the error wraps `ErrUnsupportedFormat` and names
+  the level. Every local sample opens as before.
+
 ## [0.92.0] — 2026-12-20
 
 ### Added

@@ -130,6 +130,11 @@ func TestNavigationRejectsBadStructure(t *testing.T) {
 	two := []Channel{{Samples: 1, BitsStored: 8, Component: -1}, {Samples: 1, BitsStored: 8, Component: -1}}
 	otherSize := navLevels(256)
 	otherSize[1].Size = Size{W: 500, H: 384}
+	degenerate := func(edit func(l *Level)) []Pyramid {
+		levels := navLevels(256)
+		edit(&levels[1])
+		return []Pyramid{{Planes: []Plane{{Levels: levels}}}}
+	}
 	cases := []struct {
 		name string
 		pyrs []Pyramid
@@ -147,6 +152,12 @@ func TestNavigationRejectsBadStructure(t *testing.T) {
 		{"nominal focal plane out of range", []Pyramid{{NominalFocalPlane: 1, Planes: []Plane{{Levels: navLevels(256)}}}}},
 		{"no channel-0 plane at the nominal focal plane", []Pyramid{{Channels: two, Planes: []Plane{{C: 1, Levels: navLevels(256)}}}}},
 		{"second pyramid bad", []Pyramid{{Planes: []Plane{{Levels: navLevels(256)}}}, {}}},
+		// Every read divides by the tile size: a DICOM instance with
+		// Columns 0 opened, and ReadRegion divided by zero.
+		{"tile width 0", degenerate(func(l *Level) { l.TileSize.W = 0 })},
+		{"tile height negative", degenerate(func(l *Level) { l.TileSize.H = -256 })},
+		{"width 0", degenerate(func(l *Level) { l.Size.W = 0 })},
+		{"height 0", degenerate(func(l *Level) { l.Size.H = 0 })},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

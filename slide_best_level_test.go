@@ -36,14 +36,23 @@ func (r *bestLevelTestReader) ImageRangeTiles(_ context.Context, _, _ int) iter.
 }
 func (r *bestLevelTestReader) Close() error { return nil }
 
+// dsLevel is level i of a 4096-pixel-square image at downsample ds, in
+// 256-pixel tiles: the navigation build refuses a level without a positive
+// size and tile size.
+func dsLevel(i int, ds float64) Level {
+	w := max(int(4096/ds), 1)
+	return Level{Index: i, Downsample: ds, Size: Size{W: w, H: w}, TileSize: Size{W: 256, H: 256},
+		Grid: Size{W: (w + 255) / 256, H: (w + 255) / 256}}
+}
+
 func TestBestLevelForDownsample(t *testing.T) {
 	slide := &Slide{r: &bestLevelTestReader{
 		images: []Pyramid{
 			{Index: 0, Planes: []Plane{{Levels: []Level{
-				{Index: 0, Downsample: 1},
-				{Index: 1, Downsample: 4},
-				{Index: 2, Downsample: 16},
-				{Index: 3, Downsample: 64},
+				dsLevel(0, 1),
+				dsLevel(1, 4),
+				dsLevel(2, 16),
+				dsLevel(3, 64),
 			}}}},
 		},
 	}}
@@ -73,8 +82,8 @@ func TestBestLevelForDownsample(t *testing.T) {
 func TestImageBestLevelForDownsample(t *testing.T) {
 	slide := &Slide{r: &bestLevelTestReader{
 		images: []Pyramid{
-			{Index: 0, Planes: []Plane{{Levels: []Level{{Index: 0, Downsample: 1}, {Index: 1, Downsample: 8}}}}},
-			{Index: 1, Planes: []Plane{{Levels: []Level{{Index: 0, Downsample: 2}, {Index: 1, Downsample: 16}}}}},
+			{Index: 0, Planes: []Plane{{Levels: []Level{dsLevel(0, 1), dsLevel(1, 8)}}}},
+			{Index: 1, Planes: []Plane{{Levels: []Level{dsLevel(0, 2), dsLevel(1, 16)}}}},
 		},
 	}}
 
