@@ -594,6 +594,25 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       it will see, nested ones included, not just the top level.
     - A new fuzz target starts slowly (1–9 inputs/s) while Go minimizes
       each new coverage input; the DICOM finds came in 2–4 minutes anyway.
+- **v0.94.0 (2026-12-21):** **focal-plane spacing unknown** (#125) **+ SZI
+  `TileMaxSize`** (#134).
+  - **#125:** an OME-TIFF Z-stack without a `PhysicalSizeZ` attribute
+    (Bio-Formats' DICOM conversions) opens instead of being refused, with
+    `Pyramid.FocalPlaneSpacingUnknown` set (zero value = known) and every
+    `OffsetMicrons` 0. A given but unusable value is still refused: the
+    attribute is parsed through a pointer, so absent and `""`/`"0"`
+    differ. **C API 2.6** (`wr_pyramid_info.focal_plane_spacing_unknown`,
+    `int32` at offset 48; 2.6 has 4 bytes of tail padding, so the next
+    field starts at 56), JSON bool, Python attribute. Reverses the
+    2026-12-20 "keep refusing" decision. A consumer that needs distances
+    must check the flag: wsitools' DICOM writer (Spacing Between Slices),
+    and C callers built against 2.5 or older don't see it.
+  - **#134:** SZI `TileMaxSize` is the level's largest tile entry, found
+    on first use; the tileSize² × 4 estimate was exceeded by overlap plus
+    noisy RGBA PNG.
+  - **Lesson:** the independent review of a new API field found no bugs but
+    four stale docs (version examples, a refusal the change removed);
+    a new state needs every doc that described the old one updated.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

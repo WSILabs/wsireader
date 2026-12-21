@@ -15,10 +15,12 @@ is archived.
 
 ## [Unreleased]
 
+## [0.94.0] — 2026-12-21
+
 ### Added
 
 - **OME-TIFF Z-stacks without `PhysicalSizeZ` open, their spacing marked
-  unknown** (#125). The schema makes `PhysicalSizeZ` optional, and
+  unknown** (#125, #135). The schema makes `PhysicalSizeZ` optional, and
   Bio-Formats writes none when it converts a DICOM Z-stack, so such a file
   was refused (#122). It now opens with every focal plane's
   `OffsetMicrons` 0 and the new `Pyramid.FocalPlaneSpacingUnknown` set:
@@ -40,13 +42,13 @@ is archived.
 
 ### Fixed
 
-- **SZI `TileMaxSize` is the level's largest tile.** It was tileSize² × 4,
-  an uncompressed RGBA tile, but a tile with overlap holding noisy RGBA
-  PNG is larger (1,314 bytes against 1,024 on a 16-pixel grid), so
-  `TileInto` into a `TileMaxSize` buffer failed. Every SZI tile is a ZIP
-  entry whose size the central directory gives, so the bound is now exact,
-  found on the first call (73 ms for the 61,458 tiles of the Grundium
-  sample; nothing at open).
+- **SZI `TileMaxSize` is the level's largest tile** (#134). It was
+  tileSize² × 4, an uncompressed RGBA tile, but a tile with overlap
+  holding noisy RGBA PNG is larger (1,314 bytes against 1,024 on a
+  16-pixel grid), so `TileInto` into a `TileMaxSize` buffer failed. Every
+  SZI tile is a ZIP entry whose size the central directory gives, so the
+  bound is now exact, found on the first call (73 ms for the 61,458 tiles
+  of the Grundium sample; nothing at open).
 
 ## [0.93.0] — 2026-12-21
 
