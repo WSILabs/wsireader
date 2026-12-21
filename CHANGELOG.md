@@ -24,11 +24,26 @@ is archived.
   - **A file that can't be opened** used to give its path twice
     (`wsireader: open "<path>": open <path>: …`); it now reads `wsireader:
     open <path>: …`.
+  - **A Leica SCN layout the reader refuses** named the reader twice
+    (`leicascn: leicascn: unsupported SCN layout: …`, e.g. Leica-3); it
+    now names it once.
   - Only the wording changes: `errors.Is` matches the same errors
     (`ErrUnknownFormat`, `ErrUnsupportedFormat`, `os.ErrNotExist`, …).
 
 ### Fixed
 
+- **File names read from a slide stay in its folder.**
+  - **Bare DZI:** the manifest's `Format` became the tiles' file
+    extension unchecked. A crafted `Format="jpeg/../../../../x"` opened,
+    and `Level.Tile` returned the bytes of a file outside the slide
+    folder. `Format` must now be ASCII letters and digits (DZI and SZI).
+  - **MRXS:** the index and data file names in `Slidedat.ini` were checked
+    to be one path element, which still let `..` and Windows device
+    names through. On Windows, `<folder>\NUL` opens the NUL device
+    (measured), so `CON` or `COM1` would open the console or a serial
+    port. Names must now also pass `filepath.IsLocal`. Every `[DATAFILE]`
+    name is checked at open, since `Slide.Sources` lists them all: an
+    unused `../Other.dat` used to be listed as a source.
 - **Philips sparse tiles read the same through `TileInto` as through
   `Tile`.** `Tile` serves a sparse position's blank tile with the JPEG
   tables spliced in a second time, as upstream opentile does; `TileInto`

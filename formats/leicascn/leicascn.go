@@ -58,7 +58,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	}
 	c, err := ParseDescription(desc)
 	if err != nil {
-		return nil, fmt.Errorf("leicascn: %w", err)
+		return nil, err // names the reader already
 	}
 
 	// Partition <image> elements: view==collection → auxiliary, else → main.
@@ -151,7 +151,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	// Compose the multi-region pyramid.
 	composite, err := ComposePyramid(mains, c)
 	if err != nil {
-		return nil, fmt.Errorf("leicascn: %w", err)
+		return nil, err // ErrUnsupportedSCN names the reader
 	}
 	sizeC := 1
 	if len(composite) > 0 {

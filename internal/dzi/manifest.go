@@ -23,6 +23,16 @@ type Manifest struct {
 	Height   int    // image height at the deepest pyramid level
 }
 
+// plainExtension reports whether s is ASCII letters and digits only.
+func plainExtension(s string) bool {
+	for _, c := range []byte(s) {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
 // rawImage is the wire representation parsed from XML.
 type rawImage struct {
 	XMLName  xml.Name `xml:"Image"`
@@ -55,6 +65,11 @@ func ParseManifest(data []byte) (Manifest, error) {
 	}
 	if raw.Format == "" {
 		return Manifest{}, errors.New("dzi: missing Format attribute")
+	}
+	// Format is the tiles' file extension: tile paths are built from it, so
+	// it may hold nothing that could reach outside the tile folder.
+	if !plainExtension(raw.Format) {
+		return Manifest{}, fmt.Errorf("dzi: Format %q: want a file extension of letters and digits", raw.Format)
 	}
 	if raw.TileSize <= 0 {
 		return Manifest{}, fmt.Errorf("dzi: TileSize %d must be > 0", raw.TileSize)
