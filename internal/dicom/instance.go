@@ -6,6 +6,7 @@
 package dicom
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -164,10 +165,15 @@ var (
 // LocatePixelData finds the Pixel Data element without reading values, and
 // the dataset parser then sees just the bytes before it, so the cost doesn't
 // depend on the size of the pixel data (wsireader#21). Everything an Instance
-// holds precedes Pixel Data in a WSM instance. When the header walk can't run
-// (a Deflated or Big Endian transfer syntax, or a file it can't follow) the
-// whole file is parsed with pixel data skipped, as before, and PixelData is
-// left not Located.
+// holds precedes Pixel Data in a WSM instance. A file without Pixel Data is
+// parsed whole, and PixelData is left not Located.
+//
+// The dataset parser allocates each value at its declared length before
+// reading it, so it only sees bytes the walk has checked: every value length,
+// nested ones included, fits its container. A file the walk can't follow to
+// the end (a Deflated or Big Endian transfer syntax, a length past its
+// container, a malformed sequence) returns the walk's error; such a file was
+// parsed whole before, but no reader could locate its pixels either.
 //
 // It never panics: a malformed instance (e.g. an input that trips a parser
 // bug) returns an error via the recover guard. HTJ2K transfer syntaxes parse
@@ -190,6 +196,10 @@ func ParseInstance(path string) (inst Instance, err error) {
 	var ds dicom.Dataset
 	h, herr := walkHeader(f, fi.Size())
 	if herr != nil {
+		if !errors.Is(herr, errNoPixelData) {
+			return Instance{}, herr
+		}
+		// The walk reached the end of the file: every length is checked.
 		ds, err = dicom.Parse(io.NewSectionReader(f, 0, fi.Size()), fi.Size(), nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
 		if err != nil {
 			return Instance{}, err
