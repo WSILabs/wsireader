@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 5
+#define WR_API_VERSION_MINOR 6
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -234,6 +234,12 @@ typedef struct {
      * focal_plane_count). */
     int32_t  edf_focal_planes;
     double   edf_focal_plane_spacing_microns;
+    /* Since API 2.6: 1 when the file gives the focal planes' order but not
+     * their spacing: every wr_focal_plane_info.offset_microns is then 0 and
+     * means nothing, and planes are told apart by z only (OME-TIFF without
+     * PhysicalSizeZ). 0 when the spacing is known, and with one focal
+     * plane. */
+    int32_t  focal_plane_spacing_unknown;
 } wr_pyramid_info;
 
 /* One channel of a pyramid: the RGB samples of a brightfield slide, or one
@@ -259,7 +265,9 @@ typedef struct {
 /* One focal plane (z) of a pyramid. */
 typedef struct {
     uint32_t struct_size;
-    double   offset_microns;              /* distance from the nominal focal plane; 0 without Z.
+    double   offset_microns;              /* distance from the nominal focal plane; 0 without Z,
+                                             and 0 for every plane when the pyramid's
+                                             focal_plane_spacing_unknown is set (API 2.6).
                                              Positive is farther from the glass (toward the
                                              coverslip): stated by DICOM, assumed for OME-TIFF */
 } wr_focal_plane_info;
@@ -383,7 +391,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 5], "series": [ ... ]}
+ *   {"api_version": [2, 6], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,

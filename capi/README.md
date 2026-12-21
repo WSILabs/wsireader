@@ -291,6 +291,26 @@ counts the planes a pyramid stores, and is 1 for an EDF pyramid.
 - **inForm component exports** (unmixed float32 components in the same
   container) don't open: `WR_ERR_FORMAT`.
 
+## API 2.6: focal-plane spacing unknown
+
+`wr_pyramid_info` gains `focal_plane_spacing_unknown`, appended, so a
+2.0–2.5 caller's smaller `struct_size` doesn't receive it. The metadata
+JSON's pyramids gain `"focal_plane_spacing_unknown"` (a boolean, so the
+JSON never needs a NaN).
+
+It is 1 when the file gives the focal planes' order but not their spacing
+(#125). Every `wr_focal_plane_info.offset_microns` is then 0 and means
+nothing: tell the planes apart by `z`, and don't use the offsets as
+distances. A writer that needs the spacing (DICOM's Spacing Between
+Slices) must refuse or ask for it.
+
+- **OME-TIFF:** a Z-stack without `PhysicalSizeZ`, which the schema makes
+  optional. Bio-Formats writes none when it converts a DICOM Z-stack. A
+  `PhysicalSizeZ` the file gives but that can't be used (0, negative, a unit
+  wsireader can't convert) is still refused.
+- **0** when the spacing is known, and for a pyramid with one focal plane.
+- **Other formats:** 0; a DICOM Z-stack without spacing is refused.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -337,7 +357,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 5], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 6], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

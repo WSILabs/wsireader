@@ -42,6 +42,8 @@ type FocalPlane struct {
 	// OffsetMicrons is the plane's distance from the nominal focal plane
 	// in microns. Each plane carries its own offset: Z spacing isn't
 	// necessarily uniform, and Z 0 isn't necessarily the nominal plane.
+	// When the pyramid's FocalPlaneSpacingUnknown is set, every plane's
+	// offset is 0 and means nothing: tell planes apart by Z (#125).
 	//
 	// A positive offset is farther from the glass, toward the coverslip,
 	// as DICOM defines it (PS3.3 C.8.12.2) (#104). For DICOM the file
@@ -85,6 +87,18 @@ type Pyramid struct {
 	// NominalFocalPlane is the index into FocalPlanes of the nominal
 	// (in-focus) plane: 0 for a slide without Z.
 	NominalFocalPlane int
+
+	// FocalPlaneSpacingUnknown reports focal planes whose order the file
+	// gives but not their spacing: every FocalPlane's OffsetMicrons is then
+	// 0 and means nothing, and planes are told apart by index only. A
+	// consumer that needs distances (a DICOM writer's Spacing Between
+	// Slices) must not take the offsets as measured. False when the
+	// spacing is known, and for a pyramid with one focal plane.
+	//
+	// OME-TIFF: a Z-stack without PhysicalSizeZ, which the schema makes
+	// optional and Bio-Formats omits when it converts a DICOM Z-stack
+	// (#125). Other formats refuse a Z-stack without spacing.
+	FocalPlaneSpacingUnknown bool
 
 	// ExtendedDepthOfField reports an extended-depth-of-field (EDF) image:
 	// one the scanner combined from several focal planes. A DICOM series

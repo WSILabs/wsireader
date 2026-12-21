@@ -80,6 +80,9 @@ func TestRGBZStack(t *testing.T) {
 		}
 		checkRGBZPlane(t, pyr, z, z)
 	}
+	if pyr.FocalPlaneSpacingUnknown {
+		t.Error("FocalPlaneSpacingUnknown with PhysicalSizeZ given")
+	}
 	if d := s.Default(); d.Pyramid() != pyr || d.Z != 1 || d.FocalPlane.OffsetMicrons != 0 {
 		t.Errorf("Default() is plane (%d, %d) at %v µm, want pyramid 0's nominal plane 1", d.C, d.Z, d.FocalPlane.OffsetMicrons)
 	}
@@ -90,6 +93,34 @@ func TestRGBZStack(t *testing.T) {
 			len(edf.Channels), len(edf.FocalPlanes), len(edf.Planes), edf.LevelCount())
 	}
 	checkRGBZPlane(t, edf, 0, 9)
+}
+
+// TestRGBZStackSpacingUnknown: rgb-zstack's Z Image without PhysicalSizeZ
+// opens with the same planes and pixels, the spacing marked unknown and
+// every offset 0 (#125). It was refused (#122): the schema makes
+// PhysicalSizeZ optional, and Bio-Formats writes none when it converts a
+// DICOM Z-stack.
+func TestRGBZStackSpacingUnknown(t *testing.T) {
+	s := openSynthetic(t, "rgb-zstack-nophysz.ome.tif")
+	pyrs := s.Pyramids()
+	if len(pyrs) != 2 {
+		t.Fatalf("%d pyramids, want 2", len(pyrs))
+	}
+	pyr := pyrs[0]
+	if len(pyr.FocalPlanes) != 3 || pyr.NominalFocalPlane != 1 || len(pyr.Planes) != 3 || !pyr.FocalPlaneSpacingUnknown {
+		t.Fatalf("pyramid 0: %d focal planes, nominal %d, %d planes, spacing unknown %v; want 3, 1, 3, true",
+			len(pyr.FocalPlanes), pyr.NominalFocalPlane, len(pyr.Planes), pyr.FocalPlaneSpacingUnknown)
+	}
+	for z := range pyr.FocalPlanes {
+		if got := pyr.FocalPlanes[z].OffsetMicrons; got != 0 {
+			t.Errorf("focal plane %d: offset %v µm, want 0 (unknown)", z, got)
+		}
+		checkRGBZPlane(t, pyr, z, z)
+	}
+	// One focal plane has no spacing to know.
+	if pyrs[1].FocalPlaneSpacingUnknown {
+		t.Error("pyramid 1 (one focal plane): FocalPlaneSpacingUnknown")
+	}
 }
 
 // A label stored in JPEG tiles (Bio-Formats' tiled OME-TIFF): Decode places
@@ -151,8 +182,6 @@ func TestTiledAssociatedImage(t *testing.T) {
 // RGB focal planes the reader can't place or read are refused, naming why.
 func TestRGBZStackRefusals(t *testing.T) {
 	for _, tc := range []struct{ name, want string }{
-		// The offsets would be unknown: kept refused (#122, decided 2026-12-20).
-		{"rgb-zstack-nophysz.ome.tif", "3 focal planes without a finite, positive PhysicalSizeZ"},
 		{"rgba-zstack.ome.tif", "2 focal planes of 4 samples each"},
 		{"rgb16-zstack.ome.tif", "focal plane 0: BitsPerSample [16 16 16], want 8 per sample"},
 		{"rgb-gray-zstack.ome.tif", "focal plane 1: 1 samples per pixel where the Image's base directory has 3 (RGB)"},
@@ -269,6 +298,10 @@ func TestBFZStackOpen(t *testing.T) {
 			if want := float64(z - want.nominal); fp.OffsetMicrons != want {
 				t.Errorf("pyramid %d focal plane %d: offset %v µm, want %v", i, z, fp.OffsetMicrons, want)
 			}
+		}
+		// The fixture copy gives PhysicalSizeZ (#125).
+		if pyr.FocalPlaneSpacingUnknown {
+			t.Errorf("pyramid %d: FocalPlaneSpacingUnknown with PhysicalSizeZ given", i)
 		}
 		for _, l := range pyr.Planes[0].Levels {
 			if l.Compression != wsireader.CompressionJPEG {

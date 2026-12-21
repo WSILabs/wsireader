@@ -92,7 +92,9 @@ class FocalPlane:
     ----------
     offset_microns : float
         Distance from the nominal focal plane, in microns; ``0.0`` for a
-        slide without Z. Positive is farther from the glass, toward the
+        slide without Z, and for every plane when the pyramid's
+        :attr:`Pyramid.focal_plane_spacing_unknown` is set (tell planes
+        apart by ``z`` then). Positive is farther from the glass, toward the
         coverslip: DICOM states the direction, and for OME-TIFF it is
         assumed (OME gives Z no physical direction).
     """
@@ -507,6 +509,12 @@ class Pyramid:
     edf_focal_plane_spacing_microns : float
         The distance between those focal planes in microns (DICOM Distance
         Between Focal Planes); ``0.0`` when unknown, as above.
+    focal_plane_spacing_unknown : bool
+        ``True`` when the file gives the focal planes' order but not their
+        spacing (an OME-TIFF Z-stack without ``PhysicalSizeZ``): every
+        :attr:`FocalPlane.offset_microns` is then ``0.0`` and means nothing,
+        so tell planes apart by ``z``. ``False`` when the spacing is known,
+        with one focal plane, or from a library older than API 2.6.
     level_count : int
         Number of levels of each plane.
     size : tuple[int, int]
@@ -535,6 +543,7 @@ class Pyramid:
         self.edf_focal_planes = int(meta.get("edf_focal_planes", 0))
         self.edf_focal_plane_spacing_microns = float(
             meta.get("edf_focal_plane_spacing_microns", 0.0))
+        self.focal_plane_spacing_unknown = bool(meta.get("focal_plane_spacing_unknown", False))
         self._level_meta = list(meta.get("levels") or [])
         self.level_count = len(self._level_meta)
         self.size = tuple(self._level_meta[0]["size"]) if self._level_meta else (0, 0)

@@ -210,6 +210,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if multi {
 			pyr.FocalPlanes = focalPlanes(m, zs[k])
 			pyr.NominalFocalPlane = nominalFocalPlane(zs[k])
+			pyr.FocalPlaneSpacingUnknown = spacingUnknown(m, zs[k])
 		}
 		images = append(images, pyr)
 	}

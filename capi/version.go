@@ -7,7 +7,7 @@ import (
 // API version; must match WR_API_VERSION_* in wsireader.h.
 const (
 	apiVersionMajor = 2
-	apiVersionMinor = 5
+	apiVersionMinor = 6
 )
 
 // version is the wsireader version this library was built from. Release

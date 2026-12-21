@@ -15,6 +15,29 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **OME-TIFF Z-stacks without `PhysicalSizeZ` open, their spacing marked
+  unknown** (#125). The schema makes `PhysicalSizeZ` optional, and
+  Bio-Formats writes none when it converts a DICOM Z-stack, so such a file
+  was refused (#122). It now opens with every focal plane's
+  `OffsetMicrons` 0 and the new `Pyramid.FocalPlaneSpacingUnknown` set:
+  the planes' order is known, their distance isn't, so tell them apart by
+  `Z`. A writer that needs the spacing (DICOM's Spacing Between Slices)
+  must refuse or ask for it. A `PhysicalSizeZ` the file gives but that
+  can't be used (0, negative, an unconverted unit) is still refused.
+  A caller that doesn't check the flag, including a C caller built
+  against API 2.5 or older, now gets such a Z-stack with every offset 0
+  instead of a refusal.
+  - **C API 2.6:** `wr_pyramid_info.focal_plane_spacing_unknown`, appended
+    (a 2.0–2.5 caller's struct doesn't get it); the metadata JSON gains
+    `"focal_plane_spacing_unknown"` (a boolean, never NaN).
+  - **Python:** `Pyramid.focal_plane_spacing_unknown`.
+  - Measured on Bio-Formats 9.0.0's conversion of the DICOM Z-stack crop
+    as written: the Z-stack opens with 5 planes, nominal 2, spacing
+    unknown, and all 245 raw tiles of its planes equal those of the same
+    conversion with `PhysicalSizeZ` added.
+
 ### Fixed
 
 - **SZI `TileMaxSize` is the level's largest tile.** It was tileSize² × 4,

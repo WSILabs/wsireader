@@ -31,8 +31,8 @@ Distilled from the [OME-TIFF specification](https://ome-model.readthedocs.io/en/
 | Non-tiled levels in LZW / Deflate / uncompressed strips | ✅ (#42) | LuCa-7color's levels 3–5 and every level of retina_large, one row per strip. Assembled on first use, kept in a cache within the memory budget, and served as virtual tiles; `Tile` re-encodes the crop losslessly as LZW. See [Stripped raw levels](#stripped-raw-levels) |
 | Fluorescence channels, 8-bit, one directory per channel | ✅ (#42 step 1) | One pyramid, one Gray8 plane per channel, with the channel's name and color. Every plane and level of LuCa-7color equals tifffile. See [Channels as planes](#channels-as-planes) |
 | Fluorescence channels, 16-bit, one directory per channel | ✅ (#42 step 2) | One pyramid, one Gray16 plane per channel (little-endian `uint16`). Tiled levels in LZW, Deflate or uncompressed, in a little-endian file, without a predictor. Every tile of every channel and level of XT375 (968) equals tifffile. See [16-bit channels](#16-bit-channels) |
-| Focal planes (Z), one directory per (channel, focal plane) | ✅ (#42 step 5) | One pyramid, one plane per (channel, focal plane), offsets from `PhysicalSizeZ`, the middle plane nominal. Every plane and level of retina_large (2 × 64 planes, and Imaris' 2 × 32 second Image) equals tifffile. See [Focal planes](#focal-planes) |
-| RGB focal planes (brightfield Z), one 3-sample directory per focal plane | ✅ (#122) | One pyramid, one RGB plane per focal plane, offsets from `PhysicalSizeZ`, the middle plane nominal. Every tile and level of Bio-Formats' OME-TIFF of the DICOM Z-stack crop equals tifffile, and DICOM where Bio-Formats copied the tiles. See [RGB focal planes](#rgb-focal-planes) |
+| Focal planes (Z), one directory per (channel, focal plane) | ✅ (#42 step 5) | One pyramid, one plane per (channel, focal plane), offsets from `PhysicalSizeZ` (without it, spacing unknown and offsets 0, #125), the middle plane nominal. Every plane and level of retina_large (2 × 64 planes, and Imaris' 2 × 32 second Image) equals tifffile. See [Focal planes](#focal-planes) |
+| RGB focal planes (brightfield Z), one 3-sample directory per focal plane | ✅ (#122) | One pyramid, one RGB plane per focal plane, offsets from `PhysicalSizeZ` (without it, spacing unknown and offsets 0, #125), the middle plane nominal. Every tile and level of Bio-Formats' OME-TIFF of the DICOM Z-stack crop equals tifffile, and DICOM where Bio-Formats copied the tiles. See [RGB focal planes](#rgb-focal-planes) |
 | Palette channel directories whose ColorMap is an intensity ramp | ✅ (#42 step 5) | Read as Gray8 indices; the palette only tints the channel. See [Focal planes](#focal-planes) |
 | SubIFD-based pyramid traversal | ✅ via `internal/tiff.Page.SubIFDOffsets()` + `tiff.File.PageAtOffset()` (added in v0.6) |
 | Multi-image files | ✅ | All main pyramids exposed via `s.Pyramids()`. Single-image files (Leica-1) return a one-element slice; multi-image files (Leica-2) return N |
@@ -174,6 +174,15 @@ one Z sample we hold. Before step 5 it was refused at open.
   PhysicalSizeZ` (in µm, converted from `PhysicalSizeZUnit`): −6.2 … +6.4
   µm on retina_large, carrying the file's own float (0.19999999999999998).
   `<Plane PositionZ>` isn't read; no sample has `<Plane>` elements.
+- **Spacing unknown (#125).** `PhysicalSizeZ` is optional in the schema, and
+  Bio-Formats writes none when it converts a DICOM Z-stack. Without it the
+  planes' order is known but not their spacing: the Z-stack opens with
+  `pyr.FocalPlaneSpacingUnknown` set (C `focal_plane_spacing_unknown`,
+  JSON `"focal_plane_spacing_unknown"`, Python
+  `Pyramid.focal_plane_spacing_unknown`) and every `OffsetMicrons` 0, which
+  means nothing then: tell planes apart by `Z`. A writer that needs the
+  spacing, such as DICOM's Spacing Between Slices, must refuse or ask for
+  it. A `PhysicalSizeZ` the file gives must still be usable (below).
 - **Direction (#104): assumed, not stated.** wsireader takes a higher Z
   index as farther from the glass, so offsets grow toward the coverslip,
   the direction DICOM defines (see `FocalPlane`). OME gives Z no physical
@@ -196,8 +205,9 @@ one Z sample we hold. Before step 5 it was refused at open.
   Measured since (#122): Bio-Formats 9.0.0's OME-TIFF of the DICOM Z-stack
   crop stores DICOM plane z as its Z z (every level-0 tile matches by its
   bytes, at its position) and writes no `PhysicalSizeZ`. So a DICOM
-  Z-stack written to OME-TIFF in frame order keeps its offsets through
-  wsireader and Bio-Formats alike. An OME-TIFF stack stored the
+  Z-stack written to OME-TIFF in frame order keeps its plane order through
+  wsireader and Bio-Formats alike; its spacing is lost, and it opens with
+  the spacing unknown (#125). An OME-TIFF stack stored the
   other way, nearest the coverslip first, reads with its offsets reversed,
   and nothing in the file says so. Bio-Formats keeps other formats' Z in
   file order (NDPI, CZI, VSI, SCN; it reorders only BIF's near and far
@@ -229,14 +239,14 @@ one Z sample we hold. Before step 5 it was refused at open.
   zero its window is 0–1. Composites combine the channels of one focal
   plane; there is no projection through Z.
 - **Refused** at open, naming what is missing, until a sample needs it:
-  focal planes without a finite, positive `PhysicalSizeZ`, or with a
-  `PhysicalSizeZUnit` that isn't converted to µm (pixel, Å, …: X and Y
-  take such a unit as µm, which would make Z offsets wrong), focal planes
-  of other than 1 or 3 samples per directory, channels × focal planes
-  without a `DimensionOrder`, and time points (no time axis). A Z-stack
-  without `PhysicalSizeZ` stays refused although a sample now has one
-  (Bio-Formats' conversion of a DICOM Z-stack): its offsets would be
-  unknown, and `FocalPlane` can't say so (decided 2026-12-20, #122). An Image claiming more
+  focal planes whose `PhysicalSizeZ` is given but isn't finite and
+  positive, or with a `PhysicalSizeZUnit` that isn't converted to µm
+  (pixel, Å, …: X and Y take such a unit as µm, which would make Z offsets
+  wrong), focal planes of other than 1 or 3 samples per directory,
+  channels × focal planes without a `DimensionOrder`, and time points (no
+  time axis). A Z-stack without `PhysicalSizeZ` was refused until #125
+  (decided 2026-12-20 in #122, while `FocalPlane` couldn't say its offsets
+  were unknown); it now opens with its spacing unknown. An Image claiming more
   planes than the file has top-level directories is refused before
   anything is allocated for them. Tiny synthetic files
   (`testdata/make_zstack.py`) cover Z with gray and palette planes, XYCZT
@@ -277,9 +287,10 @@ EDF image):
 - **No `PhysicalSizeZ`.** Bio-Formats writes none for a DICOM source, and
   the spacing survives only in its original-metadata annotation, where the
   two `VOLUME` images' keys overwrite each other (it says EDF YES and 1
-  focal plane). So the file as written is refused like any Z-stack without
-  `PhysicalSizeZ`; the test copy has `PhysicalSizeZ="0.001"
-  PhysicalSizeZUnit="mm"` added to Image 0 with Bio-Formats' `tiffcomment`.
+  focal plane). So the file as written opens with its spacing unknown
+  (#125); the test copy has `PhysicalSizeZ="0.001" PhysicalSizeZUnit="mm"`
+  added to Image 0 with Bio-Formats' `tiffcomment`, so that its offsets
+  can be checked against DICOM's.
 - **Tiles.** Levels 0–2 are the DICOM frames copied verbatim, plus 8 bytes
   after each EOI: the next DICOM item's header (`FFFE,E000` and a length),
   which decoders ignore and `Tile` returns as stored. Bio-Formats decoded
@@ -401,7 +412,7 @@ only, and the whole file failed to open.
 | Channels of different bit depths | ❌ refused | Every plane and level of an Image must have the same bit depth ("16 bits per sample where the first plane has 8") |
 | `SignificantBits` ≤ 8 in 16-bit channels | ❌ refused | The plane would read as Gray8 from 16-bit samples; no sample needs it |
 | Pixel types other than uint8 and uint16 | ❌ refused for channel Images | Float and signed types are valid OME-XML; no sample needs them. Our brightfield fixtures are all uint8 |
-| Focal planes without a finite `PhysicalSizeZ` or in an unconverted unit, of other than 1 or 3 samples, or across channels without a `DimensionOrder` | ❌ refused | Each fails at open naming it (#42). Bio-Formats' DICOM conversions have no `PhysicalSizeZ`; they stay refused, since the offsets would be unknown (#122). See [Focal planes](#focal-planes) |
+| Focal planes whose given `PhysicalSizeZ` isn't finite and positive or is in an unconverted unit, of other than 1 or 3 samples, or across channels without a `DimensionOrder` | ❌ refused | Each fails at open naming it (#42). Without `PhysicalSizeZ` (Bio-Formats' DICOM conversions) a Z-stack opens with its spacing unknown (#125). See [Focal planes](#focal-planes) |
 | RGB focal planes stored only in strips | ❌ as brightfield | No sample. They follow a brightfield Image's rule (refused unless an earlier pyramid is tiled), not the gray planes' virtual tiles (#122) |
 | `<Plane PositionZ>` | ❌ not read | Offsets come from `PhysicalSizeZ`; no sample has `<Plane>` elements |
 | Time points (T) | ❌ refused | "wsireader has no time axis" (#42) |
