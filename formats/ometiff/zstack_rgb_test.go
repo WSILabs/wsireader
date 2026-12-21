@@ -3,10 +3,13 @@ package ometiff_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -152,7 +155,7 @@ func TestRGBZStackRefusals(t *testing.T) {
 		{"rgb-zstack-nophysz.ome.tif", "3 focal planes without a finite, positive PhysicalSizeZ"},
 		{"rgba-zstack.ome.tif", "2 focal planes of 4 samples each"},
 		{"rgb16-zstack.ome.tif", "focal plane 0: BitsPerSample [16 16 16], want 8 per sample"},
-		{"rgb-gray-zstack.ome.tif", "focal plane 1: 1 samples per pixel where the Image's first focal plane has 3 (RGB)"},
+		{"rgb-gray-zstack.ome.tif", "focal plane 1: 1 samples per pixel where the Image's base directory has 3 (RGB)"},
 	} {
 		_, err := wsireader.OpenFile(filepath.Join("testdata", tc.name))
 		if !errors.Is(err, wsireader.ErrUnsupportedFormat) || !strings.Contains(err.Error(), tc.want) {
@@ -398,5 +401,109 @@ func TestLevelMPPInMicrons(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// patchLabel returns rgb-zstack.ome.tif with the label's directory (the
+// 5th top-level IFD of the classic little-endian file) given new values
+// for the SHORT or LONG tags in set, each written as one LONG.
+func patchLabel(t *testing.T, set map[uint16]uint32) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "rgb-zstack.ome.tif"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	le := binary.LittleEndian
+	ifd := le.Uint32(b[4:])
+	for k := 0; k < 4; k++ {
+		ifd = le.Uint32(b[ifd+2+12*uint32(le.Uint16(b[ifd:])):])
+	}
+	for e, n := uint32(0), uint32(le.Uint16(b[ifd:])); e < n; e++ {
+		at := ifd + 2 + 12*e
+		if v, ok := set[le.Uint16(b[at:])]; ok {
+			le.PutUint16(b[at+2:], 4) // LONG
+			le.PutUint32(b[at+4:], 1)
+			le.PutUint32(b[at+8:], v)
+			delete(set, le.Uint16(b[at:]))
+		}
+	}
+	if len(set) > 0 {
+		t.Fatalf("label directory lacks tags %v", set)
+	}
+	return b
+}
+
+// labelTile0 returns the offset of the label's first tile (TileOffsets,
+// 6 LONGs out of line).
+func labelTile0(t *testing.T, b []byte) uint32 {
+	t.Helper()
+	le := binary.LittleEndian
+	ifd := le.Uint32(b[4:])
+	for k := 0; k < 4; k++ {
+		ifd = le.Uint32(b[ifd+2+12*uint32(le.Uint16(b[ifd:])):])
+	}
+	for e, n := uint32(0), uint32(le.Uint16(b[ifd:])); e < n; e++ {
+		at := ifd + 2 + 12*e
+		if le.Uint16(b[at:]) == 324 { // TileOffsets
+			return le.Uint32(b[le.Uint32(b[at+8:]):])
+		}
+	}
+	t.Fatal("label has no TileOffsets")
+	return 0
+}
+
+// decodeLabel opens b and decodes its label, reporting the bytes the
+// decode allocated.
+func decodeLabel(t *testing.T, b []byte) (*decoder.Image, uint64, error) {
+	t.Helper()
+	s, err := wsireader.Open(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	as := s.AssociatedImages()
+	if len(as) != 1 {
+		t.Fatalf("%d associated images, want the label", len(as))
+	}
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	img, err := as[0].Decode(decoder.DecodeOptions{})
+	runtime.ReadMemStats(&m1)
+	return img, m1.TotalAlloc - m0.TotalAlloc, err
+}
+
+// A crafted tiled label can't panic or allocate what its tiles don't hold
+// (#122 review): sizes whose raster overflows int fail; so does a tile whose
+// JPEG isn't the page's tile size, before the JPEG's own size is allocated.
+func TestTiledAssociatedImageCrafted(t *testing.T) {
+	// ImageWidth/Length, TileWidth/Length that keep the grid at 3 × 2.
+	huge := patchLabel(t, map[uint16]uint32{256: 0xFFFFFFFF, 257: 0xFFFFFFFF, 322: 0x60000000, 323: 0x80000000})
+	if _, _, err := decodeLabel(t, huge); err == nil || !strings.Contains(err.Error(), "too large to decode") {
+		t.Errorf("overflowing sizes: err = %v, want too large to decode", err)
+	}
+
+	// 32 × 32 tiles over the 16 × 16 JPEGs, 96 × 64 to keep the grid: each
+	// tile is a quarter of its cell, which decoded black around it.
+	small := patchLabel(t, map[uint16]uint32{256: 96, 257: 64, 322: 32, 323: 32})
+	_, _, err := decodeLabel(t, small)
+	testutil.SkipIfNoDecode(t, err)
+	if !errors.Is(err, decoder.ErrDestinationSize) {
+		t.Errorf("tiles smaller than TileWidth × TileLength: err = %v, want ErrDestinationSize", err)
+	}
+
+	// Tile 0's JPEG claims 8000 × 8000 (its SOF): refused before that is
+	// allocated (it took 183 MB).
+	sof := patchLabel(t, map[uint16]uint32{})
+	off := labelTile0(t, sof)
+	k := bytes.Index(sof[off:], []byte{0xFF, 0xC0})
+	if k < 0 {
+		t.Fatal("tile 0 has no SOF0")
+	}
+	binary.BigEndian.PutUint16(sof[int(off)+k+5:], 8000)
+	binary.BigEndian.PutUint16(sof[int(off)+k+7:], 8000)
+	_, alloc, err := decodeLabel(t, sof)
+	testutil.SkipIfNoDecode(t, err)
+	if !errors.Is(err, decoder.ErrDestinationSize) || alloc > 1<<20 {
+		t.Errorf("an 8000 × 8000 SOF: err = %v after %d bytes, want ErrDestinationSize within 1 MiB", err, alloc)
 	}
 }

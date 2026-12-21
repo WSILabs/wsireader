@@ -393,7 +393,7 @@ func checkRGBPlanePage(p *tiff.Page) error {
 		spp = 1 // the TIFF default
 	}
 	if spp != 3 {
-		return fmt.Errorf("%d samples per pixel where the Image's first focal plane has 3 (RGB)", spp)
+		return fmt.Errorf("%d samples per pixel where the Image's base directory has 3 (RGB)", spp)
 	}
 	bps, err := p.ScalarArrayU64(tiff.TagBitsPerSample)
 	if err != nil {

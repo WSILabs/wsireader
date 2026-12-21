@@ -152,7 +152,10 @@ func TestImagePlanes(t *testing.T) {
 		{"one channel, Z only, no DimensionOrder", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, TiffData: td(OMETiffData{IFD: 4})}, 1, []int{4, 5, 6}, ""},
 		{"Z without PhysicalSizeZ", OMEImage{SizeC: 2, SizeZ: 64, DimensionOrder: "XYZCT", Type: "uint8"}, 1, nil, "64 focal planes without a finite, positive PhysicalSizeZ"},
 		{"C × Z without DimensionOrder", OMEImage{SizeC: 2, SizeZ: 3, PhysicalSizeZ: 0.2, TiffData: td(OMETiffData{})}, 1, nil, "2 channels × 3 focal planes without a DimensionOrder"},
-		{"RGB focal planes", OMEImage{SizeC: 3, SizeZ: 4, PhysicalSizeZ: 1, TiffData: td(OMETiffData{})}, 3, nil, "4 focal planes of 3 samples each"},
+		// RGB focal planes, one 3-sample directory each, read since #122.
+		{"RGB focal planes", OMEImage{SizeC: 3, SizeZ: 4, PhysicalSizeZ: 1, TiffData: td(OMETiffData{})}, 3, []int{0, 1, 2, 3}, ""},
+		{"RGBA focal planes", OMEImage{SizeC: 4, SizeZ: 4, PhysicalSizeZ: 1, TiffData: td(OMETiffData{})}, 4, nil, "4 focal planes of 4 samples each"},
+		{"RGB focal planes without PhysicalSizeZ", OMEImage{SizeC: 3, SizeZ: 4, TiffData: td(OMETiffData{})}, 3, nil, "4 focal planes without a finite, positive PhysicalSizeZ"},
 		{"a focal plane without a directory", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, TiffData: td(OMETiffData{IFD: 0, PlaneCount: 1})}, 1, nil, "no <TiffData> gives focal plane 1's directory"},
 		{"Z without a finite PhysicalSizeZ", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: math.NaN(), TiffData: td(OMETiffData{})}, 1, nil, "3 focal planes without a finite, positive PhysicalSizeZ"},
 		{"Z in a unit not converted", OMEImage{SizeC: 1, SizeZ: 3, PhysicalSizeZ: 1, PhysicalSizeZUnit: "pixel", TiffData: td(OMETiffData{})}, 1, nil, `3 focal planes with PhysicalSizeZUnit "pixel"`},

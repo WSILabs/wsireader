@@ -92,6 +92,12 @@ func (a *associatedImage) IFDOffset() (int64, bool) { return 0, false }
 // Bytes() deliberately returns only strip 0 for Python byte-parity, so it
 // can't be used for decode. Other (single-strip) JPEGs decode via Bytes().
 func (a *associatedImage) Decode(opts decoder.DecodeOptions) (*decoder.Image, error) {
+	// Every path below but the single-strip one allocates the declared
+	// image: a size whose RGBA raster overflows int is refused, not passed
+	// to make (a crafted page panicked here, #122 review).
+	if !tiffstrip.FitsInt(a.size.W, a.size.H, 4) {
+		return nil, fmt.Errorf("ome: associated %s: %v is too large to decode", a.imageType, a.size)
+	}
 	if a.tiled() {
 		return a.decodeTiledJPEG(opts)
 	}
@@ -245,6 +251,11 @@ func (a *associatedImage) tiled() bool { return a.tileSize.W > 0 }
 // by row, cutting edge tiles at the image's size. Only JPEG tiles are read:
 // the one sample's (Bio-Formats) are; other codecs are refused here until a
 // sample needs them.
+//
+// Every tile decodes into one tile-sized buffer, as level tiles do: a JPEG
+// whose size isn't the page's TileWidth × TileLength (TIFF stores edge tiles
+// whole) fails before its pixels are allocated, rather than leave part of
+// its cell black or size the allocation from its own header.
 func (a *associatedImage) decodeTiledJPEG(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if a.compression != wsireader.CompressionJPEG {
 		return nil, fmt.Errorf("ome: associated %s: tiled %v images aren't read until a sample needs them: %w",
@@ -252,6 +263,9 @@ func (a *associatedImage) decodeTiledJPEG(opts decoder.DecodeOptions) (*decoder.
 	}
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
+	}
+	if !tiffstrip.FitsInt(a.tileSize.W, a.tileSize.H, 4) {
+		return nil, fmt.Errorf("ome: associated %s: %v tiles are too large to decode", a.imageType, a.tileSize)
 	}
 	format, err := decoder.ResolveRGB8(opts.Format)
 	if err != nil {
@@ -269,6 +283,7 @@ func (a *associatedImage) decodeTiledJPEG(opts decoder.DecodeOptions) (*decoder.
 	defer dec.Close()
 	gw := (a.size.W + a.tileSize.W - 1) / a.tileSize.W
 	full := decoder.NewImageFormat(a.size.W, a.size.H, format)
+	tile := decoder.NewImageFormat(a.tileSize.W, a.tileSize.H, format)
 	bpp := format.BytesPerPixel()
 	for i := range a.tileOffsets {
 		buf, err := tiff.ReadRange(a.reader, a.fileSize, a.tileOffsets[i], a.tileCounts[i])
@@ -285,13 +300,13 @@ func (a *associatedImage) decodeTiledJPEG(opts decoder.DecodeOptions) (*decoder.
 				return nil, fmt.Errorf("ome: splice tables for associated %s tile %d: %w", a.imageType, i, err)
 			}
 		}
-		sub, err := dec.Decode(buf, decoder.DecodeOptions{Format: format})
+		sub, err := dec.Decode(buf, decoder.DecodeOptions{Format: format, Dst: tile})
 		if err != nil {
 			return nil, fmt.Errorf("ome: decode associated %s tile %d: %w", a.imageType, i, err)
 		}
 		x0, y0 := (i%gw)*a.tileSize.W, (i/gw)*a.tileSize.H
-		w := min(sub.Width, a.tileSize.W, a.size.W-x0)
-		h := min(sub.Height, a.tileSize.H, a.size.H-y0)
+		w := min(a.tileSize.W, a.size.W-x0)
+		h := min(a.tileSize.H, a.size.H-y0)
 		for y := 0; y < h; y++ {
 			d := (y0+y)*full.Stride + x0*bpp
 			copy(full.Pix[d:d+w*bpp], sub.Pix[y*sub.Stride:y*sub.Stride+w*bpp])
