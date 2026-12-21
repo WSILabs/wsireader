@@ -62,7 +62,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 | **Aperio SVS** | `.svs` | tiled | label, overview, thumbnail | JPEG, JP2K (passthrough) | byte-parity vs. Python opentile | [docs/formats/svs.md](./docs/formats/svs.md) |
 | **Hamamatsu NDPI** | `.ndpi` | tiled (stripped + OneFrame) | overview, synthesized label\*, Map\* | JPEG | byte-parity vs. Python opentile | [docs/formats/ndpi.md](./docs/formats/ndpi.md) |
 | **Philips TIFF** | `.tiff` | tiled, with sparse-tile fill | label, overview, thumbnail | JPEG | byte-parity vs. Python opentile | [docs/formats/philipstiff.md](./docs/formats/philipstiff.md) |
-| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8- and 16-bit fluorescence channels and focal planes (Z) as planes | overview, label, thumbnail | JPEG, LZW, Deflate (uint8; uint16 channels) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
+| **OME-TIFF** | `.ome.tiff` | tiled (SubIFD) + OneFrame + strips; 8- and 16-bit fluorescence channels and focal planes (Z, gray or RGB) as planes | overview, label, thumbnail | JPEG, LZW, Deflate (uint8; uint16 channels) | byte-parity vs. Python opentile + tifffile; channels pixel-exact vs. tifffile | [docs/formats/ometiff.md](./docs/formats/ometiff.md) |
 | **Ventana BIF** | `.bif` | tiled, row-major (`<Frame>`-declared) storage, with overlap metadata\* + ScanWhitePoint blank-tile fill | overview, synthesized label\*, probability\*, thumbnail | JPEG | tifffile (DP 200) + sampled-tile SHAs (both fixtures) | [docs/formats/bif.md](./docs/formats/bif.md) |
 | **Iris IFE\*** | `.iris` | tiled (256×256, native-first inversion) with sparse-tile sentinel | label, overview, thumbnail, macro, map, probability + free-form titles + ICC profile + free-form attribute map | JPEG, AVIF (passthrough), Iris-proprietary (passthrough) | sampled-tile SHAs + synthetic-writer + per-fixture geometry pin | [docs/formats/ife.md](./docs/formats/ife.md) |
 | **Generic TIFF\*** | `.tiff`, `.tif` | tiled pyramidal (≥1 level, geometric scale chain) | classifier-assigned: label, overview, thumbnail, or `"associated"` fallback | JPEG, JP2K, LZW, Deflate, None, WebP, JPEG XL, AVIF, HTJ2K (all passthrough) | sampled-tile SHAs + per-fixture geometry pin + cross-backing parity | [docs/formats/generictiff.md](./docs/formats/generictiff.md) |
@@ -425,6 +425,13 @@ glass, toward the coverslip. DICOM states that direction; OME gives Z none,
 so for OME-TIFF a higher Z index is assumed to be farther from the glass, as
 Bio-Formats does when it converts between DICOM and OME
 ([details](./docs/formats/ometiff.md#focal-planes), #104).
+
+A brightfield OME-TIFF Z-stack, one RGB image per focal plane, opens the
+same way with one RGB plane per focal plane (#122; the sample is
+Bio-Formats' OME-TIFF of the DICOM Z-stack below). `PhysicalSizeZ` gives
+the spacing. Bio-Formats writes none when it converts DICOM, and an
+OME-TIFF Z-stack without one is refused, since its offsets would be
+unknown.
 
 A DICOM Z-stack (#85; the sample is a 3DHISTECH brightfield scan of 5
 planes 1 µm apart) is read the same way, with the middle plane nominal and

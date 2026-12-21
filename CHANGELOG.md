@@ -15,6 +15,42 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **OME-TIFF brightfield Z-stacks: RGB focal planes** (#122, for
+  wsitools' `convert --to ome-tiff --z all`). An RGB Image with
+  `SizeZ` > 1, one 3-sample directory per focal plane, opens as one
+  pyramid with an RGB plane per focal plane. Offsets come from
+  `PhysicalSizeZ`, and the middle plane is nominal, as for gray focal
+  planes.
+  - The sample is Bio-Formats 9.0.0's OME-TIFF of the DICOM Z-stack crop
+    (5 planes 1 µm apart, plus the EDF image as a second pyramid).
+  - Every level of every plane must hold 3 unsigned 8-bit samples, or the
+    Image is refused naming the plane.
+  - Bio-Formats writes no `PhysicalSizeZ` when it converts DICOM, and a
+    Z-stack without one stays refused, since its offsets would be
+    unknown. The test copy has it added with Bio-Formats' `tiffcomment`.
+  - Gates:
+    - every raw tile and decoded level of both pyramids, and each
+      associated image, equal tifffile's;
+    - plane z decodes identically to the DICOM series' plane z wherever
+      Bio-Formats copied the tiles (levels 0–2). So Bio-Formats keeps
+      DICOM's order from the glass, as #104 assumed.
+
+### Fixed
+
+- **OME-TIFF associated images stored in tiles** (#122). Bio-Formats
+  tiles the label, overview and thumbnail when it writes a tiled
+  OME-TIFF. The reader read associated images from strips only, so such a
+  file failed to open. JPEG tiles are now decoded and assembled, and the
+  edge tiles are cut at the image's size. `Bytes` returns an error for
+  these images (they are several JPEGs, not one stream), and `Encoding`
+  reports `ok=false`.
+- **OME-TIFF `Level.MPP` ignored `PhysicalSizeXUnit`/`PhysicalSizeYUnit`**
+  (#122). Level MPP took the number as µm while `Metadata.MPP` converted
+  it, so Bio-Formats' conversions of DICOM, which give mm, had level MPPs
+  1000× too small. Every earlier sample gives µm and is unchanged.
+
 ## [0.91.0] — 2026-12-20
 
 ### Added
