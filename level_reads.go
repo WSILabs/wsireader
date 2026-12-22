@@ -33,7 +33,8 @@ func (l *Level) TileInto(tx, ty int, dst []byte) (int, error) {
 }
 
 // TileReader returns a streaming reader for the compressed tile at
-// (tx, ty).
+// (tx, ty): the bytes Tile returns. A tile whose bytes don't lie inside
+// the file fails here, as it does in Tile, instead of streaming short.
 func (l *Level) TileReader(tx, ty int) (io.ReadCloser, error) {
 	return l.slide.r.ImageTileReader(l.image(), l.Index, tx, ty)
 }

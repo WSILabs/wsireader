@@ -169,6 +169,11 @@ func (l *level) TileReader(x, y int) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The entry check Tile and TileInto make: without it, an entry they
+	// refuse streamed until archive/zip found it short.
+	if _, err := entrySize(entry, l.t.size); err != nil {
+		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	}
 	rc, err := entry.Open()
 	if err != nil {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
