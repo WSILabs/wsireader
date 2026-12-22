@@ -73,6 +73,20 @@ is archived.
   can't be read. No local tile comes close: 152,579 tiles of 871 levels
   were checked, none refused, and none declares more than its level's
   tile size. WebP, AVIF and JPEG XL tile headers aren't read.
+- **`TileReader` checks a tile's byte range as `Tile` does.** `Tile` and
+  `TileInto` check that a tile lies inside the file before reading it
+  (#106), but `TileReader`, which streams a tile without copying it,
+  didn't. In SVS, generic-TIFF, OME-TIFF and BIF, a BigTIFF tile offset of
+  2⁶³ or more turned negative, and reading the stream panicked (found by
+  fuzzing a BIF file). A tile running past the end of the file, there and
+  in IFE, streamed short without an error. `TileReader` now fails as
+  `Tile` does, with an error wrapping `io.ErrUnexpectedEOF`. IFE's `Tile`
+  and `TileInto` check the range before reading too, so a tile past the
+  end fails with that error instead of `io.EOF`. SZI's `TileReader` now
+  refuses the entries `Tile` refuses (#107) when it is called, instead of
+  failing partway through the stream. A BIF tile with a byte count of 0
+  and an offset past the end of the file now reads empty from `TileInto`,
+  as it does from `Tile` and `TileReader`, instead of failing.
 
 ## [0.94.0] — 2026-12-21
 

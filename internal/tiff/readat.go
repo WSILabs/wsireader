@@ -18,7 +18,15 @@ import (
 // fails on backends (e.g. bytes.Reader) that return the EOF flavor whenever a
 // read lands exactly at end-of-input — which is a legitimate layout for the
 // last strip or tile of a TIFF.
+//
+// An empty buf reads nothing and returns nil whatever off is, as CheckRange
+// passes a zero-length range at any offset: a backend would refuse an offset
+// past its end or one of 2⁶³ or more (negative here), and TileInto then failed
+// on a zero-length tile that Tile and TileReader return empty.
 func ReadAtFull(r io.ReaderAt, buf []byte, off int64) error {
+	if len(buf) == 0 {
+		return nil
+	}
 	n, err := r.ReadAt(buf, off)
 	if err != nil && !(errors.Is(err, io.EOF) && n == len(buf)) {
 		return err
@@ -63,11 +71,32 @@ func ReadRange(r io.ReaderAt, size int64, off, n uint64) ([]byte, error) {
 	if err := CheckRange(size, off, n); err != nil {
 		return nil, err
 	}
+	if n == 0 {
+		// Nothing to read: an offset of 2⁶³ or more would be negative.
+		return []byte{}, nil
+	}
 	buf := make([]byte, n)
 	if err := ReadAtFull(r, buf, int64(off)); err != nil {
 		return nil, err
 	}
 	return buf, nil
+}
+
+// SectionReader returns a reader over the n bytes at off of r, a source of
+// size bytes, once CheckRange passes: the streaming counterpart of
+// ReadRange, for TileReader. io.NewSectionReader takes the offset as an
+// int64, so a stored offset of 2⁶³ or more would turn negative and make
+// reading the section panic (a fuzzed BigTIFF BIF did), and a range past
+// the end would stream short without an error. A zero-length range reads
+// nothing, as in CheckRange.
+func SectionReader(r io.ReaderAt, size int64, off, n uint64) (*io.SectionReader, error) {
+	if err := CheckRange(size, off, n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return io.NewSectionReader(r, 0, 0), nil
+	}
+	return io.NewSectionReader(r, int64(off), int64(n)), nil
 }
 
 // CheckStrips checks the strips of one image, offs[i] and counts[i] in a

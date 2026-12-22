@@ -317,7 +317,10 @@ func (l *tiledImage) TileReader(x, y int) (io.ReadCloser, error) {
 		}
 		return io.NopCloser(bytes.NewReader(b)), nil
 	}
-	sr := io.NewSectionReader(l.reader, int64(l.offsets[idx]), int64(l.counts[idx]))
+	sr, err := tiff.SectionReader(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
 	return io.NopCloser(sr), nil
 }
 

@@ -129,6 +129,13 @@ func TestDeclaredEntrySizeRefused(t *testing.T) {
 	if n > 1<<20 {
 		t.Errorf("tile: allocated %d bytes before refusing, want ≤ %d", n, 1<<20)
 	}
+	// TileReader refuses it as Tile does, not partway through the stream.
+	if rc, err := tlr.ImageTileReader(0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "stores 3") {
+		if rc != nil {
+			rc.Close()
+		}
+		t.Errorf("TileReader of a tile declaring 256 MiB over 3 bytes: err = %v, want declared size refused", err)
+	}
 	assoc := tlr.(*Tiler).associated
 	if len(assoc) != 1 {
 		t.Fatalf("%d associated images, want the label", len(assoc))

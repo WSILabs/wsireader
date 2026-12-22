@@ -715,9 +715,11 @@ func (l *levelImpl) TileReader(col, row int) (io.ReadCloser, error) {
 		}
 		return io.NopCloser(bytesReader(b)), nil
 	}
-	length := l.counts[idx]
-	off := int64(l.offsets[idx])
-	return io.NopCloser(io.NewSectionReader(l.reader, off, int64(length))), nil
+	sr, err := tiff.SectionReader(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
+		return nil, &wsireader.TileError{Level: l.index, X: col, Y: row, Err: err}
+	}
+	return io.NopCloser(sr), nil
 }
 
 // isEmpty reports whether the tile at TileOffsets index idx is the
