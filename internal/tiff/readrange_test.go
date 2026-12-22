@@ -245,3 +245,28 @@ func TestSectionReader(t *testing.T) {
 		}
 	}
 }
+
+// Location reports the ranges CheckRange passes as they are, and refuses
+// the rest: unchecked, an offset or count of 2⁶³ or more came back
+// negative. A zero-length range is reported at offset 0.
+func TestLocation(t *testing.T) {
+	const size = 10
+	for _, tc := range []struct{ off, n uint64 }{{2, 5}, {7, 3}, {0, 10}} {
+		off, n, err := Location(size, tc.off, tc.n)
+		if err != nil || uint64(off) != tc.off || uint64(n) != tc.n {
+			t.Errorf("Location(%d, %d) = %d, %d, %v; want them back", tc.off, tc.n, off, n, err)
+		}
+	}
+	for _, off := range []uint64{10, 1 << 40, 1 << 63, math.MaxUint64} {
+		if o, n, err := Location(size, off, 0); err != nil || o != 0 || n != 0 {
+			t.Errorf("Location(%d, 0) = %d, %d, %v; want 0, 0, nil", off, o, n, err)
+		}
+	}
+	for _, tc := range []struct{ off, n uint64 }{
+		{7, 4}, {1 << 63, 4}, {math.MaxUint64 - 4, 4}, {math.MaxInt64, 1}, {1, math.MaxUint64}, {1 << 63, 1 << 63},
+	} {
+		if off, n, err := Location(size, tc.off, tc.n); !errors.Is(err, io.ErrUnexpectedEOF) || off != 0 || n != 0 {
+			t.Errorf("Location(%d, %d) = %d, %d, %v; want io.ErrUnexpectedEOF", tc.off, tc.n, off, n, err)
+		}
+	}
+}

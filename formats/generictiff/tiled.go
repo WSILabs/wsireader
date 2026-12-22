@@ -382,5 +382,9 @@ func (l *tiledImage) tileLocation(x, y int) (int64, int64, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return int64(l.offsets[idx]), int64(l.counts[idx]), nil
+	off, n, err := tiff.Location(l.fileSize, l.offsets[idx], l.counts[idx])
+	if err != nil {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	return off, n, nil
 }

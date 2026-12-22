@@ -54,3 +54,34 @@ func CheckRawReads(t testing.TB, l RawTiler, x, y int, want error) {
 		t.Errorf("(%d, %d) TileReader streamed %d bytes, not the %d Tile returns", x, y, len(streamed), len(tile))
 	}
 }
+
+// CheckLocation checks a level's tile location at (x, y), loc being the
+// reader's own tileLocation: the n bytes at off of file are the bytes Tile
+// returns (levels without a splice prefix) or, when want is non-nil, loc
+// fails with an error matching it as Tile does. For stored tiles only: a
+// tile wsireader builds has no location.
+func CheckLocation(t testing.TB, l RawTiler, loc func(x, y int) (int64, int64, error), file []byte, x, y int, want error) {
+	t.Helper()
+	tile, tileErr := l.Tile(x, y)
+	off, n, err := loc(x, y)
+	if want != nil {
+		if !errors.Is(err, want) {
+			t.Errorf("(%d, %d) location = %d, %d, %v; want %v", x, y, off, n, err, want)
+		}
+		if !errors.Is(tileErr, want) {
+			t.Errorf("(%d, %d) Tile: err = %v, want %v", x, y, tileErr, want)
+		}
+		return
+	}
+	if err != nil || tileErr != nil {
+		t.Errorf("(%d, %d) location: %v; Tile: %v", x, y, err, tileErr)
+		return
+	}
+	if off < 0 || n < 0 || n > int64(len(file))-off {
+		t.Errorf("(%d, %d) location %d, %d lies outside the %d-byte file", x, y, off, n, len(file))
+		return
+	}
+	if !bytes.Equal(file[off:off+n], tile) {
+		t.Errorf("(%d, %d) location %d, %d holds %d bytes that aren't the %d Tile returns", x, y, off, n, n, len(tile))
+	}
+}

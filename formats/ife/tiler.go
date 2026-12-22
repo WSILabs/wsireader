@@ -370,7 +370,7 @@ func (l *levelImpl) Tile(col, row int) ([]byte, error) {
 		return nil, err
 	}
 	buf := make([]byte, entry.Size)
-	if _, err := l.tiler.r.ReadAt(buf, int64(entry.Offset)); err != nil {
+	if err := tiff.ReadAtFull(l.tiler.r, buf, int64(entry.Offset)); err != nil {
 		return nil, &wsireader.TileError{
 			Level: l.apiIndex,
 			X:     col,
@@ -389,7 +389,7 @@ func (l *levelImpl) TileInto(col, row int, dst []byte) (int, error) {
 	if len(dst) < int(entry.Size) {
 		return 0, io.ErrShortBuffer
 	}
-	if _, err := l.tiler.r.ReadAt(dst[:entry.Size], int64(entry.Offset)); err != nil {
+	if err := tiff.ReadAtFull(l.tiler.r, dst[:entry.Size], int64(entry.Offset)); err != nil {
 		return 0, &wsireader.TileError{
 			Level: l.apiIndex,
 			X:     col,
@@ -435,14 +435,11 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	if level < 0 || level >= len(t.levelImpls) {
 		return 0, 0, 0, wsireader.ErrLevelOutOfRange
 	}
-	l := t.levelImpls[level]
-	idx, err := l.linearIndex(tx, ty)
+	// The entry Tile reads, checked as Tile checks it: a tile past the end
+	// of the file had a location here although Tile refuses it.
+	e, err := t.levelImpls[level].storedEntry(tx, ty)
 	if err != nil {
 		return 0, 0, 0, err
-	}
-	e := t.tileOffsets[idx]
-	if e.Offset == NullTile || e.Size == 0 {
-		return 0, 0, 0, &wsireader.TileError{Level: l.apiIndex, X: tx, Y: ty, Err: wsireader.ErrSparseTile}
 	}
 	return 0, int64(e.Offset), int64(e.Size), nil
 }
