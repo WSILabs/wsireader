@@ -92,7 +92,9 @@ func (s *Slide) RenderMacro(bounds Size, opts ...DecodeOption) (*decoder.Image, 
 	fillBackground(out, p.Format())
 	dstX := (canvas.W - tw) / 2
 	dstY := (canvas.H - th) / 2
-	blitInto(tissue, 0, 0, tw, th, out, dstX, dstY)
+	if err := blitInto(tissue, 0, 0, tw, th, out, dstX, dstY); err != nil {
+		return nil, err
+	}
 	out.ColorManaged = tissue.ColorManaged
 	return out, nil
 }
