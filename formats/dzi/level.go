@@ -101,11 +101,35 @@ func (l *level) Tile(x, y int) ([]byte, error) {
 	if !l.inBounds(x, y) {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
-	b, err := os.ReadFile(l.tilePath(x, y))
+	f, size, err := l.openTile(x, y)
 	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, size)
+	if _, err := io.ReadFull(f, b); err != nil {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
 	return b, nil
+}
+
+// openTile opens tile (x, y)'s file and returns its size. Only a regular
+// file is a tile: a directory at the tile's path opens on Windows with size
+// 0, and TileInto returned it as an empty tile while Tile failed.
+func (l *level) openTile(x, y int) (*os.File, int, error) {
+	f, err := os.Open(l.tilePath(x, y))
+	if err != nil {
+		return nil, 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("dzi: %s is not a regular file", l.tilePath(x, y))
+	}
+	if err != nil {
+		f.Close()
+		return nil, 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	}
+	return f, int(info.Size()), nil
 }
 
 // TileInto reads tile (x, y) into dst and returns the byte count. dst must be
@@ -114,16 +138,11 @@ func (l *level) TileInto(x, y int, dst []byte) (int, error) {
 	if !l.inBounds(x, y) {
 		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
-	f, err := os.Open(l.tilePath(x, y))
+	f, size, err := l.openTile(x, y)
 	if err != nil {
-		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+		return 0, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
-	}
-	size := int(info.Size())
 	if len(dst) < size {
 		return 0, io.ErrShortBuffer
 	}
@@ -139,9 +158,9 @@ func (l *level) TileReader(x, y int) (io.ReadCloser, error) {
 	if !l.inBounds(x, y) {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
-	f, err := os.Open(l.tilePath(x, y))
+	f, _, err := l.openTile(x, y)
 	if err != nil {
-		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+		return nil, err
 	}
 	return f, nil
 }
