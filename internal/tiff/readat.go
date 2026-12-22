@@ -18,7 +18,15 @@ import (
 // fails on backends (e.g. bytes.Reader) that return the EOF flavor whenever a
 // read lands exactly at end-of-input — which is a legitimate layout for the
 // last strip or tile of a TIFF.
+//
+// An empty buf reads nothing and returns nil whatever off is, as CheckRange
+// passes a zero-length range at any offset: a backend would refuse an offset
+// past its end or one of 2⁶³ or more (negative here), and TileInto then failed
+// on a zero-length tile that Tile and TileReader return empty.
 func ReadAtFull(r io.ReaderAt, buf []byte, off int64) error {
+	if len(buf) == 0 {
+		return nil
+	}
 	n, err := r.ReadAt(buf, off)
 	if err != nil && !(errors.Is(err, io.EOF) && n == len(buf)) {
 		return err

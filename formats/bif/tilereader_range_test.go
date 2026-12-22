@@ -20,10 +20,10 @@ func TestTileReaderRange(t *testing.T) {
 	}
 	l := &levelImpl{
 		imageDepth:  1,
-		grid:        wsireader.Size{W: 4, H: 1},
+		grid:        wsireader.Size{W: 5, H: 1},
 		compression: wsireader.CompressionLZW,
-		offsets:     []uint64{8, 1 << 63, 56, 1 << 63},
-		counts:      []uint64{16, 16, 16, 1<<63 + 16},
+		offsets:     []uint64{8, 1 << 63, 56, 1 << 63, 1 << 63},
+		counts:      []uint64{16, 16, 16, 1<<63 + 16, 0},
 		reader:      bytes.NewReader(file),
 		fileSize:    int64(len(file)),
 	}
@@ -32,4 +32,7 @@ func TestTileReaderRange(t *testing.T) {
 	testutil.CheckRawReads(t, l, 2, 0, io.ErrUnexpectedEOF) // past the end
 	// Offset and count both 2⁶³ or more: reading the old stream panicked.
 	testutil.CheckRawReads(t, l, 3, 0, io.ErrUnexpectedEOF)
+	// No bytes at 2⁶³: nothing is read, so TileInto no longer fails where
+	// Tile and TileReader return the tile empty.
+	testutil.CheckRawReads(t, l, 4, 0, nil)
 }

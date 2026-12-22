@@ -195,6 +195,12 @@ func TestZeroLengthRange(t *testing.T) {
 	if b, err := ReadRange(bytes.NewReader(make([]byte, 10)), 10, 1<<63, 0); err != nil || len(b) != 0 {
 		t.Errorf("ReadRange of 0 bytes at 2^63 = %v, %v; want empty, nil", b, err)
 	}
+	// ReadAtFull of nothing reads nothing: bytes.Reader refuses the
+	// negative offset 2⁶³ becomes, and TileInto failed on an empty tile
+	// that Tile returns.
+	if err := ReadAtFull(bytes.NewReader(make([]byte, 10)), nil, math.MinInt64); err != nil {
+		t.Errorf("ReadAtFull of 0 bytes at a negative offset: %v", err)
+	}
 	sr, err := SectionReader(bytes.NewReader(make([]byte, 10)), 10, math.MaxUint64, 0)
 	if err != nil {
 		t.Fatalf("SectionReader of 0 bytes at 2^64-1: %v", err)
