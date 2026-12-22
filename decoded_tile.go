@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/internal/codestream"
 	"github.com/wsilabs/wsireader/internal/fastpath"
 )
 
@@ -61,6 +62,9 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	}
 	compressed, err := s.r.ImageRawTile(image, level, tx, ty)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return nil, err
 	}
 	tag := CompressionToTIFFTag(lvl.Compression)
@@ -145,6 +149,40 @@ func undoPredictor(img *decoder.Image, lvl Level) error {
 	return nil
 }
 
+// checkTileCodestream refuses a tile whose codestream header declares far
+// more pixels than the level's tiles (codestream.FitsTile): a decoder allocates
+// what the header declares before it decodes anything, and OpenJPEG does
+// so even into a caller's Dst. A fuzzed 726-byte JPEG tile of a legacy BIF
+// level with 32×40 tiles declared 18464×184 (10 MB per decode), and JPEG
+// allows 65535×65535 (13 GB). JPEG and JPEG 2000 / HTJ2K headers are read;
+// other codecs are decoded unchecked.
+func checkTileCodestream(lvl Level, level, tx, ty int, data []byte) error {
+	w, h, ok, err := codestream.Size(tileCodec(lvl.Compression), data)
+	if err != nil {
+		return fmt.Errorf("wsireader: tile (%d,%d) at level %d: %s header: %v: %w",
+			tx, ty, level, lvl.Compression, err, ErrCorruptTile)
+	}
+	if ok && !codestream.FitsTile(w, h, lvl.TileSize.W, lvl.TileSize.H) {
+		return fmt.Errorf("wsireader: tile (%d,%d) at level %d: the %s codestream declares %d×%d, more than the level's %d×%d tiles allow: %w",
+			tx, ty, level, lvl.Compression, w, h, lvl.TileSize.W, lvl.TileSize.H, ErrCorruptTile)
+	}
+	return nil
+}
+
+// tileCodec is the codestream.Codec whose header checkTileCodestream reads
+// for a level's compression.
+func tileCodec(c Compression) codestream.Codec {
+	switch c {
+	case CompressionJPEG:
+		return codestream.JPEG
+	case CompressionPNG:
+		return codestream.PNG
+	case CompressionJP2K, CompressionHTJ2K:
+		return codestream.J2K
+	}
+	return codestream.Unknown
+}
+
 // needsExplicitTileDims reports whether a codec's decompressed bytes carry no
 // intrinsic dimensions, so decoding a tile through it needs a sized Dst.
 func needsExplicitTileDims(c Compression) bool {
@@ -204,6 +242,9 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	}
 	compressed, err := s.r.ImageRawTile(image, level, tx, ty)
 	if err != nil {
+		return err
+	}
+	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return err
 	}
 	tag := CompressionToTIFFTag(lvl.Compression)

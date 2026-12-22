@@ -61,6 +61,18 @@ is archived.
   needed, so a larger tile size still opens and only its gap cells fail.
   Every tile, `TileMaxSize` and `TileBodyMaxSize` of the local SCN
   samples are unchanged.
+- **A tile's codestream can't make a decode allocate far more than its
+  tile.** A decoder allocates the size the codestream's own header
+  declares, which only associated images were checked against (#137): a
+  fuzzed 726-byte JPEG tile of a legacy BIF level with 32×40 tiles
+  declared 18464×184, so `DecodedTile` and `ReadRegion` allocated 10 MB a
+  decode, and JPEG allows 65535×65535 (13 GB). OpenJPEG allocates what
+  the header declares even into a caller's buffer. JPEG, JPEG 2000 and
+  HTJ2K tile headers are now read first, and a side more than twice the
+  level's tile size is refused with `ErrCorruptTile`; so is a header that
+  can't be read. No local tile comes close: 152,579 tiles of 871 levels
+  were checked, none refused, and none declares more than its level's
+  tile size. WebP, AVIF and JPEG XL tile headers aren't read.
 
 ## [0.94.0] — 2026-12-21
 
