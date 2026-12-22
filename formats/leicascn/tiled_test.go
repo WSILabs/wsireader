@@ -35,7 +35,7 @@ func helperBuildCompositeLevel(t *testing.T, fixture string, level int) *composi
 		}
 		regions[i] = tr
 	}
-	cmpl, err := newCompositeLevel(level, level, 0, cl, regions)
+	cmpl, err := newCompositeLevel(level, level, 0, cl, regions, &blankTiles{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestCompositeLevel_Leica2_MultiRegion_DispatchesCorrectly(t *testing.T) {
 	}
 
 	// Confirm gap tile == cached blank.
-	bt, err := blankTile(cl.tileSize.W, cl.tileSize.H)
+	bt, err := cl.blank()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestCompositeLevel_TileEqualsTileInto(t *testing.T) {
 }
 
 func TestBlankTile_ValidJPEG(t *testing.T) {
-	b, err := blankTile(512, 512)
+	b, err := (&blankTiles{}).get(512, 512)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,21 +227,23 @@ func TestBlankTile_ValidJPEG(t *testing.T) {
 }
 
 func TestBlankTile_Cached(t *testing.T) {
-	a, _ := blankTile(256, 256)
-	b, _ := blankTile(256, 256)
+	bt := &blankTiles{}
+	a, _ := bt.get(256, 256)
+	b, _ := bt.get(256, 256)
 	// Cache returns the same underlying slice. We don't require
 	// pointer-equality (the cache could be defensive in a future
 	// refactor), but the byte content must match.
 	if !bytes.Equal(a, b) {
-		t.Error("blankTile cache returned divergent bytes for the same key")
+		t.Error("blankTiles cache returned divergent bytes for the same key")
 	}
 }
 
 func TestBlankTile_RejectsBadDims(t *testing.T) {
-	if _, err := blankTile(0, 100); err == nil {
+	bt := &blankTiles{}
+	if _, err := bt.get(0, 100); err == nil {
 		t.Error("expected error for w=0")
 	}
-	if _, err := blankTile(100, -1); err == nil {
+	if _, err := bt.get(100, -1); err == nil {
 		t.Error("expected error for h<0")
 	}
 }

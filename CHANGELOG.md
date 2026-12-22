@@ -51,6 +51,16 @@ is archived.
   channel's number was used before it was checked, so a fuzzed file naming
   directory 1 in a one-directory file panicked at open. Every number is
   now checked first.
+- **A Leica SCN tile size can't make opening allocate without bound.**
+  Gap cells between scanned regions read as a blank white JPEG, built
+  when a slide opened by filling a raster of the declared tile size: a
+  fuzzed 20 KB file declaring 2,863,311,530 × 64 tiles asked for 733 GB.
+  As BIF does since #118, the blank tile is now encoded from a uniform
+  image (the same bytes, no raster), at most 4096 × 4096 pixels, and
+  cached per slide instead of for the process. It is built when first
+  needed, so a larger tile size still opens and only its gap cells fail.
+  Every tile, `TileMaxSize` and `TileBodyMaxSize` of the local SCN
+  samples are unchanged.
 
 ## [0.94.0] — 2026-12-21
 
