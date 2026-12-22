@@ -108,6 +108,7 @@ func openIFE(r io.ReaderAt, size int64, _ *format.Config) (format.Reader, error)
 		layerCumulative:  cumulative,
 		tileOffsets:      tiles,
 		r:                r,
+		size:             size,
 		md:               md,
 		associated:       assoc,
 		icc:              icc,
@@ -134,6 +135,7 @@ type tiler struct {
 	layerCumulative  []uint64      // prefix sum of x_tiles*y_tiles in FILE order
 	tileOffsets      []TileEntry
 	r                io.ReaderAt
+	size             int64               // size of the source; tiles past its end fail when read
 	levelImpls       []*levelImpl        // parallel to images[0].Planes[0].Levels; tile-read logic
 	images           []wsireader.Pyramid // value-type pyramid/level metadata
 
@@ -334,23 +336,38 @@ func (l *levelImpl) warm() error {
 	return nil
 }
 
-// Tile allocates a fresh []byte sized exactly to the entry's Size
-// and reads tile bytes directly into it. High-RPS callers should
-// switch to TileInto with a pooled buffer (no internal alloc; IFE
-// tiles are self-contained — no splice needed).
-func (l *levelImpl) Tile(col, row int) ([]byte, error) {
+// storedEntry returns the TILE_OFFSETS entry of the stored tile at (col,
+// row): ErrSparseTile for an empty one, and an error wrapping
+// io.ErrUnexpectedEOF for one that runs past the end of the file, so Tile,
+// TileInto and TileReader fail alike before reading or allocating.
+func (l *levelImpl) storedEntry(col, row int) (TileEntry, error) {
 	idx, err := l.linearIndex(col, row)
 	if err != nil {
-		return nil, err
+		return TileEntry{}, err
 	}
 	entry := l.tiler.tileOffsets[idx]
 	if entry.Offset == NullTile || entry.Size == 0 {
-		return nil, &wsireader.TileError{
+		return TileEntry{}, &wsireader.TileError{
 			Level: l.apiIndex,
 			X:     col,
 			Y:     row,
 			Err:   wsireader.ErrSparseTile,
 		}
+	}
+	if err := tiff.CheckRange(l.tiler.size, entry.Offset, uint64(entry.Size)); err != nil {
+		return TileEntry{}, &wsireader.TileError{Level: l.apiIndex, X: col, Y: row, Err: err}
+	}
+	return entry, nil
+}
+
+// Tile allocates a fresh []byte sized exactly to the entry's Size
+// and reads tile bytes directly into it. High-RPS callers should
+// switch to TileInto with a pooled buffer (no internal alloc; IFE
+// tiles are self-contained — no splice needed).
+func (l *levelImpl) Tile(col, row int) ([]byte, error) {
+	entry, err := l.storedEntry(col, row)
+	if err != nil {
+		return nil, err
 	}
 	buf := make([]byte, entry.Size)
 	if _, err := l.tiler.r.ReadAt(buf, int64(entry.Offset)); err != nil {
@@ -365,18 +382,9 @@ func (l *levelImpl) Tile(col, row int) ([]byte, error) {
 }
 
 func (l *levelImpl) TileInto(col, row int, dst []byte) (int, error) {
-	idx, err := l.linearIndex(col, row)
+	entry, err := l.storedEntry(col, row)
 	if err != nil {
 		return 0, err
-	}
-	entry := l.tiler.tileOffsets[idx]
-	if entry.Offset == NullTile || entry.Size == 0 {
-		return 0, &wsireader.TileError{
-			Level: l.apiIndex,
-			X:     col,
-			Y:     row,
-			Err:   wsireader.ErrSparseTile,
-		}
 	}
 	if len(dst) < int(entry.Size) {
 		return 0, io.ErrShortBuffer
@@ -393,18 +401,9 @@ func (l *levelImpl) TileInto(col, row int, dst []byte) (int, error) {
 }
 
 func (l *levelImpl) TileReader(col, row int) (io.ReadCloser, error) {
-	idx, err := l.linearIndex(col, row)
+	entry, err := l.storedEntry(col, row)
 	if err != nil {
 		return nil, err
-	}
-	entry := l.tiler.tileOffsets[idx]
-	if entry.Offset == NullTile || entry.Size == 0 {
-		return nil, &wsireader.TileError{
-			Level: l.apiIndex,
-			X:     col,
-			Y:     row,
-			Err:   wsireader.ErrSparseTile,
-		}
 	}
 	sr := io.NewSectionReader(l.tiler.r, int64(entry.Offset), int64(entry.Size))
 	return io.NopCloser(sr), nil

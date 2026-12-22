@@ -190,4 +190,52 @@ func TestZeroLengthRange(t *testing.T) {
 	if _, err := CheckStrips(10, []uint64{0, 99}, []uint64{10, 0}); err != nil {
 		t.Errorf("CheckStrips with an empty strip past the end: %v", err)
 	}
+	// Past an int64 too: nothing is read, so the offset never turns
+	// negative.
+	if b, err := ReadRange(bytes.NewReader(make([]byte, 10)), 10, 1<<63, 0); err != nil || len(b) != 0 {
+		t.Errorf("ReadRange of 0 bytes at 2^63 = %v, %v; want empty, nil", b, err)
+	}
+	sr, err := SectionReader(bytes.NewReader(make([]byte, 10)), 10, math.MaxUint64, 0)
+	if err != nil {
+		t.Fatalf("SectionReader of 0 bytes at 2^64-1: %v", err)
+	}
+	if b, err := io.ReadAll(sr); err != nil || len(b) != 0 {
+		t.Errorf("SectionReader of 0 bytes at 2^64-1 read %v, %v; want empty, nil", b, err)
+	}
+}
+
+// SectionReader streams the bytes ReadRange reads, and refuses the ranges
+// it refuses. An offset of 2⁶³ or more would be negative as an int64:
+// io.NewSectionReader's Read then panicked on a fuzzed BigTIFF BIF.
+func TestSectionReader(t *testing.T) {
+	src := []byte("0123456789")
+	r := bytes.NewReader(src)
+	size := int64(len(src))
+	for _, tc := range []struct{ off, n uint64 }{{2, 5}, {7, 3}, {0, 10}} {
+		sr, err := SectionReader(r, size, tc.off, tc.n)
+		if err != nil {
+			t.Errorf("SectionReader(%d, %d): %v", tc.off, tc.n, err)
+			continue
+		}
+		want, _ := ReadRange(r, size, tc.off, tc.n)
+		if got, err := io.ReadAll(sr); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("SectionReader(%d, %d) read %q, %v; want %q", tc.off, tc.n, got, err, want)
+		}
+	}
+	for _, tc := range []struct{ off, n uint64 }{
+		{7, 4},                  // past the end
+		{1 << 63, 4},            // negative as an int64
+		{math.MaxUint64 - 4, 4}, // -5 as an int64
+		{math.MaxInt64, 1},      // positive, past the end
+		{1, math.MaxUint64},     // off + n wraps
+		{1 << 63, 1 << 63},      // off + n wraps to 0
+	} {
+		sr, err := SectionReader(r, size, tc.off, tc.n)
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("SectionReader(%d, %d) err = %v, want io.ErrUnexpectedEOF", tc.off, tc.n, err)
+		}
+		if sr != nil {
+			t.Errorf("SectionReader(%d, %d) returned a reader with the error", tc.off, tc.n)
+		}
+	}
 }
