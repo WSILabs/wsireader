@@ -46,6 +46,11 @@ is archived.
   (`ReadRegion`, `StitchedTile`, `ScaledStrips`, `RenderMacro`) now checks
   both rectangles and returns an error wrapping `ErrCorruptTile`, naming
   the tile.
+- **A Leica SCN file naming a directory it doesn't have is refused, not a
+  panic.** The SCN XML gives each level's directory numbers. The first
+  channel's number was used before it was checked, so a fuzzed file naming
+  directory 1 in a one-directory file panicked at open. Every number is
+  now checked first.
 
 ## [0.94.0] — 2026-12-21
 

@@ -58,6 +58,14 @@ func newTiledRegion(rl RegionLevel, file *tiff.File, r io.ReaderAt) (*tiledRegio
 		return nil, fmt.Errorf("leicascn: region has no channels")
 	}
 	pages := file.Pages()
+	// The IFD numbers come from the SCN XML: check them all before
+	// reading any page.
+	for ch, ifdIdx := range rl.IFDPerChannel {
+		if ifdIdx < 0 || ifdIdx >= len(pages) {
+			return nil, fmt.Errorf("leicascn: region channel %d IFD %d out of range (%d pages)",
+				ch, ifdIdx, len(pages))
+		}
+	}
 
 	// Use the first channel's IFD as the canonical source for tile
 	// size / grid (all channels at a given level share these per Q5
@@ -86,10 +94,6 @@ func newTiledRegion(rl RegionLevel, file *tiff.File, r io.ReaderAt) (*tiledRegio
 	}
 
 	for ch, ifdIdx := range rl.IFDPerChannel {
-		if ifdIdx < 0 || ifdIdx >= len(pages) {
-			return nil, fmt.Errorf("leicascn: region channel %d IFD %d out of range",
-				ch, ifdIdx)
-		}
 		page := pages[ifdIdx]
 
 		// Verify per-channel tile size + grid match canonical (Q5
