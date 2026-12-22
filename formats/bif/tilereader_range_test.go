@@ -20,14 +20,16 @@ func TestTileReaderRange(t *testing.T) {
 	}
 	l := &levelImpl{
 		imageDepth:  1,
-		grid:        wsireader.Size{W: 3, H: 1},
+		grid:        wsireader.Size{W: 4, H: 1},
 		compression: wsireader.CompressionLZW,
-		offsets:     []uint64{8, 1 << 63, 56},
-		counts:      []uint64{16, 16, 16},
+		offsets:     []uint64{8, 1 << 63, 56, 1 << 63},
+		counts:      []uint64{16, 16, 16, 1<<63 + 16},
 		reader:      bytes.NewReader(file),
 		fileSize:    int64(len(file)),
 	}
 	testutil.CheckRawReads(t, l, 0, 0, nil)
 	testutil.CheckRawReads(t, l, 1, 0, io.ErrUnexpectedEOF) // offset 2⁶³
 	testutil.CheckRawReads(t, l, 2, 0, io.ErrUnexpectedEOF) // past the end
+	// Offset and count both 2⁶³ or more: reading the old stream panicked.
+	testutil.CheckRawReads(t, l, 3, 0, io.ErrUnexpectedEOF)
 }
