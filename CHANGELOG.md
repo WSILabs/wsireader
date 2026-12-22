@@ -84,7 +84,9 @@ is archived.
   and `TileInto` check the range before reading too, so a tile past the
   end fails with that error instead of `io.EOF`. SZI's `TileReader` now
   refuses the entries `Tile` refuses (#107) when it is called, instead of
-  failing partway through the stream.
+  failing partway through the stream. A BIF tile with a byte count of 0
+  and an offset past the end of the file now reads empty from `TileInto`,
+  as it does from `Tile` and `TileReader`, instead of failing.
 
 ## [0.94.0] — 2026-12-21
 
