@@ -203,7 +203,12 @@ func fuzzPath(f *testing.F, pt pathTarget) {
 		if err != nil {
 			t.Skipf("writing the files: %v", err)
 		}
-		r := &run{t: t, size: size}
+		// Sources are relative to the opened path, or to its folder.
+		base := path
+		if st, err := os.Stat(path); err != nil || !st.IsDir() {
+			base = filepath.Dir(path)
+		}
+		r := &run{t: t, size: size, base: base}
 		r.slide(func() (*wsireader.Slide, error) { return wsireader.OpenFile(path) })
 	})
 }
