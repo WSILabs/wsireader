@@ -82,7 +82,9 @@ is archived.
   in IFE, streamed short without an error. `TileReader` now fails as
   `Tile` does, with an error wrapping `io.ErrUnexpectedEOF`. IFE's `Tile`
   and `TileInto` check the range before reading too, so a tile past the
-  end fails with that error instead of `io.EOF`.
+  end fails with that error instead of `io.EOF`. SZI's `TileReader` now
+  refuses the entries `Tile` refuses (#107) when it is called, instead of
+  failing partway through the stream.
 
 ## [0.94.0] — 2026-12-21
 
