@@ -128,7 +128,7 @@ func (l *level) Tile(x, y int) ([]byte, error) {
 	}
 	defer rc.Close()
 	buf := make([]byte, n)
-	if _, err := io.ReadFull(rc, buf); err != nil {
+	if err := readEntry(rc, buf, entry.Name); err != nil {
 		return nil, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
 	return buf, nil
@@ -154,11 +154,29 @@ func (l *level) TileInto(x, y int, dst []byte) (int, error) {
 		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
 	defer rc.Close()
-	n, err := io.ReadFull(rc, dst[:size])
-	if err != nil {
-		return n, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
+	if err := readEntry(rc, dst[:size], entry.Name); err != nil {
+		return 0, &wsireader.TileError{Level: l.wsireaderIdx, X: x, Y: y, Err: err}
 	}
-	return n, nil
+	return size, nil
+}
+
+// readEntry reads an entry's declared bytes from rc into dst, then reads on
+// to the end of the entry, where archive/zip checks its CRC-32. TileReader,
+// read to the end, makes that check; Tile and TileInto stopped at the
+// declared size and returned a tile whose CRC is wrong.
+func readEntry(rc io.Reader, dst []byte, name string) error {
+	if _, err := io.ReadFull(rc, dst); err != nil {
+		return err
+	}
+	var one [1]byte
+	switch _, err := io.ReadFull(rc, one[:]); {
+	case err == io.EOF:
+		return nil
+	case err == nil:
+		return fmt.Errorf("szi: entry %s holds more than its %d declared bytes", name, len(dst))
+	default:
+		return err
+	}
 }
 
 // TileReader returns a streaming reader for tile (x, y). The
