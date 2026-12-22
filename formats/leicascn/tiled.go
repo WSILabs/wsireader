@@ -30,7 +30,8 @@ type compositeLevel struct {
 	compression wsireader.Compression
 	sizeC       int
 	channel     int // the channel this level serves, in [0, sizeC)
-	maxTile     int
+	maxTile     int // the largest stored tile with its splice prefix
+	blanks      *blankTiles
 
 	regions      []*tiledRegion
 	regionBounds []regionBound // composite-pixel-space bounds for each region
@@ -38,12 +39,13 @@ type compositeLevel struct {
 
 // newCompositeLevel constructs a compositeLevel from a CompositeLevel
 // (the value-typed result of ComposePyramid) plus the corresponding
-// per-region tiledRegion slots, serving channel ch.
+// per-region tiledRegion slots, serving channel ch. blanks is the
+// slide's blank-tile cache.
 //
 // The tile size is taken from the first region (Q5 invariant: all
 // regions share tile size at any given level). The composite grid
 // is ceil(size / tileSize).
-func newCompositeLevel(idx, pyrIdx, ch int, cl CompositeLevel, regions []*tiledRegion) (*compositeLevel, error) {
+func newCompositeLevel(idx, pyrIdx, ch int, cl CompositeLevel, regions []*tiledRegion, blanks *blankTiles) (*compositeLevel, error) {
 	if len(regions) == 0 {
 		return nil, fmt.Errorf("leicascn: compositeLevel %d has no regions", idx)
 	}
@@ -67,16 +69,6 @@ func newCompositeLevel(idx, pyrIdx, ch int, cl CompositeLevel, regions []*tiledR
 			maxTile = mt
 		}
 	}
-	// blankTile bytes can also be returned via Tile/TileInto; size dst
-	// budget for the worst case across regions + the blank tile.
-	bt, err := blankTile(tileSize.W, tileSize.H)
-	if err != nil {
-		return nil, err
-	}
-	if len(bt) > maxTile {
-		maxTile = len(bt)
-	}
-
 	// Tile-snap region offsets to the nearest tile boundary (rounded
 	// down). Necessary because SCN's <view offsetX/Y> values are in
 	// nm and don't generally align to our composite-pixel-space tile
@@ -112,6 +104,7 @@ func newCompositeLevel(idx, pyrIdx, ch int, cl CompositeLevel, regions []*tiledR
 		sizeC:        cl.SizeC,
 		channel:      ch,
 		maxTile:      maxTile,
+		blanks:       blanks,
 		regions:      regions,
 		regionBounds: bounds,
 	}, nil
@@ -124,7 +117,21 @@ func ceilDiv(a, b int) int {
 	return (a + b - 1) / b
 }
 
-func (l *compositeLevel) TileMaxSize() int { return l.maxTile }
+// TileMaxSize returns the largest tile Tile or TileInto returns: the
+// largest stored tile with its splice prefix, or the blank tile gap cells
+// get, whichever is larger. A tile size too large for a blank tile
+// (maxBlankTilePixels) leaves it out: gap cells then fail to read.
+func (l *compositeLevel) TileMaxSize() int {
+	if bt, err := l.blank(); err == nil && len(bt) > l.maxTile {
+		return len(bt)
+	}
+	return l.maxTile
+}
+
+// blank returns the level's blank tile, the bytes gap cells read as.
+func (l *compositeLevel) blank() ([]byte, error) {
+	return l.blanks.get(l.tileSize.W, l.tileSize.H)
+}
 
 // TilePrefix returns the per-level splice prefix shared by all regions
 // (verified in v0.11 sealed Q5: all channels/regions at a level share
@@ -166,7 +173,7 @@ func (l *compositeLevel) TileBodyInto(x, y int, dst []byte) (int, error) {
 	regionIdx := l.findRegion(px, py)
 	if regionIdx < 0 {
 		// Inter-region gap: blank tile IS the body (complete self-contained JPEG).
-		bt, err := blankTile(l.tileSize.W, l.tileSize.H)
+		bt, err := l.blank()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -199,7 +206,7 @@ func (l *compositeLevel) TileBodyMaxSize() int {
 		}
 	}
 	// Blank tile is a complete self-contained JPEG; include its size.
-	if bt, err := blankTile(l.tileSize.W, l.tileSize.H); err == nil && len(bt) > maxBody {
+	if bt, err := l.blank(); err == nil && len(bt) > maxBody {
 		maxBody = len(bt)
 	}
 	return maxBody
@@ -263,7 +270,7 @@ func (l *compositeLevel) tileChannel(c, x, y int) ([]byte, error) {
 		// Inter-region gap: return a defensive copy of the cached
 		// blank JPEG. Cheap because the cache stores the bytes once;
 		// the copy is one allocation per gap-tile read.
-		bt, err := blankTile(l.tileSize.W, l.tileSize.H)
+		bt, err := l.blank()
 		if err != nil {
 			return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -293,7 +300,7 @@ func (l *compositeLevel) tileIntoChannel(c, x, y int, dst []byte) (int, error) {
 	py := y * l.tileSize.H
 	regionIdx := l.findRegion(px, py)
 	if regionIdx < 0 {
-		bt, err := blankTile(l.tileSize.W, l.tileSize.H)
+		bt, err := l.blank()
 		if err != nil {
 			return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}

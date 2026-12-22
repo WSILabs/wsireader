@@ -59,7 +59,7 @@ The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN store
 | Auxiliary/main classification | ✅ | View-extent matching (sealed Q2). Magnification is metadata; not part of the role decision |
 | Single-region pyramid | ✅ | Leica-1, Leica-Fluorescence-1 |
 | Multi-region composite pyramid | ✅ | Leica-2; sealed Q4. Multi-region offsets are tile-snapped (rounded down to nearest tile boundary) for raw-tile-bytes API alignment — see "Position imprecision" below |
-| Inter-region blank fill | ✅ | Sealed Q6. Synthesized white JPEG cached per tile size; consumer never sees the discontinuity |
+| Inter-region blank fill | ✅ | Sealed Q6. Synthesized white JPEG, cached per slide, at most 4096 × 4096 pixels (larger tiles open; their gap cells fail); consumer never sees the discontinuity |
 | Multi-channel fluorescence | ✅ (#42 step 3) | One Gray8 plane per channel, each read from its own JPEG directories; names, colors and filter settings from `<channelSettings>`. Pixel-exact vs. tifffile on Leica-Fluorescence-1. See [Fluorescence channels](#fluorescence-channels-42-step-3) |
 | Auxiliary `<image>` → AssociatedImage | ✅ | Sealed Q8. Each auxiliary surfaces its lowest-resolution IFD as a single AssociatedImage with `Type() == "overview"`; multiple auxiliaries (Fluorescence has 2) surfaced in XML order |
 | Synthesized `label` | ✅ | #8. `Type() == "label"`: the **bottom 1/3** of the brightfield collection photo at its **largest** stored size (1616×4668 → 1616×1556 on every sample), decoded from its tiles. Measured on Leica-1, -2, -3 and -Fluorescence-1: the label covers the bottom 26–30% of the photo (not the top, as for BIF); the XML has no label region. Pixel-domain crop, so `Compression()` is `none` and `Encoding()`/`TIFFTags()`/`IFDOffset()` report false. Leica-1/-2 are bit-identical to the bottom rows of OpenSlide's `macro` image. The text may be upside down as photographed (Leica-1); orientation is left to the caller. A fluorescence collection photo yields no label. `overview` stays the full photo (smallest size, 101×291) |
@@ -175,7 +175,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 - Multi-region compositor: `formats/leicascn/classify.go::ComposePyramid` — value-in / value-out helper enforcing the v0.11 sealed Q5 invariants (matching depth + illumination + objective + ±2% per-level resolution similarity).
 - Per-region Level: `formats/leicascn/tiled_region.go`. Per-channel offsets/counts/JPEGTables/splice prefix.
 - Composite multi-region Level: `formats/leicascn/tiled.go`. O(N) findRegion + tile-snapped per-region bounds + cached blank-tile fill.
-- Blank-tile generator: `formats/leicascn/blanktile.go`. Lifted shape from `formats/bif/blanktile.go` (white-fill JPEG, cached per (w, h) key).
+- Blank-tile generator: `formats/leicascn/blanktile.go`. Same shape as `formats/bif/blanktile.go` (#118): a white JPEG encoded from a uniform image (no raster), cached per slide by (w, h), built when first needed.
 - v0.11 SCN design: [`docs/superpowers/specs/2026-05-06-wsireader-v11-leica-scn-design.md`](../superpowers/specs/2026-05-06-wsireader-v11-leica-scn-design.md).
 - v0.11 SCN plan: [`docs/superpowers/plans/2026-05-06-wsireader-v11-leica-scn.md`](../superpowers/plans/2026-05-06-wsireader-v11-leica-scn.md).
 - openslide reader (LGPL 2.1, read-for-understanding only): `openslide/openslide` `src/openslide-vendor-leica.c`.

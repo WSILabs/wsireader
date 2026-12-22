@@ -175,6 +175,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	if channelPlanes {
 		nPlanes = sizeC
 	}
+	blanks := &blankTiles{} // one per slide, shared by its levels
 	levelImpls := make([][]*compositeLevel, nPlanes)
 	planeLevels := make([][]wsireader.Level, nPlanes)
 	var l0Width int
@@ -204,7 +205,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 			}
 		}
 		for pi := 0; pi < nPlanes; pi++ {
-			cmpl, err := newCompositeLevel(li, li, pi, cl, regions)
+			cmpl, err := newCompositeLevel(li, li, pi, cl, regions, blanks)
 			if err != nil {
 				return nil, fmt.Errorf("leicascn: L%d composite: %w", li, err)
 			}
