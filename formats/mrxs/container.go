@@ -162,43 +162,6 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 
 	// Layers and the index.
 	h := "HIERARCHICAL"
-	type layer struct {
-		name   string
-		values []string // value names
-		secs   []string // value sections
-		first  int      // record number of the first value
-	}
-	readLayers := func(kind string) ([]layer, int, error) {
-		n, err := c.ini.integer(h, kind+"_COUNT")
-		if err != nil {
-			return nil, 0, err
-		}
-		var ls []layer
-		rec := 0
-		for i := 0; i < n; i++ {
-			p := fmt.Sprintf("%s_%d", kind, i)
-			cnt, err := c.ini.integer(h, p+"_COUNT")
-			if err != nil {
-				return nil, 0, err
-			}
-			l := layer{name: c.ini.str(h, p+"_NAME"), first: rec}
-			for v := 0; v < cnt; v++ {
-				l.values = append(l.values, c.ini.str(h, fmt.Sprintf("%s_VAL_%d", p, v)))
-				l.secs = append(l.secs, c.ini.str(h, fmt.Sprintf("%s_VAL_%d_SECTION", p, v)))
-			}
-			rec += cnt
-			ls = append(ls, l)
-		}
-		return ls, rec, nil
-	}
-	hier, nHier, err := readLayers("HIER")
-	if err != nil {
-		return nil, err
-	}
-	nonhier, nNonhier, err := readLayers("NONHIER")
-	if err != nil {
-		return nil, err
-	}
 	indexName := c.ini.str(h, "INDEXFILE")
 	if !localName(indexName) {
 		return nil, fmt.Errorf("mrxs: Slidedat.ini: bad [HIERARCHICAL] INDEXFILE %q: not a file name in the slide folder", indexName)
@@ -217,6 +180,59 @@ func openContainerBacking(path string, backing wsireader.Backing) (_ *container,
 	indexBytes, err := os.ReadFile(filepath.Join(dir, indexName))
 	if err != nil {
 		return nil, fmt.Errorf("mrxs: %w", err)
+	}
+	// Each value of a layer is a record of the index, which parseIndex
+	// reads through the 4-byte pointer to it in the index's root table: a
+	// count is never negative (a negative one shrank the total, and a later
+	// value's record was out of range), and the values can't outnumber the
+	// pointers the index file could hold.
+	maxRecords := len(indexBytes) / 4
+	type layer struct {
+		name   string
+		values []string // value names
+		secs   []string // value sections
+		first  int      // record number of the first value
+	}
+	readLayers := func(kind string) ([]layer, int, error) {
+		n, err := c.ini.integer(h, kind+"_COUNT")
+		if err != nil {
+			return nil, 0, err
+		}
+		if n < 0 {
+			return nil, 0, fmt.Errorf("mrxs: Slidedat.ini: [%s] %s_COUNT = %d is negative", h, kind, n)
+		}
+		var ls []layer
+		rec := 0
+		for i := 0; i < n; i++ {
+			p := fmt.Sprintf("%s_%d", kind, i)
+			cnt, err := c.ini.integer(h, p+"_COUNT")
+			if err != nil {
+				return nil, 0, err
+			}
+			if cnt < 0 {
+				return nil, 0, fmt.Errorf("mrxs: Slidedat.ini: [%s] %s_COUNT = %d is negative", h, p, cnt)
+			}
+			if cnt > maxRecords-rec {
+				return nil, 0, fmt.Errorf("mrxs: Slidedat.ini: [%s] %s_COUNT = %d: more %s values than the %d-byte index file can list",
+					h, p, cnt, kind, len(indexBytes))
+			}
+			l := layer{name: c.ini.str(h, p+"_NAME"), first: rec}
+			for v := 0; v < cnt; v++ {
+				l.values = append(l.values, c.ini.str(h, fmt.Sprintf("%s_VAL_%d", p, v)))
+				l.secs = append(l.secs, c.ini.str(h, fmt.Sprintf("%s_VAL_%d_SECTION", p, v)))
+			}
+			rec += cnt
+			ls = append(ls, l)
+		}
+		return ls, rec, nil
+	}
+	hier, nHier, err := readLayers("HIER")
+	if err != nil {
+		return nil, err
+	}
+	nonhier, nNonhier, err := readLayers("NONHIER")
+	if err != nil {
+		return nil, err
 	}
 	ix, err := parseIndex(indexBytes, c.slideID, nHier, nNonhier)
 	if err != nil {
