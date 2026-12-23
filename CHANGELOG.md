@@ -117,6 +117,18 @@ is archived.
   check. `TileLocation` still doesn't check an entry's CRC-32, since that
   needs the tile's bytes; `Tile` and `TileReader` do.
 
+### Tests
+
+- **A fuzz worker that dies leaves what it printed.** `go test -fuzz`
+  discards its workers' output. A fatal error outside a failing test
+  (running out of memory, a data race, a panic on another goroutine) left
+  only "fuzzing process hung or terminated unexpectedly", and the saved
+  input can pass when replayed alone. Each worker of the `tests/fuzz`
+  targets now sends its crash output to a log in
+  `WSIREADER_FUZZ_CRASHDIR` (default: `wsireader-fuzz-crashes` in the
+  temp folder). The failing fuzz test names the log, and empty logs are
+  removed.
+
 ## [0.94.0] — 2026-12-21
 
 ### Added
