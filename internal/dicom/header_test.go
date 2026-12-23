@@ -297,3 +297,64 @@ func TestParseInstanceHeaderOnlyMatchesFullParse(t *testing.T) {
 		}
 	}
 }
+
+// metaGroup writes the preamble and a file meta group like fileMeta's,
+// with the Transfer Syntax UID left out when ts is "", and the group
+// length (0002,0000) off by lenDelta, or left out.
+func metaGroup(ts string, lenDelta int, withLen bool) []byte {
+	var g dsWriter
+	g.str(0x0002, 0x0001, "OB", "\x00\x01")
+	g.str(0x0002, 0x0002, "UI", WSMStorageUID+"\x00")
+	g.str(0x0002, 0x0003, "UI", "1.2.3.4\x00")
+	if ts != "" {
+		g.str(0x0002, 0x0010, "UI", ts+"\x00")
+	}
+	var out dsWriter
+	out.Write(make([]byte, 128))
+	out.WriteString("DICM")
+	if withLen {
+		out.u32(0x0002, 0x0000, uint32(g.Len()+lenDelta))
+	}
+	out.Write(g.Bytes())
+	return out.Bytes()
+}
+
+// The dataset parser reads the file meta group as far as its length
+// (0002,0000) says and takes the transfer syntax from it; with no UID
+// there it guesses the syntax by reading an element under each, and
+// allocates the value's declared length first (FuzzOpenDICOM, corpus
+// 3aede972b120c678: 6 KB of input, 64 MB). So the walk refuses a group
+// whose length is missing or isn't the group's, and one without a
+// Transfer Syntax UID, both Type 1 in PS3.10 §7.1.
+func TestFileMetaGroupChecks(t *testing.T) {
+	b, _, _ := sparseInstance(t, false)
+	dataset := b[len(fileMeta(explicitLE)):]
+	if !bytes.Equal(metaGroup(explicitLE, 0, true), fileMeta(explicitLE)) {
+		t.Fatal("metaGroup doesn't write fileMeta's group")
+	}
+	for _, c := range []struct {
+		name string
+		meta []byte
+		want string // "" for none
+	}{
+		{"intact", metaGroup(explicitLE, 0, true), ""},
+		{"no Transfer Syntax UID", metaGroup("", 0, true), "no Transfer Syntax UID (0002,0010)"},
+		{"group length short", metaGroup(explicitLE, -8, true), "its length (0002,0000) is"},
+		{"group length long", metaGroup(explicitLE, 8, true), "its length (0002,0000) is"},
+		{"no group length", metaGroup(explicitLE, 0, false), "no File Meta Information Group Length (0002,0000)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := append(append([]byte(nil), c.meta...), dataset...)
+			_, err := LocatePixelData(bytes.NewReader(f), int64(len(f)))
+			_, perr := ParseInstance(writeTemp(t, f))
+			for _, e := range []error{err, perr} {
+				if c.want == "" && e != nil {
+					t.Errorf("err = %v", e)
+				}
+				if c.want != "" && (e == nil || !strings.Contains(e.Error(), c.want)) {
+					t.Errorf("err = %v, want one mentioning %q", e, c.want)
+				}
+			}
+		})
+	}
+}

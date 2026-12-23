@@ -89,9 +89,19 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	}
 	c.off = 132
 
-	// File meta group (0002,xxxx): always Explicit VR Little Endian.
+	// File meta group (0002,xxxx): always Explicit VR Little Endian. The
+	// dataset parser relies on two of its Type 1 elements (PS3.10 §7.1),
+	// so they must be there and agree with this walk: File Meta
+	// Information Group Length (0002,0000), first, is the bytes of the
+	// group after it, which is how far the parser reads the group; and
+	// Transfer Syntax UID (0002,0010) says how it reads the rest. A
+	// parser that ended the group elsewhere, or found no UID in it, read
+	// elements this walk never checked: without the UID it guesses the
+	// syntax by reading an element under each, allocating the value's
+	// declared length first (6 KB of input allocated 64 MB).
 	var ts string
-	for {
+	groupLen, groupStart := int64(-1), int64(0)
+	for n := 0; ; n++ {
 		if c.off >= size {
 			break
 		}
@@ -106,6 +116,13 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err != nil {
 			return headerLayout{}, err
 		}
+		if n == 0 && el.tag == 0x00020000 && el.vr == "UL" && el.length == 4 {
+			v, err := c.read(4)
+			if err != nil {
+				return headerLayout{}, err
+			}
+			groupLen, groupStart = int64(binary.LittleEndian.Uint32(v)), c.off+4
+		}
 		if el.tag == 0x00020010 {
 			v, err := c.read(int(el.length))
 			if err != nil {
@@ -116,6 +133,14 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err := c.skipValue(el, false, 0); err != nil {
 			return headerLayout{}, err
 		}
+	}
+	switch {
+	case groupLen < 0:
+		return headerLayout{}, errors.New("dicom: file meta group: no File Meta Information Group Length (0002,0000) first")
+	case c.off-groupStart != groupLen:
+		return headerLayout{}, fmt.Errorf("dicom: file meta group: its length (0002,0000) is %d bytes, but the group holds %d after it", groupLen, c.off-groupStart)
+	case ts == "":
+		return headerLayout{}, errors.New("dicom: file meta group: no Transfer Syntax UID (0002,0010)")
 	}
 
 	implicit := false
