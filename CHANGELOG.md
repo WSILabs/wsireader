@@ -122,6 +122,16 @@ is archived.
   when they declare more values than the index file could list. Before,
   a count of 2³¹ in a 200-byte Slidedat.ini meant billions of lookups
   before the open failed. Every local MRXS sample opens as before.
+- **A DICOM file's meta group must state its length and transfer
+  syntax.** The dataset parser reads the file meta group as far as its
+  group length (0002,0000) says. With no Transfer Syntax UID there, it
+  guesses the syntax by reading an element under each one, allocating the
+  value's declared length first. A group length that didn't match the
+  group did the same, which #133's header-walk checks didn't cover: 6 KB of
+  input allocated 67 MB, found by `FuzzOpenDICOM`. A file is now refused
+  when the group length is missing or isn't the group's size, or when the
+  Transfer Syntax UID is missing; PS3.10 requires both. All 980 local DICOM
+  files have both, and every local DICOM folder opens as before.
 
 ### Tests
 
