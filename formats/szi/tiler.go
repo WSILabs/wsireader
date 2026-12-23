@@ -587,7 +587,10 @@ func (t *Tiler) ImageRangeTiles(ctx context.Context, image, level int) iter.Seq2
 
 // ImageTileLocation reports where a tile's bytes live in the archive: its
 // ZIP entry's data. Tile entries are stored uncompressed (checked at open),
-// so the entry's data is the tile (#24). See wsireader.Level.TileLocation.
+// so the entry's data is the tile (#24). Its range is checked as Tile
+// checks it; its CRC-32 is not, since that needs the bytes a location
+// lets a caller skip reading (Tile and TileReader check it). See
+// wsireader.Level.TileLocation.
 func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, error) {
 	eng, err := t.engine(image, level)
 	if err != nil {
@@ -603,8 +606,16 @@ func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	}
 	if err == nil {
 		// The check Tile makes (#107): an entry declaring more than it
-		// stores, or stored past the end of the file, has no location.
+		// stores, or storing more than the file holds, has no location.
 		_, err = entrySize(entry, t.size)
+	}
+	if err == nil && off > t.size-int64(entry.CompressedSize64) {
+		// Nor has one whose data runs past the end of the file, which
+		// Tile reads short: the local header's name and extra-field
+		// lengths place the data, and DataOffset reads only that header.
+		// entrySize checked CompressedSize64 ≤ t.size, so this can't wrap.
+		err = fmt.Errorf("szi: tile entry %s: %d bytes at %d run past the end of the %d-byte file: %w",
+			entry.Name, entry.CompressedSize64, off, t.size, io.ErrUnexpectedEOF)
 	}
 	if err != nil {
 		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
