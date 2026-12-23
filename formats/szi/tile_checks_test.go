@@ -3,7 +3,9 @@ package szi
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"hash/crc32"
+	"io"
 	"testing"
 
 	"github.com/wsilabs/wsireader/internal/testutil"
@@ -72,4 +74,33 @@ func TestTileEntryChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A tile entry's local header places its data: the central directory's
+// sizes can fit the file while the header's name and extra-field lengths
+// put the data past its end. Tile reads short there, and TileLocation
+// reported the range anyway (found by FuzzOpen, corpus 1a150773cca33478).
+func TestTileDataPastEnd(t *testing.T) {
+	tile := tinyJPEG(t)
+	n := uint64(len(tile))
+	data := sziWithTile(t, zip.FileHeader{Method: zip.Store, CRC32: crc32.ChecksumIEEE(tile), CompressedSize64: n, UncompressedSize64: n}, tile)
+	const name = "root/root_files/0/0_0.jpeg"
+	h := bytes.Index(data, []byte(name)) - 30
+	if h < 0 || !bytes.Equal(data[h:h+4], []byte("PK\x03\x04")) {
+		t.Fatalf("no local header for %s", name)
+	}
+	// The extra-field length: the data then starts 65,535 bytes later,
+	// past the end of the file.
+	binary.LittleEndian.PutUint16(data[h+28:], 0xffff)
+	tlr, err := New().OpenRaw(bytes.NewReader(data), int64(len(data)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := tlr.(*Tiler).levelEngines[0]
+	testutil.CheckRawReads(t, l, 0, 0, io.ErrUnexpectedEOF)
+	loc := func(x, y int) (int64, int64, error) {
+		_, off, n, err := tlr.(*Tiler).ImageTileLocation(0, 0, x, y)
+		return off, n, err
+	}
+	testutil.CheckLocation(t, l, loc, data, 0, 0, io.ErrUnexpectedEOF)
 }
