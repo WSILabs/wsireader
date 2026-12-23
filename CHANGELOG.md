@@ -109,6 +109,13 @@ is archived.
   The fuzz harness now checks, at every tile it reads, that `TileReader`
   and `TileInto` return `Tile`'s bytes or fail where it fails, and that a
   location lies inside its source and holds those bytes.
+- **An SZI tile's location must lie in the file.** A tile entry's local
+  header can place its data past the end of the file while the entry's
+  sizes still fit in it. `Tile` and `TileReader` then failed, but
+  `TileLocation` reported the range. It now fails too, with an error
+  wrapping `io.ErrUnexpectedEOF`. Found by the fuzz harness's new location
+  check. `TileLocation` still doesn't check an entry's CRC-32, since that
+  needs the tile's bytes; `Tile` and `TileReader` do.
 
 ## [0.94.0] — 2026-12-21
 
