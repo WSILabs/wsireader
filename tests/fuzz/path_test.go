@@ -198,6 +198,7 @@ func fuzzPath(f *testing.F, pt pathTarget) {
 		f.Add(s.args[0], s.args[1], s.args[2])
 	}
 	capWorker(f)
+	saveCrashes(f)
 	f.Fuzz(func(t *testing.T, a, b, c []byte) {
 		path, size, err := pt.write(t.TempDir(), [3][]byte{a, b, c})
 		if err != nil {
