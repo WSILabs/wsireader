@@ -35,4 +35,10 @@ func TestTileReaderRange(t *testing.T) {
 	// No bytes at 2⁶³: nothing is read, so TileInto no longer fails where
 	// Tile and TileReader return the tile empty.
 	testutil.CheckRawReads(t, l, 4, 0, nil)
+	// Each tile's location holds the bytes Tile returns, or fails as Tile
+	// does: tiles 1 and 3 were reported at negative offsets, tile 2 past the
+	// end of the file.
+	for x, want := range []error{nil, io.ErrUnexpectedEOF, io.ErrUnexpectedEOF, io.ErrUnexpectedEOF, nil} {
+		testutil.CheckLocation(t, l, l.tileLocation, file, x, 0, want)
+	}
 }

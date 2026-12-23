@@ -8,6 +8,7 @@ import (
 	"iter"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/tiff"
 )
 
 // compositeLevel is the public Level impl for Leica SCN. Wraps N
@@ -380,7 +381,11 @@ func (l *compositeLevel) tileLocation(x, y int) (int64, int64, error) {
 		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	cd := &r.perChannel[l.channel]
-	return int64(cd.offsets[idx]), int64(cd.counts[idx]), nil
+	off, n, err := tiff.Location(r.fileSize, cd.offsets[idx], cd.counts[idx])
+	if err != nil {
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
+	}
+	return off, n, nil
 }
 
 // storedCells lists the cells tileLocation finds a region for: for each

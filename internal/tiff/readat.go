@@ -99,6 +99,21 @@ func SectionReader(r io.ReaderAt, size int64, off, n uint64) (*io.SectionReader,
 	return io.NewSectionReader(r, int64(off), int64(n)), nil
 }
 
+// Location returns the n bytes at off of a source of size bytes as
+// TileLocation reports them, once CheckRange passes. Unchecked, a stored
+// offset or count of 2⁶³ or more came back negative, and a range past the
+// end was reported for a tile that Tile refuses. A zero-length range is
+// reported at offset 0: CheckRange passes it at any offset.
+func Location(size int64, off, n uint64) (int64, int64, error) {
+	if err := CheckRange(size, off, n); err != nil {
+		return 0, 0, err
+	}
+	if n == 0 {
+		return 0, 0, nil
+	}
+	return int64(off), int64(n), nil
+}
+
 // CheckStrips checks the strips of one image, offs[i] and counts[i] in a
 // file of size bytes, and returns their total byte count. Each strip must
 // lie inside the file, and together they may hold no more than the file:

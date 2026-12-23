@@ -136,6 +136,10 @@ func TestDeclaredEntrySizeRefused(t *testing.T) {
 		}
 		t.Errorf("TileReader of a tile declaring 256 MiB over 3 bytes: err = %v, want declared size refused", err)
 	}
+	// Nor has it a location: its bytes aren't the tile it declares.
+	if _, _, _, err := tlr.(*Tiler).ImageTileLocation(0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "stores 3") {
+		t.Errorf("TileLocation of a tile declaring 256 MiB over 3 bytes: err = %v, want declared size refused", err)
+	}
 	assoc := tlr.(*Tiler).associated
 	if len(assoc) != 1 {
 		t.Fatalf("%d associated images, want the label", len(assoc))

@@ -601,6 +601,11 @@ func (t *Tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	if err == nil && entry.Method != zip.Store {
 		err = fmt.Errorf("szi: tile entry %s is compressed", entry.Name)
 	}
+	if err == nil {
+		// The check Tile makes (#107): an entry declaring more than it
+		// stores, or stored past the end of the file, has no location.
+		_, err = entrySize(entry, t.size)
+	}
 	if err != nil {
 		return 0, 0, 0, &wsireader.TileError{Level: level, X: tx, Y: ty, Err: err}
 	}

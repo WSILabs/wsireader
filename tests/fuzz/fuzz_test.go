@@ -74,7 +74,7 @@ func FuzzOpen(f *testing.F) {
 	}
 	capWorker(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := &run{t: t, size: len(data)}
+		r := &run{t: t, size: len(data), data: data}
 		r.slide(func() (*wsireader.Slide, error) {
 			return wsireader.Open(bytes.NewReader(data), int64(len(data)))
 		})
@@ -138,6 +138,12 @@ type run struct {
 	// size is the input's bytes: the bytes given to Open, or every file
 	// written for a path format.
 	size int
+	// data is the input given to Open; nil for a path format, whose
+	// Sources are relative to base.
+	data []byte
+	base string
+	// sources is the slide's Sources, which tile locations index.
+	sources []string
 }
 
 // do runs op and fails the input when op allocates more than opBase, the
@@ -218,6 +224,7 @@ func (r *run) slide(open func() (*wsireader.Slide, error)) {
 	// none may be outside its folder.
 	var sources []string
 	r.do("Sources", 0, func() { sources = s.Sources() })
+	r.sources = sources
 	for _, src := range sources {
 		if src != "" && !filepath.IsLocal(filepath.FromSlash(src)) {
 			r.t.Fatalf("source %q is outside the slide's folder", src)
@@ -353,7 +360,7 @@ func (r *run) level(l *wsireader.Level) {
 		}
 	})
 	for _, c := range tiles {
-		r.tileInto(l, c[0], c[1])
+		r.rawReads(l, c[0], c[1])
 	}
 	r.do("tile iterators", 0, func() {
 		ctx := context.Background()
@@ -404,18 +411,33 @@ func (r *run) level(l *wsireader.Level) {
 	})
 }
 
-// maxCheckBuffer is the largest TileMaxSize buffer tileInto allocates.
+// maxCheckBuffer is the largest TileMaxSize buffer rawReads allocates.
 const maxCheckBuffer = 64 << 20
 
-// tileInto checks TileInto and TileMaxSize against the tile Tile returns at
-// (x, y). A buffer one byte short gets io.ErrShortBuffer. A stored tile
-// (one with a TileLocation) fits TileMaxSize, and TileInto into a buffer of
-// that size gives Tile's bytes. A tile wsireader builds, or a bare DZI
-// tile file, may outgrow an estimate; TileInto then reports
-// io.ErrShortBuffer, which the one-short check covers.
-func (r *run) tileInto(l *wsireader.Level, x, y int) {
-	tile, err := l.Tile(x, y)
-	if err != nil || len(tile) == 0 {
+// rawReads checks the raw reads of tile (x, y) against the tile Tile
+// returns. TileReader streams Tile's bytes, or fails where Tile fails (when
+// called or while streaming), and so does TileInto. A tile's location lies
+// inside its source and holds Tile's bytes, spliced with TilePrefix. The
+// hash gates hash Tile only, so APIs that disagreed with it went unseen
+// (#129, #143).
+//
+// A buffer one byte short gets io.ErrShortBuffer. A stored tile (one with
+// a TileLocation) fits TileMaxSize, and TileInto into a buffer of that size
+// gives Tile's bytes. A tile wsireader builds, or a bare DZI tile file, may
+// outgrow an estimate; TileInto then reports io.ErrShortBuffer, which the
+// one-short check covers.
+func (r *run) rawReads(l *wsireader.Level, x, y int) {
+	tile, tileErr := l.Tile(x, y)
+	r.streamed(l, x, y, tile, tileErr)
+	r.located(l, x, y, tile, tileErr)
+	if tileErr != nil {
+		buf := make([]byte, max(min(l.TileMaxSize(), maxCheckBuffer), 1))
+		if k, err := l.TileInto(x, y, buf); err == nil {
+			r.t.Fatalf("TileInto(%d, %d) gave %d bytes where Tile failed: %v", x, y, k, tileErr)
+		}
+		return
+	}
+	if len(tile) == 0 {
 		return
 	}
 	if _, err := l.TileInto(x, y, make([]byte, len(tile)-1)); !errors.Is(err, io.ErrShortBuffer) {
@@ -438,6 +460,107 @@ func (r *run) tileInto(l *wsireader.Level, x, y int) {
 		r.t.Fatalf("TileInto(%d, %d) into TileMaxSize (%d) bytes: %d bytes, %v; Tile gave %d bytes",
 			x, y, n, k, err, len(tile))
 	}
+}
+
+// streamed checks that TileReader streams the tile Tile returned, or fails
+// where Tile failed.
+func (r *run) streamed(l *wsireader.Level, x, y int, tile []byte, tileErr error) {
+	rc, err := l.TileReader(x, y)
+	if err != nil {
+		if tileErr == nil {
+			r.t.Fatalf("TileReader(%d, %d): %v; Tile gave %d bytes", x, y, err, len(tile))
+		}
+		return
+	}
+	defer rc.Close()
+	w := &matchWriter{want: tile}
+	_, err = io.Copy(w, rc)
+	switch {
+	case tileErr != nil && err == nil:
+		r.t.Fatalf("TileReader(%d, %d) streamed %d bytes where Tile failed: %v", x, y, w.n, tileErr)
+	case tileErr == nil && err != nil:
+		r.t.Fatalf("TileReader(%d, %d) failed after %d bytes: %v; Tile gave %d bytes", x, y, w.n, err, len(tile))
+	case tileErr == nil && (w.differ || w.n != len(tile)):
+		r.t.Fatalf("TileReader(%d, %d) streamed %d bytes that aren't the %d Tile gave", x, y, w.n, len(tile))
+	}
+}
+
+// located checks that a tile's location lies inside its source and, when
+// Tile gave the tile, holds its bytes, spliced with TilePrefix as
+// Level.TileLocation documents.
+func (r *run) located(l *wsireader.Level, x, y int, tile []byte, tileErr error) {
+	loc, err := l.TileLocation(x, y)
+	if err != nil {
+		return
+	}
+	body, err := r.source(loc)
+	if err != nil {
+		r.t.Fatalf("TileLocation(%d, %d) = %+v: %v", x, y, loc, err)
+	}
+	if tileErr != nil {
+		return
+	}
+	want := body
+	if p := l.TilePrefix(); p != nil {
+		if want, err = wsireader.SpliceJPEGTile(p, body); err != nil {
+			r.t.Fatalf("TileLocation(%d, %d) = %+v: splicing its %d bytes: %v; Tile gave %d bytes",
+				x, y, loc, len(body), err, len(tile))
+		}
+	}
+	if !bytes.Equal(want, tile) {
+		r.t.Fatalf("TileLocation(%d, %d) = %+v holds %d bytes (spliced) that aren't the %d Tile gave",
+			x, y, loc, len(want), len(tile))
+	}
+}
+
+// source reads a location's bytes from the slide's sources: the input
+// given to Open, or a file the path formats wrote.
+func (r *run) source(loc wsireader.TileLocation) ([]byte, error) {
+	if loc.Source < 0 || loc.Source >= len(r.sources) {
+		return nil, fmt.Errorf("source %d of %d", loc.Source, len(r.sources))
+	}
+	if loc.Offset < 0 || loc.Length < 0 {
+		return nil, errors.New("negative offset or length")
+	}
+	if r.data != nil {
+		if loc.Length > int64(len(r.data))-loc.Offset {
+			return nil, fmt.Errorf("past the end of the %d-byte input", len(r.data))
+		}
+		return r.data[loc.Offset : loc.Offset+loc.Length], nil
+	}
+	f, err := os.Open(filepath.Join(r.base, filepath.FromSlash(r.sources[loc.Source])))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if loc.Length > st.Size()-loc.Offset {
+		return nil, fmt.Errorf("past the end of the %d-byte %s", st.Size(), r.sources[loc.Source])
+	}
+	b := make([]byte, loc.Length)
+	if _, err := f.ReadAt(b, loc.Offset); err != nil && !(errors.Is(err, io.EOF) && loc.Offset+loc.Length == st.Size()) {
+		return nil, err
+	}
+	return b, nil
+}
+
+// matchWriter compares what is written to it with want, without keeping
+// it.
+type matchWriter struct {
+	want   []byte
+	n      int
+	differ bool
+}
+
+func (w *matchWriter) Write(p []byte) (int, error) {
+	if !w.differ && (len(p) > len(w.want)-w.n || !bytes.Equal(p, w.want[w.n:w.n+len(p)])) {
+		w.differ = true
+	}
+	w.n += len(p)
+	return len(p), nil
 }
 
 func (r *run) associated(s *wsireader.Slide, a wsireader.AssociatedImage) {

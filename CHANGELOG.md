@@ -87,6 +87,28 @@ is archived.
   failing partway through the stream. A BIF tile with a byte count of 0
   and an offset past the end of the file now reads empty from `TileInto`,
   as it does from `Tile` and `TileReader`, instead of failing.
+- **`TileLocation` is checked as `Tile` is, and the raw reads agree.**
+  These were found by reviewing the `TileReader` fix:
+  - **`TileLocation` was unchecked.** In generic-TIFF, SVS, OME-TIFF, BIF,
+    Philips and Leica SCN it reported a tile's stored offset and byte count
+    as they are. A crafted offset or count of 2⁶³ or more came back
+    negative, and a range past the end of the file was reported for a tile
+    that `Tile` refuses. IFE and SZI likewise reported tiles that `Tile`
+    refuses. `TileLocation` now fails as `Tile` does, with an error wrapping
+    `io.ErrUnexpectedEOF` (SZI: the #107 entry error).
+  - **SZI `Tile` and `TileInto` skipped the CRC.** They returned a tile
+    whose CRC-32 is wrong; `TileReader` failed at the end of its stream.
+    They now check it too.
+  - **IFE `Tile` and `TileInto` failed on some readers.** An `io.ReaderAt`
+    passed to `Open` may return `io.EOF` with a read that fills the buffer
+    at the end of the source, and the last tile failed then.
+  - **A bare DZI tile must be a regular file.** On Windows, a directory in
+    place of a tile file read as an empty tile from `TileInto`, while
+    `Tile` failed.
+
+  The fuzz harness now checks, at every tile it reads, that `TileReader`
+  and `TileInto` return `Tile`'s bytes or fail where it fails, and that a
+  location lies inside its source and holds those bytes.
 
 ## [0.94.0] — 2026-12-21
 
