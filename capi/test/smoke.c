@@ -171,8 +171,7 @@ static wr_plane walk_pyramid(wr_slide s, int32_t p) {
     for (int32_t r = 0; r < pi.region_count; r++) {
         wr_region_info ri = {sizeof ri};
         OK(wr_region_info_get(s, p, r, &ri));
-        printf("  region %d: %dx%d at (%d,%d)
-", r, ri.width, ri.height, ri.x, ri.y);
+        printf("  region %d: %dx%d at (%d,%d)\n", r, ri.width, ri.height, ri.x, ri.y);
         CHECK(ri.width > 0 && ri.height > 0 && ri.x >= 0 && ri.y >= 0 && ri.x <= pi.width - ri.width &&
                   ri.y <= pi.height - ri.height,
               "region %d outside level 0", r);
