@@ -216,9 +216,9 @@ func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 // and validates channel c's entry (channels share the grid, but each has
 // its own byte counts). Returns ErrTileOutOfBounds for out-of-grid. An
 // entry with offset and byte count 0 is an empty tile, ErrSparseTile
-// (#138); a byte count of 0 at any other offset is ErrCorruptTile. The
-// cells between regions belong to no region: the tiler fills those
-// itself.
+// (#138); a byte count of 0 at any other offset is ErrCorruptTile. A
+// level's cells that hold no region tile are the compositeLevel's to
+// answer.
 func (r *tiledRegion) indexOf(c, x, y int) (int, error) {
 	if x < 0 || y < 0 || x >= r.grid.W || y >= r.grid.H {
 		return 0, wsireader.ErrTileOutOfBounds

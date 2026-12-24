@@ -29,11 +29,15 @@ func (f *Factory) Supports(file *tiff.File) bool {
 	return ok && strings.Contains(desc, SchemaURN)
 }
 
-// Open constructs a *tiler from an already-parsed tiff.File.
+// Open constructs a *tiler from an already-parsed tiff.File. A slide of
+// several regions is a *stitchedTiler; its tiler is returned.
 func (f *Factory) Open(file *tiff.File, cfg *wsireader.Config) (*tiler, error) {
 	r, err := openFromTIFFFile(file, wsireaderConfigToFormatConfig(cfg))
 	if err != nil {
 		return nil, err
+	}
+	if st, ok := r.(*stitchedTiler); ok {
+		return st.tiler, nil
 	}
 	return r.(*tiler), nil
 }

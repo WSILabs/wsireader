@@ -297,8 +297,8 @@ class Level:
     def stitched_tile(self, x, y, rgba=False, srgb=False):
         """Decode display tile ``(x, y)`` of :attr:`stitched_grid`.
 
-        On an overlapping level (stitched BIF) this composites the
-        overlapping stored frames into a clean tile, the same pixels as
+        On a stitched level (BIF, MRXS, multi-region Leica SCN) this composites the
+        stored tiles into a clean tile, the same pixels as
         :meth:`read_region` over that tile's area; on any other level it is
         :meth:`decoded_tile`. ``rgba`` and ``srgb`` are as in
         :meth:`decoded_tile`.

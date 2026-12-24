@@ -1,4 +1,5 @@
-"""Writes the tiny Leica SCN files that channels_synthetic_test.go opens.
+"""Writes the tiny Leica SCN files that channels_synthetic_test.go and
+stitched_test.go open.
 
 Each is a BigTIFF with the SCN XML in IFD 0: a 64 x 64 brightfield
 collection photo (RGB JPEG; IFD 0) and a fluorescence main scan of two
@@ -11,6 +12,19 @@ as Leica-Fluorescence-1 stores them (#42 step 3).
   focal-plane.scn       a <dimension z="1">: refused
   rgb-channel.scn       channel 1 stored as RGB JPEG: refused
   missing-channel.scn   no <dimension> for level 1 channel 1: refused
+
+regions.scn is the exception: three brightfield main scans (A, B, C), each
+two levels of 32 x 32 RGB JPEG tiles, as Leica-2's four are stored, and
+placed where no offset is a multiple of the tile size at level 1 (#152).
+At 500 nm/px, level 0 offsets and sizes:
+
+  A   (0, 0)     150 x 100   level 1 (0, 0)    38 x 25
+  B   (170, 37)  120 x 88    level 1 (43, 9)   30 x 22
+  C   (100, 70)  80 x 60     level 1 (25, 18)  20 x 15
+
+C overlaps A's bottom-right corner (A, the first, is drawn there), and the
+union is 290 x 130 (73 x 33 at level 1). Level 1 is every fourth pixel of
+level 0.
 
 It prints the sha256 of every channel tile of channels.scn as tifffile
 decodes it (the stored 64 x 64 tile, padding included), for the test to
@@ -103,6 +117,39 @@ write("two-regions.scn", [(main_dims(1), VIEW), (main_dims(5), (75000, 50000, 90
 write("focal-plane.scn", [(main_dims(1, z=' z="1"'), VIEW)])
 write("rgb-channel.scn", [(main_dims(1), VIEW)], rgb_channel=True)
 write("missing-channel.scn", [(main_dims(1, drop=(1, 1)), VIEW)])
+
+
+def region_pixels(w, h, k):
+    """A distinct RGB pattern per region, kept in 20..219 (never white)."""
+    y, x = np.mgrid[0:h, 0:w]
+    rgb = [(x * 5 + k * 40) % 200, (y * 3 + k * 70) % 200, ((x + y) * 2 + k * 90) % 200]
+    return (np.stack(rgb, axis=-1) + 20).astype(np.uint8)
+
+
+def write_regions(name):
+    """Brightfield main scans of 32 x 32 RGB JPEG tiles, two levels each."""
+    # (level 0 size, view offset in nm); 500 nm/px, so A's 5000, 6000 is (0, 0).
+    regions = [((150, 100), (5000, 6000)), ((120, 88), (90000, 24500)), ((80, 60), (55000, 41000))]
+    photo_xml = image_xml("photo", [(0, 64, 64, "", "", 0)], (*COLLECTION, 0, 0), "brightfield")
+    body, levels, ifd = "", [], 1
+    for k, ((w, h), (ox, oy)) in enumerate(regions):
+        l0 = region_pixels(w, h, k)
+        l1 = l0[::4, ::4]
+        dims = [(0, w, h, "", "", ifd), (1, l1.shape[1], l1.shape[0], "", "", ifd + 1)]
+        body += image_xml("ABC"[k], dims, (w * 500, h * 500, ox, oy), "brightfield")
+        levels += [l0, l1]
+        ifd += 2
+    xml = (
+        f'<?xml version="1.0"?><scn xmlns="{URN}"><collection name="synthetic" uuid="urn:uuid:0" '
+        f'sizeX="{COLLECTION[0]}" sizeY="{COLLECTION[1]}">{photo_xml}{body}</collection></scn>'
+    )
+    with tifffile.TiffWriter(os.path.join(OUT, name), bigtiff=True) as tw:
+        tw.write(photo, description=xml, metadata=None, photometric="rgb", compression="jpeg", tile=TILE)
+        for lv in levels:
+            tw.write(lv, metadata=None, photometric="rgb", compression="jpeg", tile=(32, 32))
+
+
+write_regions("regions.scn")
 
 with tifffile.TiffFile(os.path.join(OUT, "channels.scn")) as t:
     fh = t.filehandle

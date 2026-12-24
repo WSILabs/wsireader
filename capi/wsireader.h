@@ -124,7 +124,7 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 
 #define WR_OVERLAP_NONE      0  /* Grid tiles Size cleanly */
 #define WR_OVERLAP_BORDERED  1  /* tiles carry a redundant border */
-#define WR_OVERLAP_STITCHED  2  /* tiles are overlapping frames (BIF); use stitched/region reads */
+#define WR_OVERLAP_STITCHED  2  /* tiles are a stored-tile index, not a partition (BIF, MRXS, multi-region SCN); use stitched/region reads */
 
 #define WR_KERNEL_DEFAULT   0
 #define WR_KERNEL_NEAREST   1

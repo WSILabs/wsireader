@@ -24,8 +24,9 @@ func IsAuxiliary(img Image, c *Collection) bool {
 
 // CompositeLevel is one level in the multi-region composite pyramid.
 // Each Region carries a per-main-scan slot (offset within the union
-// pixel space, IFD per channel). Tile dispatch at this level is
-// region-local; tiles outside any Region return blank fill.
+// pixel space, IFD per channel). A level of several regions is stitched
+// (#152): each region is drawn at its offset in region reads, and its
+// tiles are served on a grid of their own (see compositeLevel).
 type CompositeLevel struct {
 	Index       int // 0 = baseline (highest resolution)
 	PixelSizeX  int // union pixel extent at this level
@@ -186,6 +187,29 @@ func ComposePyramid(mains []Image, c *Collection) ([]CompositeLevel, error) {
 		out[level] = cl
 	}
 	return out, nil
+}
+
+// checkDistinctIFDs refuses a composite in which two slots (any region,
+// level and channel) name the same IFD. Each main scan stores its own
+// tiles, so a real file never repeats one. A crafted file could name one
+// region's IFDs from many <image> elements at one offset: every region
+// read draws every region (#152), so each copy would multiply the work of
+// every read for a few hundred bytes of XML.
+func checkDistinctIFDs(composite []CompositeLevel) error {
+	type slot struct{ region, level, channel int }
+	seen := map[int]slot{}
+	for li, cl := range composite {
+		for ri, rl := range cl.Regions {
+			for ch, ifd := range rl.IFDPerChannel {
+				if prev, ok := seen[ifd]; ok {
+					return fmt.Errorf("%w: IFD %d holds region %d's level %d channel %d and region %d's level %d channel %d",
+						ErrUnsupportedSCN, ifd, prev.region, prev.level, prev.channel, ri, li, ch)
+				}
+				seen[ifd] = slot{ri, li, ch}
+			}
+		}
+	}
+	return nil
 }
 
 // pyramidDepth returns the number of resolution levels in img's

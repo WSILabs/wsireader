@@ -38,7 +38,7 @@ func TestTileBodyReconstitutionInvariant_AllFormats(t *testing.T) {
 		{"ife", "cervix_2x_jpeg.iris"},
 		{"generic-tiff", "CMU-1.tiff"},
 		{"scn", "Leica-1.scn"},
-		{"scn", "Leica-2.scn"}, // multi-region; tests blank-tile via spec Q4
+		{"scn", "Leica-2.scn"}, // multi-region: stitched, the regions' tiles stacked (#152)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(dir, tc.subdir, tc.name)

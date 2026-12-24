@@ -1,6 +1,7 @@
 package wsireader
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/wsilabs/wsireader/decoder"
@@ -49,6 +50,14 @@ func compositeStitchedLoop(rl regionLayout, level, regionX, regionY, x0, y0, x1,
 			iy1 = minInt(iy1, tileY+h)
 		}
 		src, err := fetch(srcCol, srcRow)
+		if errors.Is(err, ErrSparseTile) {
+			// An empty stored tile (a TIFF entry with offset and byte count 0,
+			// #138) has no pixels: dst keeps its background there, as the
+			// regular grid path and ScaledStrips draw it. BIF and MRXS list no
+			// empty unit; a multi-region Leica SCN lists every tile of its
+			// regions (#152).
+			continue
+		}
 		if err != nil {
 			return err
 		}

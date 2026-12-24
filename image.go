@@ -20,9 +20,10 @@ const (
 	// crop each decoded tile to TileContentRect, or use the region API.
 	OverlapBordered
 
-	// OverlapStitched is the compacted-grid mode: the stitch layout compacted the grid (BIF). Grid does
-	// NOT tile Size (Grid.W×TileSize.W > Size.W); per-tile reads are raw
-	// overlapping frames at stored positions; use the region API.
+	// OverlapStitched is the stitched mode: the level is composed from stored
+	// tiles placed by a layout (BIF and MRXS camera frames, the regions of a
+	// multi-region Leica SCN slide). Grid does NOT tile Size; per-tile reads
+	// are the raw stored tiles; use the region API.
 	OverlapStitched
 )
 
@@ -59,19 +60,22 @@ type Level struct {
 	// Grid is the tile grid dimensions: ceil(Size / TileSize) per axis
 	// for ordinary (non-overlapping) levels. Pre-computed for convenience.
 	//
-	// IMPORTANT: when OverlapMode == OverlapStitched (a stitched BIF level),
-	// Grid is the RAW stored tile grid of OVERLAPPING tiles and does NOT tile
-	// Size — Grid.W × TileSize.W > Size.W. Per-tile reads address those raw
-	// overlapping tiles at their stored positions, NOT a clean partition of the
-	// stitched image; use the region API to reassemble pixels. For
-	// OverlapBordered (DZI/SZI overlap>0) and OverlapNone, Grid DOES tile Size.
-	// See Overlapping / OverlapMode.
+	// IMPORTANT: when OverlapMode == OverlapStitched, Grid is an index of the
+	// RAW stored tiles and does NOT tile Size: on a stitched BIF level the
+	// tiles overlap (Grid.W × TileSize.W > Size.W); on MRXS a cell holds a
+	// stored image or nothing; on a multi-region Leica SCN level the grid
+	// stacks the regions' own tile grids, one band of rows per region, and may
+	// be narrower or shorter than Size. Per-tile reads address those raw
+	// tiles, NOT a clean partition of the stitched image; use the region API
+	// to reassemble pixels. For OverlapBordered (DZI/SZI overlap>0) and
+	// OverlapNone, Grid DOES tile Size. See Overlapping / OverlapMode.
 	Grid Size
 
 	// OverlapMode classifies this level's tile/grid relationship:
 	// OverlapNone (clean partition), OverlapBordered (DZI/SZI overlap>0 —
 	// tiles padded with a croppable border; Grid still tiles Size), or
-	// OverlapStitched (BIF — compacted hull; Grid does NOT tile Size).
+	// OverlapStitched (BIF, MRXS and multi-region Leica SCN — a stitched
+	// layout; Grid does NOT tile Size).
 	// Overlapping == (OverlapMode != OverlapNone).
 	OverlapMode OverlapMode
 
@@ -88,8 +92,9 @@ type Level struct {
 	// TileOverlap is the per-tile overlap magnitude. For OverlapBordered it is
 	// {ov, ov} (the DZI Overlap attribute; non-zero for a conformant overlapped source). For OverlapStitched
 	// it is the BIF L0 magnitude where one is meaningful, but {0,0} on BIF
-	// reduced levels (per-frame placement is authoritative there). Zero for
-	// OverlapNone. NOT a reliable overlap test — gate on Overlapping/OverlapMode.
+	// reduced levels, MRXS and Leica SCN (per-tile placement is authoritative
+	// there). Zero for OverlapNone. NOT a reliable overlap test — gate on
+	// Overlapping/OverlapMode.
 	TileOverlap Point
 
 	// Compression identifies the codec for tile bytes at this level.
