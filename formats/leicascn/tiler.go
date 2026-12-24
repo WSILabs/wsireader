@@ -41,7 +41,9 @@ type Metadata struct {
 
 	// Regions carries one entry per main scan <image> (each main
 	// becomes a region in the composite Image's Levels). Order
-	// matches the multi-region dispatch order in the composite.
+	// matches the composite's: region i's tiles are band i of a
+	// stitched level's grid, and where two regions overlap the
+	// earlier one is drawn.
 	Regions []RegionInfo
 
 	// Channels carries per-channel fluorescence metadata. Populated
@@ -456,10 +458,11 @@ func (t *tiler) ImageTileLocation(image, level, tx, ty int) (int, int64, int64, 
 	return 0, off, n, err
 }
 
-// ImageStoredCells lists the composite cells a region covers; the gaps
-// between regions are blanks wsireader builds. The composite grid is
-// declared by the collection's size, and the core's TilesInFileOrder would
-// otherwise visit every cell of it.
+// ImageStoredCells lists the cells that hold a region tile: on a stitched
+// level (several regions, #152) each band's cells within its region's
+// width, on a level of one region the cells the region covers (any other
+// is a blank wsireader builds). The core's TilesInFileOrder would
+// otherwise visit every cell of the grid.
 func (t *tiler) ImageStoredCells(image, level int) ([]wsireader.Point, bool) {
 	l, err := t.levelImpl(image, level)
 	if err != nil {

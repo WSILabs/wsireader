@@ -213,14 +213,21 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 				l0Width = cmpl.size.W
 			}
 			levelImpls[pi] = append(levelImpls[pi], cmpl)
-			planeLevels[pi] = append(planeLevels[pi], wsireader.Level{
+			lvl := wsireader.Level{
 				Index:       li,
 				Size:        cmpl.size,
 				TileSize:    cmpl.tileSize,
 				Grid:        cmpl.grid,
 				Compression: cmpl.compression,
 				Downsample:  float64(l0Width) / float64(cmpl.size.W),
-			})
+			}
+			if cmpl.stitched {
+				// Several regions (#152): the grid stacks their tiles, and
+				// region reads place them through stitchedTiler.
+				lvl.OverlapMode = wsireader.OverlapStitched
+				lvl.Overlapping = true
+			}
+			planeLevels[pi] = append(planeLevels[pi], lvl)
 		}
 	}
 
@@ -247,7 +254,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	}
 	images := []wsireader.Pyramid{pyr}
 
-	return &tiler{
+	t := &tiler{
 		md:         md,
 		levelImpls: levelImpls,
 		images:     images,
@@ -257,5 +264,11 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		channels:   md.Channels,
 		dirSpecs:   dirSpecs,
 		file:       file,
-	}, nil
+	}
+	// A slide of several regions gets the compositing layout; one of a
+	// single region keeps the regular tile grid in region reads.
+	if len(composite) > 0 && len(composite[0].Regions) > 1 {
+		return &stitchedTiler{t}, nil
+	}
+	return t, nil
 }

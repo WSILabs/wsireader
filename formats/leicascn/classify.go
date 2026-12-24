@@ -24,8 +24,9 @@ func IsAuxiliary(img Image, c *Collection) bool {
 
 // CompositeLevel is one level in the multi-region composite pyramid.
 // Each Region carries a per-main-scan slot (offset within the union
-// pixel space, IFD per channel). Tile dispatch at this level is
-// region-local; tiles outside any Region return blank fill.
+// pixel space, IFD per channel). A level of several regions is stitched
+// (#152): each region is drawn at its offset in region reads, and its
+// tiles are served on a grid of their own (see compositeLevel).
 type CompositeLevel struct {
 	Index       int // 0 = baseline (highest resolution)
 	PixelSizeX  int // union pixel extent at this level

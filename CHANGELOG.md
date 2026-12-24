@@ -46,6 +46,39 @@ is archived.
 
 ### Fixed
 
+- **Multi-region Leica SCN slides place each region at its own offset at
+  every level** (#152). The reader snapped each region's offset down to
+  the level's tile grid, at every level, and at level k that moves a
+  region by up to one tile of that level. On Leica-2 (four regions,
+  512 × 512 tiles) region 0 was drawn 363 px above its place at level 0,
+  and its y offset at levels 2 to 5, 1527, 382, 95 and 23, became 1024,
+  0, 0 and 0: at level 3 region 1 disappeared under it, and at levels 4
+  and 5 all four regions landed at (0, 0), so those levels and the
+  thumbnail showed region 0 and its tile's padding.
+  - **Region reads** (`ReadRegion`, `ReadRegionScaled`, `ScaledStrips`,
+    `StitchedTile`, thumbnails) now draw each region at the offset its
+    `<view>` gives, rounded at each level, without the padding of its last
+    tiles; where two regions overlap the first is drawn, and the gaps read
+    as background.
+  - **The levels are stitched**, as BIF and MRXS levels are
+    (`OverlapStitched`). `Size` is unchanged. `Grid` stacks the regions'
+    own tile grids, one band of rows per region (Leica-2 level 0: 77 × 194,
+    was 88 × 273), and each cell is a stored tile byte for byte, so every
+    region's tiles can be read at every level (Leica-2 level 5: 4 tiles,
+    was 1). A cell past its region's width is `ErrSparseTile`; no blank
+    tile is synthesized. `Validate` doesn't hold a stitched grid to
+    covering the level, so BIF and MRXS reports are unchanged (0 findings
+    on the 3 BIF and 9 MRXS samples, as before).
+  - **Measured on Leica-2:** counting the pixels that aren't pure white in
+    each twentieth of a level's height, the 9th to 12th twentieths (between
+    regions 0 and 2) are now empty at levels 2 to 5; before, they were full
+    at levels 4 and 5. The stacked grid is row-major at every level.
+  - **Single-region slides are unchanged:** on Leica-1, Leica-Fluorescence-1
+    and the synthetic channel scan, every tile and tile location, sampled
+    region reads and display tiles, the thumbnail, scaled strips and the
+    `Validate` report are identical before and after. CI covers the change
+    with a new synthetic file, `regions.scn`: three regions placed off the
+    tile grid, one overlapping another.
 - **`TilesInFileOrder` and `TileOrder` follow the stored tiles, not the
   declared grid.** They visited every cell of a level's grid, which a file
   can declare far larger than it is: a 6 KB fuzzed DICOM file declaring 23

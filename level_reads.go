@@ -150,9 +150,10 @@ func (l *Level) TIFFTags() (TIFFTags, bool) {
 
 // StitchedTile returns a clean, non-overlapping display tile from the canonical
 // grid StitchedGrid() (== ceil(Size/TileSize)). For overlapping levels
-// (Overlapping == true: stitched BIF) it composites the stitched image so the
-// returned tile is a true partition of Size; for every other format it is
-// exactly DecodedTile. Pixels match ReadRegion over the tile's rectangle.
+// (Overlapping == true: stitched BIF, MRXS and multi-region Leica SCN) it
+// composites the stitched image so the returned tile is a true partition of
+// Size; for every other format it is exactly DecodedTile. Pixels match
+// ReadRegion over the tile's rectangle.
 //
 // Use this (with StitchedGrid) for display/rendering. Use Tile / DecodedTile +
 // Grid only when you want the raw stored (possibly overlapping) tiles, e.g. for

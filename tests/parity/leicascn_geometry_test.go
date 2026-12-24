@@ -64,17 +64,18 @@ var scnFixtures = []scnFixture{
 	},
 	{
 		filename: "Leica-2.scn",
-		// Composite L0 union extent of 4 main scans (39168×26048,
-		// 39360×23360 ×2, 39168×26048) stacked vertically. After
-		// tile-snapping per-region offsets, the union extent is
-		// pinned at probe time.
+		// Size is the union of the 4 main scans (39168×26048,
+		// 39360×23360 ×2, 39168×26048 at L0), placed vertically at
+		// their <view> offsets. The levels are stitched (#152): Grid
+		// stacks the regions' own tile grids, one band of rows per
+		// region (L0: 77 wide, 51 + 46 + 46 + 51 rows).
 		levels: []scnLevelExpect{
-			{W: 44956, H: 139277, TileW: 512, TileH: 512, GridW: 88, GridH: 273},
-			{W: 11239, H: 34819, TileW: 512, TileH: 512, GridW: 22, GridH: 69},
-			{W: 2810, H: 8705, TileW: 512, TileH: 512, GridW: 6, GridH: 18},
-			{W: 702, H: 2176, TileW: 512, TileH: 512, GridW: 2, GridH: 5},
-			{W: 176, H: 543, TileW: 512, TileH: 512, GridW: 1, GridH: 2},
-			{W: 44, H: 134, TileW: 512, TileH: 512, GridW: 1, GridH: 1},
+			{W: 44956, H: 139277, TileW: 512, TileH: 512, GridW: 77, GridH: 194},
+			{W: 11239, H: 34819, TileW: 512, TileH: 512, GridW: 20, GridH: 50},
+			{W: 2810, H: 8705, TileW: 512, TileH: 512, GridW: 5, GridH: 14},
+			{W: 702, H: 2176, TileW: 512, TileH: 512, GridW: 2, GridH: 4},
+			{W: 176, H: 543, TileW: 512, TileH: 512, GridW: 1, GridH: 4},
+			{W: 44, H: 134, TileW: 512, TileH: 512, GridW: 1, GridH: 4},
 		},
 		associated: []scnAssocExpect{
 			{Type: "overview", W: 101, H: 291, Compression: wsireader.CompressionJPEG},

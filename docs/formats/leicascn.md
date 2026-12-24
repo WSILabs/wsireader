@@ -8,7 +8,7 @@ Leica's WSI format for the SCN400 / SCN400F brightfield + fluorescence scanner f
 
 - **TIFF dialect**: BigTIFF only (verified across all 3 fixtures; the SCN XML schema URN appears to assume BigTIFF).
 - **Detection**: BigTIFF + IFD 0's ImageDescription contains the SCN schema URN `http://www.leica-microsystems.com/scn/2010/10/01`. Cheap substring search; full XML parse happens at `Open` time. Sealed at v0.11 design Q1.
-- **Mental model**: a SCN file is **one slide, discontinuously sampled**. The scanner scans only the rectangles containing tissue (not the whole slide bounding box like SVS does). Multiple `<image>` elements share one slide-level coordinate system via `<view offsetX/Y>` attributes. Whitespace between scan rectangles isn't stored at all — our reader fills those gaps with synthesized white JPEG tiles so the consumer sees one continuous slide.
+- **Mental model**: a SCN file is **one slide, discontinuously sampled**. The scanner scans only the rectangles containing tissue (not the whole slide bounding box like SVS does). Multiple `<image>` elements share one slide-level coordinate system via `<view offsetX/Y>` attributes. Whitespace between scan rectangles isn't stored at all. A slide of several regions opens as one pyramid whose levels are stitched (`OverlapStitched`, #152): region reads place each region at its own offset, and the gaps read as background (white). See [Multi-region slides](#multi-region-slides-152).
 - **XML mapping**: IFD 0's ImageDescription carries the SCN XML. `<scn>/<collection>` defines slide physical extents (in nm); each `<image>` has `<pixels>/<dimension r="N" c="C" ifd="K">` entries mapping (resolution × channel) → TIFF IFD index, plus `<view>` (slide-physical offset/size) and `<scanSettings>/<objective>` + `<illuminationSource>` metadata. **Without the XML the file is a pile of unlabeled IFDs.**
 - **Auxiliary vs main classification (sealed Q2)**: an `<image>` is auxiliary iff its `<view>` covers the entire `<collection>` (offset 0,0 + dims match). Otherwise it's a main scan. Magnification is metadata only — geometric matters. Mirrors openslide's `is_macro` check at `src/openslide-vendor-leica.c:469` and bio-formats's classification.
 - **Multi-channel**: fluorescence main scans carry `<dimension c="N">` attributes mapping each (resolution, channel) pair to its own IFD. Since #42 step 3 each channel is a Gray8 plane of the pyramid (see [Fluorescence channels](#fluorescence-channels-42-step-3)).
@@ -49,7 +49,7 @@ collection sizeX=26.5mm sizeY=76.7mm
    └─ 6 IFDs:  IFD21 ... IFD26
 ```
 
-The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN stores only the rectangles containing tissue; the whitespace between them isn't in the file. Our reader composites the 4 mains into a single Image; the whitespace gaps render as synthesized white JPEG tiles so consumers see one continuous slide.
+The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN stores only the rectangles containing tissue; the whitespace between them isn't in the file. Our reader composites the 4 mains into a single pyramid: region reads draw each at its offset and the gaps as background, and the raw tile grid stacks the 4 regions' tiles (see [Multi-region slides](#multi-region-slides-152)).
 
 ## What's supported
 
@@ -58,8 +58,8 @@ The 4 main scans are 4 vertically-stacked tissue regions on one slide. SCN store
 | BigTIFF detection + SCN XML parse | ✅ | `formats/leicascn/scnxml.go`; ParseDescription is exercised on golden XML strings (in `formats/leicascn/testdata/`) without requiring fixture files |
 | Auxiliary/main classification | ✅ | View-extent matching (sealed Q2). Magnification is metadata; not part of the role decision |
 | Single-region pyramid | ✅ | Leica-1, Leica-Fluorescence-1 |
-| Multi-region composite pyramid | ✅ | Leica-2; sealed Q4. Multi-region offsets are tile-snapped (rounded down to nearest tile boundary) for raw-tile-bytes API alignment — see "Position imprecision" below |
-| Inter-region blank fill | ✅ | Sealed Q6. Synthesized white JPEG, cached per slide, at most 4096 × 4096 pixels (larger tiles open; their gap cells fail); consumer never sees the discontinuity |
+| Multi-region composite pyramid | ✅ | Leica-2; sealed Q4. Stitched since #152: each region at its exact offset in region reads, its tiles served byte for byte on a grid of stacked bands — see [Multi-region slides](#multi-region-slides-152) |
+| Gaps between regions | ✅ | Background (white) in region reads (`ReadRegion`, `ReadRegionScaled`, `ScaledStrips`, `StitchedTile`, thumbnails); no tile is synthesized for them. Sealed Q6's blank tile is left only for a cell of a single-region level that its region doesn't cover: synthesized white JPEG, cached per slide, at most 4096 × 4096 pixels |
 | Multi-channel fluorescence | ✅ (#42 step 3) | One Gray8 plane per channel, each read from its own JPEG directories; names, colors and filter settings from `<channelSettings>`. Pixel-exact vs. tifffile on Leica-Fluorescence-1. See [Fluorescence channels](#fluorescence-channels-42-step-3) |
 | Auxiliary `<image>` → AssociatedImage | ✅ | Sealed Q8. Each auxiliary surfaces its lowest-resolution IFD as a single AssociatedImage with `Type() == "overview"`; multiple auxiliaries (Fluorescence has 2) surfaced in XML order |
 | Synthesized `label` | ✅ | #8. `Type() == "label"`: the **bottom 1/3** of the brightfield collection photo at its **largest** stored size (1616×4668 → 1616×1556 on every sample), decoded from its tiles. Measured on Leica-1, -2, -3 and -Fluorescence-1: the label covers the bottom 26–30% of the photo (not the top, as for BIF); the XML has no label region. Pixel-domain crop, so `Compression()` is `none` and `Encoding()`/`TIFFTags()`/`IFDOffset()` report false. Leica-1/-2 are bit-identical to the bottom rows of OpenSlide's `macro` image. The text may be upside down as photographed (Leica-1); orientation is left to the caller. A fluorescence collection photo yields no label. `overview` stays the full photo (smallest size, 101×291) |
@@ -80,11 +80,11 @@ Measured on Leica-Fluorescence-1 (the only fluorescence SCN we hold; openslide-t
 - **Decoding.** The JPEG codec decodes a 1-component JPEG to Gray8 (its component as stored); a color JPEG refuses Gray8. Every tile of every channel and level (432) and every whole-level read (12) matches tifffile bit for bit; composites match a NumPy reference (`scn_channels_test.go`, local only).
 - **Composites** (`Pyramid.RenderComposite`, `DisplayDefaults`) and the composite thumbnail work as for OME-TIFF channels. The three default colors are pure blue, green and red, so add and max give the same default composite.
 - **Refused at open** until a sample shows them, each wrapping `ErrUnsupportedFormat` and naming what is missing: channels in several regions (their gaps would need a gray fill), a `<dimension z>` on any main scan (focal planes), and a channel directory that isn't one 8-bit BlackIsZero sample in JPEG. A (level, channel) the XML doesn't list fails with `ErrUnsupportedSCN`; it used to fall back to IFD 0, the collection photo, though nothing read it.
-- **CI** covers this path with tiny synthetic files (`formats/leicascn/testdata/make_channel_scn.py`): a two-channel scan, plus each refusal. Leica-Fluorescence-1 isn't in wsi-fixtures.
+- **CI** covers this path with tiny synthetic files (`formats/leicascn/testdata/make_channel_scn.py`): a two-channel scan, plus each refusal. Leica-Fluorescence-1 isn't in wsi-fixtures. The same script writes `regions.scn`, three brightfield regions placed off the tile grid, for the multi-region tests (`stitched_test.go`).
 
 ## Edge tile semantics
 
-Tiles within each region are stored at full `TileSize` regardless of position; right-edge and bottom-edge tiles include padding bytes in the unused region (the TIFF tile format stores them this way). For multi-region SCN files, the composite-level grid maps logical (x, y) coordinates onto per-region tile addresses; the per-region tile padding semantics are unchanged. wsireader returns the bytes verbatim per the byte-passthrough invariant. Consumers should clip rendered output to the meaningful sub-rect:
+Tiles within each region are stored at full `TileSize` regardless of position; right-edge and bottom-edge tiles include padding bytes in the unused region (the TIFF tile format stores them this way). For multi-region SCN files, each band of the stitched grid is one region's own tile grid, so the per-region tile padding semantics are unchanged; region reads draw only each region's pixels, never the padding. wsireader returns the bytes verbatim per the byte-passthrough invariant. Consumers of single-region raw tiles should clip rendered output to the meaningful sub-rect:
 
 ```go
 contentW := min(ts.W, sz.W - x*ts.W)
@@ -97,26 +97,28 @@ SZI/DZI is the exception — its readers return border-sized tiles per spec; see
 
 A tile within a region whose offset and byte count are both 0 is empty (#138): the raw reads and the location return `ErrSparseTile`, and region reads fill the tile with background (white on brightfield, 0 on a fluorescence channel). A byte count of 0 at another offset is `ErrCorruptTile`. The details are in [generictiff.md](generictiff.md#empty-tiles).
 
-The cells between the regions of a multi-region scan are a different case: they belong to no region, so the reader still serves a blank tile there, and `TileLocation` reports `ErrTileNotStored`.
+On a multi-region (stitched) level, a cell of a band past its region's width holds no tile: every raw read and `TileLocation` return `ErrSparseTile` (as MRXS does for its empty cells). The gaps between regions aren't cells of the grid at all; region reads fill them with background.
 
 ## What's not supported
 
 | Capability | Status | Tracking |
 |---|---|---|
 | Multi-Z stack | ❌ — no fixture in slate; XML carries `spacingZ` + `<dimension z="N">` but our 3 fixtures are z=0 | `docs/deferred.md` §2 L30 — fixture-driven |
-| Pixel-precise multi-region positioning | ❌ — region offsets are tile-snapped (≤ 1 tile = ~128 µm worst-case position error at 250 nm/px) | "Position imprecision" below; consumers wanting pixel precision composite manually using `Metadata.Regions` |
 | AOI-cropped Tile variant | ❌ — out of scope; consumers re-tile the composite if needed | `docs/deferred.md` §2 L31 — YAGNI |
 | Mismatched-objective regions | ❌ — `ErrUnsupportedSCN` if main scans have different objective magnification, illumination, or pyramid depth | `docs/deferred.md` §2 L32 — fixture-driven |
 | Byte-equality oracle vs bio-formats | ❌ — permanent | `docs/deferred.md` §2 L33 — bio-formats decode + re-encode differs from our passthrough by design |
 | Real-world SCN files outside the 3-fixture slate | ⚠️ — debug-from-scratch | `docs/deferred.md` §2 L34 — permanent (production discontinued) |
 
-### Position imprecision (multi-region trade-off)
+## Multi-region slides (#152)
 
-A SCN file's `<view offsetX/Y>` values are nm-precise slide-physical coordinates. When we composite multiple main scans into one Image, each main's offset must be expressed in composite-pixel-space (not nm). Pixel offsets generally don't align with our tile-grid resolution: e.g., Leica-2's region 0 lands at composite Y=24427 px, but the tile grid is at Y=24064, 24576, ... — region origin is 71% of a tile off-grid.
+A slide of several main scans (Leica-2: four) opens as one pyramid, and every level is **stitched**, as BIF and MRXS levels are (`OverlapMode == OverlapStitched`, `Overlapping == true`, `TileOverlap` zero). A slide of one region is unchanged: the region's own grid, no layout.
 
-Our raw-tile-bytes API can't decode-and-recomposite at tile boundaries (would require libjpeg overhead per tile). So we **tile-snap region offsets down** to the nearest tile boundary at construction. Cost: a region's apparent composite position may be up to one tile (~128 µm at typical 250 nm/px scanner resolution) earlier than its true slide-physical position. Pathology-rendering-acceptable.
+- **Size** is the union of the regions: their `<view>` rectangles in nm, at the level's resolution (the finest of the regions'), rounded. Leica-2: 44956 × 139277 at level 0.
+- **Placement.** Each region is drawn at its `<view offsetX/Y>` relative to the union's top-left, at the level's resolution, rounded (`ComposePyramid`): Leica-2's region 0 at y = 24427, 6107, 1527, 382, 95 and 23 at levels 0 to 5. Only the region's pixels are drawn (`<dimension sizeX/sizeY>`), not the padding of its last column and row of tiles. Where two regions overlap, the first in the XML is drawn. The region API (`ReadRegion`, `ReadRegionScaled`, `ScaledStrips`, `StitchedTile`, thumbnails) composites this way through the reader's layout; the gaps read as background.
+- **Raw tiles.** `Grid` is an index of the stored tiles, not a partition of `Size`: it stacks the regions' own tile grids, one band of rows per region in region order — as wide as the widest region, as tall as all the bands (Leica-2 level 0: 77 × (51 + 46 + 46 + 51) = 77 × 194). Cell (x, y) of band r is region r's tile (x, y − band start), byte for byte, with the splice prefix as before; a cell past region r's width holds no tile (`ErrSparseTile`). `TileLocation`, `TilesInFileOrder` and `TileOrder` follow the same grid. Use the region API for pixels.
+- **Validate** doesn't hold a stitched grid to covering `ceil(Size / TileSize)`.
 
-Consumers needing pixel-precise slide positioning can read `leicascn.MetadataOf(tiler).Regions` for the original nm-space (offset, size) of each main scan and composite from raw region tiles themselves.
+Before #152, each region's offset was snapped down to the level's tile grid, at every level. At level k the snap was up to one tile *of that level*, so regions moved further as the levels got coarser, until they collided: on Leica-2, region 0 was 363 px too high at level 0, and at levels 4 and 5 all four regions landed at (0, 0), where the first one won and the level showed region 0 and its tile's padding. The cells between regions were synthesized white tiles.
 
 ## Parity
 
@@ -168,7 +170,7 @@ For multi-region SCN files, the cross-format Metadata reflects region 0; `leicas
 
 Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by offset (#66).
 
-- **Row-major:** Leica-1 and Leica-Fluorescence-1 are row-major. Leica-2 (sparse, two regions) is row-major at level 0 and nearly so above.
+- **Row-major:** Leica-1 and Leica-Fluorescence-1 are row-major. Leica-2's stacked grid is row-major at every level (measured 2026-12-23, #152): each region's tiles are row-major, and the bands are in region order, which is the order of their directories in the file.
 
 `Level.TileOrder` reports the order per level; `Level.TilesInFileOrder` lists the stored tiles by offset, for reading a file front to back whatever its order (#66).
 
@@ -180,8 +182,9 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 - XML schema parser: `formats/leicascn/scnxml.go`. Hand-rolled walker over `xml.Decoder` tokens (mirrors `internal/bifxml/`). Schema URN: `http://www.leica-microsystems.com/scn/2010/10/01`.
 - Multi-region compositor: `formats/leicascn/classify.go::ComposePyramid` — value-in / value-out helper enforcing the v0.11 sealed Q5 invariants (matching depth + illumination + objective + ±2% per-level resolution similarity).
 - Per-region Level: `formats/leicascn/tiled_region.go`. Per-channel offsets/counts/JPEGTables/splice prefix.
-- Composite multi-region Level: `formats/leicascn/tiled.go`. O(N) findRegion + tile-snapped per-region bounds + cached blank-tile fill.
-- Blank-tile generator: `formats/leicascn/blanktile.go`. Same shape as `formats/bif/blanktile.go` (#118): a white JPEG encoded from a uniform image (no raster), cached per slide by (w, h), built when first needed.
+- Composite Level: `formats/leicascn/tiled.go`. A single region's grid (with the cached blank tile for any cell past it), or the stacked bands of a multi-region level.
+- Multi-region layout: `formats/leicascn/stitched.go`. `stitchedTiler` adds the compositing layout (each stored tile placed at its region's offset, sized to the region's content) that the region API uses; single-region slides don't have it.
+- Blank-tile generator: `formats/leicascn/blanktile.go`, for single-region levels only. Same shape as `formats/bif/blanktile.go` (#118): a white JPEG encoded from a uniform image (no raster), cached per slide by (w, h), built when first needed.
 - v0.11 SCN design: [`docs/superpowers/specs/2026-05-06-wsireader-v11-leica-scn-design.md`](../superpowers/specs/2026-05-06-wsireader-v11-leica-scn-design.md).
 - v0.11 SCN plan: [`docs/superpowers/plans/2026-05-06-wsireader-v11-leica-scn.md`](../superpowers/plans/2026-05-06-wsireader-v11-leica-scn.md).
 - openslide reader (LGPL 2.1, read-for-understanding only): `openslide/openslide` `src/openslide-vendor-leica.c`.
@@ -189,7 +192,7 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
 
 ## Known issues + history
 
-- **Multi-region offsets are tile-snapped** (rounded down to nearest tile boundary) per the position-imprecision trade-off described above. The spec sealed this as Q4 + Q6's "consumer never sees discontinuity" obligation rather than as a separate Q-decision; documented inline in `formats/leicascn/tiled.go`.
+- **Multi-region offsets were tile-snapped** (rounded down to the level's tile grid) from v0.11 until #152, which made multi-region levels stitched; see [Multi-region slides](#multi-region-slides-152).
 - **Two auxiliary `<image>` elements with `Type() == "overview"`** are allowed (Leica-Fluorescence-1's brightfield + fluorescence whole-slide pair). Consumers can disambiguate via `leicascn.MetadataOf(tiler).Auxiliaries[i].IlluminationSource`. This differs from openslide which actively rejects files with >1 macro at line 524.
 - **scn_620 orphan IFD silently drops** — this is a generictiff issue not SCN-specific, documented in `docs/formats/generictiff.md`. SCN's classifier doesn't have orphan-IFDs (each `<image>` is fully accounted for via the XML).
 

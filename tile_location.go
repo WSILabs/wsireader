@@ -68,8 +68,9 @@ func findInChain[T any](start any) (T, bool) {
 //   - ErrSparseTile: the cell is empty, as for Tile.
 //   - ErrTileOutOfBounds, and read errors, as for Tile.
 //
-// On levels with OverlapMode OverlapStitched (BIF, MRXS) the location is of
-// the stored, overlapping tile that Tile returns, not of a display tile.
+// On levels with OverlapMode OverlapStitched (BIF, MRXS, multi-region Leica
+// SCN) the location is of the stored tile that Tile returns, not of a
+// display tile.
 func (l *Level) TileLocation(tx, ty int) (TileLocation, error) {
 	loc, ok := findInChain[tileLocator](l.slide.r)
 	if !ok {

@@ -121,3 +121,25 @@ func TestCompositeLevelBlankCounts(t *testing.T) {
 		t.Errorf("TileInto(gap) one byte short: err = %v, want io.ErrShortBuffer", err)
 	}
 }
+
+// A stitched level (several regions, #152) has no blank tile: TileMaxSize
+// and TileBodyMaxSize are its stored tiles', and none is built.
+func TestStitchedLevelNoBlank(t *testing.T) {
+	l := &compositeLevel{
+		tileSize: wsireader.Size{W: 256, H: 256},
+		grid:     wsireader.Size{W: 1, H: 1},
+		sizeC:    1,
+		maxTile:  1,
+		blanks:   &blankTiles{},
+		stitched: true,
+	}
+	if got := l.TileMaxSize(); got != 1 {
+		t.Errorf("TileMaxSize = %d, want 1 (the stored tiles)", got)
+	}
+	if got := l.TileBodyMaxSize(); got != 0 {
+		t.Errorf("TileBodyMaxSize = %d, want 0 (no stored tiles)", got)
+	}
+	if len(l.blanks.tiles) != 0 {
+		t.Errorf("%d blank tiles built", len(l.blanks.tiles))
+	}
+}

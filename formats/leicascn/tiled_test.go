@@ -3,6 +3,7 @@ package leicascn
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -73,76 +74,50 @@ func TestCompositeLevel_Leica1_SingleRegion(t *testing.T) {
 	}
 }
 
-func TestCompositeLevel_Leica2_MultiRegion_DispatchesCorrectly(t *testing.T) {
+// Leica-2's four regions make a stitched level (#152): the grid stacks the
+// regions' own tile grids, one band of rows per region, and each cell is
+// its region's stored tile byte for byte. Each region keeps its exact
+// offset (region 0's was snapped from y 24427 to 24064), and no cell is a
+// blank tile.
+func TestCompositeLevel_Leica2_MultiRegion_StackedBands(t *testing.T) {
 	cl := helperBuildCompositeLevel(t, "Leica-2.scn", 0)
 	if got := len(cl.regions); got != 4 {
 		t.Fatalf("regions = %d, want 4", got)
 	}
-
-	// Sample a tile that's inside region[0]'s bounds — should match
-	// the region-local tile bytes.
-	rb := cl.regionBounds[0]
-	cx := rb.OffsetX/cl.tileSize.W + 0 // first tile of region 0
-	cy := rb.OffsetY/cl.tileSize.H + 0
-	composite, err := cl.Tile(cx, cy)
-	if err != nil {
-		t.Fatalf("Tile(%d,%d): %v", cx, cy, err)
+	// 39168 and 39360 px wide: 77 tiles each; 51, 46, 46 and 51 rows.
+	if !cl.stitched || cl.grid != (wsireader.Size{W: 77, H: 194}) || fmt.Sprint(cl.bandRow) != "[0 51 97 143]" {
+		t.Errorf("stitched %v, grid %v, bands %v; want true, 77x194, [0 51 97 143]", cl.stitched, cl.grid, cl.bandRow)
 	}
-	regionLocal, err := cl.regions[0].Tile(0, 0, 0)
-	if err != nil {
-		t.Fatalf("region.Tile(0,0,0): %v", err)
+	if cl.size != (wsireader.Size{W: 44956, H: 139277}) {
+		t.Errorf("size %v, want the union 44956x139277", cl.size)
 	}
-	if !bytes.Equal(composite, regionLocal) {
-		t.Errorf("composite tile != region-local tile (%d vs %d bytes)",
-			len(composite), len(regionLocal))
+	if rb := cl.regionBounds[0]; rb != (regionBound{OffsetX: 5382, OffsetY: 24427, PixelSizeX: 39168, PixelSizeY: 26048}) {
+		t.Errorf("region 0 at %+v, want (5382, 24427) 39168x26048", rb)
 	}
-
-	// Find a tile coord between two regions (Y-gap; the 4 mains are
-	// vertically stacked with gaps). Pick a Y between the end of
-	// region 0 and start of region 1.
-	gapY := -1
-	for i := 0; i+1 < len(cl.regionBounds); i++ {
-		bA := cl.regionBounds[i]
-		// Find the next region by increasing OffsetY > bA.OffsetY+bA.PixelSizeY.
-		for j := 0; j < len(cl.regionBounds); j++ {
-			if j == i {
-				continue
+	for r, reg := range cl.regions {
+		for _, c := range [][2]int{{0, 0}, {reg.grid.W - 1, 0}, {reg.grid.W / 2, reg.grid.H / 2}, {reg.grid.W - 1, reg.grid.H - 1}} {
+			got, err := cl.Tile(c[0], cl.bandRow[r]+c[1])
+			if err != nil {
+				t.Fatalf("Tile(%d,%d): %v", c[0], cl.bandRow[r]+c[1], err)
 			}
-			bB := cl.regionBounds[j]
-			if bB.OffsetY > bA.OffsetY+bA.PixelSizeY {
-				// Pick a tile in the gap between bA and bB.
-				midY := (bA.OffsetY + bA.PixelSizeY + bB.OffsetY) / 2
-				gapY = midY / cl.tileSize.H
-				break
+			want, err := reg.Tile(0, c[0], c[1])
+			if err != nil {
+				t.Fatalf("region %d Tile(%d,%d): %v", r, c[0], c[1], err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("cell (%d,%d) != region %d tile (%d,%d) (%d vs %d bytes)",
+					c[0], cl.bandRow[r]+c[1], r, c[0], c[1], len(got), len(want))
 			}
 		}
-		if gapY >= 0 {
-			break
-		}
 	}
-	if gapY < 0 {
-		t.Skip("could not locate inter-region gap (test fixture-dependent)")
+	// No blank tile counts toward the size bounds.
+	maxBody := 0
+	for _, reg := range cl.regions {
+		maxBody = max(maxBody, reg.bodyMaxSize())
 	}
-	// Pick an X that's inside the union (i.e., the gap is along X
-	// where some region exists vertically — but at gapY no region
-	// covers it).
-	gapX := cl.grid.W / 2
-	gap, err := cl.Tile(gapX, gapY)
-	if err != nil {
-		t.Fatalf("Tile(gap %d,%d): %v", gapX, gapY, err)
-	}
-	if !bytes.Equal(gap[:2], []byte{0xFF, 0xD8}) {
-		t.Errorf("gap tile first 2 = % x, want FF D8 (synthesized blank JPEG)", gap[:2])
-	}
-
-	// Confirm gap tile == cached blank.
-	bt, err := cl.blank()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(gap, bt) {
-		t.Errorf("gap tile bytes don't match cached blank (%d vs %d bytes)",
-			len(gap), len(bt))
+	if cl.TileMaxSize() != cl.maxTile || cl.TileBodyMaxSize() != maxBody {
+		t.Errorf("TileMaxSize %d, TileBodyMaxSize %d; want %d, %d (stored tiles only)",
+			cl.TileMaxSize(), cl.TileBodyMaxSize(), cl.maxTile, maxBody)
 	}
 }
 

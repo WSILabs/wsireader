@@ -370,6 +370,15 @@ func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level) (hasMPP
 		// is padded to a tile multiple), so Grid.W can exceed ceil(Size.W/Tile.W)
 		// by the phantom padding column(s) (opentile-go#60). Only under-coverage — too few
 		// tiles to span the image — is a real defect.
+		//
+		// A stitched level's grid is an index of its stored tiles, not a
+		// partition of Size (see Level.Grid), so it needn't cover Size: a
+		// multi-region Leica SCN level stacks its regions' tile grids, one
+		// band of rows per region, which can be narrower or shorter than
+		// Size (#152).
+		if l.OverlapMode == OverlapStitched {
+			continue
+		}
 		wantW := ceilDiv(l.Size.W, l.TileSize.W)
 		wantH := ceilDiv(l.Size.H, l.TileSize.H)
 		if l.Grid.W < wantW || l.Grid.H < wantH {

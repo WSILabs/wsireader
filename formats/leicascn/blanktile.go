@@ -10,10 +10,11 @@ import (
 )
 
 // blankTileQuality is the JPEG quality factor used to encode blank
-// fill tiles for inter-region SCN gaps. Real SCN tile bytes don't
-// carry an ImageDescription quality marker (the JPEG comes from the
-// scanner's libtiff encoder), so we pick a high-quality value that
-// keeps the synthesized white tiles visually consistent when
+// fill tiles: the cells of a single-region level that its region doesn't
+// cover (a level of several regions is stitched and has none, #152). Real
+// SCN tile bytes don't carry an ImageDescription quality marker (the JPEG
+// comes from the scanner's libtiff encoder), so we pick a high-quality
+// value that keeps the synthesized white tiles visually consistent when
 // adjacent to real tissue in a viewer.
 const blankTileQuality = 95
 
@@ -45,10 +46,10 @@ type blankTiles struct {
 // callers must not mutate it (defensive copy happens in the consumer at
 // the Tile boundary).
 //
-// Owner directive (sealed Q6): inter-region "gap" tiles must look
-// like normal tile bytes to consumers — the discontinuous-scanning
-// detail is hidden. blankTiles is the synthesis primitive that
-// implements that contract.
+// Sealed Q6: a gap cell must look like normal tile bytes to consumers.
+// Since #152 only a single-region level has gap cells; the gaps between
+// the regions of a stitched level are background in region reads, and
+// their raw cells hold no tile.
 func (b *blankTiles) get(w, h int) ([]byte, error) {
 	if w <= 0 || h <= 0 {
 		return nil, fmt.Errorf("leicascn: blank tile: invalid dimensions %dx%d", w, h)
