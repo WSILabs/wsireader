@@ -39,7 +39,9 @@ import (
 //	go test ./tests/fuzz -run '^$' -fuzz '^FuzzOpen$' -fuzztime 10m -fuzzminimizetime 5s -parallel 2
 //
 // A failing input is written to testdata/fuzz/FuzzOpen and from then on
-// runs with every `go test`; commit it with the fix.
+// runs with every `go test`; commit it with the fix. A worker that dies
+// without a failing test ("fuzzing process hung or terminated
+// unexpectedly") leaves what it printed in a log (see saveCrashes).
 func FuzzOpen(f *testing.F) {
 	// WSIREADER_FUZZ_ONLY=name keeps only the seed files whose name
 	// contains name (to trace one seed).
@@ -73,6 +75,7 @@ func FuzzOpen(f *testing.F) {
 		}
 	}
 	capWorker(f)
+	saveCrashes(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r := &run{t: t, size: len(data), data: data}
 		r.slide(func() (*wsireader.Slide, error) {
