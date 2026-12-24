@@ -32,7 +32,7 @@ under `WR_DECODE_SRGB`); `wr_associated_icc_profile` and
 | `capi.go` | `//export` functions, buffer conventions |
 | `handles.go` | the handle table behind `wr_slide`, `wr_plane` and `wr_level` |
 | `json.go`, `enums.go`, `errmap.go`, `version.go` | metadata/TIFF-tag/DICOM-series JSON, frozen enum codes and pixel formats, Go error → status code mapping, version and codec probes |
-| `internal.h` | frozen struct layouts (API 2.0, and 2.1 for `wr_channel_display`) and the struct-growth rules |
+| `internal.h` | frozen struct layouts (API 2.0, 2.1 for `wr_channel_display`, 2.7 for `wr_region_info`) and the struct-growth rules |
 | `errors.c` | per-thread last error |
 | `header_test.go`, `handles_test.go`, `json_test.go`, `pixels_test.go`, `channels_test.go`, `gray16_test.go` | header ↔ `//export` sync, frozen constants and struct layouts, `.def` freshness; handle semantics (same handle on repeat, invalid after close, close drains calls); JSON schemas; pixel formats; display defaults, composites, thumbnails, macros and gray reads (8- and 16-bit) against the Go library (on samples under `$WSIREADER_TESTDIR`) |
 | `testcalls.go` | helpers for those tests, which can't use cgo themselves (not exported to C) |
@@ -311,6 +311,26 @@ Slices) must refuse or ask for it.
 - **0** when the spacing is known, and for a pyramid with one focal plane.
 - **Other formats:** 0; a DICOM Z-stack without spacing is refused.
 
+## API 2.7: scanned regions
+
+`wr_pyramid_info` gains `region_count` (at least 1), and
+`wr_region_info_get(s, pyramid, r, out)` gives region `r` as `x`, `y`,
+`width` and `height` in level-0 pixels (`wr_region_info`, a new struct of
+20 bytes, frozen at 2.7). `reserved0` names the 4 bytes of tail padding the
+2.6 layout had, so `region_count` starts at 2.6's size (56); `reserved1`
+leaves 2.7 without tail padding, so a later field can follow at its size
+(64). Both are always 0. The metadata JSON's pyramids gain `"regions"`, a
+list of `{"x", "y", "width", "height"}` (#145).
+
+- **Several regions:** a multi-region Leica SCN (its main scans) or a BIF
+  with several scanned areas of interest. The rest of level 0 was never
+  imaged, and region reads return background there.
+- **One region covering level 0:** a slide scanned as one area, and every
+  format that records no regions.
+- **At another level,** scale each axis by that level's size over level 0's
+  (`wr_level_info` width and height), not by `downsample`, which is the
+  width's ratio: the edges then land within about a pixel.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -357,7 +377,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 6], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 7], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

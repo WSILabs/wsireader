@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 6
+#define WR_API_VERSION_MINOR 7
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -240,6 +240,15 @@ typedef struct {
      * PhysicalSizeZ). 0 when the spacing is known, and with one focal
      * plane. */
     int32_t  focal_plane_spacing_unknown;
+    int32_t  reserved0;                   /* 0: the 2.6 layout's tail padding, named so
+                                             that no later field lands in it */
+    /* Since API 2.7: the areas the scanner imaged, for wr_region_info_get;
+     * at least 1. A pyramid scanned as one area has one region covering
+     * level 0, as does every format that records no regions; Leica SCN
+     * (main scans) and BIF (scanned areas of interest) can report
+     * several. */
+    int32_t  region_count;
+    int32_t  reserved1;                   /* 0: keeps the 2.7 layout free of tail padding */
 } wr_pyramid_info;
 
 /* One channel of a pyramid: the RGB samples of a brightfield slide, or one
@@ -261,6 +270,19 @@ typedef struct {
     int32_t  component;                   /* -1, or the component of a shared stored image
                                              that holds this channel */
 } wr_channel_info;
+
+/* One region of a pyramid (since API 2.7): an area the scanner imaged, as a
+ * rectangle in level-0 pixels. With several regions, the rest of level 0
+ * was never imaged and region reads return background there. At another
+ * level, scale each axis by that level's size over level 0's (not by the
+ * downsample alone, the width's ratio): the region's edges then land within
+ * about a pixel. Layout: 20 bytes, no tail padding. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  x, y;                        /* top-left corner in level-0 pixels */
+    int32_t  width, height;               /* in level-0 pixels; both positive, and the
+                                             rectangle lies inside level 0 */
+} wr_region_info;
 
 /* One focal plane (z) of a pyramid. */
 typedef struct {
@@ -391,7 +413,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 6], "series": [ ... ]}
+ *   {"api_version": [2, 7], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
@@ -443,6 +465,9 @@ WR_API int wr_pyramid_info_get(wr_slide s, int32_t pyramid, wr_pyramid_info* out
 WR_API int wr_channel_info_get(wr_slide s, int32_t pyramid, int32_t c, wr_channel_info* out);
 /* z indexes 0 .. wr_pyramid_info.focal_plane_count - 1. */
 WR_API int wr_focal_plane_info_get(wr_slide s, int32_t pyramid, int32_t z, wr_focal_plane_info* out);
+/* r indexes 0 .. wr_pyramid_info.region_count - 1, in the file's order
+ * (since API 2.7). */
+WR_API int wr_region_info_get(wr_slide s, int32_t pyramid, int32_t r, wr_region_info* out);
 /* The plane of channel c at focal plane z; WR_ERR_RANGE when the pyramid
  * stores no such plane. The brightfield plane is (c = 0, z =
  * nominal_focal_plane). */

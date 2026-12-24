@@ -315,7 +315,18 @@ for ty := 0; ty < grid.H; ty++ {
 overlap, so `Level.Grid` does **not** tile `Size` and `Level.Overlapping ==
 true`. Gate any verbatim per-tile copy (faithful transcode) on `!Overlapping`,
 and route pixel reassembly through `StitchedTile` / `ReadRegion`. `Overlapping`
-is `false` for every non-BIF format.
+is also `true` for MIRAX levels and for every level of a multi-region Leica
+SCN (#152), whose `Grid` indexes the stored tiles; it is `false` for every
+other format.
+
+**Scanned regions (#145).** `Pyramid.Regions` lists the areas the scanner
+imaged, as rectangles in level-0 pixels. Every pyramid has at least one: a
+slide scanned as one area, or a format that records no regions, has one
+covering level 0. A multi-region Leica SCN reports its main scans, and a BIF
+its scanned areas of interest; the rest of level 0 was never imaged, and
+region reads return background there. At another level, scale each axis by
+that level's `Size` over level 0's (`Downsample` is the width's ratio only)
+and the edges land within about a pixel.
 
 **Caller-chosen display tile size (non-square tiles).** On overlapping levels
 the display tile size is `dst`'s own dimensions, so a viewer can render

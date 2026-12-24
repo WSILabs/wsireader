@@ -246,6 +246,16 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	md := buildMetadata(c, auxs, mains, desc)
 
 	pyr := wsireader.Pyramid{Name: "", Index: 0}
+	// The main scans (regions) at level 0, in document order: where each
+	// lands on the composed level, at its exact offset (#145).
+	if len(composite) > 0 {
+		for _, r := range composite[0].Regions {
+			pyr.Regions = append(pyr.Regions, wsireader.Region{
+				Origin: wsireader.Point{X: r.OffsetX, Y: r.OffsetY},
+				Size:   wsireader.Size{W: r.PixelSizeX, H: r.PixelSizeY},
+			})
+		}
+	}
 	for pi := range planeLevels {
 		pyr.Planes = append(pyr.Planes, wsireader.Plane{C: pi, Levels: planeLevels[pi]})
 	}

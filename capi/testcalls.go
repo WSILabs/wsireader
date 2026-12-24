@@ -187,6 +187,33 @@ func testPyramidSpacingUnknown(s uint64, pyramid int32) (unknown, old, status in
 	return int(v.focal_plane_spacing_unknown), int(o.focal_plane_spacing_unknown), int(st)
 }
 
+// testPyramidRegionCount is wr_pyramid_info_get's region_count (API 2.7),
+// and what a 2.6-sized struct (ending at reserved0, the 2.6 tail padding)
+// gets: untouched.
+func testPyramidRegionCount(s uint64, pyramid int32) (count, old, status int) {
+	v := C.wr_pyramid_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_pyramid_info{}))}
+	st := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &v)
+	o := C.wr_pyramid_info{
+		struct_size:  C.uint32_t(unsafe.Offsetof(v.region_count)),
+		region_count: 7,
+	}
+	if st2 := wr_pyramid_info_get(C.wr_slide(s), C.int32_t(pyramid), &o); st2 != statusOK {
+		return 0, 0, int(st2)
+	}
+	return int(v.region_count), int(o.region_count), int(st)
+}
+
+// testRegionInfo is wr_region_info_get's rectangle, with struct_size size
+// (0: the full struct).
+func testRegionInfo(s uint64, pyramid, r int32, size uintptr) (x, y, w, h, status int) {
+	if size == 0 {
+		size = unsafe.Sizeof(C.wr_region_info{})
+	}
+	v := C.wr_region_info{struct_size: C.uint32_t(size)}
+	st := wr_region_info_get(C.wr_slide(s), C.int32_t(pyramid), C.int32_t(r), &v)
+	return int(v.x), int(v.y), int(v.width), int(v.height), int(st)
+}
+
 // testFocalPlaneInfo is wr_focal_plane_info_get's offset.
 func testFocalPlaneInfo(s uint64, pyramid, z int32) (offset float64, status int) {
 	v := C.wr_focal_plane_info{struct_size: C.uint32_t(unsafe.Sizeof(C.wr_focal_plane_info{}))}

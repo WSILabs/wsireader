@@ -173,7 +173,8 @@ func (s *Slide) planeByID(id int) *Plane {
 //     Size and TileSize per level.
 //
 // Defaults: no Channels → one brightfield channel ({Samples: 3,
-// BitsStored: 8, Component: -1}); no FocalPlanes → one at offset 0. A
+// BitsStored: 8, Component: -1}); no FocalPlanes → one at offset 0; no
+// Regions → one covering level 0. Each region must lie inside level 0. A
 // plane id is its position in the flattened plane list (pyramid order,
 // then plane order), which is the image index the reader's (image, level)
 // methods take; with one plane per pyramid it equals the pyramid index.
@@ -261,8 +262,30 @@ func buildNavigation(s *Slide, src []Pyramid) ([]Pyramid, []*Plane, error) {
 			return nil, nil, fmt.Errorf("%w: pyramid %d has no plane for channel 0 at the nominal focal plane %d",
 				ErrUnsupportedFormat, pi, p.NominalFocalPlane)
 		}
+		regions, err := pyramidRegions(src[pi].Regions, p.Planes[0].Levels[0].Size)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: pyramid %d: %v", ErrUnsupportedFormat, pi, err)
+		}
+		p.Regions = regions
 	}
 	return pyrs, planes, nil
+}
+
+// pyramidRegions returns a copy of a reader's regions, or one region
+// covering level 0 (size l0) when it reports none. Each region must have a
+// positive size and lie inside level 0.
+func pyramidRegions(src []Region, l0 Size) ([]Region, error) {
+	if len(src) == 0 {
+		return []Region{{Size: l0}}, nil
+	}
+	for i, r := range src {
+		if r.Size.W <= 0 || r.Size.H <= 0 || r.Origin.X < 0 || r.Origin.Y < 0 ||
+			r.Origin.X > l0.W-r.Size.W || r.Origin.Y > l0.H-r.Size.H {
+			return nil, fmt.Errorf("region %d at %v size %v: not a nonempty rectangle inside level 0 (%v)",
+				i, r.Origin, r.Size, l0)
+		}
+	}
+	return append([]Region(nil), src...), nil
 }
 
 // sameGeometry reports how b's levels differ from a's (level count, or a
