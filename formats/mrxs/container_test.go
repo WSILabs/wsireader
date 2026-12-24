@@ -180,6 +180,14 @@ func TestOpenContainerRefusals(t *testing.T) {
 		{"index file in another folder", func(s *synthSlide) { s.ini["HIERARCHICAL"]["INDEXFILE"] = "../Index.dat" }, "INDEXFILE", false},
 		{"unused data file outside", func(s *synthSlide) { s.ini["DATAFILE"]["FILE_1"] = "../Other.dat" }, "FILE_1 \"../Other.dat\": not a file name", false},
 		{"data file ..", func(s *synthSlide) { s.ini["DATAFILE"]["FILE_0"] = ".." }, "FILE_0 \"..\": not a file name", false},
+		// Layer counts: a negative one shrank the record total, and the
+		// next value's record was out of range (a panic, found by
+		// FuzzOpenMRXS, corpus 96ea4f23cc3902da); each value is a record
+		// the index points to with 4 bytes, so a count can't exceed what
+		// the index file could list.
+		{"negative value count", func(s *synthSlide) { s.ini["HIERARCHICAL"]["NONHIER_1_COUNT"] = "-1" }, "NONHIER_1_COUNT = -1 is negative", false},
+		{"negative layer count", func(s *synthSlide) { s.ini["HIERARCHICAL"]["HIER_COUNT"] = "-1" }, "HIER_COUNT = -1 is negative", false},
+		{"more values than the index lists", func(s *synthSlide) { s.ini["HIERARCHICAL"]["HIER_1_COUNT"] = "1000" }, "HIER_1_COUNT = 1000: more HIER values than the", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSynthSlide()

@@ -116,6 +116,12 @@ is archived.
   wrapping `io.ErrUnexpectedEOF`. Found by the fuzz harness's new location
   check. `TileLocation` still doesn't check an entry's CRC-32, since that
   needs the tile's bytes; `Tile` and `TileReader` do.
+- **MRXS layer counts are checked.** A negative value count in
+  Slidedat.ini's `[HIERARCHICAL]` section made opening panic (index out of
+  range), found by `FuzzOpenMRXS`. Counts are now refused when negative, and
+  when they declare more values than the index file could list. Before,
+  a count of 2³¹ in a 200-byte Slidedat.ini meant billions of lookups
+  before the open failed. Every local MRXS sample opens as before.
 
 ### Tests
 
