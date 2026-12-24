@@ -13,7 +13,8 @@ import (
 // tiledLevel is a pyramid directory stored in tiles. A raw tile is the
 // stored bytes: classify accepts only self-contained JPEG tiles (no
 // JPEGTables), LZW and uncompressed tiles, so there is nothing to splice
-// and every tile has a byte location. Edge tiles are returned as stored.
+// and every stored tile has a byte location; an empty one (offset and byte
+// count 0) is ErrSparseTile. Edge tiles are returned as stored.
 type tiledLevel struct {
 	index       int
 	size        wsireader.Size
@@ -122,14 +123,18 @@ func compressionOf(comp uint32) wsireader.Compression {
 }
 
 // locate returns tile (x, y)'s byte range: out-of-grid positions are
-// ErrTileOutOfBounds, empty tiles ErrCorruptTile (QPTIFF has no sparse
-// tiles).
+// ErrTileOutOfBounds. An entry with offset and byte count 0 is an empty
+// tile, ErrSparseTile, as in the other TIFF readers (#138; no Vectra scan
+// has one); a byte count of 0 at any other offset is ErrCorruptTile.
 func (l *tiledLevel) locate(x, y int) (int64, int, error) {
 	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
 		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
 	i := y*l.grid.W + x
-	if l.counts[i] == 0 {
+	switch {
+	case tiff.Sparse(l.offsets[i], l.counts[i]):
+		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrSparseTile}
+	case l.counts[i] == 0:
 		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
 	}
 	return int64(l.offsets[i]), int(l.counts[i]), nil

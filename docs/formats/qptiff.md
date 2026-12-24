@@ -212,6 +212,11 @@ The fluorescence scan (LuCa, N = 5):
 Within a level, bands are in the same order as the full-resolution images
 (each directory names its band). The scan is portrait.
 
+No sample has an empty tile. As in the other TIFF readers, a tile whose
+offset and byte count are both 0 reads as empty: `ErrSparseTile`, and
+background in region reads. A byte count of 0 at another offset is
+`ErrCorruptTile` (#138; see [generictiff.md](generictiff.md#empty-tiles)).
+
 ## ImageDescription
 
 XML, one per directory. Elements seen, in order:

@@ -114,6 +114,13 @@ func Location(size int64, off, n uint64) (int64, int64, error) {
 	return int64(off), int64(n), nil
 }
 
+// Sparse reports whether a tile table entry marks an empty tile: offset and
+// byte count both 0. That is how GDAL stores a block it leaves out
+// (SPARSE_OK=TRUE), and tifffile, OpenSlide and Bio-Formats read such a tile
+// as empty rather than failing (#138). A byte count of 0 at a nonzero
+// offset is a damaged table, not this convention.
+func Sparse(off, n uint64) bool { return off == 0 && n == 0 }
+
 // CheckStrips checks the strips of one image, offs[i] and counts[i] in a
 // file of size bytes, and returns their total byte count. Each strip must
 // lie inside the file, and together they may hold no more than the file:

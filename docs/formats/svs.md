@@ -63,16 +63,22 @@ namespace ensures parsing doesn't break for unrecognized writers.
 
 | Capability | Status | Why |
 |---|---|---|
-| Corrupt-edge tile reconstruct | ❌ deferred → [#1](https://github.com/WSILabs/wsireader/issues/1) | None of our local SVS fixtures exhibits the bug. Upstream's reconstruct chain is ~12 tasks of new cgo + a Pillow BILINEAR port; speculation without a real triggering slide. Tile() returns `ErrCorruptTile` for `TileByteCounts[idx] == 0`. |
+| Corrupt-edge tile reconstruct | ❌ deferred → [#1](https://github.com/WSILabs/wsireader/issues/1) | None of our local SVS fixtures exhibits the bug. Upstream's reconstruct chain is ~12 tasks of new cgo + a Pillow BILINEAR port; speculation without a real triggering slide. A zero-length tile reads as described under [Empty tiles](#empty-tiles): empty at offset 0, otherwise `ErrCorruptTile`. |
 | JPEG 2000 decode | ✅ supported | OpenJPEG via `decoder/jpeg2000`; `JP2K-33003-1.svs` reads in CI (RGB/YCbCr codestream fix v0.45.1, [opentile-go#53](https://github.com/WSILabs/opentile-go/issues/53)). Native JP2K tile passthrough (the v0.1+ behavior) is also unaffected. JP2K *encode* is out of scope — wsireader is a reader; tile encoding is writer-side (wsitools). |
 
 ## Parity
 
 **Byte-identical to Python opentile 0.20.0** on every sampled tile and every associated image, across our 5 fixtures (`CMU-1-Small-Region.svs`, `CMU-1.svs`, `JP2K-33003-1.svs`, `scan_620_.svs`, `svs_40x_bigtiff.svs`). Verified by `tests/oracle/parity_test.go`.
 
+## Empty tiles
+
+A tile whose offset and byte count are both 0 is empty (#138): the raw reads and the location return `ErrSparseTile`, and region reads fill the tile with white. A byte count of 0 at another offset is `ErrCorruptTile`. The details are in [generictiff.md](generictiff.md#empty-tiles).
+
+Upstream opentile treats a zero-length tile on the right or bottom edge of a reduced level as Aperio's corrupt-edge bug, and rebuilds the whole edge from the level above ([#1](https://github.com/WSILabs/wsireader/issues/1)). wsireader doesn't. Such a tile at offset 0 reads as empty, as it does in tifffile and OpenSlide. No local SVS has one (decided 2026-12-23).
+
 ## Deviations from upstream
 
-None. Behavior matches Python opentile 0.20.0 exactly.
+None on any local sample: every sampled tile and associated image matches Python opentile 0.20.0. Empty tiles and the corrupt-edge case above differ ([deferred.md §1a](../deferred.md#1a-deviations-from-upstream-python-opentile)), but no local SVS has either.
 
 ## Cross-format Metadata mapping (v0.17)
 

@@ -85,6 +85,10 @@ contentH := min(ts.H, sz.H - y*ts.H)
 
 Same model as SVS / NDPI / Philips / OME-TIFF / BIF / IFE / Leica SCN / generic TIFF. (SZI is the only wsireader reader that returns border-sized tiles per spec.)
 
+## Empty tiles
+
+A tile with offset and byte count 0 is empty (`ErrSparseTile`) and reads as white background (#148). That is the layout wsitools' planned `sparsify` will write for background tiles (wsitools#144), and GDAL's `SPARSE_OK` layout. Such tiles keep a COG's tile offsets ascending, which a blank tile shared by every background slot doesn't. The spec checks at open don't look at tile offsets, so a sparse file still opens as COG-WSI. A byte count of 0 at another offset is `ErrCorruptTile`. COG-WSI reads tiles through the generic TIFF reader; the details are in [generictiff.md](generictiff.md#empty-tiles).
+
 ## Metadata
 
 WSI private tags drive canonical metadata population. The reader populates the cross-format `wsireader.Metadata` directly from the tags — no per-source-format dispatch.

@@ -67,14 +67,21 @@ var (
 	// ErrSparseTile is returned (wrapped in TileError) when a tile
 	// position falls within the level's grid but the underlying file
 	// has no compressed bytes at that cell — the format encodes
-	// "absent / blank tile" as a sentinel offset rather than empty
-	// content. Iris IFE uses NULL_TILE (0xFFFFFFFFFF in the 40-bit
-	// offset field); other formats may add later. Consumers typically
-	// translate this into an HTTP 404 or a fixed blank image. Distinct
-	// from ErrTileOutOfBounds (the position itself is past the grid).
-	// The composited pixel reads (ReadRegion, ReadRegionScaled,
-	// ScaledStrips) don't return it: they render an empty cell as white
-	// background, as they do the area outside the level.
+	// "absent / blank tile" as a sentinel rather than empty content:
+	//   - Iris IFE: NULL_TILE (0xFFFFFFFFFF in the 40-bit offset field);
+	//   - DICOM TILED_SPARSE: a cell no frame covers;
+	//   - MIRAX: a cell no stored image covers;
+	//   - the TIFF readers (generic TIFF, COG-WSI, SVS, OME-TIFF, Leica
+	//     SCN, QPTIFF): a tile whose offset and byte count are both 0
+	//     (#138). A byte count of 0 at another offset is ErrCorruptTile.
+	//
+	// Philips TIFF and BIF serve a blank tile for their empty cells
+	// instead. Consumers typically translate this into an HTTP 404 or a
+	// fixed blank image. Distinct from ErrTileOutOfBounds (the position
+	// itself is past the grid). The composited pixel reads (ReadRegion,
+	// ReadRegionScaled, ScaledStrips) don't return it: they render an empty
+	// cell as background (white on an RGB plane, 0 on a single-sample
+	// one), as they do the area outside the level.
 	//
 	// Added in v0.8 alongside the Iris IFE format package.
 	ErrSparseTile = errors.New("wsireader: sparse tile (no compressed bytes at this position)")

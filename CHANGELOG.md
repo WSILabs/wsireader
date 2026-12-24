@@ -15,6 +15,35 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **`CheckEmptyLevel` (`empty-level`), a `Validate` Warning** for a level
+  with no stored tile, every cell empty (#148). A sparse level leaves out
+  its background tiles, so one that leaves out every tile is more likely
+  damage. Like `TilesInFileOrder`, it visits only the cells a reader lists
+  as stored (DICOM, MRXS, Leica SCN), not the grid a file declares. The
+  report is unchanged on every local sample (266 slides and DICOM folders).
+
+### Changed
+
+- **A TIFF tile with offset and byte count 0 reads as empty, not
+  corrupt** (#138, #148). It is how GDAL stores a block it leaves out
+  (`SPARSE_OK`), and how wsitools' `sparsify` will store background tiles.
+  wsireader called such a tile corrupt, so a region read over it failed.
+  In the generic TIFF, COG-WSI, SVS, OME-TIFF, Leica SCN and QPTIFF readers
+  it is now `ErrSparseTile` from every raw read, `DecodedTile`,
+  `StitchedTile` and `TileLocation` (C API `WR_ERR_SPARSE`).
+  `TilesInFileOrder` and `TileOrder` leave it out, and
+  region reads and `ScaledStrips` fill it with background. A byte count of
+  0 at another offset is still `ErrCorruptTile`. In SVS, such a tile on the
+  right or bottom edge of a reduced level also reads as empty, as in
+  tifffile and OpenSlide; upstream opentile rebuilds it from the level
+  above as Aperio's corrupt-edge bug (#1). No local sample of these
+  formats has an empty tile (142 TIFF-family files scanned). On wsitools'
+  sparse-probe files (SVS, TIFF, OME-TIFF, COG-WSI with 58 of 130 tiles
+  empty), the empty tiles read white and every other pixel as in the
+  original.
+
 ### Fixed
 
 - **`TilesInFileOrder` and `TileOrder` follow the stored tiles, not the

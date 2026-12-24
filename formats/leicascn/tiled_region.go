@@ -214,14 +214,21 @@ func (r *tiledRegion) tileBodyInto(c, x, y int, dst []byte) (int, error) {
 
 // indexOf computes the row-major tile index for region-local (x, y)
 // and validates channel c's entry (channels share the grid, but each has
-// its own byte counts). Returns ErrTileOutOfBounds for out-of-grid;
-// ErrCorruptTile for zero-length entries.
+// its own byte counts). Returns ErrTileOutOfBounds for out-of-grid. An
+// entry with offset and byte count 0 is an empty tile, ErrSparseTile
+// (#138); a byte count of 0 at any other offset is ErrCorruptTile. The
+// cells between regions belong to no region: the tiler fills those
+// itself.
 func (r *tiledRegion) indexOf(c, x, y int) (int, error) {
 	if x < 0 || y < 0 || x >= r.grid.W || y >= r.grid.H {
 		return 0, wsireader.ErrTileOutOfBounds
 	}
 	idx := y*r.grid.W + x
-	if r.perChannel[c].counts[idx] == 0 {
+	cd := &r.perChannel[c]
+	switch {
+	case tiff.Sparse(cd.offsets[idx], cd.counts[idx]):
+		return 0, wsireader.ErrSparseTile
+	case cd.counts[idx] == 0:
 		return 0, wsireader.ErrCorruptTile
 	}
 	return idx, nil
