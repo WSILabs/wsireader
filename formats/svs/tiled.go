@@ -185,17 +185,25 @@ func (l *tiledImage) MPP() wsireader.MPP                 { return l.mpp }
 func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
 
 // indexOf computes the row-major tile index for (x, y) and validates the
-// tile entry's byte count. Out-of-grid coords yield ErrTileOutOfBounds;
-// a zero-length tile entry (which the SVS spec uses to signal a corrupt
-// or missing edge tile) yields ErrCorruptTile. Both are wrapped in
-// wsireader.TileError. Tile and TileReader rely on the zero-length check
-// happening here, so they don't need to repeat it.
+// tile entry. Out-of-grid coords yield ErrTileOutOfBounds. An entry with
+// offset and byte count 0 is an empty tile, ErrSparseTile (#138); a byte
+// count of 0 at any other offset yields ErrCorruptTile. All are wrapped in
+// wsireader.TileError. Every raw read and the tile location rely on the
+// check happening here, so they don't repeat it.
+//
+// Upstream opentile reads a zero-length tile on the right or bottom edge
+// of a reduced level as Aperio's corrupt-edge bug and rebuilds that edge
+// from the level above (#1, not ported: no local SVS has such tiles). Such
+// a tile at offset 0 reads as empty here, as in tifffile and OpenSlide.
 func (l *tiledImage) indexOf(x, y int) (int, error) {
 	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
 	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
+	switch {
+	case tiff.Sparse(l.offsets[idx], l.counts[idx]):
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrSparseTile}
+	case l.counts[idx] == 0:
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
 	}
 	return idx, nil
@@ -226,12 +234,9 @@ func (l *tiledImage) TilePrefix() []byte {
 //
 // Specialized in v0.13.
 func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return 0, err
 	}
 	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}

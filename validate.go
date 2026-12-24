@@ -1,6 +1,7 @@
 package wsireader
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -68,6 +69,12 @@ const (
 	// marker or none at its end (EOI). Found by walking its markers, not by
 	// decoding. An Error.
 	CheckCorruptData CheckCode = "corrupt-data"
+	// CheckEmptyLevel flags a level with no stored tile: every cell is
+	// empty (ErrSparseTile), e.g. a TIFF level whose tile offsets and byte
+	// counts are all 0. A sparse level leaves out its background tiles, so
+	// one that leaves out every tile is more likely damage (#148). A
+	// Warning: the level reads as background.
+	CheckEmptyLevel CheckCode = "empty-level"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -126,6 +133,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckUnverifiedIndex:     Warning,
 	CheckUnverifiedVersion:   Warning,
 	CheckCorruptData:         Error,
+	CheckEmptyLevel:          Warning,
 	CheckOrphanIFD:           Info,
 }
 
@@ -284,6 +292,7 @@ func (s *Slide) Validate(opts ...ValidateOption) *Report {
 	s.ensureNav()
 	for pi := range s.pyramids {
 		checkPyramidGeometry(p, &s.pyramids[pi], slideHasMPP)
+		checkEmptyLevels(p, &s.pyramids[pi])
 	}
 	checkAssociatedImages(p, s.AssociatedImages())
 	// Layer 2: per-reader hook, if the reader implements Validator.
@@ -379,6 +388,74 @@ func checkLevelGeometry(p *ValidationProbe, pyramid int, levels []Level) (hasMPP
 		}
 	}
 	return hasMPP
+}
+
+// checkEmptyLevels flags each level of the pyramid's planes whose every
+// cell is empty (CheckEmptyLevel), once per plane: a pyramid's planes
+// share the finding, its Count being the number of planes empty there.
+//
+// It walks only what the file stores, as TilesInFileOrder does: where the
+// reader lists the cells holding stored tiles (DICOM, MRXS, Leica SCN),
+// only those, so a grid the file merely declares isn't visited cell by
+// cell (a walk of the declared grid took 6 s and 1.15 GB on an 8 KB DICOM
+// file declaring 24 million sparse cells), and the cells between Leica
+// SCN regions don't count. Elsewhere the walk follows the tile table and
+// stops at the first cell that isn't empty. A format without tile
+// locations reports ErrTileNotStored and stops at once.
+func checkEmptyLevels(p *ValidationProbe, pyr *Pyramid) {
+	for qi := range pyr.Planes {
+		for li := range pyr.Planes[qi].Levels {
+			l := &pyr.Planes[qi].Levels[li]
+			if !levelEmpty(l) {
+				continue
+			}
+			msg := fmt.Sprintf("level %d: none of its %d × %d tiles is stored (every cell is empty); more likely damage than background",
+				l.Index, l.Grid.W, l.Grid.H)
+			if len(pyr.Planes) > 1 {
+				msg += "; Count is the number of planes where it is"
+			}
+			p.Flag(CheckEmptyLevel, pyr.Index, l.Index, msg)
+		}
+	}
+}
+
+// levelEmpty reports whether every tile of the level is empty
+// (ErrSparseTile). Where the reader lists the cells holding stored tiles,
+// it asks those in the order listed, stopping at the first that isn't
+// empty: unlike storedLocations it needs no row-major sort, which cost
+// MRXS slides 50–150 ms. An empty list asks (0, 0), as storedLocations
+// does, so a level of built tiles (ErrTileNotStored) isn't empty.
+// Otherwise the grid is walked to its first cell that isn't empty. A level
+// without cells isn't empty in this sense (Open refuses one anyway).
+func levelEmpty(l *Level) bool {
+	if l.Grid.W <= 0 || l.Grid.H <= 0 {
+		return false
+	}
+	sparse := func(x, y int) bool {
+		_, err := l.TileLocation(x, y)
+		return errors.Is(err, ErrSparseTile)
+	}
+	if lister, ok := findInChain[storedCellLister](l.slide.r); ok {
+		if cells, ok := lister.ImageStoredCells(l.image(), l.Index); ok {
+			if len(cells) == 0 {
+				return sparse(0, 0)
+			}
+			for _, c := range cells {
+				if !sparse(c.X, c.Y) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	for y := 0; y < l.Grid.H; y++ {
+		for x := 0; x < l.Grid.W; x++ {
+			if !sparse(x, y) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func ceilDiv(a, b int) int {

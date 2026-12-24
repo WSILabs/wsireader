@@ -206,14 +206,20 @@ func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
 func (l *tiledImage) TileBodyMaxSize() int { return l.bodyMaxSize }
 
 // indexOf computes the row-major tile index for (x, y) and validates
-// the entry. Out-of-grid coords yield ErrTileOutOfBounds; a
-// zero-length entry yields ErrCorruptTile.
+// the entry. Out-of-grid coords yield ErrTileOutOfBounds. An entry with
+// offset and byte count 0 is an empty tile, ErrSparseTile (GDAL's
+// SPARSE_OK layout, which wsitools' COG-WSI writer uses: #138, #148); a
+// byte count of 0 at any other offset yields ErrCorruptTile. Every raw
+// read and the tile location go through here.
 func (l *tiledImage) indexOf(x, y int) (int, error) {
 	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
 	}
 	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
+	switch {
+	case tiff.Sparse(l.offsets[idx], l.counts[idx]):
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrSparseTile}
+	case l.counts[idx] == 0:
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
 	}
 	return idx, nil

@@ -164,9 +164,9 @@ func (l *tiledImage) MPP() wsireader.MPP                 { return l.mpp }
 func (l *tiledImage) TileOverlap() wsireader.Point       { return wsireader.Point{} }
 
 // Tile returns the JPEG bytes for tile (x, y). Out-of-bounds → wrapped
-// ErrTileOutOfBounds. Zero-length tile entries (which would mean the
-// file is corrupt or sparse) → ErrCorruptTile (OME doesn't have
-// Philips's sparse-tile semantics).
+// ErrTileOutOfBounds. An entry with offset and byte count 0 is an empty
+// tile → ErrSparseTile; a byte count of 0 at another offset →
+// ErrCorruptTile (indexOf, #138). Unlike Philips, no blank tile is served.
 //
 // JPEGTables splicing is conditional on the page actually carrying
 // the tables tag. Both Leica fixtures do not (verified in T5), so
@@ -198,12 +198,9 @@ func (l *tiledImage) TilePrefix() []byte {
 //
 // Specialized in v0.13.
 func (l *tiledImage) TileBodyInto(x, y int, dst []byte) (int, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return 0, err
 	}
 	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
@@ -239,12 +236,9 @@ func (l *tiledImage) warm() error {
 // Tile keeps the v0.8-and-earlier fast path: read + splice (when
 // applicable) + return. TileInto is the pool-friendly variant.
 func (l *tiledImage) Tile(x, y int) ([]byte, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return nil, err
 	}
 	buf, err := tiff.ReadRange(l.reader, l.fileSize, l.offsets[idx], l.counts[idx])
 	if err != nil {
@@ -264,12 +258,9 @@ func (l *tiledImage) Tile(x, y int) ([]byte, error) {
 // path (most OME files — neither Leica fixture carries JPEGTables)
 // and the splice path do zero internal allocation.
 func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return 0, err
 	}
 	if err := tiff.CheckRange(l.fileSize, l.offsets[idx], l.counts[idx]); err != nil {
 		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
@@ -303,12 +294,9 @@ func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
 // io.SectionReader for zero-copy streaming. When tables are spliced,
 // materializes through Tile() and wraps a bytes.Reader.
 func (l *tiledImage) TileReader(x, y int) (io.ReadCloser, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return nil, err
 	}
 	if l.compression == wsireader.CompressionJPEG && len(l.jpegTables) > 0 {
 		b, err := l.Tile(x, y)
@@ -382,16 +370,32 @@ func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 // tileLocation reports where tile (x, y)'s stored body lives: the byte
 // range TileBodyInto reads (#24).
 func (l *tiledImage) tileLocation(x, y int) (int64, int64, error) {
-	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
-		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
-	}
-	idx := y*l.grid.W + x
-	if l.counts[idx] == 0 {
-		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	idx, err := l.indexOf(x, y)
+	if err != nil {
+		return 0, 0, err
 	}
 	off, n, err := tiff.Location(l.fileSize, l.offsets[idx], l.counts[idx])
 	if err != nil {
 		return 0, 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	return off, n, nil
+}
+
+// indexOf computes the row-major tile index for (x, y) and validates the
+// entry. Out-of-grid coords yield ErrTileOutOfBounds. An entry with offset
+// and byte count 0 is an empty tile, ErrSparseTile (#138); a byte count of
+// 0 at any other offset yields ErrCorruptTile. Every raw read and the
+// tile location go through here.
+func (l *tiledImage) indexOf(x, y int) (int, error) {
+	if x < 0 || y < 0 || x >= l.grid.W || y >= l.grid.H {
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrTileOutOfBounds}
+	}
+	idx := y*l.grid.W + x
+	switch {
+	case tiff.Sparse(l.offsets[idx], l.counts[idx]):
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrSparseTile}
+	case l.counts[idx] == 0:
+		return 0, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: wsireader.ErrCorruptTile}
+	}
+	return idx, nil
 }

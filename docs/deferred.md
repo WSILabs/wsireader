@@ -82,6 +82,21 @@ Python opentile 0.20.0. Each entry names the upstream behavior, our
 deviation, and why. This section is the canonical source of truth;
 README.md and per-format docs link here.
 
+### SVS zero-length tiles (#138, #1)
+
+- **Upstream:** a zero-length tile on the right or bottom edge of a
+  reduced SVS level marks Aperio's corrupt-edge bug, and the whole edge is
+  rebuilt from the level above (decode, bilinear resize, re-encode).
+- **wsireader:** a tile whose offset and byte count are both 0 is empty in
+  every TIFF reader, SVS included: `ErrSparseTile`, background in region
+  reads. A byte count of 0 at another offset is `ErrCorruptTile`. Edges
+  aren't rebuilt (#1).
+- **Reason:** offset and byte count 0 is how GDAL and wsitools' planned
+  `sparsify` store an empty tile; tifffile and OpenSlide read it as
+  empty. No local SVS has a zero-length tile, so the corrupt-edge case
+  has no sample (decided 2026-12-23).
+- **Parity:** unaffected on every local sample.
+
 ### OME-TIFF levels stored as JPEG strips (since v0.78, #60)
 
 - **Upstream:** a non-tiled OME level is read from its first strip only

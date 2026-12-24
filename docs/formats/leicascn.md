@@ -93,6 +93,12 @@ contentH := min(ts.H, sz.H - y*ts.H)
 
 SZI/DZI is the exception — its readers return border-sized tiles per spec; see `docs/formats/szi.md`.
 
+## Empty tiles
+
+A tile within a region whose offset and byte count are both 0 is empty (#138): the raw reads and the location return `ErrSparseTile`, and region reads fill the tile with background (white on brightfield, 0 on a fluorescence channel). A byte count of 0 at another offset is `ErrCorruptTile`. The details are in [generictiff.md](generictiff.md#empty-tiles).
+
+The cells between the regions of a multi-region scan are a different case: they belong to no region, so the reader still serves a blank tile there, and `TileLocation` reports `ErrTileNotStored`.
+
 ## What's not supported
 
 | Capability | Status | Tracking |

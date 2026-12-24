@@ -324,6 +324,10 @@ contentH := min(ts.H, sz.H - y*ts.H)
 
 Matches upstream Python opentile. SZI/DZI is the exception — its readers return border-sized tiles per spec; see `docs/formats/szi.md`.
 
+## Empty tiles
+
+A tile of a tiled level whose offset and byte count are both 0 is empty (#138): the raw reads and the location return `ErrSparseTile`, and region reads fill the tile with background (white on an RGB plane, 0 on a channel). A byte count of 0 at another offset is `ErrCorruptTile`. The details are in [generictiff.md](generictiff.md#empty-tiles). Stripped and one-frame levels are unchanged.
+
 ## Strip-based (non-tiled) levels — the OneFrame boundary
 
 The reader dispatches **per page** on `TileWidth`: a page with `TileWidth` → `tiledImage`; a page without, stored as several JPEG strips (#60) or as LZW / Deflate / uncompressed strips (#42) → `striplevel.Level` (`internal/striplevel`); any other page without → `internal/oneframe.Image`. So a pyramid may mix tiled and strip-based levels, and strip-based levels read fine — within two boundaries worth knowing:

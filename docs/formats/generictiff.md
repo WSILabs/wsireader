@@ -54,6 +54,20 @@ contentH := min(ts.H, sz.H - y*ts.H)
 
 SZI/DZI is the exception — its readers return border-sized tiles per spec; see `docs/formats/szi.md`.
 
+## Empty tiles
+
+A tile whose `TileOffsets` and `TileByteCounts` entries are both 0 holds no data (#138, #148):
+
+- `Tile`, `TileInto`, `TileReader`, `TileBodyInto`, `DecodedTile` and `TileLocation` return a `TileError` wrapping `ErrSparseTile` (C API: `WR_ERR_SPARSE`);
+- `TilesInFileOrder` and `TileOrder` leave the cell out;
+- `ReadRegion`, `ReadRegionScaled` and `ScaledStrips` fill it with background: white on an RGB plane, 0 on a single-sample one.
+
+This is how GDAL stores a block it leaves out (`SPARSE_OK=TRUE`), and how wsitools' planned `sparsify` will store background tiles in a COG-WSI (wsitools#144). Other readers disagree on how it looks: tifffile and Bio-Formats show black, OpenSlide transparent, and libtiff refuses the tile (wsitools' `scripts/qa/sparse-probe`).
+
+A byte count of 0 at any other offset is a damaged tile table: `ErrCorruptTile`, and a region read over the tile fails. `Validate` warns (`empty-level`) about a level none of whose tiles is stored, which is more likely damage than background.
+
+The same rule holds in the COG-WSI, SVS, OME-TIFF, Leica SCN and QPTIFF readers. Philips TIFF and BIF keep serving a blank tile for their empty cells. No local sample of these formats has an empty tile: 142 TIFF-family files were scanned on 2026-12-23, and only Philips-4 has any.
+
 ## What's not supported
 
 | Capability | Status | Tracking |
