@@ -155,6 +155,7 @@ func TestStitchedSynthetic(t *testing.T) {
 	if len(levels) != len(regionsSCN) {
 		t.Fatalf("%d levels, want %d", len(levels), len(regionsSCN))
 	}
+	decodes := jpegDecodes(&levels[0])
 	for li, want := range regionsSCN {
 		lvl := &levels[li]
 		cl := st.levelImpls[0][li]
@@ -222,6 +223,9 @@ func TestStitchedSynthetic(t *testing.T) {
 		}
 
 		// Pixels: the whole level, and display tiles.
+		if !decodes {
+			continue
+		}
 		e := newExpected(t, cl, want.regions)
 		e.checkRegion(lvl, wsireader.Region{Size: lvl.Size})
 		e.checkRegion(lvl, wsireader.Region{Origin: wsireader.Point{X: -5, Y: -3}, Size: wsireader.Size{W: lvl.Size.W + 9, H: lvl.Size.H + 7}})
@@ -236,6 +240,22 @@ func TestStitchedSynthetic(t *testing.T) {
 				e.check(fmt.Sprintf("L%d StitchedTile(%d,%d)", li, tx, ty), img, tx*32, ty*32)
 			}
 		}
+	}
+
+	rep := s.Validate()
+	for _, f := range rep.Findings {
+		if f.Code == wsireader.CheckTileGridMismatch || f.Severity == wsireader.Error {
+			t.Errorf("Validate: %+v", f)
+		}
+	}
+	if md, ok := MetadataOf(s); !ok || len(md.Regions) != 3 {
+		t.Errorf("MetadataOf: %v, %v; want 3 regions", md, ok)
+	}
+	if dirs, ok := s.TIFFDirectories(); !ok || len(dirs) != 7 {
+		t.Errorf("TIFFDirectories: %d, %v; want 7", len(dirs), ok)
+	}
+	if !decodes {
+		t.Skip("this build can't decode JPEG (cgo off): pixel checks skipped")
 	}
 
 	// The first region wins where two overlap: A over C.
@@ -282,19 +302,14 @@ func TestStitchedSynthetic(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkScaled(t, "RenderThumbnail", thumb, 2)
+}
 
-	rep := s.Validate()
-	for _, f := range rep.Findings {
-		if f.Code == wsireader.CheckTileGridMismatch || f.Severity == wsireader.Error {
-			t.Errorf("Validate: %+v", f)
-		}
-	}
-	if md, ok := MetadataOf(s); !ok || len(md.Regions) != 3 {
-		t.Errorf("MetadataOf: %v, %v; want 3 regions", md, ok)
-	}
-	if dirs, ok := s.TIFFDirectories(); !ok || len(dirs) != 7 {
-		t.Errorf("TIFFDirectories: %d, %v; want 7", len(dirs), ok)
-	}
+// jpegDecodes reports whether this build decodes JPEG: not under nocgo or
+// CGO_ENABLED=0, where every decode returns decoder.ErrCodecUnavailable.
+// The raw-tile checks run either way; the pixel checks need it.
+func jpegDecodes(lvl *wsireader.Level) bool {
+	_, err := lvl.DecodedTile(0, 0)
+	return !errors.Is(err, decoder.ErrCodecUnavailable)
 }
 
 // pixelOf is region r's own pixel at level pixel (px, py).
@@ -511,6 +526,9 @@ func TestStitchedLeica2Placement(t *testing.T) {
 		if lvl.OverlapMode != wsireader.OverlapStitched {
 			t.Errorf("L%d mode %v, want stitched", li, lvl.OverlapMode)
 		}
+		if !jpegDecodes(lvl) {
+			continue // cgo off: the placement checks above still ran
+		}
 		e := newExpected(t, cl, regions)
 		if lvl.Size.W*lvl.Size.H <= 32<<20 {
 			e.checkRegion(lvl, wsireader.Region{Size: lvl.Size})
@@ -560,6 +578,7 @@ func TestStitchedEmptyTile(t *testing.T) {
 
 	all := wsireader.Region{Size: lv.Size}
 	want, err := lv0.ReadRegion(all)
+	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Fatal(err)
 	}
