@@ -166,6 +166,19 @@ static wr_plane walk_pyramid(wr_slide s, int32_t p) {
     }
     wr_focal_plane_info fbad = {sizeof fbad};
     CHECK(wr_focal_plane_info_get(s, p, pi.focal_plane_count, &fbad) == WR_ERR_RANGE, "focal plane OOR");
+    CHECK(pi.region_count >= 1 && pi.reserved0 == 0 && pi.reserved1 == 0, "pyramid %d region count %d", p,
+          pi.region_count);
+    for (int32_t r = 0; r < pi.region_count; r++) {
+        wr_region_info ri = {sizeof ri};
+        OK(wr_region_info_get(s, p, r, &ri));
+        printf("  region %d: %dx%d at (%d,%d)\n", r, ri.width, ri.height, ri.x, ri.y);
+        CHECK(ri.width > 0 && ri.height > 0 && ri.x >= 0 && ri.y >= 0 && ri.x <= pi.width - ri.width &&
+                  ri.y <= pi.height - ri.height,
+              "region %d outside level 0", r);
+    }
+    wr_region_info rbad = {sizeof rbad};
+    CHECK(wr_region_info_get(s, p, pi.region_count, &rbad) == WR_ERR_RANGE, "region OOR");
+    CHECK(wr_region_info_get(s, p, -1, &rbad) == WR_ERR_RANGE, "region -1");
 
     wr_plane pl = 0, again = 0;
     OK(wr_plane_get(s, p, 0, pi.nominal_focal_plane, &pl));

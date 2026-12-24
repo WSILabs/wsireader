@@ -17,6 +17,36 @@ is archived.
 
 ### Added
 
+- **`Pyramid.Regions`: the areas the scanner imaged** (#145), as
+  rectangles in level-0 pixels, in the file's order. A multi-region Leica
+  SCN reports its main scans and a BIF its scanned areas of interest; the
+  rest of level 0 was never imaged, and region reads return background
+  there. Every pyramid has at least one: a slide scanned as one area, and
+  every other format, report one covering level 0.
+  - **At another level,** scale each axis by the level's `Size` over level
+    0's: on the local samples every region's edges then land within 1 px
+    of where the level draws them. `Downsample` alone is the width's ratio;
+    Leica-2's heights scale differently (1039.4 against 1021.7 at level 5),
+    which puts regions there 3 px off.
+  - **Leica SCN:** each main scan's offset and size at level 0, as the
+    stitched levels place it (#152). They match OpenSlide's
+    `openslide.region[i]`, less its bounds offset, within a pixel.
+  - **BIF:** each scanned AOI's bounding box of placed tiles. On OS-2
+    OpenSlide's `openslide.region[i]` rectangles are 940 and 3,700 px from
+    where OpenSlide itself draws the AOIs; wsireader's regions agree with
+    that drawing, within 2 px for one AOI and 192 px for the other (the
+    known cross-axis drift of legacy BIF hulls).
+  - **C API 2.7:** `wr_pyramid_info.region_count` (at offset 56, after
+    `reserved0`, which names 2.6's tail padding) and
+    `wr_region_info_get` with the new `wr_region_info`. The metadata JSON's
+    pyramids gain `"regions"`; Python `Pyramid.regions`, a list of
+    `Region(x, y, width, height)`.
+  - For wsitools' `sparsify` (wsitools#144), which refuses slides of
+    several regions: since #152, the cells between a multi-region SCN's
+    regions are empty (`ErrSparseTile`) rather than synthesized, so
+    `TileLocation` no longer tells them apart. `len(Regions) > 1` does, for
+    SCN and BIF alike.
+
 - **`CheckEmptyLevel` (`empty-level`), a `Validate` Warning** for a level
   with no stored tile, every cell empty (#148). A sparse level leaves out
   its background tiles, so one that leaves out every tile is more likely

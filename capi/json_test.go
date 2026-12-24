@@ -113,6 +113,10 @@ func TestPyramidJSON(t *testing.T) {
 		ExtendedDepthOfField:        true,
 		EDFFocalPlanes:              5,
 		EDFFocalPlaneSpacingMicrons: 0.5,
+		Regions: []wsireader.Region{
+			{Size: wsireader.Size{W: 100, H: 50}},
+			{Origin: wsireader.Point{X: 120, Y: 40}, Size: wsireader.Size{W: 136, H: 60}},
+		},
 		Planes: []wsireader.Plane{
 			{C: 0, Z: 0, Levels: levels(999)}, // not the nominal plane: its levels must not show
 			{C: 0, Z: 1, Levels: levels(256)},
@@ -144,6 +148,10 @@ func TestPyramidJSON(t *testing.T) {
 		"focal_planes": []any{
 			map[string]any{"offset_microns": -1.5}, map[string]any{"offset_microns": float64(0)},
 			map[string]any{"offset_microns": 1.5},
+		},
+		"regions": []any{
+			map[string]any{"x": float64(0), "y": float64(0), "width": float64(100), "height": float64(50)},
+			map[string]any{"x": float64(120), "y": float64(40), "width": float64(136), "height": float64(60)},
 		},
 	} {
 		if !reflect.DeepEqual(doc[k], want) {

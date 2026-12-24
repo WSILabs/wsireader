@@ -64,9 +64,10 @@ type FocalPlane struct {
 // s.Pyramid(i) or s.Pyramids().
 //
 // Format readers build Pyramid values with Name, Index and Planes (each
-// Plane's C, Z and Levels); they may leave Channels and FocalPlanes empty,
-// and the Slide fills in one brightfield channel ({Samples: 3,
-// BitsStored: 8, Component: -1}) and one focal plane at offset 0.
+// Plane's C, Z and Levels); they may leave Channels, FocalPlanes and
+// Regions empty, and the Slide fills in one brightfield channel
+// ({Samples: 3, BitsStored: 8, Component: -1}), one focal plane at offset
+// 0 and one region covering level 0.
 type Pyramid struct {
 	// Name identifies this pyramid. For OME-TIFF, the <Image Name="...">
 	// attribute. Empty for single-image formats.
@@ -118,6 +119,27 @@ type Pyramid struct {
 	// of Field is YES. Other formats: 0.
 	EDFFocalPlanes              int
 	EDFFocalPlaneSpacingMicrons float64
+
+	// Regions lists the areas the scanner imaged, as rectangles in level-0
+	// pixels, in the file's order (#145). A pyramid scanned as one area has
+	// one region covering level 0, and so does every format that records
+	// no regions. Only Leica SCN (its main scans) and BIF (its scanned
+	// areas of interest) report several.
+	//
+	// With several regions, the rest of level 0 was never imaged, and
+	// region reads return background there. Read pixels through the
+	// region API: a raw tile grid doesn't tile such a level (Leica SCN
+	// stitches every level of a multi-region slide, its Grid an index of
+	// the regions' stored tiles, #152; BIF's raw tiles are camera frames).
+	// Regions may overlap; where Leica SCN regions do, the first one is
+	// drawn.
+	//
+	// Regions are given at level 0 only. At another level, scale each
+	// axis by that level's Size over level 0's: a region's edges then land
+	// within about a pixel, as each level rounds its own placement.
+	// Downsample alone isn't enough: it is the width's ratio, and the
+	// height's can differ (Leica-2's level 5: 1021.7 and 1039.4, 3 px off).
+	Regions []Region
 
 	// Planes lists every stored plane of the pyramid. Every plane has the
 	// same level count, and its levels the same Size and TileSize, as

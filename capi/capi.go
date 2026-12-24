@@ -103,6 +103,7 @@ const (
 	minPixels         = uintptr(C.sizeof_wr__pixels_v2_0)
 	minTileLocation   = uintptr(C.sizeof_wr__tile_location_v2_0)
 	minChannelDisplay = uintptr(C.sizeof_wr__channel_display_v2_1) // added in 2.1
+	minRegionInfo     = uintptr(C.sizeof_wr__region_info_v2_7)     // added in 2.7
 )
 
 // checkStruct validates a caller struct's leading struct_size: at least the
@@ -673,6 +674,8 @@ func wr_pyramid_info_get(h C.wr_slide, index C.int32_t, out *C.wr_pyramid_info) 
 		// API 2.4.
 		edf_focal_planes:                C.int32_t(p.EDFFocalPlanes),
 		edf_focal_plane_spacing_microns: C.double(p.EDFFocalPlaneSpacingMicrons),
+		// API 2.7.
+		region_count: C.int32_t(len(p.Regions)),
 	}
 	if p.ExtendedDepthOfField {
 		v.extended_depth_of_field = 1
@@ -737,6 +740,34 @@ func wr_focal_plane_info_get(h C.wr_slide, index, z C.int32_t, out *C.wr_focal_p
 		return fail(errRange, fmt.Sprintf("wsireader: focal plane %d of %d", z, len(p.FocalPlanes)))
 	}
 	v := C.wr_focal_plane_info{offset_microns: C.double(p.FocalPlanes[z].OffsetMicrons)}
+	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_region_info_get
+func wr_region_info_get(h C.wr_slide, index, r C.int32_t, out *C.wr_region_info) C.int {
+	if st := checkStructSince(unsafe.Pointer(out), minRegionInfo, "wr_region_info", "2.7"); st != statusOK {
+		return st
+	}
+	e, st := acquire(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	p, st := pyramid(e.slide, index)
+	if st != statusOK {
+		return st
+	}
+	if r < 0 || int(r) >= len(p.Regions) {
+		return fail(errRange, fmt.Sprintf("wsireader: region %d of %d", r, len(p.Regions)))
+	}
+	reg := p.Regions[r]
+	v := C.wr_region_info{
+		x:      C.int32_t(reg.Origin.X),
+		y:      C.int32_t(reg.Origin.Y),
+		width:  C.int32_t(reg.Size.W),
+		height: C.int32_t(reg.Size.H),
+	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
 	return statusOK
 }

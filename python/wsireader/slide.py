@@ -103,6 +103,29 @@ class FocalPlane:
 
 
 @dataclass(frozen=True)
+class Region:
+    """An area of a :class:`Pyramid` the scanner imaged
+    (:attr:`Pyramid.regions`), as a rectangle in level-0 pixels.
+
+    At another level, scale each axis by that level's size over level 0's
+    (not by the downsample alone, the width's ratio): the edges then land
+    within about a pixel.
+
+    Attributes
+    ----------
+    x, y : int
+        Top-left corner.
+    width, height : int
+        Size; both positive, and the rectangle lies inside level 0.
+    """
+
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
 class Rotation:
     """An advisory display turn (:attr:`Slide.slide_rotation`,
     :attr:`Slide.label_rotation`). wsireader never applies it: pixels, sizes
@@ -515,6 +538,13 @@ class Pyramid:
         :attr:`FocalPlane.offset_microns` is then ``0.0`` and means nothing,
         so tell planes apart by ``z``. ``False`` when the spacing is known,
         with one focal plane, or from a library older than API 2.6.
+    regions : list[Region]
+        The areas the scanner imaged, in the file's order: at least one. A
+        pyramid scanned as one area has one region covering level 0, as does
+        every format that records no regions (and a library older than API
+        2.7). Leica SCN (its main scans) and BIF (its scanned areas of
+        interest) can report several; the rest of level 0 was then never
+        imaged, and region reads return background there.
     level_count : int
         Number of levels of each plane.
     size : tuple[int, int]
@@ -547,6 +577,8 @@ class Pyramid:
         self._level_meta = list(meta.get("levels") or [])
         self.level_count = len(self._level_meta)
         self.size = tuple(self._level_meta[0]["size"]) if self._level_meta else (0, 0)
+        self.regions = [Region(int(r["x"]), int(r["y"]), int(r["width"]), int(r["height"]))
+                        for r in meta.get("regions") or []] or [Region(0, 0, *self.size)]
 
     def plane(self, c=0, z=None):
         """Return the plane of channel ``c`` at focal plane ``z``.

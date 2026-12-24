@@ -30,6 +30,9 @@ const char* wr__error_msg(size_t* n);
  *    struct_size >= offsetof(field) + sizeof(field).
  *  - A struct added after 2.0 is frozen at the version that added it
  *    (wr__<name>_v2_<minor>).
+ *  - The one exception: a reserved field may name a version's tail
+ *    padding (wr_pyramid_info.reserved0, 2.6's), so that the next field
+ *    starts past it. Such a field is always 0 and never carries meaning.
  */
 typedef struct {
     uint32_t struct_size;
@@ -146,6 +149,16 @@ typedef struct {
 _Static_assert(sizeof(wr__channel_display_v2_1) == offsetof(wr__channel_display_v2_1, max) + sizeof(double),
                "wr_channel_display 2.1 has tail padding");
 
+/* Added in API 2.7. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t  x, y;
+    int32_t  width, height;
+} wr__region_info_v2_7;
+
+_Static_assert(sizeof(wr__region_info_v2_7) == offsetof(wr__region_info_v2_7, height) + sizeof(int32_t),
+               "wr_region_info 2.7 has tail padding");
+
 /* Fields appended in API 2.2. */
 _Static_assert(offsetof(wr_pyramid_info, extended_depth_of_field) >= sizeof(wr__pyramid_info_v2_0),
                "wr_pyramid_info 2.2 field inside the 2.0 layout");
@@ -167,6 +180,17 @@ _Static_assert(offsetof(wr_pyramid_info, focal_plane_spacing_unknown) ==
                    offsetof(wr_pyramid_info, edf_focal_plane_spacing_microns) + sizeof(double),
                "wr_pyramid_info 2.6 field not where the 2.4 layout ended");
 
+/* Fields appended in API 2.7: reserved0 names the 2.6 layout's tail
+ * padding, so region_count starts at 2.6's sizeof (56); reserved1 leaves
+ * 2.7 without tail padding, so the next field can follow at its sizeof. */
+_Static_assert(offsetof(wr_pyramid_info, reserved0) ==
+                   offsetof(wr_pyramid_info, focal_plane_spacing_unknown) + sizeof(int32_t),
+               "wr_pyramid_info reserved0 isn't the 2.6 tail padding");
+_Static_assert(offsetof(wr_pyramid_info, region_count) == 56,
+               "wr_pyramid_info 2.7 field not at the 2.6 sizeof");
+_Static_assert(sizeof(wr_pyramid_info) == offsetof(wr_pyramid_info, reserved1) + sizeof(int32_t),
+               "wr_pyramid_info 2.7 has tail padding");
+
 /* The public structs only ever grow: each keeps its first layout (2.0, or
  * the version that added it) as a prefix. */
 #define WR__SAME_PREFIX(pub, frozen, last) \
@@ -185,5 +209,6 @@ WR__SAME_PREFIX(wr_decode_opts, wr__decode_opts_v2_0, kernel);
 WR__SAME_PREFIX(wr_pixels, wr__pixels_v2_0, color_managed);
 WR__SAME_PREFIX(wr_tile_location, wr__tile_location_v2_0, length);
 WR__SAME_PREFIX(wr_channel_display, wr__channel_display_v2_1, max);
+WR__SAME_PREFIX(wr_region_info, wr__region_info_v2_7, height);
 
 #endif

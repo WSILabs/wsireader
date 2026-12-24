@@ -158,6 +158,13 @@ func TestNavigationRejectsBadStructure(t *testing.T) {
 		{"tile height negative", degenerate(func(l *Level) { l.TileSize.H = -256 })},
 		{"width 0", degenerate(func(l *Level) { l.Size.W = 0 })},
 		{"height 0", degenerate(func(l *Level) { l.Size.H = 0 })},
+		// A region must be a nonempty rectangle inside level 0 (1024 × 768).
+		{"region empty", regionPyramid(Region{Size: Size{W: 0, H: 10}})},
+		{"region negative height", regionPyramid(Region{Size: Size{W: 10, H: -1}})},
+		{"region negative origin", regionPyramid(Region{Origin: Point{X: -1}, Size: Size{W: 10, H: 10}})},
+		{"region past the right edge", regionPyramid(Region{Origin: Point{X: 1000}, Size: Size{W: 25, H: 10}})},
+		{"region past the bottom edge", regionPyramid(Region{Origin: Point{Y: 1}, Size: Size{W: 10, H: 768}})},
+		{"region overflows", regionPyramid(Region{Origin: Point{X: 1 << 62}, Size: Size{W: 1 << 62, H: 10}})},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -171,6 +178,43 @@ func TestNavigationRejectsBadStructure(t *testing.T) {
 				t.Error("reader not closed after a failed navigation build")
 			}
 		})
+	}
+}
+
+// regionPyramid is one pyramid of navLevels(256) reporting a valid region
+// and then r.
+func regionPyramid(r Region) []Pyramid {
+	return []Pyramid{{Planes: []Plane{{Levels: navLevels(256)}},
+		Regions: []Region{{Size: Size{W: 1024, H: 768}}, r}}}
+}
+
+// TestNavigationRegions (#145): a pyramid without regions gets one
+// covering level 0; a reader's regions are copied as given, edges
+// included.
+func TestNavigationRegions(t *testing.T) {
+	given := []Region{
+		{Origin: Point{X: 0, Y: 0}, Size: Size{W: 1024, H: 1}},
+		{Origin: Point{X: 1000, Y: 700}, Size: Size{W: 24, H: 68}},
+	}
+	r := &planesReader{pyramids: []Pyramid{
+		{Planes: []Plane{{Levels: navLevels(256)}}},
+		{Planes: []Plane{{Levels: navLevels(256)}}, Regions: given},
+	}}
+	s, err := newSlide(r, 0, 64<<20)
+	if err != nil {
+		t.Fatalf("newSlide: %v", err)
+	}
+	pyr0, _ := s.Pyramid(0)
+	if want := (Region{Size: Size{W: 1024, H: 768}}); len(pyr0.Regions) != 1 || pyr0.Regions[0] != want {
+		t.Errorf("default Regions = %v, want [%v]", pyr0.Regions, want)
+	}
+	pyr1, _ := s.Pyramid(1)
+	if len(pyr1.Regions) != 2 || pyr1.Regions[0] != given[0] || pyr1.Regions[1] != given[1] {
+		t.Fatalf("Regions = %v, want %v", pyr1.Regions, given)
+	}
+	given[0].Size.W = 1 // the slide keeps its own copy
+	if pyr1.Regions[0].Size.W != 1024 {
+		t.Error("Regions aliases the reader's slice")
 	}
 }
 

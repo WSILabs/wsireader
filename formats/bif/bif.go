@@ -190,6 +190,12 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		Index:  0,
 		Planes: []wsireader.Plane{{Levels: valueLevels}},
 	}}
+	// The scanned areas of interest where level 0 places tiles by AOI
+	// (#145); none for the naive grid, which the Slide reports as one
+	// region covering level 0.
+	if l0Layout != nil {
+		images[0].Regions = l0Layout.Regions()
+	}
 	return &Tiler{
 		file:          file,
 		cfg:           nil, // format.Config not stored; cfg param reserved for future knobs

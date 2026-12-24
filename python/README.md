@@ -96,6 +96,7 @@ constructed directly).
 | `edf_focal_planes` | `int` | How an EDF image was made: the number of focal planes the scanner combined (DICOM Number of Focal Planes); combined, not stored. `0` when not EDF, not recorded, or from a library older than API 2.4. |
 | `edf_focal_plane_spacing_microns` | `float` | The distance between those planes in µm (DICOM Distance Between Focal Planes); `0.0` when unknown, as above. |
 | `focal_plane_spacing_unknown` | `bool` | `True` when the file gives the focal planes' order but not their spacing (an OME-TIFF Z-stack without `PhysicalSizeZ`): every offset is then `0.0` and means nothing; tell planes apart by `z`. `False` when known, with one focal plane, or from a library older than API 2.6. |
+| `regions` | `list[Region]` | The areas the scanner imaged, in the file's order: at least one. One covering level 0 for a pyramid scanned as one area, for formats that record no regions, and from a library older than API 2.7. Leica SCN (main scans) and BIF (scanned areas of interest) can report several; the rest of level 0 was then never imaged, and region reads return background there. |
 | `level_count` | `int` | Levels per plane. |
 | `size` | `tuple[int, int]` | `(width, height)` of level 0, shared by every plane. |
 
@@ -109,7 +110,10 @@ A `Channel` has `name` (`""` when the file gives none), `samples` (3 for
 RGB, 1 for a fluorescence channel), `bits_stored` (significant bits: 8, or
 up to 16 for a 16-bit channel), `color` (`(r, g, b)` or `None`), `component`
 and `properties`; a `FocalPlane` has `offset_microns`
-(distance from the nominal plane).
+(distance from the nominal plane). A `Region` has `x`, `y`, `width` and
+`height` in level-0 pixels; at another level, scale each axis by that
+level's size over level 0's (not by the downsample alone, the width's
+ratio), and its edges land within about a pixel.
 
 ### `Plane`
 

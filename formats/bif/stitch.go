@@ -3,6 +3,7 @@ package bif
 import (
 	"math"
 
+	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/internal/bifxml"
 )
 
@@ -28,6 +29,62 @@ type Layout struct {
 	cols, rows    int
 	tileW, tileH  int
 	origin        map[[2]int]TilePlacement // (col,row) → placement
+	// aoi maps a placed tile to the area of interest that placed it, as
+	// the AOI's rank among those that placed tiles (document order). nil
+	// for the naive layout, which knows no AOIs (#145).
+	aoi map[[2]int]int
+}
+
+// Regions returns each area of interest's extent in stitched (level-0)
+// pixels: the bounding box of its placed tiles, each tileW × tileH, in
+// AOI order (#145). An AOI whose tiles a later AOI replaced in the image
+// grid keeps only the tiles still its own. nil for a layout that doesn't
+// place tiles by AOI (the naive grid).
+func (l *Layout) Regions() []wsireader.Region {
+	if len(l.aoi) == 0 {
+		return nil
+	}
+	type box struct {
+		x0, y0, x1, y1 int
+		ok             bool
+	}
+	n := 0
+	for _, a := range l.aoi {
+		n = max(n, a+1)
+	}
+	boxes := make([]box, n)
+	for k, a := range l.aoi {
+		p, ok := l.origin[k]
+		if !ok {
+			continue
+		}
+		x1, y1 := p.X+l.tileW, p.Y+l.tileH
+		b := &boxes[a]
+		if !b.ok {
+			*b = box{p.X, p.Y, x1, y1, true}
+			continue
+		}
+		b.x0, b.y0 = min(b.x0, p.X), min(b.y0, p.Y)
+		b.x1, b.y1 = max(b.x1, x1), max(b.y1, y1)
+	}
+	var out []wsireader.Region
+	for _, b := range boxes {
+		if b.ok {
+			out = append(out, wsireader.Region{
+				Origin: wsireader.Point{X: b.x0, Y: b.y0},
+				Size:   wsireader.Size{W: b.x1 - b.x0, H: b.y1 - b.y0},
+			})
+		}
+	}
+	return out
+}
+
+// placeAOI records that AOI rank placed tile k (see Layout.aoi).
+func (l *Layout) placeAOI(k [2]int, rank int) {
+	if l.aoi == nil {
+		l.aoi = make(map[[2]int]int, len(l.origin))
+	}
+	l.aoi[k] = rank
 }
 
 // TileOrigin returns the stitched-space top-left of image-grid tile (col,row).
@@ -150,6 +207,7 @@ func buildDPLayout(in StitchInput) *Layout {
 	for _, o := range ei.AoiOrigins {
 		aoiOrigin[o.Index] = [2]int{o.OriginX, o.OriginY}
 	}
+	rank := 0 // AOIs that placed frames so far (Layout.aoi)
 	for _, ii := range ei.ImageInfos {
 		framePos := make([]key, len(ii.Frames)) // storage idx → (col,row)
 		for i, f := range ii.Frames {
@@ -250,6 +308,10 @@ func buildDPLayout(in StitchInput) *Layout {
 		off := aoiOrigin[ii.AOIIndex] // zero value {0,0} if absent
 		for _, p := range framePos {
 			l.origin[p] = TilePlacement{Col: p[0], Row: p[1], X: pos[p][0] + off[0], Y: pos[p][1] + off[1]}
+			l.placeAOI(p, rank)
+		}
+		if len(framePos) > 0 {
+			rank++
 		}
 	}
 	finalizeExtent(l, in) // hull + normalize + white-pad
@@ -332,8 +394,10 @@ func buildLegacyLayout(in StitchInput) *Layout {
 	l := newLayout(in.Cols, in.Rows, tw, th)
 	minX, minY := 1<<62, 1<<62
 	maxX, maxY := 0, 0
+	rank := 0 // areas that placed tiles so far (Layout.aoi)
 	for _, a := range areas {
 		ayTop := top - a.posY - a.h
+		placed := false
 		for r := 0; r < a.rows; r++ {
 			for c := 0; c < a.cols; c++ {
 				gc, gr := a.startCol+c, a.startRow+r
@@ -343,6 +407,8 @@ func buildLegacyLayout(in StitchInput) *Layout {
 				x := a.posX + a.x[c] + a.xRow[r]
 				y := ayTop + a.y[r] + a.yCol[c]
 				l.origin[[2]int{gc, gr}] = TilePlacement{Col: gc, Row: gr, X: x, Y: y}
+				l.placeAOI([2]int{gc, gr}, rank)
+				placed = true
 				if x < minX {
 					minX = x
 				}
@@ -356,6 +422,9 @@ func buildLegacyLayout(in StitchInput) *Layout {
 					maxY = y + th
 				}
 			}
+		}
+		if placed {
+			rank++
 		}
 	}
 	// Normalize the hull's top-left to (0,0). Pos-X and the Y-flip already land

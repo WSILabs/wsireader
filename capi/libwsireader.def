@@ -30,6 +30,7 @@ EXPORTS
     wr_pyramid_info_get
     wr_read_region
     wr_read_region_scaled
+    wr_region_info_get
     wr_render_composite
     wr_slide_info_get
     wr_source_count
