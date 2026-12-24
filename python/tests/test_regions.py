@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-from wsireader import Region, Slide
+from wsireader import Pyramid, Region, Slide
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -26,3 +26,12 @@ def test_regions(rel, want):
         if want is None:  # one region covering level 0
             want = [Region(0, 0, *pyr.size)]
         assert pyr.regions == want
+
+
+def test_regions_older_library():
+    """A library older than API 2.7 writes no "regions": one region
+    covering level 0."""
+    meta = {"levels": [{"size": [300, 200]}], "channels": [], "focal_planes": []}
+    assert Pyramid(None, meta, 0).regions == [Region(0, 0, 300, 200)]
+    meta["regions"] = [{"x": 1, "y": 2, "width": 3, "height": 4}]
+    assert Pyramid(None, meta, 0).regions == [Region(1, 2, 3, 4)]

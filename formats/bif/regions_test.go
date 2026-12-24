@@ -95,28 +95,41 @@ func unitHull(t *testing.T, tl *Tiler, li int, cells [][2]int) wsireader.Region 
 // Pyramid.Regions documents).
 func TestRegions(t *testing.T) {
 	dir := os.Getenv("WSIREADER_TESTDIR")
+	reg := func(x, y, w, h int) wsireader.Region {
+		return wsireader.Region{Origin: wsireader.Point{X: x, Y: y}, Size: wsireader.Size{W: w, H: h}}
+	}
+	seeds := filepath.Join("..", "..", "tests", "fuzz", "testdata", "seeds")
 	cases := []struct {
 		name, path string
+		local      bool
 		regions    int
+		want       []wsireader.Region // nil: only the count
 	}{
 		// The fuzz seed: two scanned 2×2 AOIs and an unscanned one.
-		{"bif-legacy.bif", filepath.Join("..", "..", "tests", "fuzz", "testdata", "seeds", "bif-legacy.bif"), 2},
+		{"bif-legacy.bif", filepath.Join(seeds, "bif-legacy.bif"), false, 2, nil},
 		// The DP seed: one AOI of six frames, one of them empty.
-		{"bif-dp200.bif", filepath.Join("..", "..", "tests", "fuzz", "testdata", "seeds", "bif-dp200.bif"), 1},
-		// Local only: OS-2 has two scanned AOIs and an unscanned one.
-		{"OS-2.bif", filepath.Join(dir, "bif", "OS-2.bif"), 2},
-		{"OS-1.bif", filepath.Join(dir, "bif", "OS-1.bif"), 1},
-		{"Ventana-1.bif", filepath.Join(dir, "bif", "Ventana-1.bif"), 1},
+		{"bif-dp200.bif", filepath.Join(seeds, "bif-dp200.bif"), false, 1, nil},
+		// Local only. OS-2 has two scanned AOIs and an unscanned one; its
+		// regions agree with where OpenSlide draws the AOIs (bif.md).
+		{"OS-2.bif", filepath.Join(dir, "bif", "OS-2.bif"), true, 2,
+			[]wsireader.Region{reg(0, 31472, 10171, 21389), reg(28274, 0, 86786, 76560)}},
+		{"OS-1.bif", filepath.Join(dir, "bif", "OS-1.bif"), true, 1, nil},
+		{"Ventana-1.bif", filepath.Join(dir, "bif", "Ventana-1.bif"), true, 1, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if dir == "" && !filepath.IsLocal(c.path) {
+			if c.local && dir == "" {
 				t.Skip("WSIREADER_TESTDIR unset")
 			}
 			tl := openBIFPath(t, c.path)
 			regions := tl.images[0].Regions
 			if len(regions) != c.regions {
 				t.Fatalf("%d regions (%v), want %d", len(regions), regions, c.regions)
+			}
+			for i, w := range c.want {
+				if regions[i] != w {
+					t.Errorf("region %d = %v, want %v", i, regions[i], w)
+				}
 			}
 			aois := aoiCells(tl)
 			if len(aois) != len(regions) {

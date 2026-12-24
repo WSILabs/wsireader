@@ -746,7 +746,7 @@ func wr_focal_plane_info_get(h C.wr_slide, index, z C.int32_t, out *C.wr_focal_p
 
 //export wr_region_info_get
 func wr_region_info_get(h C.wr_slide, index, r C.int32_t, out *C.wr_region_info) C.int {
-	if st := checkStruct(unsafe.Pointer(out), minRegionInfo, "wr_region_info"); st != statusOK {
+	if st := checkStructSince(unsafe.Pointer(out), minRegionInfo, "wr_region_info", "2.7"); st != statusOK {
 		return st
 	}
 	e, st := acquire(h)

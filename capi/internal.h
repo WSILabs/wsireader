@@ -30,6 +30,9 @@ const char* wr__error_msg(size_t* n);
  *    struct_size >= offsetof(field) + sizeof(field).
  *  - A struct added after 2.0 is frozen at the version that added it
  *    (wr__<name>_v2_<minor>).
+ *  - The one exception: a reserved field may name a version's tail
+ *    padding (wr_pyramid_info.reserved0, 2.6's), so that the next field
+ *    starts past it. Such a field is always 0 and never carries meaning.
  */
 typedef struct {
     uint32_t struct_size;

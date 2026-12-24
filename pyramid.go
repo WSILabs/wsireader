@@ -126,9 +126,11 @@ type Pyramid struct {
 	// no regions. Only Leica SCN (its main scans) and BIF (its scanned
 	// areas of interest) report several.
 	//
-	// With several regions, the rest of level 0 was never imaged: region
-	// reads return background there, and the level's raw tile grid indexes
-	// the regions' stored tiles (OverlapStitched), not level 0's area.
+	// With several regions, the rest of level 0 was never imaged, and
+	// region reads return background there. Read pixels through the
+	// region API: a raw tile grid doesn't tile such a level (Leica SCN
+	// stitches every level of a multi-region slide, its Grid an index of
+	// the regions' stored tiles, #152; BIF's raw tiles are camera frames).
 	// Regions may overlap; where Leica SCN regions do, the first one is
 	// drawn.
 	//

@@ -246,15 +246,8 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	md := buildMetadata(c, auxs, mains, desc)
 
 	pyr := wsireader.Pyramid{Name: "", Index: 0}
-	// The main scans (regions) at level 0, in document order: where each
-	// lands on the composed level, at its exact offset (#145).
-	if len(composite) > 0 {
-		for _, r := range composite[0].Regions {
-			pyr.Regions = append(pyr.Regions, wsireader.Region{
-				Origin: wsireader.Point{X: r.OffsetX, Y: r.OffsetY},
-				Size:   wsireader.Size{W: r.PixelSizeX, H: r.PixelSizeY},
-			})
-		}
+	if len(composite) > 0 && len(planeLevels) > 0 && len(planeLevels[0]) > 0 {
+		pyr.Regions = regionsOf(composite[0], planeLevels[0][0].Size)
 	}
 	for pi := range planeLevels {
 		pyr.Planes = append(pyr.Planes, wsireader.Plane{C: pi, Levels: planeLevels[pi]})
@@ -284,4 +277,26 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		return &stitchedTiler{t}, nil
 	}
 	return t, nil
+}
+
+// regionsOf returns the main scans of composite level 0 (cl) as the
+// pyramid's regions (#145), in document order: where the level draws each
+// one, so clipped to the level's size. ComposePyramid rounds a region's
+// offset and the level's size separately, so a region at a half-pixel
+// offset can end a pixel past the level, which draws only what fits. A
+// region with nothing inside the level is left out.
+func regionsOf(cl CompositeLevel, size wsireader.Size) []wsireader.Region {
+	var out []wsireader.Region
+	for _, r := range cl.Regions {
+		x0, y0 := max(r.OffsetX, 0), max(r.OffsetY, 0)
+		x1, y1 := min(r.OffsetX+r.PixelSizeX, size.W), min(r.OffsetY+r.PixelSizeY, size.H)
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		out = append(out, wsireader.Region{
+			Origin: wsireader.Point{X: x0, Y: y0},
+			Size:   wsireader.Size{W: x1 - x0, H: y1 - y0},
+		})
+	}
+	return out
 }

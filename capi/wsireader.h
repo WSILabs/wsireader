@@ -243,10 +243,10 @@ typedef struct {
     int32_t  reserved0;                   /* 0: the 2.6 layout's tail padding, named so
                                              that no later field lands in it */
     /* Since API 2.7: the areas the scanner imaged, for wr_region_info_get;
-     * at least 1. A pyramid scanned as one area has one region covering
-     * level 0, as does every format that records no regions; Leica SCN
-     * (main scans) and BIF (scanned areas of interest) can report
-     * several. */
+     * at least 1 (0 from a library older than 2.7). A pyramid scanned as
+     * one area has one region covering level 0, as does every format that
+     * records no regions; Leica SCN (main scans) and BIF (scanned areas of
+     * interest) can report several. */
     int32_t  region_count;
     int32_t  reserved1;                   /* 0: keeps the 2.7 layout free of tail padding */
 } wr_pyramid_info;
