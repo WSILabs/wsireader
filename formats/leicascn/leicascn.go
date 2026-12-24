@@ -153,6 +153,9 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 	if err != nil {
 		return nil, err // ErrUnsupportedSCN names the reader
 	}
+	if err := checkDistinctIFDs(composite); err != nil {
+		return nil, err
+	}
 	sizeC := 1
 	if len(composite) > 0 {
 		sizeC = composite[0].SizeC

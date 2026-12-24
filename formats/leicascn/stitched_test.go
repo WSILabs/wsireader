@@ -524,3 +524,116 @@ func TestStitchedLeica2Placement(t *testing.T) {
 		}
 	}
 }
+
+// TestStitchedEmptyTile: a region tile whose table entry has offset and
+// byte count 0 is empty (#138). On a stitched level its cell is
+// ErrSparseTile, and region reads draw background where it would be: every
+// other pixel reads as before. The compositor used to fail the whole read
+// on it, which BIF and MRXS never met (they list no empty unit).
+func TestStitchedEmptyTile(t *testing.T) {
+	orig, err := os.ReadFile("testdata/regions.scn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := openStitched(t, "testdata/regions.scn")
+	lv0 := base.Default().Levels[0]
+	// Region 1's tile (0, 0): band row 4, at (170, 37) in the level, clear
+	// of regions 0 and 2.
+	const cx, cy, ux, uy = 0, 4, 170, 37
+	loc, err := lv0.TileLocation(cx, cy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := bytes.Clone(orig)
+	tab, i, err := testutil.FindTile(file, uint64(loc.Offset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab.Set(file, i, 0, 0)
+	path := filepath.Join(t.TempDir(), "empty.scn")
+	if err := os.WriteFile(path, file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := openStitched(t, path)
+	lv := s.Default().Levels[0]
+	testutil.CheckRawReads(t, &lv, cx, cy, wsireader.ErrSparseTile)
+
+	all := wsireader.Region{Size: lv.Size}
+	want, err := lv0.ReadRegion(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := lv.ReadRegion(all)
+	if err != nil {
+		t.Fatalf("ReadRegion: %v", err)
+	}
+	tw, th := lv.TileSize.W, lv.TileSize.H
+	for py := 0; py < lv.Size.H; py++ {
+		for px := 0; px < lv.Size.W; px++ {
+			o := py*got.Stride + px*3
+			have, was := got.Pix[o:o+3], want.Pix[o:o+3]
+			if px >= ux && px < ux+tw && py >= uy && py < uy+th {
+				was = []byte{0xFF, 0xFF, 0xFF}
+			}
+			if !bytes.Equal(have, was) {
+				t.Fatalf("ReadRegion pixel (%d, %d) = %v, want %v", px, py, have, was)
+			}
+		}
+	}
+	for ty := 0; ty < (lv.Size.H+th-1)/th; ty++ {
+		for tx := 0; tx < (lv.Size.W+tw-1)/tw; tx++ {
+			if _, err := lv.StitchedTile(tx, ty); err != nil {
+				t.Errorf("StitchedTile(%d, %d): %v", tx, ty, err)
+			}
+		}
+	}
+	if _, err := s.Default().ReadRegionScaled(all, lv.Size); err != nil {
+		t.Errorf("ReadRegionScaled at 1:1: %v", err)
+	}
+}
+
+// TestDistinctIFDs: two slots of a composite (region, level, channel) may
+// not name one IFD; a crafted file repeating a region would multiply the
+// work of every region read.
+func TestDistinctIFDs(t *testing.T) {
+	level := func(ifds ...[]int) CompositeLevel {
+		var cl CompositeLevel
+		for _, ch := range ifds {
+			cl.Regions = append(cl.Regions, RegionLevel{IFDPerChannel: ch})
+		}
+		return cl
+	}
+	if err := checkDistinctIFDs([]CompositeLevel{level([]int{1}, []int{3}), level([]int{2}, []int{4})}); err != nil {
+		t.Errorf("distinct IFDs: %v", err)
+	}
+	for _, c := range [][]CompositeLevel{
+		{level([]int{1}, []int{1})},                            // two regions, one IFD
+		{level([]int{1}, []int{3}), level([]int{2}, []int{3})}, // across levels
+		{level([]int{1, 1})},                                   // two channels
+	} {
+		if err := checkDistinctIFDs(c); !errors.Is(err, ErrUnsupportedSCN) {
+			t.Errorf("%+v: %v, want ErrUnsupportedSCN", c, err)
+		}
+	}
+
+	// End to end: region B's level 0 names region A's IFD (ifd="3" →
+	// ifd="1" in the XML, the same length, so nothing else moves).
+	orig, err := os.ReadFile("testdata/regions.scn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := bytes.Replace(orig, []byte(`ifd="3"`), []byte(`ifd="1"`), 1)
+	if bytes.Equal(file, orig) {
+		t.Fatal(`regions.scn has no ifd="3"`)
+	}
+	path := filepath.Join(t.TempDir(), "repeat.scn")
+	if err := os.WriteFile(path, file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := wsireader.OpenFile(path); !errors.Is(err, ErrUnsupportedSCN) {
+		if s != nil {
+			s.Close()
+		}
+		t.Errorf("OpenFile with a repeated IFD: %v, want ErrUnsupportedSCN", err)
+	}
+}

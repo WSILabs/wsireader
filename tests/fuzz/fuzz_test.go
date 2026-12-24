@@ -184,9 +184,19 @@ func add(a, b int) int {
 // decodable reports whether a call decoding pixels may run.
 func decodable(pixels int) bool { return pixels >= 0 && pixels <= maxPixels }
 
-// stored is the pixels a level's tiles cover: its grid times its tile size.
+// stored is the pixels a read of a level may touch: its grid times its
+// tile size, or its Size when that's larger. A stitched level's grid is an
+// index of its stored tiles, not a partition of Size (a multi-region Leica
+// SCN stacks its regions' grids, #152), and a region read draws Size,
+// which the file's XML declares, so a level declared far larger than its
+// tiles is skipped as it is for other formats.
 func stored(l *wsireader.Level) int {
-	return mul(mul(l.Grid.W, l.TileSize.W), mul(l.Grid.H, l.TileSize.H))
+	g := mul(mul(l.Grid.W, l.TileSize.W), mul(l.Grid.H, l.TileSize.H))
+	s := mul(l.Size.W, l.Size.H)
+	if g < 0 || s < 0 {
+		return -1
+	}
+	return max(g, s)
 }
 
 // planePixels is the pixels of every level of p: an upper bound on what a

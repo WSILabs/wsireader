@@ -84,6 +84,12 @@ is archived.
     `Validate` report are identical before and after. CI covers the change
     with a new synthetic file, `regions.scn`: three regions placed off the
     tile grid, one overlapping another.
+  - **Empty tiles and repeated IFDs:** an empty tile in a region (offset
+    and byte count 0) reads as background in every region read of a
+    stitched level, as on any other level. And since a region read now
+    draws every region, a file whose main scans name the same IFD twice is
+    refused (`ErrUnsupportedSCN`): a crafted repeat would multiply the work
+    of every read. No real file repeats one.
 - **`TilesInFileOrder` and `TileOrder` follow the stored tiles, not the
   declared grid.** They visited every cell of a level's grid, which a file
   can declare far larger than it is: a 6 KB fuzzed DICOM file declaring 23
