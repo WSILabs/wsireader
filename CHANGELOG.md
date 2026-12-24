@@ -73,6 +73,11 @@ is archived.
     each twentieth of a level's height, the 9th to 12th twentieths (between
     regions 0 and 2) are now empty at levels 2 to 5; before, they were full
     at levels 4 and 5. The stacked grid is row-major at every level.
+    Against OpenSlide 4.0.1 as a black-box oracle, a patch from inside
+    each region at each level matches its rendering pixel for pixel at a
+    shift of at most 1 px (2 px for two regions at level 4, where the
+    regions' own pyramids scale slightly differently from the level); on
+    the old placement no patch matched within ±12 px.
   - **Single-region slides are unchanged:** on Leica-1, Leica-Fluorescence-1
     and the synthetic channel scan, every tile and tile location, sampled
     region reads and display tiles, the thumbnail, scaled strips and the
