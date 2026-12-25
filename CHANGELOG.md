@@ -45,10 +45,32 @@ is archived.
     order and a `jxlc` can't follow them: libjxl 0.12 joins `jxlp` boxes by
     index, so a decoy box first in the file would otherwise be checked in
     place of the real header. No writer is known to produce either.
-  - **Not covered:** this bounds the declared image size, not everything
-    libjxl allocates. A header can also declare many extra channels, and a
-    frame can be larger than the image; libjxl allocates for both
-    (#158). WebP and AVIF headers are still unchecked.
+  - **Not covered:** WebP and AVIF headers are still unchecked. What
+    libjxl allocates beyond the header's size is bounded separately
+    (#158, below).
+- **libjxl's memory is bounded** (#158). A JPEG XL codestream could make
+  libjxl allocate far more than its image size: it can declare up to 4,096
+  extra channels, and frames larger than the image, which libjxl decodes in
+  full before blending them onto it. An 11.7 KB file with an 8 × 8 header
+  took 656 MB. Generic-TIFF and COG-WSI JPEG XL tiles were affected, and
+  DICOM ones once the fix above made them decode. `decoder/jpegxl` now
+  gives libjxl a memory manager with a budget of 32 MiB plus 16 bytes per
+  pixel and channel of the image; past it, the decode fails with
+  `decoder.ErrCorruptInput`. On libjxl 0.12, every local JPEG XL tile and
+  image, and cjxl output up to 4096 × 4096 in every mode tried (lossless,
+  lossy, JPEG recompression, resampling, noise, patches; RGB, gray, RGBA),
+  peaked at a quarter of its budget or less. Also checked when libjxl has
+  read the header, before it allocates the image:
+  - The image size must be the one wsireader read from the header and
+    checked against the tile or image, either way round (libjxl applies the
+    codestream's orientation, which can swap width and height). So a
+    codestream that reads one way to wsireader
+    and another to libjxl is refused, by any caller of the decoder.
+  - At most 4 extra channels, JPEG XL Level 5's limit; more is
+    `decoder.ErrUnsupportedPixelFormat`. The local samples have none, and
+    RGBA images one.
+  - A caller's `Dst` must match, which used to be checked only after
+    decoding.
 - **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
   to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
   syntax without a decoder reports `CompressionUnknown`, as associated
