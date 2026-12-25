@@ -68,7 +68,7 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return nil, err
 	}
-	pool, err := s.levelDecoder(lvl, level)
+	pool, err := s.levelDecoder(lvl)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return err
 	}
-	pool, err := s.levelDecoder(lvl, level)
+	pool, err := s.levelDecoder(lvl)
 	if err != nil {
 		return err
 	}

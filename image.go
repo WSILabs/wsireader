@@ -189,7 +189,9 @@ type AssociatedImage interface {
 	// only). Unlike Bytes() — which is a re-encoded, predictor-dropping
 	// stream for LZW labels — Decode owns all codec / TIFF-strip / predictor
 	// handling. Returns decoder.ErrCodecUnavailable when the codec isn't
-	// compiled in (e.g. a JPEG 2000 image under a nojp2k build).
+	// compiled in (e.g. a JPEG 2000 image under a nojp2k build), and
+	// ErrUnsupportedCompression when the reader doesn't know the image's
+	// compression (CompressionUnknown).
 	Decode(opts decoder.DecodeOptions) (*decoder.Image, error)
 
 	// Encoding returns the on-disk encoded form (source strips + TIFF tags)

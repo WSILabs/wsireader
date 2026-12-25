@@ -23,7 +23,8 @@ import (
 // HTJ2K, WebP, AVIF, JPEG XL) through the registered decoder for comp,
 // honoring opts. Returns a wrapped decoder.ErrCodecUnavailable when no
 // decoder is registered for the codec (e.g. a jp2k image under a nojp2k
-// build), matching the region-decode path's behavior.
+// build), matching the region-decode path's behavior, and a wrapped
+// wsireader.ErrUnsupportedCompression for CompressionUnknown.
 //
 // PNG (CompressionPNG) is handled directly via the standard library — it is
 // pure Go, needs no cgo decoder, and is not a TIFF codec (no compression tag),

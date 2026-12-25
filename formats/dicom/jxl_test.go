@@ -31,8 +31,10 @@ var jxlSeries = []struct {
 	// .111: each JPEG frame recompressed with its reconstruction data, in a
 	// container. libjxl decodes the DCT coefficients with its own, more
 	// precise transform and upsampling than libjpeg-turbo's: measured up to
-	// 3 apart, mean 0.51 (libjxl 0.12, vcpkg).
-	{"jxl-jpeg", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlContainer, 4, 0.75},
+	// 3 apart, mean 0.51 (libjxl 0.12, vcpkg). The bound leaves room for
+	// other libjxl versions (Linux CI's apt package is older); a color
+	// mix-up would be off by tens.
+	{"jxl-jpeg", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlContainer, 6, 1},
 	// .110: the decoded JPEG pixels, lossless, as a bare codestream: exact.
 	{"jxl-lossless", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 0, 0},
 	// .112, lossy (distance 1): measured up to 22, mean 1.32.

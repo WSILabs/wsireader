@@ -209,10 +209,12 @@ func associatedSize(in idicom.Instance) (wsireader.Size, string) {
 
 // compressionForSyntax maps a DICOM Transfer Syntax UID to the
 // wsireader.Compression of a level's or associated image's frames:
-// CompressionUnknown for a syntax wsireader doesn't know (RLE, Deflated
-// Image Frame, ...). Such frames still read raw, but decoding them fails,
-// and Validate's JPEG marker walk (#88) skips them. Levels used to guess
-// JPEG for any unknown syntax, which misread JPEG XL (#155).
+// CompressionUnknown for a syntax wsireader doesn't decode (RLE, JPEG 2000
+// Part 2, ...). Such frames still read raw, but decoding them fails, and
+// Validate's JPEG marker walk (#88) skips them. Levels used to guess JPEG
+// for any unknown syntax, which misread JPEG XL (#155). (A syntax the
+// WSILabs/dicom parser doesn't know at all, such as Deflated Image Frame,
+// never gets here: ParseInstance can't read the file and skips it.)
 func compressionForSyntax(ts string) wsireader.Compression {
 	switch ts {
 	case "1.2.840.10008.1.2.1", "1.2.840.10008.1.2": // Explicit/Implicit VR Little Endian (uncompressed)
