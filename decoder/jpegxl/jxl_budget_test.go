@@ -41,30 +41,63 @@ func decodeChecked(t *testing.T, b []byte, dst *decoder.Image, failAt uint64) (*
 	return img, st, err
 }
 
+// budgetFor is the budget for src declaring a w×h image with extra extra
+// channels: 32 MiB, 16 bytes per input byte, and 16 bytes per pixel and
+// channel, counting 3 color channels.
+func budgetFor(src []byte, w, h, extra int) uint64 {
+	return 32<<20 + 16*uint64(len(src)) + 16*uint64(w)*uint64(h)*uint64(3+extra)
+}
+
 // TestBudgetRefusesLargeLayer: an 8×8 image whose frame is a far larger
 // layer. libjxl 0.12 took 199 MiB and 115 MiB for these; the budget for an
 // 8×8 image is 32 MiB and a bit.
 func TestBudgetRefusesLargeLayer(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		channels uint64
+		name  string
+		extra int
 	}{
-		{"layer4096.jxl", 3},
-		{"layer2048-ec4.jxl", 7},
+		{"layer4096.jxl", 0},
+		{"layer2048-ec4.jxl", 4},
 	} {
 		b := readVector(t, budgetFile(tc.name))
-		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "MiB") {
-			t.Errorf("%s: Decode err = %v, want the budget's ErrCorruptInput", tc.name, err)
+		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrMemoryLimit) || !strings.Contains(err.Error(), "allowed for this 8×8 image") {
+			t.Errorf("%s: Decode err = %v, want ErrMemoryLimit for an 8×8 image", tc.name, err)
 		}
 		_, st, err := decodeChecked(t, b, nil, 0)
 		if err == nil || !st.refused {
 			t.Errorf("%s: err = %v, refused = %v; want a refused allocation", tc.name, err, st.refused)
 		}
-		if want := uint64(32<<20) + 16*8*8*tc.channels; st.limit != want {
+		if want := budgetFor(b, 8, 8, tc.extra); st.limit != want {
 			t.Errorf("%s: budget %d, want %d", tc.name, st.limit, want)
 		}
 		if st.peak > st.limit {
 			t.Errorf("%s: peak %d past the budget %d", tc.name, st.peak, st.limit)
+		}
+	}
+}
+
+// TestBudgetTerms: the budget counts 3 color channels for a gray image
+// (libjxl decodes a lossy one as XYB, in 3 channels; a 4096×4096 lossy
+// gray image needed 297 MiB, past a budget counting 1), every extra
+// channel, and the input's length (a 13 MB ICC profile, 8.3 MB in the
+// codestream, took 50 MiB to decode on a 256×256 image).
+func TestBudgetTerms(t *testing.T) {
+	for _, tc := range []struct {
+		path        string
+		w, h, extra int
+	}{
+		{budgetFile("gray-lossy-64x40.jxl"), 64, 40, 0},
+		{budgetFile("ec4.jxl"), 64, 40, 4},
+		{filepath.Join("testdata", "sample_tile.jxl"), 240, 240, 0},
+	} {
+		b := readVector(t, tc.path)
+		_, st, err := decodeChecked(t, b, nil, 0)
+		if err != nil {
+			t.Errorf("%s: %v", filepath.Base(tc.path), err)
+			continue
+		}
+		if want := budgetFor(b, tc.w, tc.h, tc.extra); st.limit != want {
+			t.Errorf("%s: budget %d, want %d", filepath.Base(tc.path), st.limit, want)
 		}
 	}
 }
@@ -127,8 +160,9 @@ func TestSizeCheckedAtBasicInfo(t *testing.T) {
 
 // TestHeaderRefused: Decode reads the header as the readers do and refuses
 // one internal/codestream won't read, before libjxl sees it. Here a
-// container's jxlp boxes are out of order; libjxl 0.12 joins them by index
-// (ftyp minor version 1) and decodes it.
+// container's jxlp boxes are out of order. libjxl 0.12 joins them by index
+// (ftyp minor version 1) and decodes it; the log shows what this build's
+// libjxl does on its own.
 func TestHeaderRefused(t *testing.T) {
 	cs := readVector(t, filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "64x40.jxl"))
 	box := func(typ string, payload []byte) []byte {
@@ -151,6 +185,36 @@ func TestHeaderRefused(t *testing.T) {
 	t.Logf("libjxl alone: %v", err)
 }
 
+// TestBudgetBeforeHeader: a container whose first jxlp box ends inside the
+// header. libjxl 0.12 then copies the rest of the codestream before it
+// reads the basic info, so the budget before the basic info counts the
+// input's length. Here 3 bytes, then 40 MB.
+func TestBudgetBeforeHeader(t *testing.T) {
+	cs := readVector(t, filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "64x40.jxl"))
+	box := func(typ string, payload []byte) []byte {
+		b := binary.BigEndian.AppendUint32(nil, uint32(8+len(payload)))
+		return append(append(b, typ...), payload...)
+	}
+	jxlp := func(index uint32, part []byte) []byte {
+		return box("jxlp", append(binary.BigEndian.AppendUint32(nil, index), part...))
+	}
+	rest := append(append([]byte(nil), cs[3:]...), make([]byte, 40<<20)...)
+	b := box("JXL ", []byte{0x0D, 0x0A, 0x87, 0x0A})
+	b = append(b, box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))...)
+	b = append(b, jxlp(0, cs[:3])...)
+	b = append(b, jxlp(1|1<<31, rest)...)
+	info, err := (&factory{}).Inspect(b)
+	if err != nil || info.Components != 3 {
+		t.Errorf("Inspect: %+v, %v; want 3 components", info, err)
+	}
+	img, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+	if errors.Is(err, decoder.ErrMemoryLimit) {
+		t.Errorf("Decode: %v", err)
+	} else if err == nil && (img.Width != 64 || img.Height != 40) {
+		t.Errorf("Decode: %d×%d, want 64×40", img.Width, img.Height)
+	}
+}
+
 // legitVectors are JPEG XL files a decode must not refuse.
 func legitVectors(t *testing.T) []string {
 	t.Helper()
@@ -161,12 +225,14 @@ func legitVectors(t *testing.T) []string {
 	return append(paths,
 		filepath.Join("testdata", "sample_tile.jxl"),
 		budgetFile("ec4.jxl"),
-		budgetFile("rotate90-64x40.jxl"))
+		budgetFile("rotate90-64x40.jxl"),
+		budgetFile("gray-lossy-64x40.jxl"))
 }
 
 // TestBudgetHeadroom: every test file decodes within half its budget, on
-// whichever libjxl this build links. The budget was set at 4× libjxl
-// 0.12's peaks; a libjxl that needs more fails here before it fails users.
+// whichever libjxl this build links. On libjxl 0.12 no file measured
+// needed more than 40%; a libjxl that needs more fails here before it
+// fails users.
 func TestBudgetHeadroom(t *testing.T) {
 	worst := 0.0
 	for _, p := range legitVectors(t) {
@@ -186,7 +252,7 @@ func TestBudgetHeadroom(t *testing.T) {
 }
 
 // TestAllocationFailures refuses each allocation of a decode in turn:
-// libjxl must fail cleanly, as ErrCorruptInput, and free what it holds. A
+// libjxl must fail cleanly, as ErrMemoryLimit, and free what it holds. A
 // refused allocation is how the budget stops a decode, so this checks
 // every place libjxl allocates through the manager, on whichever libjxl
 // this build links (the asan job runs it too).
@@ -210,8 +276,13 @@ func TestAllocationFailures(t *testing.T) {
 				continue // libjxl managed without that allocation
 			}
 			failed++
-			if !errors.Is(err, decoder.ErrCorruptInput) || !fst.refused {
+			if !errors.Is(err, decoder.ErrMemoryLimit) || !fst.refused {
 				t.Errorf("%s: allocation %d refused: err = %v, refused = %v", filepath.Base(p), i, err, fst.refused)
+			}
+			// The first allocation is the decoder itself, before the header.
+			if i == 1 && (!strings.Contains(err.Error(), "before reading the image size") || fst.limit != budgetFor(b, 0, 0, 0)) {
+				t.Errorf("%s: allocation 1 refused: err = %v, budget %d; want one before the image size, budget %d",
+					filepath.Base(p), err, fst.limit, budgetFor(b, 0, 0, 0))
 			}
 		}
 		if failed == 0 {

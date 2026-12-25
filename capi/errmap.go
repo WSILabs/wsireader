@@ -48,6 +48,7 @@ var errorCodes = []struct {
 	{wsireader.ErrBadJPEGBitstream, errCorrupt},
 	{decoder.ErrUnsupportedScale, errUnsupported},
 	{decoder.ErrUnsupportedPixelFormat, errUnsupported},
+	{decoder.ErrMemoryLimit, errUnsupported},
 	{wsireader.ErrTileSizeRequired, errUnsupported},
 	{wsireader.ErrColorManagementUnavailable, errUnsupported},
 	{wsireader.ErrICCProfileUnusable, errUnsupported},

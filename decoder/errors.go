@@ -32,4 +32,10 @@ var (
 	// ErrCorruptInput is returned by Decode when the compressed bytes
 	// can't be parsed.
 	ErrCorruptInput = errors.New("decoder: corrupt input data")
+
+	// ErrMemoryLimit is returned by Decode when decoding would take more
+	// memory than the decoder allows for the image the codestream
+	// declares. The codestream may be valid. Today only JPEG XL has such a
+	// limit (#158).
+	ErrMemoryLimit = errors.New("decoder: decoding needs more memory than allowed")
 )
