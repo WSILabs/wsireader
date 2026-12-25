@@ -3,6 +3,7 @@
 package jpegxl
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -122,6 +123,32 @@ func TestSizeCheckedAtBasicInfo(t *testing.T) {
 	if st.peak > 64<<10 {
 		t.Errorf("Dst mismatch: libjxl held %d bytes; it shouldn't get past the basic info", st.peak)
 	}
+}
+
+// TestHeaderRefused: Decode reads the header as the readers do and refuses
+// one internal/codestream won't read, before libjxl sees it. Here a
+// container's jxlp boxes are out of order; libjxl 0.12 joins them by index
+// (ftyp minor version 1) and decodes it.
+func TestHeaderRefused(t *testing.T) {
+	cs := readVector(t, filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "64x40.jxl"))
+	box := func(typ string, payload []byte) []byte {
+		b := binary.BigEndian.AppendUint32(nil, uint32(8+len(payload)))
+		return append(append(b, typ...), payload...)
+	}
+	jxlp := func(index uint32, part []byte) []byte {
+		return box("jxlp", append(binary.BigEndian.AppendUint32(nil, index), part...))
+	}
+	half := len(cs) / 2
+	b := box("JXL ", []byte{0x0D, 0x0A, 0x87, 0x0A})
+	b = append(b, box("ftyp", []byte("jxl \x00\x00\x00\x01jxl "))...)
+	b = append(b, jxlp(1|1<<31, cs[half:])...)
+	b = append(b, jxlp(0, cs[:half])...)
+	_, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+	if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "header:") {
+		t.Errorf("err = %v, want ErrCorruptInput from the header", err)
+	}
+	_, _, err = decode(b, decoder.RGB8, nil, 64, 40, 0)
+	t.Logf("libjxl alone: %v", err)
 }
 
 // legitVectors are JPEG XL files a decode must not refuse.
