@@ -613,6 +613,42 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
   - **Lesson:** the independent review of a new API field found no bugs but
     four stale docs (version examples, a refusal the change removed);
     a new state needs every doc that described the old one updated.
+- **v0.95.0 (2026-12-24):** **scanned regions, stitched multi-region SCN,
+  empty TIFF tiles, and what fuzzing found** (#136–#154).
+  - **Multi-region Leica SCN (#152):** each region's offset was snapped to
+    the level's tile grid at every level, so coarse levels collided
+    (Leica-2 L4/L5: all four regions at (0, 0)). The levels are now
+    `OverlapStitched`, like BIF and MRXS: region reads draw each region at
+    its `<view>` offset rounded per level, `Grid` stacks the regions' own
+    grids (one band of rows per region), gap cells are `ErrSparseTile`.
+    Gate: OpenSlide 4.0.1 registration ≤1 px (2 px for two regions at L4).
+  - **`Pyramid.Regions` (#145):** the scanned areas in level-0 pixels,
+    at least one per pyramid (the Slide defaults to level 0): SCN main
+    scans, BIF scanned AOIs (per-AOI box of placed tiles). Other levels:
+    scale each axis by Size over level 0's (`Downsample` is 3 px off on
+    Leica-2). **C API 2.7** (`region_count` at 56 after `reserved0`, which
+    names 2.6's tail padding; `wr_region_info_get`), JSON, Python
+    `Region`. `len(Regions) > 1` replaces wsitools' `TileLocation`
+    inference. OpenSlide's BIF `openslide.region[i]` rectangles aren't
+    where OpenSlide draws the AOIs; ours match its drawing.
+  - **Empty TIFF tiles (#138, #148):** offset and count 0 are
+    `ErrSparseTile` (GDAL's `SPARSE_OK`, wsitools' `sparsify`), SVS edge
+    tiles included; new `CheckEmptyLevel` Warning.
+  - **Fuzz finds:** `TilesInFileOrder` walks stored cells only; tile and
+    associated-image codestream headers bounded by the declared size;
+    pixel-copy bounds; SCN directory numbers and blank-tile size;
+    `TileReader`/`TileLocation` checked as `Tile` is (the harness now
+    checks the raw reads agree); SZI CRC and location; MRXS layer counts;
+    DICOM meta group length and transfer syntax; fuzz workers' crash logs.
+  - **Lessons:**
+    - Check a table's "true" values the same way as the measured ones: #152
+      first gave snapped level-0 offsets over the downsample.
+    - The review found an SCN region 1 px past level 0 (offset and level
+      size rounded separately); regions are clipped to the level.
+    - An oracle's metadata can disagree with its own rendering (OpenSlide's
+      BIF regions); compare against what it draws.
+    - `go test -race -p 2 ./...` was still killed for memory; rerun the
+      packages that didn't run one at a time.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

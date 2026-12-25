@@ -15,9 +15,11 @@ is archived.
 
 ## [Unreleased]
 
+## [0.95.0] — 2026-12-24
+
 ### Added
 
-- **`Pyramid.Regions`: the areas the scanner imaged** (#145), as
+- **`Pyramid.Regions`: the areas the scanner imaged** (#145, #154), as
   rectangles in level-0 pixels, in the file's order. A multi-region Leica
   SCN reports its main scans and a BIF its scanned areas of interest; the
   rest of level 0 was never imaged, and region reads return background
@@ -48,16 +50,17 @@ is archived.
     SCN and BIF alike.
 
 - **`CheckEmptyLevel` (`empty-level`), a `Validate` Warning** for a level
-  with no stored tile, every cell empty (#148). A sparse level leaves out
-  its background tiles, so one that leaves out every tile is more likely
-  damage. Like `TilesInFileOrder`, it visits only the cells a reader lists
-  as stored (DICOM, MRXS, Leica SCN), not the grid a file declares. The
-  report is unchanged on every local sample (266 slides and DICOM folders).
+  with no stored tile, every cell empty (#148, #151). A sparse level
+  leaves out its background tiles, so one that leaves out every tile is
+  more likely damage. Like `TilesInFileOrder`, it visits only the cells a
+  reader lists as stored (DICOM, MRXS, Leica SCN), not the grid a file
+  declares. The report is unchanged on every local sample (266 slides and
+  DICOM folders).
 
 ### Changed
 
 - **A TIFF tile with offset and byte count 0 reads as empty, not
-  corrupt** (#138, #148). It is how GDAL stores a block it leaves out
+  corrupt** (#138, #148, #151). It is how GDAL stores a block it leaves out
   (`SPARSE_OK`), and how wsitools' `sparsify` will store background tiles.
   wsireader called such a tile corrupt, so a region read over it failed.
   In the generic TIFF, COG-WSI, SVS, OME-TIFF, Leica SCN and QPTIFF readers
@@ -77,7 +80,7 @@ is archived.
 ### Fixed
 
 - **Multi-region Leica SCN slides place each region at its own offset at
-  every level** (#152). The reader snapped each region's offset down to
+  every level** (#152, #153). The reader snapped each region's offset down to
   the level's tile grid, at every level, and at level k that moves a
   region by up to one tile of that level. On Leica-2 (four regions,
   512 × 512 tiles) region 0 was drawn 363 px above its place at level 0,
@@ -121,17 +124,17 @@ is archived.
     refused (`ErrUnsupportedSCN`): a crafted repeat would multiply the work
     of every read. No real file repeats one.
 - **`TilesInFileOrder` and `TileOrder` follow the stored tiles, not the
-  declared grid.** They visited every cell of a level's grid, which a file
-  can declare far larger than it is: a 6 KB fuzzed DICOM file declaring 23
-  million sparse cells took 12 s and 2.2 GB, and a 7.6 KB NDPI declaring 8.4
-  million cells 4 s and 804 MB. A reader without tile locations (NDPI, bare
-  DZI) now answers `ErrTileNotStored` at once. DICOM, MRXS and Leica SCN
-  list the cells holding stored tiles, and OME-TIFF and QPTIFF levels
+  declared grid** (#136). They visited every cell of a level's grid, which a
+  file can declare far larger than it is: a 6 KB fuzzed DICOM file declaring
+  23 million sparse cells took 12 s and 2.2 GB, and a 7.6 KB NDPI declaring
+  8.4 million cells 4 s and 804 MB. A reader without tile locations (NDPI,
+  bare DZI) now answers `ErrTileNotStored` at once. DICOM, MRXS and Leica
+  SCN list the cells holding stored tiles, and OME-TIFF and QPTIFF levels
   wsireader builds list none, so only those cells are visited. Results are
   identical on every local sample (878 levels), about as fast overall, and
   ten times faster on 3DHISTECH-2. Found by the fuzz targets.
 - **A codestream can't make an associated-image decode allocate far more
-  than its image.** A decoder allocates the size the codestream's own
+  than its image** (#137). A decoder allocates the size the codestream's own
   header declares: a fuzzed 790-byte JPEG in a 48×32 BIF overview declared
   about 3 million pixels (9 MB per decode), and JPEG allows 65535×65535
   (13 GB). Associated images, and the PNG and BMP tiles of bare DZI, SZI
@@ -142,7 +145,7 @@ is archived.
   WebP and AVIF headers aren't read; no sample has such an associated
   image. Every associated image of the local samples decodes as before.
 - **A decoded tile smaller than its place in the level can't make a read
-  panic.** `ReadRegion` copied an edge tile's pixels by the level's
+  panic** (#139). `ReadRegion` copied an edge tile's pixels by the level's
   geometry without checking the decoded image: a fuzzed Philips edge tile
   whose codestream declared fewer pixels made the copy run past them (a
   slice-bounds panic). The pixel copy every read goes through
@@ -150,22 +153,24 @@ is archived.
   both rectangles and returns an error wrapping `ErrCorruptTile`, naming
   the tile.
 - **A Leica SCN file naming a directory it doesn't have is refused, not a
-  panic.** The SCN XML gives each level's directory numbers. The first
+  panic** (#140). The SCN XML gives each level's directory numbers. The first
   channel's number was used before it was checked, so a fuzzed file naming
   directory 1 in a one-directory file panicked at open. Every number is
   now checked first.
-- **A Leica SCN tile size can't make opening allocate without bound.**
-  Gap cells between scanned regions read as a blank white JPEG, built
-  when a slide opened by filling a raster of the declared tile size: a
-  fuzzed 20 KB file declaring 2,863,311,530 × 64 tiles asked for 733 GB.
-  As BIF does since #118, the blank tile is now encoded from a uniform
-  image (the same bytes, no raster), at most 4096 × 4096 pixels, and
-  cached per slide instead of for the process. It is built when first
-  needed, so a larger tile size still opens and only its gap cells fail.
-  Every tile, `TileMaxSize` and `TileBodyMaxSize` of the local SCN
-  samples are unchanged.
+- **A Leica SCN tile size can't make opening allocate without bound**
+  (#141). A cell of a level that its scanned region doesn't cover reads
+  as a blank white JPEG, built when a slide opened by filling a raster of
+  the declared tile size: a fuzzed 20 KB file declaring
+  2,863,311,530 × 64 tiles asked for 733 GB. As BIF does since #118, the
+  blank tile is now encoded from a uniform image (the same bytes, no
+  raster), at most 4096 × 4096 pixels, and cached per slide instead of
+  for the process. It is built when first needed, so a larger tile size
+  still opens and only its gap cells fail. Since #152, only a level of
+  one region has such cells: the gaps of a level of several regions are
+  empty (`ErrSparseTile`). This fix left every tile, `TileMaxSize` and
+  `TileBodyMaxSize` of the local SCN samples unchanged.
 - **A tile's codestream can't make a decode allocate far more than its
-  tile.** A decoder allocates the size the codestream's own header
+  tile** (#142). A decoder allocates the size the codestream's own header
   declares, which only associated images were checked against (#137): a
   fuzzed 726-byte JPEG tile of a legacy BIF level with 32×40 tiles
   declared 18464×184, so `DecodedTile` and `ReadRegion` allocated 10 MB a
@@ -176,22 +181,22 @@ is archived.
   can't be read. No local tile comes close: 152,579 tiles of 871 levels
   were checked, none refused, and none declares more than its level's
   tile size. WebP, AVIF and JPEG XL tile headers aren't read.
-- **`TileReader` checks a tile's byte range as `Tile` does.** `Tile` and
-  `TileInto` check that a tile lies inside the file before reading it
-  (#106), but `TileReader`, which streams a tile without copying it,
-  didn't. In SVS, generic-TIFF, OME-TIFF and BIF, a BigTIFF tile offset of
-  2⁶³ or more turned negative, and reading the stream panicked (found by
-  fuzzing a BIF file). A tile running past the end of the file, there and
-  in IFE, streamed short without an error. `TileReader` now fails as
-  `Tile` does, with an error wrapping `io.ErrUnexpectedEOF`. IFE's `Tile`
-  and `TileInto` check the range before reading too, so a tile past the
-  end fails with that error instead of `io.EOF`. SZI's `TileReader` now
-  refuses the entries `Tile` refuses (#107) when it is called, instead of
-  failing partway through the stream. A BIF tile with a byte count of 0
-  and an offset past the end of the file now reads empty from `TileInto`,
-  as it does from `Tile` and `TileReader`, instead of failing.
-- **`TileLocation` is checked as `Tile` is, and the raw reads agree.**
-  These were found by reviewing the `TileReader` fix:
+- **`TileReader` checks a tile's byte range as `Tile` does** (#143). `Tile`
+  and `TileInto` check that a tile lies inside the file before reading it
+  (#106), but `TileReader`, which streams a tile without copying it, didn't.
+  In SVS, generic-TIFF, OME-TIFF and BIF, a BigTIFF tile offset of 2⁶³ or
+  more turned negative, and reading the stream panicked (found by fuzzing a
+  BIF file). A tile running past the end of the file, there and in IFE,
+  streamed short without an error. `TileReader` now fails as `Tile` does,
+  with an error wrapping `io.ErrUnexpectedEOF`. IFE's `Tile` and `TileInto`
+  check the range before reading too, so a tile past the end fails with that
+  error instead of `io.EOF`. SZI's `TileReader` now refuses the entries
+  `Tile` refuses (#107) when it is called, instead of failing partway
+  through the stream. A BIF tile with a byte count of 0 and an offset past
+  the end of the file now reads empty from `TileInto`, as it does from
+  `Tile` and `TileReader`, instead of failing.
+- **`TileLocation` is checked as `Tile` is, and the raw reads agree**
+  (#144). These were found by reviewing the `TileReader` fix:
   - **`TileLocation` was unchecked.** In generic-TIFF, SVS, OME-TIFF, BIF,
     Philips and Leica SCN it reported a tile's stored offset and byte count
     as they are. A crafted offset or count of 2⁶³ or more came back
@@ -212,21 +217,21 @@ is archived.
   The fuzz harness now checks, at every tile it reads, that `TileReader`
   and `TileInto` return `Tile`'s bytes or fail where it fails, and that a
   location lies inside its source and holds those bytes.
-- **An SZI tile's location must lie in the file.** A tile entry's local
+- **An SZI tile's location must lie in the file** (#146). A tile entry's local
   header can place its data past the end of the file while the entry's
   sizes still fit in it. `Tile` and `TileReader` then failed, but
   `TileLocation` reported the range. It now fails too, with an error
   wrapping `io.ErrUnexpectedEOF`. Found by the fuzz harness's new location
   check. `TileLocation` still doesn't check an entry's CRC-32, since that
   needs the tile's bytes; `Tile` and `TileReader` do.
-- **MRXS layer counts are checked.** A negative value count in
+- **MRXS layer counts are checked** (#149). A negative value count in
   Slidedat.ini's `[HIERARCHICAL]` section made opening panic (index out of
   range), found by `FuzzOpenMRXS`. Counts are now refused when negative, and
   when they declare more values than the index file could list. Before,
   a count of 2³¹ in a 200-byte Slidedat.ini meant billions of lookups
   before the open failed. Every local MRXS sample opens as before.
 - **A DICOM file's meta group must state its length and transfer
-  syntax.** The dataset parser reads the file meta group as far as its
+  syntax** (#150). The dataset parser reads the file meta group as far as its
   group length (0002,0000) says. With no Transfer Syntax UID there, it
   guesses the syntax by reading an element under each one, allocating the
   value's declared length first. A group length that didn't match the
@@ -238,7 +243,7 @@ is archived.
 
 ### Tests
 
-- **A fuzz worker that dies leaves what it printed.** `go test -fuzz`
+- **A fuzz worker that dies leaves what it printed** (#147). `go test -fuzz`
   discards its workers' output. A fatal error outside a failing test
   (running out of memory, a data race, a panic on another goroutine) left
   only "fuzzing process hung or terminated unexpectedly", and the saved
