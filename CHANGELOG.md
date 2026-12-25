@@ -47,8 +47,8 @@ is archived.
     place of the real header. No writer is known to produce either.
   - **Not covered:** this bounds the declared image size, not everything
     libjxl allocates. A header can also declare many extra channels, and a
-    frame can be larger than the image; libjxl allocates for both. WebP
-    and AVIF headers are still unchecked.
+    frame can be larger than the image; libjxl allocates for both
+    (#158). WebP and AVIF headers are still unchecked.
 - **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
   to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
   syntax without a decoder reports `CompressionUnknown`, as associated
