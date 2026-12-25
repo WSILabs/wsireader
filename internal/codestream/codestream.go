@@ -28,6 +28,9 @@ const (
 	PNG
 	// J2K is JPEG 2000 or HTJ2K, read from SIZ, raw or in a JP2 box.
 	J2K
+	// JXL is JPEG XL, read from the SizeHeader of a bare codestream or of
+	// the codestream in a container's jxlc or jxlp boxes.
+	JXL
 )
 
 // Fits reports whether a codestream of w×h fits an image declared as
@@ -50,7 +53,10 @@ func Fits(w, h, declW, declH int) bool {
 // would allow 1056×1064 each, and a region read decodes many. Every tile
 // header of the local samples is at most its level's tile size (695
 // levels, 13 formats, JPEG, JPEG 2000, HTJ2K and PNG; measured
-// 2026-12-21); smaller ones are edge tiles.
+// 2026-12-21); smaller ones are edge tiles. So is every JPEG XL tile of
+// the local samples (wsitools' DICOM samples for #155 and a wsitools TIFF:
+// 1,161 tiles and images, each also decoded by libjxl at the size its
+// header declares; measured 2026-12-25).
 func FitsTile(w, h, tileW, tileH int) bool {
 	return w <= 2*max(tileW, 0) && h <= 2*max(tileH, 0)
 }
@@ -97,6 +103,139 @@ func Size(c Codec, data []byte) (w, h int, ok bool, err error) {
 			return 0, 0, false, fmt.Errorf("SIZ offset (%d, %d) past the size (%d, %d)", xo, yo, xs, ys)
 		}
 		return int(xs - xo), int(ys - yo), true, nil
+	case JXL:
+		return jxlSize(data)
 	}
 	return 0, 0, false, nil
+}
+
+// jxlSignature starts a JPEG XL codestream; jxlContainer, the signature
+// box, starts a JPEG XL container (ISO/IEC 18181-2).
+var (
+	jxlSignature = []byte{0xFF, 0x0A}
+	jxlContainer = []byte{0, 0, 0, 0x0C, 'J', 'X', 'L', ' ', 0x0D, 0x0A, 0x87, 0x0A}
+)
+
+// jxlSize reads the image size from a JPEG XL codestream's SizeHeader
+// (ISO/IEC 18181-1), which follows its 2-byte signature: a bit choosing the
+// small form (sizes in multiples of 8, up to 256), the height, a 3-bit
+// aspect ratio, and the width when that ratio is 0. libjxl allocates the
+// image at this size before decoding anything. The size is before any
+// orientation is applied, so a transposing orientation swaps the decoded
+// width and height.
+func jxlSize(data []byte) (w, h int, ok bool, err error) {
+	cs, err := jxlCodestream(data)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if !bytes.HasPrefix(cs, jxlSignature) {
+		return 0, 0, false, fmt.Errorf("no JPEG XL signature")
+	}
+	r := bitReader{data: cs[len(jxlSignature):]}
+	small := r.read(1) == 1
+	dim := func() uint64 {
+		if small {
+			return (r.read(5) + 1) * 8
+		}
+		// U32(BitsOffset(9, 1), BitsOffset(13, 1), BitsOffset(18, 1),
+		// BitsOffset(30, 1)): a 2-bit selector, then that many bits plus 1.
+		return r.read([4]int{9, 13, 18, 30}[r.read(2)]) + 1
+	}
+	ysize := dim()
+	var xsize uint64
+	switch ratio := r.read(3); ratio {
+	case 0:
+		xsize = dim()
+	case 1:
+		xsize = ysize
+	case 2:
+		xsize = ysize * 12 / 10
+	case 3:
+		xsize = ysize * 4 / 3
+	case 4:
+		xsize = ysize * 3 / 2
+	case 5:
+		xsize = ysize * 16 / 9
+	case 6:
+		xsize = ysize * 5 / 4
+	case 7:
+		xsize = ysize * 2
+	}
+	if r.short {
+		return 0, 0, false, fmt.Errorf("JPEG XL SizeHeader truncated")
+	}
+	// At most 2^31 (2 × (2^30 + 1)), which fits an int on 64-bit builds.
+	return int(xsize), int(ysize), true, nil
+}
+
+// jxlCodestream returns the start of the codestream data holds: data
+// itself when it isn't a container, else the payload of its jxlc box, or
+// of its jxlp boxes joined (each after its 4-byte index) up to 64 bytes,
+// which covers any SizeHeader.
+func jxlCodestream(data []byte) ([]byte, error) {
+	if !bytes.HasPrefix(data, jxlContainer) {
+		return data, nil
+	}
+	const enough = 64
+	var parts []byte
+	for p := data; len(p) >= 8; {
+		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
+		switch size {
+		case 0: // the box runs to the end
+			size = uint64(len(p))
+		case 1: // a 64-bit size follows the type
+			if len(p) < 16 {
+				return nil, fmt.Errorf("JPEG XL box header truncated")
+			}
+			size, hdr = binary.BigEndian.Uint64(p[8:]), 16
+		}
+		if size < hdr {
+			return nil, fmt.Errorf("JPEG XL box of %d bytes", size)
+		}
+		// A box past the end of data is read as far as it goes: the
+		// decoder fails on the rest anyway.
+		size = min(size, uint64(len(p)))
+		payload := p[hdr:size]
+		switch string(p[4:8]) {
+		case "jxlc":
+			return payload, nil
+		case "jxlp":
+			if len(payload) < 4 {
+				return nil, fmt.Errorf("JPEG XL jxlp box without its index")
+			}
+			payload = payload[4:]
+			parts = append(parts, payload[:min(len(payload), enough-len(parts))]...)
+			if len(parts) >= enough {
+				return parts, nil
+			}
+		}
+		p = p[size:]
+	}
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("JPEG XL container without a codestream box")
+	}
+	return parts, nil
+}
+
+// bitReader reads a JPEG XL bit stream: each byte's bits from the least
+// significant, and a value's bits from its least significant. Reading past
+// the end gives zeros and sets short.
+type bitReader struct {
+	data  []byte
+	pos   int // bits read
+	short bool
+}
+
+func (r *bitReader) read(n int) uint64 {
+	var v uint64
+	for i := 0; i < n; i++ {
+		byteAt := r.pos >> 3
+		if byteAt >= len(r.data) {
+			r.short = true
+			return v
+		}
+		v |= uint64(r.data[byteAt]>>(r.pos&7)&1) << i
+		r.pos++
+	}
+	return v
 }

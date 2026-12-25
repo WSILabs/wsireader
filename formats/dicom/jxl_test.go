@@ -269,3 +269,67 @@ func testUnknownTransferSyntax(t *testing.T, ts string) {
 		t.Errorf("thumbnail decode error = %v, want ErrUnsupportedCompression", err)
 	}
 }
+
+// TestJPEGXLOversizedFrame: a JPEG XL frame whose header declares far more
+// than its tile or image is refused before libjxl allocates it (#155). A
+// 2,361-byte flat 4096 × 4096 file replaces tile (0,0) of the lossless
+// series' level 0 and its 150 × 100 thumbnail, zero-padded to each frame's
+// length so every item length stays valid. Without the header check libjxl
+// decoded the tile to 4096 × 4096 (50 MB). The check needs no codec, so the
+// refusals hold in every build.
+func TestJPEGXLOversizedFrame(t *testing.T) {
+	big, err := os.ReadFile(filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "4096x4096.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := openJXLSeries(t, "jxl-lossless")
+	tile, err := mustLevel(t, ref, 0).Tile(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumb, err := thumbnailOf(t, ref).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, dir := filepath.Join("testdata", "jxl", "jxl-lossless"), t.TempDir()
+	for name, old := range map[string][]byte{"level-0.dcm": tile, "level-1.dcm": nil, "thumbnail.dcm": thumb} {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if old != nil {
+			if bytes.Count(b, old) != 1 || len(big) > len(old) {
+				t.Fatalf("%s: frame found %d times, %d bytes for a %d-byte file", name, bytes.Count(b, old), len(old), len(big))
+			}
+			padded := append(append([]byte(nil), big...), make([]byte, len(old)-len(big))...)
+			b = bytes.Replace(b, old, padded, 1)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := wsireader.OpenFile(dir)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	l := mustLevel(t, s, 0)
+	if raw, err := l.Tile(0, 0); err != nil || !bytes.HasPrefix(raw, big) {
+		t.Fatalf("tile (0,0) isn't the crafted frame (err %v)", err)
+	}
+	if img, err := l.DecodedTile(0, 0); !errors.Is(err, wsireader.ErrCorruptTile) {
+		t.Errorf("DecodedTile: %v, err %v, want ErrCorruptTile", img != nil, err)
+	}
+	if _, err := l.ReadRegion(wsireader.Region{Size: l.TileSize}); !errors.Is(err, wsireader.ErrCorruptTile) {
+		t.Errorf("ReadRegion: %v, want ErrCorruptTile", err)
+	}
+	if _, err := s.DecodeAssociated(thumbnailOf(t, s)); !errors.Is(err, decoder.ErrDestinationSize) {
+		t.Errorf("thumbnail: %v, want ErrDestinationSize", err)
+	}
+	// The other frames still decode.
+	_, err = l.DecodedTile(1, 0)
+	testutil.SkipIfNoDecode(t, err)
+	if err != nil {
+		t.Errorf("tile (1,0): %v", err)
+	}
+}
