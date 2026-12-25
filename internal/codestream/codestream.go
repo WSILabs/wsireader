@@ -164,7 +164,7 @@ func jxlSize(data []byte) (w, h int, ok bool, err error) {
 	if r.short {
 		return 0, 0, false, fmt.Errorf("JPEG XL SizeHeader truncated")
 	}
-	// At most 2^31 (2 × (2^30 + 1)), which fits an int on 64-bit builds.
+	// At most 2^31 (2 × 2^30, ratio 2:1), which fits an int on 64-bit builds.
 	return int(xsize), int(ysize), true, nil
 }
 
@@ -172,12 +172,21 @@ func jxlSize(data []byte) (w, h int, ok bool, err error) {
 // itself when it isn't a container, else the payload of its jxlc box, or
 // of its jxlp boxes joined (each after its 4-byte index) up to 64 bytes,
 // which covers any SizeHeader.
+//
+// The jxlp boxes must come in index order (0, 1, 2, ..., the last with the
+// top bit set), and a jxlc box can't follow them. libjxl 0.12 joins jxlp
+// boxes by index when the ftyp minor version is 1, and takes a jxlc after
+// an unfinished jxlp as the rest of the codestream, so reading such a
+// container in file order would check a different SizeHeader from the one
+// libjxl decodes (#155 review: a 64×40 decoy before a 4096×4096
+// codestream). No writer is known to produce either, so both are refused.
 func jxlCodestream(data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, jxlContainer) {
 		return data, nil
 	}
 	const enough = 64
 	var parts []byte
+	next, done := uint32(0), false // the next jxlp index; a last jxlp was seen
 	for p := data; len(p) >= 8; {
 		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
 		switch size {
@@ -198,11 +207,19 @@ func jxlCodestream(data []byte) ([]byte, error) {
 		payload := p[hdr:size]
 		switch string(p[4:8]) {
 		case "jxlc":
+			if next > 0 {
+				return nil, fmt.Errorf("JPEG XL jxlc box after jxlp boxes")
+			}
 			return payload, nil
 		case "jxlp":
 			if len(payload) < 4 {
 				return nil, fmt.Errorf("JPEG XL jxlp box without its index")
 			}
+			index := binary.BigEndian.Uint32(payload)
+			if done || index&0x7FFFFFFF != next {
+				return nil, fmt.Errorf("JPEG XL jxlp box %d out of order (want %d)", index&0x7FFFFFFF, next)
+			}
+			next, done = next+1, index>>31 == 1
 			payload = payload[4:]
 			parts = append(parts, payload[:min(len(payload), enough-len(parts))]...)
 			if len(parts) >= enough {

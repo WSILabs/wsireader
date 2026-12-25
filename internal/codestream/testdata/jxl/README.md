@@ -19,7 +19,7 @@ cjxl 1920x1080.png 1920x1080-container.jxl -d 0 -e 1 --container=1 --quiet
 | `1x1` | 9-bit height, ratio 1:1 |
 | `3000x7` | 9-bit height, 13-bit width |
 | `1x8200` | 18-bit height, ratio 0, 9-bit width |
-| `262200x1` | 9-bit height, 30-bit width |
+| `262200x1` | 9-bit height, 30-bit width; cjxl made it a level-10 container (`jxll`, then `jxlc`), so it also covers a codestream box after another box |
 | `256x256`, `64x40` | small form, ratio 1:1 and ratio 0 |
 | `1200x1000`, `400x300`, `450x300`, `1920x1080`, `500x400`, `600x300` | ratios 12:10, 4:3, 3:2, 16:9, 5:4, 2:1 |
 | `1920x1080-container` | container, codestream in a `jxlc` box |

@@ -39,17 +39,27 @@ is archived.
   the DICOM fix above made it reachable from DICOM, whose JPEG XL frames
   used to fail the JPEG header check. On the local samples every JPEG XL
   header (1,161 tiles and images) reads as libjxl's decoded size and fits
-  its tile. WebP and AVIF headers are still unchecked.
+  its tile.
+  - **Containers:** the header is read from a bare codestream or from a
+    container's `jxlc` box or `jxlp` boxes. `jxlp` boxes must come in index
+    order and a `jxlc` can't follow them: libjxl 0.12 joins `jxlp` boxes by
+    index, so a decoy box first in the file would otherwise be checked in
+    place of the real header. No writer is known to produce either.
+  - **Not covered:** this bounds the declared image size, not everything
+    libjxl allocates. A header can also declare many extra channels, and a
+    frame can be larger than the image; libjxl allocates for both. WebP
+    and AVIF headers are still unchecked.
 - **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
   to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
   syntax without a decoder reports `CompressionUnknown`, as associated
   images already did: its raw tiles read, and decoding it fails. JPEG-LS
   (`.80`, `.81`) is now one of them, on levels and associated images: it
   shares JPEG's markers but is a different codec, which libjpeg-turbo
-  doesn't decode. None of the local DICOM samples (about 970 files) uses
-  such a syntax. A syntax the DICOM parser doesn't know at all (Deflated
-  Image Frame, Encapsulated Uncompressed) is still skipped at open, as
-  before.
+  doesn't decode, and `Validate`'s JPEG marker walk (#88) no longer covers
+  JPEG-LS associated images. None of the local DICOM samples (about 970
+  files) uses such a syntax. A syntax the DICOM parser doesn't know at all
+  (Deflated Image Frame, Encapsulated Uncompressed) is still skipped at
+  open, as before.
 - **Decoding a level or associated image of `CompressionUnknown` fails
   with `ErrUnsupportedCompression`**, in every reader (DICOM, bare DZI and
   SZI with an unrecognized tile format, and TIFF readers with an unknown

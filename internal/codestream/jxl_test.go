@@ -43,6 +43,15 @@ func TestJXLSize(t *testing.T) {
 	}
 }
 
+// jxlp is a jxlp box payload: the 4-byte index (top bit for the last box),
+// then part of a codestream.
+func jxlp(index uint32, last bool, part []byte) []byte {
+	if last {
+		index |= 1 << 31
+	}
+	return append(binary.BigEndian.AppendUint32(nil, index), part...)
+}
+
 // jxlBits writes JPEG XL bits: each value from its least significant bit,
 // into bytes from their least significant bit.
 type jxlBits struct {
@@ -85,6 +94,10 @@ func TestJXLSizeErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	decoy, err := os.ReadFile(filepath.Join("testdata", "jxl", "64x40.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	sig := jxlContainer
 	box := func(typ string, payload []byte) []byte {
 		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(payload))), append([]byte(typ), payload...)...)
@@ -106,6 +119,16 @@ func TestJXLSizeErrors(t *testing.T) {
 		"box smaller than its header": cat(sig, []byte{0, 0, 0, 4, 'j', 'x', 'l', 'c'}),
 		"64-bit size cut short":       cat(sig, []byte{0, 0, 0, 1, 'j', 'x', 'l', 'c', 0, 0}),
 		"codestream box, not JPEG XL": cat(sig, box("jxlc", []byte{0xFF, 0xD8, 0xFF})),
+		// libjxl 0.12 joins jxlp boxes by index (ftyp minor version 1), so
+		// a decoy first in the file would be checked in place of the real
+		// SizeHeader (#155 review).
+		"jxlp out of order": cat(sig, box("jxlp", jxlp(1, true, bare[:64])), box("jxlp", jxlp(0, false, bare))),
+		"jxlp not from 0":   cat(sig, box("jxlp", jxlp(1, true, bare))),
+		"jxlp after the last": cat(sig, box("jxlp", jxlp(0, true, bare[:3])),
+			box("jxlp", jxlp(1, true, bare[3:]))),
+		// libjxl takes a jxlc after an unfinished jxlp as the rest of the
+		// codestream.
+		"jxlc after jxlp": cat(sig, box("jxlp", jxlp(0, false, bare[:9])), box("jxlc", decoy)),
 	} {
 		if w, h, _, err := Size(JXL, b); err == nil {
 			t.Errorf("%s: %d×%d, want an error", name, w, h)

@@ -2,6 +2,7 @@ package dicom_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -278,30 +279,55 @@ func testUnknownTransferSyntax(t *testing.T, ts string) {
 // decoded the tile to 4096 × 4096 (50 MB). The check needs no codec, so the
 // refusals hold in every build.
 func TestJPEGXLOversizedFrame(t *testing.T) {
-	big, err := os.ReadFile(filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "4096x4096.jxl"))
+	vectors := filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl")
+	big, err := os.ReadFile(filepath.Join(vectors, "4096x4096.jxl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := openJXLSeries(t, "jxl-lossless")
-	tile, err := mustLevel(t, ref, 0).Tile(0, 0)
+	small, err := os.ReadFile(filepath.Join(vectors, "64x40.jxl"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Tile (0,1) gets the same frame in a container whose jxlp boxes are
+	// out of order: index 1 (the last) first, holding a 64×40 decoy, then
+	// index 0 with the 4096×4096 codestream. libjxl 0.12 joins them by
+	// index (ftyp minor version 1) and decodes 4096×4096; read in file
+	// order, the header would say 64×40 (#155 review).
+	box := func(typ string, payload []byte) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(payload))), append([]byte(typ), payload...)...)
+	}
+	decoy := append([]byte{0, 0, 0, 0x0C, 'J', 'X', 'L', ' ', 0x0D, 0x0A, 0x87, 0x0A}, box("ftyp", []byte("jxl \x00\x00\x00\x01jxl "))...)
+	decoy = append(decoy, box("jxlp", append([]byte{0x80, 0, 0, 1}, small[:64]...))...)
+	decoy = append(decoy, box("jxlp", append([]byte{0, 0, 0, 0}, big...))...)
+
+	ref := openJXLSeries(t, "jxl-lossless")
+	frame := func(tx, ty int) []byte {
+		b, err := mustLevel(t, ref, 0).Tile(tx, ty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
 	thumb, err := thumbnailOf(t, ref).Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
 	src, dir := filepath.Join("testdata", "jxl", "jxl-lossless"), t.TempDir()
-	for name, old := range map[string][]byte{"level-0.dcm": tile, "level-1.dcm": nil, "thumbnail.dcm": thumb} {
+	for name, swaps := range map[string][][2][]byte{
+		"level-0.dcm":   {{frame(0, 0), big}, {frame(0, 1), decoy}},
+		"level-1.dcm":   nil,
+		"thumbnail.dcm": {{thumb, big}},
+	} {
 		b, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if old != nil {
-			if bytes.Count(b, old) != 1 || len(big) > len(old) {
-				t.Fatalf("%s: frame found %d times, %d bytes for a %d-byte file", name, bytes.Count(b, old), len(old), len(big))
+		for _, s := range swaps {
+			old, repl := s[0], s[1]
+			if bytes.Count(b, old) != 1 || len(repl) > len(old) {
+				t.Fatalf("%s: frame found %d times, %d bytes for a %d-byte file", name, bytes.Count(b, old), len(old), len(repl))
 			}
-			padded := append(append([]byte(nil), big...), make([]byte, len(old)-len(big))...)
+			padded := append(append([]byte(nil), repl...), make([]byte, len(old)-len(repl))...)
 			b = bytes.Replace(b, old, padded, 1)
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
@@ -322,6 +348,9 @@ func TestJPEGXLOversizedFrame(t *testing.T) {
 	}
 	if _, err := l.ReadRegion(wsireader.Region{Size: l.TileSize}); !errors.Is(err, wsireader.ErrCorruptTile) {
 		t.Errorf("ReadRegion: %v, want ErrCorruptTile", err)
+	}
+	if img, err := l.DecodedTile(0, 1); !errors.Is(err, wsireader.ErrCorruptTile) {
+		t.Errorf("DecodedTile of the out-of-order container: %v, err %v, want ErrCorruptTile", img != nil, err)
 	}
 	if _, err := s.DecodeAssociated(thumbnailOf(t, s)); !errors.Is(err, decoder.ErrDestinationSize) {
 		t.Errorf("thumbnail: %v, want ErrDestinationSize", err)

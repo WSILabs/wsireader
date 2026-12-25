@@ -76,8 +76,8 @@ func fitsDeclared(w, h int, size wsireader.Size) bool {
 }
 
 // codestreamSize reads the image size a codestream's header declares, for
-// JPEG, PNG and JPEG 2000 / HTJ2K (codestream.Size); ok is false for other
-// codecs.
+// JPEG, PNG, JPEG 2000 / HTJ2K and JPEG XL (codestream.Size); ok is false
+// for other codecs.
 func codestreamSize(comp wsireader.Compression, data []byte) (w, h int, ok bool, err error) {
 	return codestream.Size(codecOf(comp), data)
 }
