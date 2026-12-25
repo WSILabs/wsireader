@@ -111,31 +111,32 @@ func TestAssociatedSwappedTotalPixelMatrix(t *testing.T) {
 	}
 }
 
-// Associated images report CompressionUnknown for a transfer syntax
-// wsireader doesn't know, so Validate's JPEG marker walk skips them (#88);
-// pyramid levels keep the best-effort JPEG.
-func TestAssociatedCompression(t *testing.T) {
+// A transfer syntax wsireader doesn't know is CompressionUnknown, on levels
+// and associated images alike, so Validate's JPEG marker walk skips it
+// (#88) and nothing decodes it as JPEG (#155). Levels used to guess JPEG.
+func TestCompressionForSyntax(t *testing.T) {
 	for ts, want := range map[string]wsireader.Compression{
-		"1.2.840.10008.1.2.4.50":  wsireader.CompressionJPEG, // Baseline
-		"1.2.840.10008.1.2.4.51":  wsireader.CompressionJPEG, // Extended
-		"1.2.840.10008.1.2.4.57":  wsireader.CompressionJPEG, // Lossless
-		"1.2.840.10008.1.2.4.70":  wsireader.CompressionJPEG, // Lossless, first-order prediction
-		"1.2.840.10008.1.2.4.80":  wsireader.CompressionJPEG, // JPEG-LS
-		"1.2.840.10008.1.2.4.81":  wsireader.CompressionJPEG, // JPEG-LS near-lossless
+		"1.2.840.10008.1.2.4.50":  wsireader.CompressionJPEG,    // Baseline
+		"1.2.840.10008.1.2.4.51":  wsireader.CompressionJPEG,    // Extended
+		"1.2.840.10008.1.2.4.57":  wsireader.CompressionJPEG,    // Lossless
+		"1.2.840.10008.1.2.4.70":  wsireader.CompressionJPEG,    // Lossless, first-order prediction
+		"1.2.840.10008.1.2.4.80":  wsireader.CompressionUnknown, // JPEG-LS, not JPEG (#155)
+		"1.2.840.10008.1.2.4.81":  wsireader.CompressionUnknown, // JPEG-LS near-lossless
 		"1.2.840.10008.1.2.4.90":  wsireader.CompressionJP2K,
 		"1.2.840.10008.1.2.4.203": wsireader.CompressionHTJ2K,
+		"1.2.840.10008.1.2.4.110": wsireader.CompressionJPEGXL, // JPEG XL Lossless
+		"1.2.840.10008.1.2.4.111": wsireader.CompressionJPEGXL, // JPEG XL JPEG Recompression
+		"1.2.840.10008.1.2.4.112": wsireader.CompressionJPEGXL, // JPEG XL
 		"1.2.840.10008.1.2.1":     wsireader.CompressionNone,
 		"1.2.840.10008.1.2.5":     wsireader.CompressionUnknown, // RLE Lossless
-		"1.2.840.10008.1.2.4.110": wsireader.CompressionUnknown, // JPEG XL Lossless
 		"1.2.840.10008.1.2.8.1":   wsireader.CompressionUnknown, // Deflated Image Frame
+		"1.2.840.10008.1.2.4.92":  wsireader.CompressionUnknown, // JPEG 2000 Part 2 Multi-component
+		"1.2.840.10008.1.2.4.113": wsireader.CompressionUnknown,
 		"1.2.840.10008.1.2.4.67":  wsireader.CompressionUnknown,
 		"":                        wsireader.CompressionUnknown,
 	} {
-		if got := associatedCompression(ts); got != want {
-			t.Errorf("associatedCompression(%q) = %v, want %v", ts, got, want)
+		if got := compressionForSyntax(ts); got != want {
+			t.Errorf("compressionForSyntax(%q) = %v, want %v", ts, got, want)
 		}
-	}
-	if got := compressionForSyntax("1.2.840.10008.1.2.5"); got != wsireader.CompressionJPEG {
-		t.Errorf("compressionForSyntax(RLE) = %v, want the levels' best-effort JPEG", got)
 	}
 }

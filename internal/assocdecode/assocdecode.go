@@ -23,7 +23,8 @@ import (
 // HTJ2K, WebP, AVIF, JPEG XL) through the registered decoder for comp,
 // honoring opts. Returns a wrapped decoder.ErrCodecUnavailable when no
 // decoder is registered for the codec (e.g. a jp2k image under a nojp2k
-// build), matching the region-decode path's behavior.
+// build), matching the region-decode path's behavior, and a wrapped
+// wsireader.ErrUnsupportedCompression for CompressionUnknown.
 //
 // PNG (CompressionPNG) is handled directly via the standard library — it is
 // pure Go, needs no cgo decoder, and is not a TIFF codec (no compression tag),
@@ -37,8 +38,8 @@ import (
 // size the codestream's own header declares, so a codestream claiming far
 // more is refused before decoding: a 790-byte JPEG in a 48×32 BIF overview
 // declared about 3 million pixels, and JPEG allows 65535×65535 (13 GB).
-// See fitsDeclared for the margin. JPEG, PNG and JPEG 2000 / HTJ2K headers
-// are read; other codecs are decoded unchecked.
+// See fitsDeclared for the margin. JPEG, PNG, JPEG 2000 / HTJ2K and JPEG XL
+// headers are read; WebP and AVIF are decoded unchecked.
 func ViaCodec(comp wsireader.Compression, data []byte, size wsireader.Size, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if w, h, ok, err := codestreamSize(comp, data); err != nil {
 		return nil, fmt.Errorf("assocdecode: %s header: %w", comp, err)
@@ -51,6 +52,12 @@ func ViaCodec(comp wsireader.Compression, data []byte, size wsireader.Size, opts
 		return decodePNG(data, opts)
 	case wsireader.CompressionBMP:
 		return decodeBMP(data, opts)
+	}
+	if comp == wsireader.CompressionUnknown {
+		// No codec import would decode it (a DICOM transfer syntax
+		// wsireader doesn't know, say), so not ErrCodecUnavailable, which
+		// means this build lacks a codec.
+		return nil, fmt.Errorf("assocdecode: %w: the reader doesn't know how the image is compressed", wsireader.ErrUnsupportedCompression)
 	}
 	tag := wsireader.CompressionToTIFFTag(comp)
 	fac, ok := decoder.GetByCompressionTag(tag)
@@ -69,8 +76,8 @@ func fitsDeclared(w, h int, size wsireader.Size) bool {
 }
 
 // codestreamSize reads the image size a codestream's header declares, for
-// JPEG, PNG and JPEG 2000 / HTJ2K (codestream.Size); ok is false for other
-// codecs.
+// JPEG, PNG, JPEG 2000 / HTJ2K and JPEG XL (codestream.Size); ok is false
+// for other codecs.
 func codestreamSize(comp wsireader.Compression, data []byte) (w, h int, ok bool, err error) {
 	return codestream.Size(codecOf(comp), data)
 }
@@ -84,6 +91,8 @@ func codecOf(comp wsireader.Compression) codestream.Codec {
 		return codestream.PNG
 	case wsireader.CompressionJP2K, wsireader.CompressionHTJ2K:
 		return codestream.J2K
+	case wsireader.CompressionJPEGXL:
+		return codestream.JXL
 	}
 	return codestream.Unknown
 }

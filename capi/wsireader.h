@@ -84,7 +84,8 @@ typedef uint64_t wr_level;                /* since API 2.0 */
                                    index or region out of range */
 #define WR_ERR_FORMAT       -6  /* not a readable whole-slide image */
 #define WR_ERR_IO           -7  /* file system / read error */
-#define WR_ERR_CODEC        -8  /* codec not available in this build */
+#define WR_ERR_CODEC        -8  /* codec not available in this build, or a
+                                   compression wsireader doesn't decode */
 #define WR_ERR_CORRUPT      -9  /* corrupt tile or codestream */
 #define WR_ERR_UNSUPPORTED -10  /* operation not meaningful for this slide/format, or
                                    a pixel format the plane can't produce */

@@ -18,7 +18,7 @@ func TestTilerRawTile(t *testing.T) {
 		SOPClassUID: idicom.WSMStorageUID, SeriesUID: "S1",
 		ImageType: []string{"DERIVED", "PRIMARY", "VOLUME", "NONE"},
 		TotalCols: 512, TotalRows: 256, TileCols: 256, TileRows: 256,
-		NumFrames: 2, DimOrg: "TILED_FULL",
+		NumFrames: 2, DimOrg: "TILED_FULL", TransferSyntax: "1.2.840.10008.1.2.4.50",
 	}
 	vol.PixelData = locate(t, blob)
 	tiler, err := openSeriesFromInstances([]idicom.Instance{vol},

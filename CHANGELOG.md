@@ -15,6 +15,59 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **DICOM JPEG XL transfer syntaxes were read as JPEG** (#155). A level in
+  JPEG XL Lossless (`1.2.840.10008.1.2.4.110`), JPEG XL JPEG Recompression
+  (`.111`) or JPEG XL (`.112`) was reported as `CompressionJPEG`, and its
+  tiles failed to decode. They are now `CompressionJPEGXL` and decode
+  through libjxl, on levels and associated images alike; a frame may be a
+  bare codestream or a container, and a `.111` frame decodes to pixels like
+  any other. Tested on samples wsitools made for this (WSILabs/wsitools#185):
+  one 3DHISTECH-1 area in each syntax. Against the JPEG series they came
+  from, `.110` decodes exactly, `.111` within 3 (libjxl decodes the JPEG's
+  coefficients with its own transform, not libjpeg-turbo's), and lossy
+  `.112` within 22.
+- **JPEG XL tiles and associated images are bounded by their header**
+  (#155), as JPEG, PNG and JPEG 2000 ones are (#137, #142). libjxl
+  allocates the size a JPEG XL header declares before decoding: a
+  2,361-byte frame declaring 4096 × 4096 decoded to 50 MB, and a header can
+  declare 2^31 × 2^30. A tile whose header declares more than twice its
+  level's tile size per side is now `ErrCorruptTile`, and an associated
+  image past its declared size `decoder.ErrDestinationSize`, before
+  decoding. This was already reachable through generic-TIFF JPEG XL tiles;
+  the DICOM fix above made it reachable from DICOM, whose JPEG XL frames
+  used to fail the JPEG header check. On the local samples every JPEG XL
+  header (1,161 tiles and images) reads as libjxl's decoded size and fits
+  its tile.
+  - **Containers:** the header is read from a bare codestream or from a
+    container's `jxlc` box or `jxlp` boxes. `jxlp` boxes must come in index
+    order and a `jxlc` can't follow them: libjxl 0.12 joins `jxlp` boxes by
+    index, so a decoy box first in the file would otherwise be checked in
+    place of the real header. No writer is known to produce either.
+  - **Not covered:** this bounds the declared image size, not everything
+    libjxl allocates. A header can also declare many extra channels, and a
+    frame can be larger than the image; libjxl allocates for both
+    (#158). WebP and AVIF headers are still unchecked.
+- **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
+  to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
+  syntax without a decoder reports `CompressionUnknown`, as associated
+  images already did: its raw tiles read, and decoding it fails. JPEG-LS
+  (`.80`, `.81`) is now one of them, on levels and associated images: it
+  shares JPEG's markers but is a different codec, which libjpeg-turbo
+  doesn't decode, and `Validate`'s JPEG marker walk (#88) no longer covers
+  JPEG-LS associated images. None of the local DICOM samples (about 970
+  files) uses such a syntax. A syntax the DICOM parser doesn't know at all
+  (Deflated Image Frame, Encapsulated Uncompressed) is still skipped at
+  open, as before.
+- **Decoding a level or associated image of `CompressionUnknown` fails
+  with `ErrUnsupportedCompression`**, in every reader (DICOM, bare DZI and
+  SZI with an unrecognized tile format, and TIFF readers with an unknown
+  compression tag). It used to fail with `ErrCodecNotRegistered` or
+  `decoder.ErrCodecUnavailable`, which pointed at a missing codec import or
+  build tag. The C API's code is unchanged (`WR_ERR_CODEC`); its header
+  comment now says so.
+
 ## [0.95.0] — 2026-12-24
 
 ### Added

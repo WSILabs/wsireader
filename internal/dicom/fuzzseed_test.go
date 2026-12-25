@@ -3,6 +3,8 @@ package dicom
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/wsilabs/wsireader/internal/testutil"
@@ -14,11 +16,25 @@ import (
 //   - jpeg: a 64×64 TILED_FULL level in 32×32 JPEG frames, a 32×32 level
 //     and a JPEG label;
 //   - native: a 64×32 TILED_SPARSE level in uncompressed RGB frames placed
-//     by Plane Position (Slide), a 32×16 level and an uncompressed overview.
+//     by Plane Position (Slide), a 32×16 level and an uncompressed overview;
+//   - jxl: a 128×80 level in 64×40 JPEG XL frames (.112), a 64×40 level and
+//     a JPEG XL thumbnail, every frame internal/codestream's flat 64×40
+//     test file (#155).
 //
 // All values are invented.
 func TestFuzzSeeds(t *testing.T) {
-	const jpegTS = "1.2.840.10008.1.2.4.50"
+	const jpegTS, jxlTS = "1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.112"
+	jxl, err := os.ReadFile(filepath.Join("..", "codestream", "testdata", "jxl", "64x40.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jxlFrames := func(n int) [][]byte {
+		out := make([][]byte, n)
+		for i := range out {
+			out[i] = jxl
+		}
+		return out
+	}
 	jpegFrames := func(n, w, h, seed int) [][]byte {
 		var out [][]byte
 		for i := 0; i < n; i++ {
@@ -56,6 +72,14 @@ func TestFuzzSeeds(t *testing.T) {
 				photometric: "RGB", dimOrg: "TILED_FULL", frames: rgbFrames(1, 32, 16, 3)}),
 			seedInstance(seedSpec{ts: explicitLE, kind: "OVERVIEW", sop: "1.8.3", total: [2]int{16, 8}, tile: [2]int{16, 8},
 				photometric: "RGB", frames: rgbFrames(1, 16, 8, 7)}),
+		}},
+		{"jxl", [3][]byte{
+			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.7.1", total: [2]int{128, 80}, tile: [2]int{64, 40},
+				photometric: "RGB", dimOrg: "TILED_FULL", frames: jxlFrames(4)}),
+			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.7.2", total: [2]int{64, 40}, tile: [2]int{64, 40},
+				photometric: "RGB", dimOrg: "TILED_FULL", frames: jxlFrames(1)}),
+			seedInstance(seedSpec{ts: jxlTS, kind: "THUMBNAIL", sop: "1.7.3", total: [2]int{64, 40}, tile: [2]int{64, 40},
+				photometric: "RGB", frames: jxlFrames(1)}),
 		}},
 	} {
 		for i, b := range s.files {

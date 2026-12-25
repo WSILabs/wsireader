@@ -30,7 +30,8 @@ type decodedTiler interface {
 // Requires that a decoder for the level's Compression is registered.
 // Blank-import github.com/wsilabs/wsireader/decoder/all or the
 // specific codec subpackage (e.g., decoder/jpeg) to enable. Returns
-// ErrCodecNotRegistered (wrapped with the compression name) if not.
+// ErrCodecNotRegistered (wrapped with the compression name) if not, and
+// ErrUnsupportedCompression for a level of CompressionUnknown.
 //
 // v0.27 fast-path dispatch: when s.r implements decodedTiler and the
 // fast path succeeds, returns its output directly. ErrUnsupported from
@@ -67,8 +68,7 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return nil, err
 	}
-	tag := CompressionToTIFFTag(lvl.Compression)
-	pool, err := s.decoderFor(tag)
+	pool, err := s.levelDecoder(lvl)
 	if err != nil {
 		return nil, err
 	}
@@ -154,8 +154,9 @@ func undoPredictor(img *decoder.Image, lvl Level) error {
 // what the header declares before it decodes anything, and OpenJPEG does
 // so even into a caller's Dst. A fuzzed 726-byte JPEG tile of a legacy BIF
 // level with 32×40 tiles declared 18464×184 (10 MB per decode), and JPEG
-// allows 65535×65535 (13 GB). JPEG and JPEG 2000 / HTJ2K headers are read;
-// other codecs are decoded unchecked.
+// allows 65535×65535 (13 GB). JPEG, PNG, JPEG 2000 / HTJ2K and JPEG XL
+// headers are read (a 2 KB JPEG XL frame can declare 4096×4096, #155);
+// WebP and AVIF tiles are decoded unchecked.
 func checkTileCodestream(lvl Level, level, tx, ty int, data []byte) error {
 	w, h, ok, err := codestream.Size(tileCodec(lvl.Compression), data)
 	if err != nil {
@@ -179,6 +180,8 @@ func tileCodec(c Compression) codestream.Codec {
 		return codestream.PNG
 	case CompressionJP2K, CompressionHTJ2K:
 		return codestream.J2K
+	case CompressionJPEGXL:
+		return codestream.JXL
 	}
 	return codestream.Unknown
 }
@@ -247,8 +250,7 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return err
 	}
-	tag := CompressionToTIFFTag(lvl.Compression)
-	pool, err := s.decoderFor(tag)
+	pool, err := s.levelDecoder(lvl)
 	if err != nil {
 		return err
 	}
