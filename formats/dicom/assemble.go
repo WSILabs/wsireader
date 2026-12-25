@@ -114,7 +114,7 @@ func associatedIntact(insts []idicom.Instance, open instanceOpener) bool {
 		default:
 			continue
 		}
-		if associatedCompression(in.TransferSyntax) != wsireader.CompressionJPEG {
+		if compressionForSyntax(in.TransferSyntax) != wsireader.CompressionJPEG {
 			continue
 		}
 		src, closeFn, err := open(in.Path)

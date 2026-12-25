@@ -166,7 +166,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		out = append(out, &associatedImage{
 			typ:         typ,
 			size:        size,
-			compression: associatedCompression(a.inst.TransferSyntax),
+			compression: compressionForSyntax(a.inst.TransferSyntax),
 			data:        frame,
 			samples:     a.inst.SamplesPerPixel,
 			photometric: a.inst.Photometric,
@@ -207,43 +207,35 @@ func associatedSize(in idicom.Instance) (wsireader.Size, string) {
 		tpm.W, tpm.H, frame.W, frame.H)
 }
 
-// compressionForSyntax maps a DICOM Transfer Syntax UID to wsireader.Compression.
-// A syntax it doesn't know maps to JPEG, best-effort, for pyramid levels;
-// associated images use associatedCompression instead.
+// compressionForSyntax maps a DICOM Transfer Syntax UID to the
+// wsireader.Compression of a level's or associated image's frames:
+// CompressionUnknown for a syntax wsireader doesn't know (RLE, Deflated
+// Image Frame, ...). Such frames still read raw, but decoding them fails,
+// and Validate's JPEG marker walk (#88) skips them. Levels used to guess
+// JPEG for any unknown syntax, which misread JPEG XL (#155).
 func compressionForSyntax(ts string) wsireader.Compression {
-	if c, ok := syntaxCompression(ts); ok {
-		return c
-	}
-	return wsireader.CompressionJPEG // best-effort; all v1 fixture associated images are JPEG
-}
-
-// associatedCompression is a label's, overview's or thumbnail's
-// compression: CompressionUnknown for a transfer syntax wsireader doesn't
-// know (RLE, JPEG XL, Deflated Image Frame, ...), so Validate's JPEG
-// marker walk (#88) doesn't report such an image as damaged.
-func associatedCompression(ts string) wsireader.Compression {
-	c, _ := syntaxCompression(ts)
-	return c
-}
-
-// syntaxCompression maps the transfer syntaxes wsireader knows; ok is false
-// (and the compression CompressionUnknown) for any other.
-func syntaxCompression(ts string) (wsireader.Compression, bool) {
 	switch ts {
 	case "1.2.840.10008.1.2.1", "1.2.840.10008.1.2": // Explicit/Implicit VR Little Endian (uncompressed)
-		return wsireader.CompressionNone, true
+		return wsireader.CompressionNone
 	case "1.2.840.10008.1.2.4.90", // JPEG 2000 Image Compression (Lossless Only)
 		"1.2.840.10008.1.2.4.91": // JPEG 2000 Image Compression
-		return wsireader.CompressionJP2K, true
+		return wsireader.CompressionJP2K
 	case "1.2.840.10008.1.2.4.201", // HTJ2K (Lossless Only)
 		"1.2.840.10008.1.2.4.202", // HTJ2K with RPCL Options (Lossless Only)
 		"1.2.840.10008.1.2.4.203": // HTJ2K
-		return wsireader.CompressionHTJ2K, true
+		return wsireader.CompressionHTJ2K
+	case "1.2.840.10008.1.2.4.110", // JPEG XL Lossless
+		"1.2.840.10008.1.2.4.111", // JPEG XL JPEG Recompression
+		"1.2.840.10008.1.2.4.112": // JPEG XL
+		// One frame per fragment (PS3.5 A.4.12), a bare codestream or a
+		// container: the decoder takes either. A .111 frame carries the
+		// JPEG reconstruction data and decodes to pixels like any other.
+		return wsireader.CompressionJPEGXL
 	}
 	if jpegSyntax(ts) {
-		return wsireader.CompressionJPEG, true
+		return wsireader.CompressionJPEG
 	}
-	return wsireader.CompressionUnknown, false
+	return wsireader.CompressionUnknown
 }
 
 // jpegSyntax reports whether ts is one of the JPEG transfer syntaxes:

@@ -30,7 +30,8 @@ type decodedTiler interface {
 // Requires that a decoder for the level's Compression is registered.
 // Blank-import github.com/wsilabs/wsireader/decoder/all or the
 // specific codec subpackage (e.g., decoder/jpeg) to enable. Returns
-// ErrCodecNotRegistered (wrapped with the compression name) if not.
+// ErrCodecNotRegistered (wrapped with the compression name) if not, and
+// ErrUnsupportedCompression for a level of CompressionUnknown.
 //
 // v0.27 fast-path dispatch: when s.r implements decodedTiler and the
 // fast path succeeds, returns its output directly. ErrUnsupported from
@@ -67,8 +68,7 @@ func (s *Slide) imageDecodedTile(image, level, tx, ty int, opts ...DecodeOption)
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return nil, err
 	}
-	tag := CompressionToTIFFTag(lvl.Compression)
-	pool, err := s.decoderFor(tag)
+	pool, err := s.levelDecoder(lvl, level)
 	if err != nil {
 		return nil, err
 	}
@@ -247,8 +247,7 @@ func (s *Slide) imageDecodedTileInto(image, level, tx, ty int, dst *decoder.Imag
 	if err := checkTileCodestream(lvl, level, tx, ty, compressed); err != nil {
 		return err
 	}
-	tag := CompressionToTIFFTag(lvl.Compression)
-	pool, err := s.decoderFor(tag)
+	pool, err := s.levelDecoder(lvl, level)
 	if err != nil {
 		return err
 	}

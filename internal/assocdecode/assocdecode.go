@@ -52,6 +52,12 @@ func ViaCodec(comp wsireader.Compression, data []byte, size wsireader.Size, opts
 	case wsireader.CompressionBMP:
 		return decodeBMP(data, opts)
 	}
+	if comp == wsireader.CompressionUnknown {
+		// No codec import would decode it (a DICOM transfer syntax
+		// wsireader doesn't know, say), so not ErrCodecUnavailable, which
+		// means this build lacks a codec.
+		return nil, fmt.Errorf("assocdecode: %w: the reader doesn't know how the image is compressed", wsireader.ErrUnsupportedCompression)
+	}
 	tag := wsireader.CompressionToTIFFTag(comp)
 	fac, ok := decoder.GetByCompressionTag(tag)
 	if !ok {

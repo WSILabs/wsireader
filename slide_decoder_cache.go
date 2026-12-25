@@ -21,6 +21,18 @@ func decoderPoolCapacity() int {
 	return n
 }
 
+// levelDecoder returns the decoder pool for lvl's tiles (decoderFor). A
+// level whose compression its reader doesn't know (CompressionUnknown,
+// such as a DICOM transfer syntax wsireader doesn't decode) fails with
+// ErrUnsupportedCompression: no codec import would make it decode.
+func (s *Slide) levelDecoder(lvl Level, level int) (*decoderhandle.Pool, error) {
+	if lvl.Compression == CompressionUnknown {
+		return nil, fmt.Errorf("wsireader: level %d: %w: the reader doesn't know how its tiles are compressed",
+			level, ErrUnsupportedCompression)
+	}
+	return s.decoderFor(CompressionToTIFFTag(lvl.Compression))
+}
+
 // decoderFor returns (and lazily creates) the decoder pool for the
 // given TIFF compression tag. Pools are cached on the Slide; each is
 // torn down by Slide.Close.

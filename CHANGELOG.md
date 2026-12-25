@@ -15,6 +15,29 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **DICOM JPEG XL transfer syntaxes were read as JPEG** (#155). A level in
+  JPEG XL Lossless (`1.2.840.10008.1.2.4.110`), JPEG XL JPEG Recompression
+  (`.111`) or JPEG XL (`.112`) was reported as `CompressionJPEG`, and its
+  tiles failed to decode. They are now `CompressionJPEGXL` and decode
+  through libjxl, on levels and associated images alike; a frame may be a
+  bare codestream or a container, and a `.111` frame decodes to pixels like
+  any other. Tested on samples wsitools made for this (WSILabs/wsitools#185):
+  one 3DHISTECH-1 area in each syntax. Against the JPEG series they came
+  from, `.110` decodes exactly, `.111` within 3 (libjxl decodes the JPEG's
+  coefficients with its own transform, not libjpeg-turbo's), and lossy
+  `.112` within 22.
+- **A transfer syntax wsireader doesn't know is no longer guessed to be
+  JPEG** (#155). A level in RLE, Deflated Image Frame or any other syntax
+  without a decoder reports `CompressionUnknown`, as associated images
+  already did: its raw tiles read, and decoding it fails with
+  `ErrUnsupportedCompression`. Decoding a level or associated image of
+  `CompressionUnknown` used to fail with `ErrCodecNotRegistered` or
+  `decoder.ErrCodecUnavailable`, which suggested a missing codec import or
+  build tag. None of the local DICOM samples (about 970 files) uses such a
+  syntax.
+
 ## [0.95.0] — 2026-12-24
 
 ### Added

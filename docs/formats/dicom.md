@@ -34,6 +34,8 @@ associated image.
 | JPEG Baseline levels | ✅ | libjpeg-turbo decode via the existing decoder pool |
 | JPEG 2000 levels (`.90` / `.91`) | ✅ | OpenJPEG decode; frame extraction is codec-agnostic (raw J2K codestream), only the transfer-syntax → `CompressionJP2K` mapping was needed. Color verified within 1 LSB vs the original JPEG via a lossless `gdcmconv --j2k` transcode |
 | HTJ2K levels (`.201` / `.202` / `.203`) | ✅ | openjph decode. `github.com/WSILabs/dicom` recognizes the HTJ2K transfer syntaxes directly, so the cold-path parse is a plain `ParseFile`. (Upstream `suyashkumar/dicom` v1.1.0 didn't know them and SIGSEGV'd on the nil byte order, so `internal/dicom` used to substitute a `.91` proxy UID in the meta header; that workaround was retired when we moved to the fork.) Color verified within 5 LSB vs the original JPEG (ojph_compress + pydicom lossless transcode). Subject to the `nohtj2k` build tag |
+| JPEG XL levels and associated images (`.110` Lossless / `.111` JPEG Recompression / `.112`) (#155) | ✅ | `CompressionJPEGXL`, libjxl decode. Each frame is one fragment (PS3.5 A.4.12), a bare codestream or a container; a `.111` frame's JPEG reconstruction data is ignored and the frame decodes to pixels. Photometric Interpretation isn't used: the JPEG XL stream says how to decode it (PS3.5 8.2.15). Before #155 these levels were reported and decoded as JPEG. Verified on `formats/dicom/testdata/jxl` (one 3DHISTECH-1 area in each syntax, from wsitools and dcmjs): `.110` exact against the JPEG series it was made from, `.111` within 3 (libjxl's own DCT math, not libjpeg-turbo's), lossy `.112` within 22. Subject to the `nojxl` build tag |
+| Transfer syntaxes wsireader doesn't know (RLE, Deflated Image Frame, JPEG 2000 Part 2, ...) | raw only | `CompressionUnknown`: the series opens and raw tiles read, but decoding fails with `ErrUnsupportedCompression`. Levels used to be guessed as JPEG (#155) |
 | Uncompressed associated images | ✅ | `decoder/none` raw passthrough; Leica GT450 label |
 | JPEG associated images | ✅ | label / overview / thumbnail per `ImageType` tokens |
 | Navigation (`Default()`, `Pyramid` → `Plane` → `Level`) / `Metadata()` / tile reads via `Level.Tile` / `Level.DecodedTile` / `Level.ReadRegion` / `Plane.ScaledStrips` | ✅ | Standard wsireader interfaces |
@@ -51,7 +53,7 @@ associated image.
 | Capability | Status |
 |---|---|
 | Multi-fragment-per-frame pixel data | ❌ deferred; not present in fixture corpus |
-| JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`) and HTJ2K (`.201`–`.203`) now supported, JPEG-LS / RLE remain deferred |
+| JPEG-LS / RLE transfer syntaxes | ❌ deferred; JP2K (`.90`/`.91`), HTJ2K (`.201`–`.203`) and JPEG XL (`.110`–`.112`) now supported, JPEG-LS / RLE remain deferred. RLE opens raw only (above); JPEG-LS is reported as JPEG, which shares its marker structure, and doesn't decode. No sample has either |
 | Several optical paths in one instance; TILED_SPARSE Z-stacks (per-frame Z offsets); Z-stacks with channels; signed or partly stored (`BitsStored` < `BitsAllocated`) fluorescence samples | ❌ **refused** at open, naming what is missing: no sample has them |
 | VOLUME instance covering a different extent than level 0 | left out of the pyramid (v0.73), `Validate` warns `inconsistent-pyramid`. IDC tcga_hnsc: a 144×54 VOLUME instance imaging 1.02×0.38 mm beside a 2040×1536 level 0 imaging 1.02×0.77 mm; wsidicom leaves it out too |
 | DICOMweb / PACS network fetch | ❌ permanent YAGNI for this library |

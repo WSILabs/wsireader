@@ -1,0 +1,261 @@
+package dicom_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/decoder"
+	_ "github.com/wsilabs/wsireader/decoder/all"
+	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/internal/testutil"
+)
+
+// jxlSeries are the series in testdata/jxl: one 3DHISTECH-1 area in each
+// JPEG XL transfer syntax, made by wsitools and dcmjs from the JPEG series
+// (testdata/jxl/PROVENANCE.md). Every series has 128 × 96 frames, a
+// 300 × 200 level (3 × 3 frames, the edge frames padded), a 150 × 100 level
+// (2 × 2) and a thumbnail.
+var jxlSeries = []struct {
+	dir         string
+	level       wsireader.Compression // the levels' compression
+	thumb       wsireader.Compression // the thumbnail's
+	frame       []byte                // how every level frame starts
+	maxDiff     int                   // largest channel difference from jpeg/, decoded
+	meanDiffMax float64               // largest mean channel difference from jpeg/
+}{
+	{"jpeg", wsireader.CompressionJPEG, wsireader.CompressionJPEG, jpegSOI, 0, 0},
+	// .111: each JPEG frame recompressed with its reconstruction data, in a
+	// container. libjxl decodes the DCT coefficients with its own, more
+	// precise transform and upsampling than libjpeg-turbo's: measured up to
+	// 3 apart, mean 0.51 (libjxl 0.12, vcpkg).
+	{"jxl-jpeg", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlContainer, 4, 0.75},
+	// .110: the decoded JPEG pixels, lossless, as a bare codestream: exact.
+	{"jxl-lossless", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 0, 0},
+	// .112, lossy (distance 1): measured up to 22, mean 1.32.
+	{"jxl", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 32, 2},
+	// .112 levels from wsitools' own encoder (measured up to 22, mean 1.58
+	// with the JPEG thumbnail); its DICOM writer copies only JPEG or JPEG
+	// 2000 associated images, so the thumbnail stays JPEG.
+	{"jxl-wsitools", wsireader.CompressionJPEGXL, wsireader.CompressionJPEG, jxlCodestream, 32, 2},
+}
+
+var (
+	jpegSOI       = []byte{0xFF, 0xD8, 0xFF}
+	jxlCodestream = []byte{0xFF, 0x0A}
+	jxlContainer  = []byte{0, 0, 0, 0x0C, 'J', 'X', 'L', ' ', 0x0D, 0x0A, 0x87, 0x0A}
+)
+
+func openJXLSeries(t *testing.T, dir string) *wsireader.Slide {
+	t.Helper()
+	s, err := wsireader.OpenFile(filepath.Join("testdata", "jxl", dir))
+	if err != nil {
+		t.Fatalf("open %s: %v", dir, err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func thumbnailOf(t *testing.T, s *wsireader.Slide) wsireader.AssociatedImage {
+	t.Helper()
+	for _, a := range s.AssociatedImages() {
+		if a.Type() == wsireader.AssociatedThumbnail {
+			return a
+		}
+	}
+	t.Fatal("no thumbnail")
+	return nil
+}
+
+// TestJPEGXLSyntaxes: each JPEG XL transfer syntax (.110, .111, .112) is
+// reported as JPEG XL, on levels and associated images alike, and the raw
+// tiles are the stored frames (#155). They used to be reported as JPEG.
+func TestJPEGXLSyntaxes(t *testing.T) {
+	for _, c := range jxlSeries {
+		t.Run(c.dir, func(t *testing.T) {
+			s := openJXLSeries(t, c.dir)
+			levels := s.Default().Levels
+			if len(levels) != 2 {
+				t.Fatalf("%d levels, want 2", len(levels))
+			}
+			for i, want := range []struct{ size, grid wsireader.Size }{
+				{wsireader.Size{W: 300, H: 200}, wsireader.Size{W: 3, H: 3}},
+				{wsireader.Size{W: 150, H: 100}, wsireader.Size{W: 2, H: 2}},
+			} {
+				l := levels[i]
+				if l.Compression != c.level {
+					t.Errorf("level %d compression = %v, want %v", i, l.Compression, c.level)
+				}
+				if l.Size != want.size || l.Grid != want.grid || l.TileSize != (wsireader.Size{W: 128, H: 96}) {
+					t.Errorf("level %d: size %v grid %v tile %v, want %v, %v, 128×96", i, l.Size, l.Grid, l.TileSize, want.size, want.grid)
+				}
+				for ty := 0; ty < want.grid.H; ty++ {
+					for tx := 0; tx < want.grid.W; tx++ {
+						raw, err := mustLevel(t, s, i).Tile(tx, ty)
+						if err != nil {
+							t.Fatalf("level %d tile (%d,%d): %v", i, tx, ty, err)
+						}
+						if !bytes.HasPrefix(raw, c.frame) {
+							t.Errorf("level %d tile (%d,%d) starts % x, want % x", i, tx, ty, raw[:min(len(raw), len(c.frame))], c.frame)
+						}
+					}
+				}
+			}
+			if got := thumbnailOf(t, s).Compression(); got != c.thumb {
+				t.Errorf("thumbnail compression = %v, want %v", got, c.thumb)
+			}
+		})
+	}
+}
+
+// TestJPEGXLDecode: every tile and thumbnail of each JPEG XL series decodes,
+// to the pixels of the JPEG series it was made from. The lossless (.110)
+// series must match exactly; the others within what each was measured at.
+func TestJPEGXLDecode(t *testing.T) {
+	ref := openJXLSeries(t, "jpeg")
+	for _, c := range jxlSeries[1:] {
+		t.Run(c.dir, func(t *testing.T) {
+			s := openJXLSeries(t, c.dir)
+			var max int
+			var sum, n float64
+			add := func(what string, got, want *decoder.Image) {
+				t.Helper()
+				if got.Width != want.Width || got.Height != want.Height || got.Format != want.Format {
+					t.Fatalf("%s: %d×%d %v, want %d×%d %v", what, got.Width, got.Height, got.Format, want.Width, want.Height, want.Format)
+				}
+				m, s, k := imageDiff(got, want)
+				if m > max {
+					max = m
+				}
+				sum += s
+				n += k
+			}
+			for i, l := range s.Default().Levels {
+				for ty := 0; ty < l.Grid.H; ty++ {
+					for tx := 0; tx < l.Grid.W; tx++ {
+						got, err := mustLevel(t, s, i).DecodedTile(tx, ty)
+						testutil.SkipIfNoDecode(t, err)
+						if err != nil {
+							t.Fatalf("level %d tile (%d,%d): %v", i, tx, ty, err)
+						}
+						want, err := mustLevel(t, ref, i).DecodedTile(tx, ty)
+						if err != nil {
+							t.Fatalf("jpeg level %d tile (%d,%d): %v", i, tx, ty, err)
+						}
+						add("tile", got, want)
+					}
+				}
+				// A region across every frame, edges included, goes through
+				// the same decoder.
+				r := wsireader.Region{Size: l.Size}
+				got, err := mustLevel(t, s, i).ReadRegion(r)
+				if err != nil {
+					t.Fatalf("level %d region: %v", i, err)
+				}
+				want, err := mustLevel(t, ref, i).ReadRegion(r)
+				if err != nil {
+					t.Fatalf("jpeg level %d region: %v", i, err)
+				}
+				add("region", got, want)
+			}
+			got, err := s.DecodeAssociated(thumbnailOf(t, s))
+			if err != nil {
+				t.Fatalf("thumbnail: %v", err)
+			}
+			want, err := ref.DecodeAssociated(thumbnailOf(t, ref))
+			if err != nil {
+				t.Fatalf("jpeg thumbnail: %v", err)
+			}
+			add("thumbnail", got, want)
+			mean := sum / n
+			t.Logf("max %d, mean %.3f", max, mean)
+			if max > c.maxDiff || mean > c.meanDiffMax {
+				t.Errorf("decoded pixels differ from jpeg/ by up to %d (mean %.3f), want at most %d (mean %.3f)", max, mean, c.maxDiff, c.meanDiffMax)
+			}
+		})
+	}
+}
+
+// imageDiff returns the largest channel difference between a and b (same
+// size and format), their sum, and the number of channel values compared.
+func imageDiff(a, b *decoder.Image) (max int, sum, n float64) {
+	row := a.Width * a.Format.BytesPerPixel()
+	for y := 0; y < a.Height; y++ {
+		pa := a.Pix[y*a.Stride : y*a.Stride+row]
+		pb := b.Pix[y*b.Stride : y*b.Stride+row]
+		for i := range pa {
+			d := int(pa[i]) - int(pb[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > max {
+				max = d
+			}
+			sum += float64(d)
+		}
+		n += float64(row)
+	}
+	return max, sum, n
+}
+
+// TestUnknownTransferSyntax: a series in a transfer syntax wsireader doesn't
+// know opens with CompressionUnknown rather than a guess of JPEG (#155). Its
+// raw tiles are the stored frames, and decoding fails with
+// ErrUnsupportedCompression. The JPEG series is relabeled JPEG 2000 Part 2
+// Multi-component Lossless (.92), a real syntax wsireader doesn't decode.
+func TestUnknownTransferSyntax(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join("testdata", "jxl", "jpeg")
+	ents, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, repl := []byte("1.2.840.10008.1.2.4.50"), []byte("1.2.840.10008.1.2.4.92")
+		if bytes.Count(b, old) != 1 {
+			t.Fatalf("%s: %d copies of the transfer syntax UID, want 1", e.Name(), bytes.Count(b, old))
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), bytes.Replace(b, old, repl, 1), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := wsireader.OpenFile(dir)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+	ref := openJXLSeries(t, "jpeg")
+	for i, l := range s.Default().Levels {
+		if l.Compression != wsireader.CompressionUnknown {
+			t.Errorf("level %d compression = %v, want unknown", i, l.Compression)
+		}
+		raw, err := mustLevel(t, s, i).Tile(0, 0)
+		if err != nil {
+			t.Fatalf("level %d tile: %v", i, err)
+		}
+		want, err := mustLevel(t, ref, i).Tile(0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(raw, want) {
+			t.Errorf("level %d tile (0,0) isn't the stored frame", i)
+		}
+		if _, err := mustLevel(t, s, i).DecodedTile(0, 0); !errors.Is(err, wsireader.ErrUnsupportedCompression) {
+			t.Errorf("level %d DecodedTile error = %v, want ErrUnsupportedCompression", i, err)
+		}
+	}
+	thumb := thumbnailOf(t, s)
+	if got := thumb.Compression(); got != wsireader.CompressionUnknown {
+		t.Errorf("thumbnail compression = %v, want unknown", got)
+	}
+	if _, err := s.DecodeAssociated(thumb); !errors.Is(err, wsireader.ErrUnsupportedCompression) {
+		t.Errorf("thumbnail decode error = %v, want ErrUnsupportedCompression", err)
+	}
+}
