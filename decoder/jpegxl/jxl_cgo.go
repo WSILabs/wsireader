@@ -437,6 +437,10 @@ func decode(src []byte, format decoder.PixelFormat, dst *decoder.Image, wantW, w
 	pix := unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), w*h*channels)
 
 	if dst != nil {
+		if dst.Width != w || dst.Height != h || len(dst.Pix) < len(pix) {
+			return nil, st, fmt.Errorf("decoder/jpegxl: dst %dx%d != decoded %dx%d: %w",
+				dst.Width, dst.Height, w, h, decoder.ErrDestinationSize)
+		}
 		copy(dst.Pix[:len(pix)], pix)
 		return dst, st, nil
 	}
