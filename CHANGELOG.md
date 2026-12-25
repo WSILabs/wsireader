@@ -28,6 +28,18 @@ is archived.
   from, `.110` decodes exactly, `.111` within 3 (libjxl decodes the JPEG's
   coefficients with its own transform, not libjpeg-turbo's), and lossy
   `.112` within 22.
+- **JPEG XL tiles and associated images are bounded by their header**
+  (#155), as JPEG, PNG and JPEG 2000 ones are (#137, #142). libjxl
+  allocates the size a JPEG XL header declares before decoding: a
+  2,361-byte frame declaring 4096 × 4096 decoded to 50 MB, and a header can
+  declare 2^31 × 2^30. A tile whose header declares more than twice its
+  level's tile size per side is now `ErrCorruptTile`, and an associated
+  image past its declared size `decoder.ErrDestinationSize`, before
+  decoding. This was already reachable through generic-TIFF JPEG XL tiles;
+  the DICOM fix above made it reachable from DICOM, whose JPEG XL frames
+  used to fail the JPEG header check. On the local samples every JPEG XL
+  header (1,161 tiles and images) reads as libjxl's decoded size and fits
+  its tile. WebP and AVIF headers are still unchecked.
 - **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
   to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
   syntax without a decoder reports `CompressionUnknown`, as associated
