@@ -204,11 +204,19 @@ func imageDiff(a, b *decoder.Image) (max int, sum, n float64) {
 }
 
 // TestUnknownTransferSyntax: a series in a transfer syntax wsireader doesn't
-// know opens with CompressionUnknown rather than a guess of JPEG (#155). Its
-// raw tiles are the stored frames, and decoding fails with
-// ErrUnsupportedCompression. The JPEG series is relabeled JPEG 2000 Part 2
-// Multi-component Lossless (.92), a real syntax wsireader doesn't decode.
+// decode opens with CompressionUnknown rather than a guess of JPEG (#155).
+// Its raw tiles are the stored frames, and decoding fails with
+// ErrUnsupportedCompression. The JPEG series is relabeled as two real
+// syntaxes of the same length: JPEG 2000 Part 2 Multi-component Lossless
+// (.92) and JPEG-LS Lossless (.80), which shares JPEG's marker structure but
+// isn't JPEG.
 func TestUnknownTransferSyntax(t *testing.T) {
+	for _, ts := range []string{"1.2.840.10008.1.2.4.92", "1.2.840.10008.1.2.4.80"} {
+		t.Run(ts, func(t *testing.T) { testUnknownTransferSyntax(t, ts) })
+	}
+}
+
+func testUnknownTransferSyntax(t *testing.T, ts string) {
 	dir := t.TempDir()
 	src := filepath.Join("testdata", "jxl", "jpeg")
 	ents, err := os.ReadDir(src)
@@ -220,9 +228,9 @@ func TestUnknownTransferSyntax(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old, repl := []byte("1.2.840.10008.1.2.4.50"), []byte("1.2.840.10008.1.2.4.92")
-		if bytes.Count(b, old) != 1 {
-			t.Fatalf("%s: %d copies of the transfer syntax UID, want 1", e.Name(), bytes.Count(b, old))
+		old, repl := []byte("1.2.840.10008.1.2.4.50"), []byte(ts)
+		if bytes.Count(b, old) != 1 || len(repl) != len(old) {
+			t.Fatalf("%s: %d copies of the transfer syntax UID, want 1 of the same length", e.Name(), bytes.Count(b, old))
 		}
 		if err := os.WriteFile(filepath.Join(dir, e.Name()), bytes.Replace(b, old, repl, 1), 0o644); err != nil {
 			t.Fatal(err)

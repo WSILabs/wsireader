@@ -240,15 +240,16 @@ func compressionForSyntax(ts string) wsireader.Compression {
 	return wsireader.CompressionUnknown
 }
 
-// jpegSyntax reports whether ts is one of the JPEG transfer syntaxes:
-// the ITU-T T.81 processes (1.2.840.10008.1.2.4.50 Baseline through .66,
-// the retired ones included, and .70, lossless first-order prediction)
-// and JPEG-LS (.80, .81). They share the marker structure
-// jpeg.CheckStructure walks.
+// jpegSyntax reports whether ts is one of the JPEG transfer syntaxes: the
+// ITU-T T.81 processes (1.2.840.10008.1.2.4.50 Baseline through .66, the
+// retired ones included, and .70, lossless first-order prediction).
+// JPEG-LS (.80, .81) is a different codec (ITU-T T.87) that libjpeg-turbo
+// doesn't decode, so it isn't one, though it shares the marker structure:
+// it used to be reported as JPEG (#155).
 func jpegSyntax(ts string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(ts, "1.2.840.10008.1.2.4."))
 	if err != nil || !strings.HasPrefix(ts, "1.2.840.10008.1.2.4.") {
 		return false
 	}
-	return n >= 50 && n <= 66 || n == 70 || n == 80 || n == 81
+	return n >= 50 && n <= 66 || n == 70
 }

@@ -116,12 +116,12 @@ func TestAssociatedSwappedTotalPixelMatrix(t *testing.T) {
 // (#88) and nothing decodes it as JPEG (#155). Levels used to guess JPEG.
 func TestCompressionForSyntax(t *testing.T) {
 	for ts, want := range map[string]wsireader.Compression{
-		"1.2.840.10008.1.2.4.50":  wsireader.CompressionJPEG, // Baseline
-		"1.2.840.10008.1.2.4.51":  wsireader.CompressionJPEG, // Extended
-		"1.2.840.10008.1.2.4.57":  wsireader.CompressionJPEG, // Lossless
-		"1.2.840.10008.1.2.4.70":  wsireader.CompressionJPEG, // Lossless, first-order prediction
-		"1.2.840.10008.1.2.4.80":  wsireader.CompressionJPEG, // JPEG-LS
-		"1.2.840.10008.1.2.4.81":  wsireader.CompressionJPEG, // JPEG-LS near-lossless
+		"1.2.840.10008.1.2.4.50":  wsireader.CompressionJPEG,    // Baseline
+		"1.2.840.10008.1.2.4.51":  wsireader.CompressionJPEG,    // Extended
+		"1.2.840.10008.1.2.4.57":  wsireader.CompressionJPEG,    // Lossless
+		"1.2.840.10008.1.2.4.70":  wsireader.CompressionJPEG,    // Lossless, first-order prediction
+		"1.2.840.10008.1.2.4.80":  wsireader.CompressionUnknown, // JPEG-LS, not JPEG (#155)
+		"1.2.840.10008.1.2.4.81":  wsireader.CompressionUnknown, // JPEG-LS near-lossless
 		"1.2.840.10008.1.2.4.90":  wsireader.CompressionJP2K,
 		"1.2.840.10008.1.2.4.203": wsireader.CompressionHTJ2K,
 		"1.2.840.10008.1.2.4.110": wsireader.CompressionJPEGXL, // JPEG XL Lossless

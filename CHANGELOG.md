@@ -29,12 +29,15 @@ is archived.
   coefficients with its own transform, not libjpeg-turbo's), and lossy
   `.112` within 22.
 - **A DICOM transfer syntax wsireader doesn't decode is no longer guessed
-  to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other syntax
-  without a decoder reports `CompressionUnknown`, as associated images
-  already did: its raw tiles read, and decoding it fails. None of the
-  local DICOM samples (about 970 files) uses such a syntax. A syntax the
-  DICOM parser doesn't know at all (Deflated Image Frame, Encapsulated
-  Uncompressed) is still skipped at open, as before.
+  to be JPEG** (#155). A level in RLE, JPEG 2000 Part 2 or any other
+  syntax without a decoder reports `CompressionUnknown`, as associated
+  images already did: its raw tiles read, and decoding it fails. JPEG-LS
+  (`.80`, `.81`) is now one of them, on levels and associated images: it
+  shares JPEG's markers but is a different codec, which libjpeg-turbo
+  doesn't decode. None of the local DICOM samples (about 970 files) uses
+  such a syntax. A syntax the DICOM parser doesn't know at all (Deflated
+  Image Frame, Encapsulated Uncompressed) is still skipped at open, as
+  before.
 - **Decoding a level or associated image of `CompressionUnknown` fails
   with `ErrUnsupportedCompression`**, in every reader (DICOM, bare DZI and
   SZI with an unrecognized tile format, and TIFF readers with an unknown
