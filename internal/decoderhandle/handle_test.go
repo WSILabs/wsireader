@@ -214,3 +214,45 @@ func TestPoolFactoryReturnsNil(t *testing.T) {
 		t.Fatalf("got %v; want ErrFactoryReturnedNil", err)
 	}
 }
+
+// TestPoolReturnRacesClose: Returns running while Close runs. Return used
+// to check closed, unlock, then send on items, so a Close in between closed
+// the channel and the send panicked (#157). Every member must end up
+// closed, whether Return or Close's drain closes it.
+func TestPoolReturnRacesClose(t *testing.T) {
+	const members = 8
+	for i := 0; i < 5000; i++ {
+		p := decoderhandle.New(&fakeFactory{}, members)
+		ds := make([]decoder.Decoder, members)
+		for j := range ds {
+			d, err := p.Borrow()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds[j] = d
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for _, d := range ds {
+			wg.Add(1)
+			go func(d decoder.Decoder) {
+				defer wg.Done()
+				<-start
+				p.Return(d)
+			}(d)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			p.Close()
+		}()
+		close(start)
+		wg.Wait()
+		for j, d := range ds {
+			if fd := d.(*fakeDecoder); !fd.closed {
+				t.Fatalf("round %d: member %d not closed", i, j)
+			}
+		}
+	}
+}

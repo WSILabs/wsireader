@@ -59,7 +59,8 @@ func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...Dec
 // ScaledStrips returns a scaled-strip iterator over this plane's L0
 // rectangle: horizontal strips of stripHeight rows of src scaled to out,
 // in the plane's native format (Format). See StripIterator for the
-// iteration API; the caller must Close the returned iterator.
+// iteration API; the caller must Close the returned iterator, which
+// stops its decode workers. Slide.Close closes any iterator still open.
 func (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator {
 	return p.slide.imageScaledStrips(p.id, src, out, stripHeight, opts...)
 }

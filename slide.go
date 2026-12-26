@@ -73,6 +73,19 @@ type Slide struct {
 	handlesMu sync.Mutex
 	handles   map[uint16]*decoderhandle.Pool
 
+	// iters holds the strip iterators whose decode workers are running and
+	// that haven't been closed. Close closes them first, so no worker reads
+	// a tile after the reader closes (#157); once it has started, itersDone
+	// refuses new ones.
+	itersMu   sync.Mutex
+	iters     map[*StripIterator]struct{}
+	itersDone bool
+
+	// Close runs once; a concurrent Close waits for it and returns its
+	// error.
+	closeOnce sync.Once
+	closeErr  error
+
 	// v0.30: per-Slide read-path memory budget (bytes), resolved at
 	// Open from WithMemoryBudget / WSIREADER_READ_MEMORY_BUDGET /
 	// default. Read by newStripIterator to size the C1 tile cache.
@@ -371,16 +384,38 @@ func (s *Slide) Metadata() Metadata { return s.r.Metadata() }
 // slide has none.
 func (s *Slide) ICCProfile() []byte { return s.r.ICCProfile() }
 
-// Close releases resources held by the slide.
-// Close releases the Slide's resources: drains every cached decoder
-// pool, then delegates to the underlying reader (which closes the
-// mmap or file handle and tears down format-specific state).
+// Close releases the Slide's resources: closes every StripIterator not
+// yet closed, drains every cached decoder pool, then delegates to the
+// underlying reader (which closes the mmap or file handle and tears down
+// format-specific state).
 //
 // v0.27 contract: Close must not race with in-flight tile reads. v0.28
 // preserves that. A racing Borrow gets ErrClosed; a racing Decode
 // completes against an already-borrowed Decoder, then Return closes
-// it directly via the pool's closed-pool branch.
+// it directly via the pool's closed-pool branch. A strip iterator's
+// decode workers aren't the caller's reads, so Close stops them itself
+// and waits for them (#157): an iterator left open used to keep reading
+// tiles after the file was closed or unmapped. So Close returns only once
+// each worker has finished the tile it was decoding. The iterator's Next
+// then returns io.ErrClosedPipe, as does that of one made after Close.
+//
+// Close runs once: a second call, concurrent or later, waits for the
+// first and returns its error.
 func (s *Slide) Close() error {
+	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.closeErr
+}
+
+func (s *Slide) close() error {
+	s.itersMu.Lock()
+	iters := s.iters
+	s.iters = nil
+	s.itersDone = true
+	s.itersMu.Unlock()
+	for it := range iters {
+		it.Close()
+	}
+
 	s.handlesMu.Lock()
 	handles := s.handles
 	s.handles = nil
@@ -398,6 +433,28 @@ func (s *Slide) Close() error {
 		firstErr = err
 	}
 	return firstErr
+}
+
+// trackIterator records a strip iterator about to start its workers, for
+// Close, and reports false once Close has started; untrackIterator drops
+// it once it is closed.
+func (s *Slide) trackIterator(it *StripIterator) bool {
+	s.itersMu.Lock()
+	defer s.itersMu.Unlock()
+	if s.itersDone {
+		return false
+	}
+	if s.iters == nil {
+		s.iters = make(map[*StripIterator]struct{})
+	}
+	s.iters[it] = struct{}{}
+	return true
+}
+
+func (s *Slide) untrackIterator(it *StripIterator) {
+	s.itersMu.Lock()
+	defer s.itersMu.Unlock()
+	delete(s.iters, it)
 }
 
 // UnwrapReader returns the underlying format-specific reader.

@@ -102,6 +102,39 @@ is archived.
   `decoder.ErrCodecUnavailable`, which pointed at a missing codec import or
   build tag. The C API's code is unchanged (`WR_ERR_CODEC`); its header
   comment now says so.
+- **Closing a slide with a `StripIterator` still open could crash**
+  (#157). The iterator's decode workers kept reading tiles after
+  `Slide.Close` closed or unmapped the file: an access violation with the
+  default mmap backing.
+  - **The fix:** `Slide.Close` now closes every iterator still open first
+    and waits for its workers to finish the tile each is decoding. The
+    iterator's `Next` then returns `io.ErrClosedPipe`, as does that of an
+    iterator made after `Slide.Close`.
+  - **Repeated and concurrent closes:** `Slide.Close` runs once; a second
+    call, concurrent or later, waits for the first and returns its error.
+    `StripIterator.Close` also waits for the workers when another `Close`
+    is already running.
+  - **Found by** the no-cgo test suite run with the local samples, which
+    crashed in 4 of 6 runs on v0.95.0 and 5 of 6 on main: two tests
+    skipped before closing their iterator. They now close it on every
+    path.
+- **`StripIterator.Close` could hang** (#157, found by the independent
+  review; older than #157). It happened when the strip cache held no more
+  tiles than the decode queue (2 × workers): large tiles, a small
+  `WithMemoryBudget`, or many cores. After the cancel, the workers exited
+  while the lookahead kept queuing tile requests, until the cache held
+  only requests no worker would decode. The lookahead then waited forever
+  for room, and `Close` waited for the lookahead. `Close` now shuts the
+  cache down: nothing new is cached or waited for.
+- **The decoder pool could panic when a slide closed** (#157):
+  `send on closed channel` when a decode returned its decoder while
+  `Slide.Close` drained the pool. The return now happens under the pool's
+  lock.
+- **`ScaledStrips` could panic in its tile cache** (#159, a fuzz find).
+  The lookahead and `Next`, both waiting for room in a full cache, could
+  insert the same tile twice. That corrupted the cache, and a later
+  eviction dereferenced a missing entry. The cache now checks again for
+  the tile after every wait.
 
 ## [0.95.0] — 2026-12-24
 

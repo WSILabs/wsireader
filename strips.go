@@ -16,7 +16,7 @@ import (
 //
 // Internally manages parallel decode workers + a per-iterator tile
 // cache + lookahead pre-fetch. Caller must call Close on the
-// returned iterator.
+// returned iterator; Slide.Close closes any still open (#157).
 func (s *Slide) imageScaledStrips(
 	image int,
 	l0Rect Region,

@@ -36,6 +36,8 @@ type tileCache struct {
 	capacity int
 	entries  map[tileKey]*tileEntry
 	lru      *list.List // front = most recently used
+	waiting  int        // callers waiting in makeRoomLocked (tests)
+	shut     bool       // set by shutdown: nothing new is cached or waited for
 }
 
 func newTileCache(capacity int) *tileCache {
@@ -57,10 +59,9 @@ func newTileCache(capacity int) *tileCache {
 func (c *tileCache) reserve(k tileKey) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, exists := c.entries[k]; exists {
+	if c.makeRoomLocked(k) != nil || c.shut {
 		return false
 	}
-	c.evictLocked()
 	e := &tileEntry{ready: make(chan struct{})}
 	e.lruElem = c.lru.PushFront(k)
 	c.entries[k] = e
@@ -80,12 +81,14 @@ func (c *tileCache) reserve(k tileKey) bool {
 func (c *tileCache) reserveOrAcquire(k tileKey) (created bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, exists := c.entries[k]; exists {
+	if e := c.makeRoomLocked(k); e != nil {
 		e.refCount++
 		c.lru.MoveToFront(e.lruElem)
 		return false
 	}
-	c.evictLocked()
+	if c.shut {
+		return false // the caller's waitGet finds no entry
+	}
 	e := &tileEntry{ready: make(chan struct{}), refCount: 1}
 	e.lruElem = c.lru.PushFront(k)
 	c.entries[k] = e
@@ -98,7 +101,7 @@ func (c *tileCache) reserveOrAcquire(k tileKey) (created bool) {
 func (c *tileCache) put(k tileKey, img *decoder.Image, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if existing, ok := c.entries[k]; ok {
+	if existing := c.makeRoomLocked(k); existing != nil {
 		existing.img = img
 		existing.err = err
 		if existing.ready != nil {
@@ -109,7 +112,9 @@ func (c *tileCache) put(k tileKey, img *decoder.Image, err error) {
 		c.cond.Broadcast()
 		return
 	}
-	c.evictLocked()
+	if c.shut {
+		return
+	}
 	e := &tileEntry{img: img, err: err}
 	e.lruElem = c.lru.PushFront(k)
 	c.entries[k] = e
@@ -192,22 +197,37 @@ func (c *tileCache) release(k tileKey) {
 	}
 }
 
-// evictLocked tries to evict the LRU entry that is both unpinned
-// (refCount==0) and already produced (ready==nil). If none qualifies
-// (capacity full + all entries either pinned or still in-flight), it
-// blocks via cond until put() produces an in-flight entry or release()
-// drops a refCount, then retries.
+// makeRoomLocked makes room for a new entry at k, or returns k's entry
+// if there is one. While the cache is full it evicts the LRU entry that
+// is both unpinned (refCount==0) and already produced (ready==nil). If
+// none qualifies (capacity full + all entries either pinned or still
+// in-flight), it blocks via cond until put() produces an in-flight entry
+// or release() drops a refCount, then retries.
+//
+// Waiting releases c.mu, so another caller can insert k meanwhile; k is
+// checked again after every wait. Without that, two callers waiting to
+// insert the same key both inserted it: the second overwrote the map
+// entry and left the first's LRU element without one, and a later
+// eviction scan dereferenced the missing entry (#159).
 //
 // In-flight entries (ready!=nil) are NEVER evicted: a concurrent
 // waitGet() may already hold that entry's ready channel, and evicting
 // it would orphan the waiter forever (the producing put() creates a
 // fresh entry whose ready is a different channel). Skipping them is
-// safe for liveness because workers always produce reserved entries,
-// at which point they become evictable.
+// safe for liveness while workers run, because they produce reserved
+// entries, at which point they become evictable. Once the workers stop,
+// nothing would: so after shutdown it returns nil without making room
+// or waiting, and the caller must check c.shut before inserting.
 //
 // Caller must hold c.mu.
-func (c *tileCache) evictLocked() {
-	for len(c.entries) >= c.capacity {
+func (c *tileCache) makeRoomLocked(k tileKey) *tileEntry {
+	for {
+		if e, ok := c.entries[k]; ok {
+			return e
+		}
+		if len(c.entries) < c.capacity || c.shut {
+			return nil
+		}
 		// Scan LRU back-to-front for an unpinned, produced entry.
 		var victim *list.Element
 		for e := c.lru.Back(); e != nil; e = e.Prev() {
@@ -218,14 +238,27 @@ func (c *tileCache) evictLocked() {
 			}
 		}
 		if victim != nil {
-			k := victim.Value.(tileKey)
 			c.lru.Remove(victim)
-			delete(c.entries, k)
-			return
+			delete(c.entries, victim.Value.(tileKey))
+			continue
 		}
 		// All entries pinned or in-flight — wait for put()/release().
+		c.waiting++
 		c.cond.Wait()
+		c.waiting--
 	}
+}
+
+// shutdown stops the cache from caching or waiting for anything new and
+// wakes every caller waiting for room. StripIterator.Close calls it once
+// it has cancelled the workers: the lookahead could otherwise wait for
+// room in a cache full of requests no worker would decode, and Close
+// would wait for the lookahead forever.
+func (c *tileCache) shutdown() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.shut = true
+	c.cond.Broadcast()
 }
 
 // close marks the cache as closed and wakes all waiters. After
