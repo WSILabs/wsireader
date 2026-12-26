@@ -15,6 +15,20 @@ is archived.
 
 ## [Unreleased]
 
+### Changed
+
+- **Building with JPEG XL needs libjxl 0.11 or later.**
+  - **Why:** 0.11 is the oldest version CI builds and tests; Ubuntu's
+    package is 0.11.1, alongside 0.13.0 from Homebrew and vcpkg. Nothing
+    older had ever been built or tested here, including Ubuntu 24.04 LTS's
+    0.7.
+  - **What happens with an older one:** `decoder/jpegxl` now stops at
+    compile time with "decoder/jpegxl needs libjxl 0.11 or later; build
+    with -tags nojxl to leave JPEG XL out", instead of building against
+    an untested version.
+  - **Not affected:** the release libraries link libjxl 0.13.0
+    statically, and so will the next wheels.
+
 ### Fixed
 
 - **SVS pages tagged YCbCr decoded with wrong colors** (#164). The SVS

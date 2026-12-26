@@ -127,19 +127,28 @@ plus the registered JP2K code:
 | 60001 | AVIF | `CompressionAVIF` | `00 00 00 20 66 74 79 70 61 76 69 66` |
 | 60003 | HTJ2K | `CompressionHTJ2K` | `FF 4F FF 51` (J2K SOC + SIZ) |
 
-### Decoder responsibility
+### Decoding
 
-wsireader ships byte-passthrough — we don't decode tiles. Per-codec
-consumer responsibility:
+`Level.Tile` returns these tiles' bytes as stored. Decoded reads go
+through wsireader's own codec packages: `Level.DecodedTile`,
+`ReadRegion`, `ScaledStrips` and the thumbnails. `decoder/all` registers
+all of them.
 
-- `CompressionWebP` → libwebp or `golang.org/x/image/webp`
-- `CompressionJPEGXL` → libjxl (cgo) or stdlib `image/jxl` when available
-- `CompressionAVIF` → libavif (cgo) or stdlib `image/avif` when available
-- `CompressionHTJ2K` → OpenJPEG 2.5+, OpenHTJ2K, or Kakadu
-- `CompressionJP2K` → OpenJPEG (any recent version)
+| Compression | Package | Library | Leave it out with |
+|---|---|---|---|
+| `CompressionWebP` | `decoder/webp` | libwebp | `nowebp` |
+| `CompressionJPEGXL` | `decoder/jpegxl` | libjxl 0.11 or later | `nojxl` |
+| `CompressionAVIF` | `decoder/avif` | libavif | `noavif` |
+| `CompressionHTJ2K` | `decoder/htj2k` | openjph | `nohtj2k` |
+| `CompressionJP2K` | `decoder/jpeg2000` | OpenJPEG | `nojp2k` |
 
-Magic-byte validation lets consumers sanity-check their decoder
-dispatch before paying the decode cost.
+A build without the codec, including any `nocgo` build, returns an error
+matching `decoder.ErrCodecUnavailable` from decoded reads. Raw reads still
+work. `wsireader.CodecAvailable(c)` reports whether a build can decode a
+compression.
+
+The magic bytes above let a caller that decodes raw tiles itself check
+its dispatch before decoding.
 
 ### wsi-tools ImageDescription parser
 

@@ -84,7 +84,7 @@ See [Reading pixel regions and scaled strips](#reading-pixel-regions-and-scaled-
 
 - **Go 1.23+** (uses `iter.Seq2`).
 - **libjpeg-turbo 2.1+** — JPEG decode + tile-domain ops (NDPI edge-tile fill, Philips sparse-tile fill, OME OneFrame). macOS: `brew install jpeg-turbo`; Debian / Ubuntu: `apt-get install libturbojpeg0-dev`.
-- **Optional codec libraries**, each disableable with a `no<codec>` build tag if you don't have it: OpenJPEG / JPEG 2000 (`nojp2k`), libjxl (`nojxl`), libwebp (`nowebp`), libavif (`noavif`), openjph / HTJ2K (`nohtj2k`). libjpeg-turbo is the only codec linked under every cgo build.
+- **Optional codec libraries**, each disableable with a `no<codec>` build tag if you don't have it: OpenJPEG / JPEG 2000 (`nojp2k`), libjxl 0.11 or later (`nojxl`; an older libjxl, such as Ubuntu 24.04's 0.7, fails to compile with a message saying so), libwebp (`nowebp`), libavif (`noavif`), openjph / HTJ2K (`nohtj2k`). libjpeg-turbo is the only codec linked under every cgo build.
 - **lcms2 (optional)** — ICC → sRGB color management (`wsireader.WithSRGB`, `Slide.ToSRGB`), linked through `decoder/all`; disable with `nolcms2`. macOS: `brew install little-cms2`; Debian / Ubuntu: `apt-get install liblcms2-dev`. `wsireader.ColorManagementAvailable()` reports whether a build has it. The slide's profile describes the pyramid (tiles, regions, `RenderThumbnail`, the tissue of `RenderMacro`); associated images use only a profile of their own (DICOM instances), via `Slide.DecodeAssociated` / `Slide.AssociatedColor`, and are otherwise left unconverted (opentile-go#147).
 - **`pkg-config`** to resolve the above at build time.
 
