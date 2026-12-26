@@ -197,3 +197,87 @@ func TestTileCacheReserveOrAcquirePinsAgainstEviction(t *testing.T) {
 	}
 	c.release(tileKey{999, 999})
 }
+
+// TestTileCacheNoDoubleInsert: two callers wait in a full cache to insert
+// the same key. Producing one in-flight entry lets the first insert it;
+// the second must then find it rather than insert it again once a second
+// entry is produced. It used to insert it twice, leaving an LRU element
+// without a map entry, and a later eviction scan panicked (#159).
+func TestTileCacheNoDoubleInsert(t *testing.T) {
+	img := &decoder.Image{Width: 1, Height: 1}
+	for _, op := range []struct {
+		name string
+		do   func(c *tileCache, k tileKey)
+	}{
+		{"reserve", func(c *tileCache, k tileKey) { c.reserve(k) }},
+		{"reserveOrAcquire", func(c *tileCache, k tileKey) { c.reserveOrAcquire(k) }},
+		{"put", func(c *tileCache, k tileKey) { c.put(k, img, nil) }},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			c := newTileCache(2)
+			a, b, k := tileKey{0, 0}, tileKey{1, 0}, tileKey{2, 0}
+			c.reserve(a)
+			c.reserve(b) // full, both in flight: nothing can be evicted
+			var wg sync.WaitGroup
+			for i := 0; i < 2; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					op.do(c, k)
+				}()
+			}
+			waitUntil(t, "both callers waiting", func() bool { return c.waiting == 2 }, c)
+			c.put(a, img, nil)
+			waitUntil(t, "k inserted", func() bool { _, ok := c.entries[k]; return ok }, c)
+			c.put(b, img, nil)
+			done := make(chan struct{})
+			go func() { wg.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("callers didn't return")
+			}
+			checkTileCacheConsistent(t, c)
+			if op.name == "reserveOrAcquire" {
+				if e := c.entries[k]; e == nil || e.refCount != 2 {
+					t.Errorf("k's entry %+v, want one pinned twice", e)
+				}
+			}
+		})
+	}
+}
+
+// waitUntil polls cond under c.mu for up to 5 s.
+func waitUntil(t *testing.T, what string, cond func() bool, c *tileCache) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		ok := cond()
+		c.mu.Unlock()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// checkTileCacheConsistent: every LRU element has its key's map entry,
+// which points back at it, and there is one element per entry.
+func checkTileCacheConsistent(t *testing.T, c *tileCache) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lru.Len() != len(c.entries) {
+		t.Errorf("%d LRU elements, %d entries", c.lru.Len(), len(c.entries))
+	}
+	for e := c.lru.Front(); e != nil; e = e.Next() {
+		k := e.Value.(tileKey)
+		if ent := c.entries[k]; ent == nil || ent.lruElem != e {
+			t.Errorf("LRU element for %v has no entry pointing back at it", k)
+		}
+	}
+}

@@ -110,21 +110,21 @@ func (p *Pool) Return(d decoder.Decoder) {
 		_ = d.Close()
 		return
 	}
-	p.initMu.Unlock()
-
+	// The send never blocks, so it stays under initMu: Close can't close
+	// items between the check above and the send (#157).
 	select {
 	case p.items <- d:
 		// Returned to pool. outstanding stays incremented; the member
 		// is "available" but still counted against capacity. The next
 		// Borrow that picks it up doesn't increment outstanding (it's
 		// a hit on the channel, not a new factory.New() call).
+		p.initMu.Unlock()
 	default:
 		// Pool channel full — should not happen if Borrow/Return are
 		// balanced and capacity is respected. Close defensively.
-		_ = d.Close()
-		p.initMu.Lock()
 		p.outstanding--
 		p.initMu.Unlock()
+		_ = d.Close()
 	}
 }
 
