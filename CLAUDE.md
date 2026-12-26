@@ -649,6 +649,62 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       BIF regions); compare against what it draws.
     - `go test -race -p 2 ./...` was still killed for memory; rerun the
       packages that didn't run one at a time.
+- **v0.96.0 (2026-12-26):** **DICOM JPEG XL, libjxl memory bounds,
+  reversible JPEG XL archives** (#155–#159, for wsitools#176).
+  - **DICOM JPEG XL (#155):**
+    - `.110`, `.111` and `.112` frames were read as JPEG and failed to
+      decode. They are now `CompressionJPEGXL`.
+    - Syntaxes with no decoder, JPEG-LS included, are now
+      `CompressionUnknown`.
+    - JPEG XL headers are bounded by the tile size before decoding.
+    - The samples come from WSILabs/wsitools#185 and live in
+      `formats/dicom/testdata/jxl`.
+  - **libjxl memory budget (#158):**
+    - libjxl gets a memory manager with a budget of 32 MiB, plus 16 B per
+      pixel and channel, plus 16 B per input byte. Going past it gives the
+      new `decoder.ErrMemoryLimit`.
+    - What libjxl allocates outside the manager is #161: splines, MA trees,
+      JPEG coefficients and `jbrd` APP data. Under a memory cap, a failed
+      allocation there ends the process with an escaped `std::bad_alloc`.
+  - **Reversible JPEG XL archives (#156):**
+    - `ReferencedJPEGTables` keeps only the tables a tile uses. libjxl can't
+      keep reconstruction data for Philips or ImageScope tiles spliced with
+      all their tables.
+    - `UnspliceJPEGTile` takes the tables back out.
+    - `jpegxl.ReconstructJPEG(src, w, h)` takes the expected size, known
+      apart from the file, so a header can't make libjxl allocate more. It
+      also checks the `jbrd` marker sizes in Go.
+    - `AddJPEGDigest` adds a 65-byte `uuid` box with the JPEG's length and
+      SHA-256. It isn't keyed.
+    - `HasJPEGReconstruction` follows libjxl's box rules.
+    - **C API 2.8** and Python have the same calls.
+  - **libjxl 0.13 and LF smoothing (#167):**
+    - libjxl 0.11 and 0.12 apply adaptive LF smoothing to the DC
+      coefficients while rebuilding a JPEG. libjxl 0.13's defaults leave
+      smoothing on for 4:4:4 JPEGs, so older versions rebuild those files
+      to a wrong JPEG with no error: 72 of 72 local 4:4:4 tiles. They
+      refuse a subsampled file with smoothing on.
+    - Writers turn smoothing off (`JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS` =
+      0). The digest catches any other cause. #166 proposes a check in the
+      reader.
+    - The release libraries and wheels now link libjxl 0.13.0 from vcpkg.
+      The baseline is vcpkg's libjxl commit, and overrides pin every other
+      library at its earlier version.
+  - **Strip races (#157, #159):**
+    - `Slide.Close` closes live strip iterators and runs once.
+    - `StripIterator.Close` can no longer hang on a full cache.
+    - The decoder pool and the tile cache no longer race.
+  - **Lessons:**
+    - The first "version rule" was wrong: "exact only if the decoding
+      libjxl is at least as new as the encoder". It was inferred from the
+      symptom. The cause was one frame-header flag, found in libjxl's
+      changelog and pull requests and confirmed by encoding with the flag
+      both ways. Find the cause before writing the rule.
+    - DICOM pads odd-length frames with a zero byte. A refusal of
+      "damaged" trailing bytes broke 6 of 13 real frames until a
+      false-positive gate ran over them.
+    - A fixture's encoder settings are part of its provenance: two #185
+      tiles made with cjxl 0.13's defaults had to be rebuilt.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

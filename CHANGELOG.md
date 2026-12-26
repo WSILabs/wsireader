@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.96.0] — 2026-12-26
+
 ### Added
 
 - **Reversible JPEG XL archives** (#156, for WSILabs/wsitools#176). The
