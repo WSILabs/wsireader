@@ -165,6 +165,10 @@ func TestReferencedTables(t *testing.T) {
 		if !bytes.HasSuffix(got, app14) {
 			t.Error("APP14 not kept")
 		}
+		// The segments left with no table are gone, not emptied.
+		if segs, err := prefixSegments(got); err != nil || len(segs) != 4 {
+			t.Errorf("%d segments (%v), want DQT, DHT, DHT and APP14", len(segs), err)
+		}
 	})
 
 	t.Run("one segment of several tables", func(t *testing.T) {

@@ -237,8 +237,11 @@ done:
 // wsi_jxl_reconstruct rebuilds the JPEG a JPEG XL codestream was recompressed
 // from, using its JPEG reconstruction data (#156). It checks the basic info
 // as wsi_jxl_decode does and decodes within the same budget. The output
-// starts at init_cap bytes (0: a guess from src_len) and grows, doubling, to
-// at most max_out.
+// starts at init_cap bytes (0: twice src_len plus 64 KiB) and grows,
+// doubling, to at most max_out. libjxl 0.12 writes the whole JPEG or
+// nothing: when it runs out of room it asks for more and writes it all
+// again, so the first guess is generous (a JPEG was at most 35 times its
+// JPEG XL on the local samples, a near-blank tile of a few KB).
 //
 // On WSI_JXL_OK, *out_buf points to a malloc'd buffer of *out_len bytes
 // that the caller must free.
@@ -292,7 +295,7 @@ static int wsi_jxl_reconstruct(
             b.limit = wsi_jxl_limit(src_len, info.xsize, info.ysize, info.num_extra_channels);
         } else if (st == JXL_DEC_JPEG_RECONSTRUCTION) {
             got = 1;
-            cap = init_cap ? init_cap : src_len + src_len / 2 + 4096;
+            cap = init_cap ? init_cap : 2 * src_len + 65536;
             if (cap > max_out) cap = max_out;
             buf = (uint8_t *)malloc(cap);
             if (!buf) goto done;

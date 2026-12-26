@@ -69,11 +69,24 @@ func TestReconstructJPEGNone(t *testing.T) {
 		filepath.Join("testdata", "sample_tile.jxl"),
 	} {
 		b := readVector(t, p)
-		if _, err := ReconstructJPEG(b); !errors.Is(err, ErrNoJPEGReconstruction) {
-			t.Errorf("%s: err = %v, want ErrNoJPEGReconstruction", filepath.Base(p), err)
+		// Refused from the boxes, before libjxl runs.
+		if _, err := ReconstructJPEG(b); !errors.Is(err, ErrNoJPEGReconstruction) || !strings.Contains(err.Error(), "no jbrd box") {
+			t.Errorf("%s: err = %v, want ErrNoJPEGReconstruction for no jbrd box", filepath.Base(p), err)
 		}
 		if info, err := (&factory{}).Inspect(b); err != nil || info.JPEGReconstruction {
 			t.Errorf("%s: Inspect %+v, %v; want no JPEGReconstruction", filepath.Base(p), info, err)
+		}
+		// And by libjxl, which would want to decode pixels instead.
+		w, h, _, err := codestream.Size(codestream.JXL, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, st, err := reconstruct(b, w, h, 0, 1<<30, 0)
+		if !errors.Is(err, ErrNoJPEGReconstruction) || !strings.Contains(err.Error(), "libjxl found no JPEG") {
+			t.Errorf("%s: libjxl alone: err = %v, want ErrNoJPEGReconstruction", filepath.Base(p), err)
+		}
+		if st.left != 0 {
+			t.Errorf("%s: libjxl left %d bytes allocated", filepath.Base(p), st.left)
 		}
 	}
 }
@@ -108,7 +121,8 @@ func TestReconstructJPEGTooWide(t *testing.T) {
 }
 
 // TestReconstructJPEGOutputGrowth: an output buffer far too small at first
-// grows until the JPEG fits.
+// grows until the JPEG fits, within Decode's memory budget. (libjxl 0.12
+// writes the JPEG whole or not at all, so a growth step starts over.)
 func TestReconstructJPEGOutputGrowth(t *testing.T) {
 	for _, name := range jbrdCases {
 		jxl := readVector(t, jbrdFile(name, ".jxl"))
@@ -123,6 +137,9 @@ func TestReconstructJPEGOutputGrowth(t *testing.T) {
 		}
 		if st.left != 0 {
 			t.Errorf("%s: libjxl left %d bytes allocated", name, st.left)
+		}
+		if want := uint64(32<<20) + 16*uint64(len(jxl)) + 16*uint64(w)*uint64(h)*3; st.limit != want {
+			t.Errorf("%s: budget %d, want Decode's %d", name, st.limit, want)
 		}
 		// Exactly the JPEG's size fits; a byte less doesn't.
 		if got, _, err := reconstruct(jxl, w, h, uint64(len(want)), uint64(len(want)), 0); err != nil || !bytes.Equal(got, want) {
