@@ -59,9 +59,11 @@ is archived.
       JPEG's length and SHA-256 in a 65-byte `uuid` box before the
       codestream, which JPEG XL readers skip. `ReconstructJPEG` checks it
       when it is there and returns the new `jpegxl.ErrJPEGDigestMismatch`
-      rather than a JPEG other than the one it names; a container whose
-      boxes can't all be read and shows no digest before the damage is
-      refused. Archivers should add it. It guards against version skew and
+      rather than a JPEG other than the one it names. A container with no
+      digest before 65 or more bytes that can't be read as boxes is
+      refused, as one might be hidden there (fewer can't hold one; DICOM
+      pads 6 of the 13 `.111` sample frames with a zero byte). Archivers
+      should add it. It guards against version skew and
       accidental damage, not tampering: it isn't keyed, and a container
       whose digest was taken out reconstructs unchecked.
     - **DICOM:** every frame of the JPEG XL JPEG Recompression sample
