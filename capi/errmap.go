@@ -6,6 +6,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/decoder/jpegxl"
 )
 
 // Status codes; must match WR_* in wsireader.h (checked by header_test.go).
@@ -46,6 +47,8 @@ var errorCodes = []struct {
 	{wsireader.ErrCorruptTile, errCorrupt},
 	{decoder.ErrCorruptInput, errCorrupt},
 	{wsireader.ErrBadJPEGBitstream, errCorrupt},
+	{wsireader.ErrBadJPEGSplice, errCorrupt},
+	{jpegxl.ErrNoJPEGReconstruction, errUnsupported},
 	{decoder.ErrUnsupportedScale, errUnsupported},
 	{decoder.ErrUnsupportedPixelFormat, errUnsupported},
 	{decoder.ErrMemoryLimit, errUnsupported},
