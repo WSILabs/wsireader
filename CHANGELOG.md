@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.96.1] — 2026-12-26
+
 ### Changed
 
 - **Building with JPEG XL needs libjxl 0.11 or later.**

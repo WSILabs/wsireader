@@ -705,6 +705,35 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       false-positive gate ran over them.
     - A fixture's encoder settings are part of its provenance: two #185
       tiles made with cjxl 0.13's defaults had to be rebuilt.
+- **v0.96.1 (2026-12-26):** **SVS pages tagged YCbCr, libjxl 0.11
+  minimum** (#164).
+  - **#164:**
+    - **The bug:** the SVS reader spliced Adobe's RGB APP14 marker into
+      every JPEG tile and associated image that has JPEGTables. A page
+      tagged YCbCr whose tiles have no JFIF marker decoded with wrong
+      colors.
+    - **The fix:** a page tagged YCbCr now gets the tables only. Every
+      other value keeps the marker, as in opentile's bytes.
+    - **Measured:** on 52 local SVS files with 164 JPEG levels, bytes
+      changed on exactly the 52 YCbCr levels with tables, and pixels
+      nowhere. Those levels are in converted files whose tiles carry a JFIF
+      marker.
+    - **Test file:** `formats/svs/testdata/ycbcr.svs`, made with libtiff's
+      tools because no local sample has the failing layout.
+    - **For wsitools:** Philips tiles can now be copied into SVS
+      abbreviated, saving 13.5 MB on Philips-4.
+  - **libjxl 0.11 or later** is needed to build `decoder/jpegxl`. An older
+    version stops with a compile-time `#error` that names `-tags nojxl`.
+    Ubuntu 24.04's 0.7 had never been built or tested.
+  - **Docs:** the generic TIFF "Decoder responsibility" section said
+    wsireader only passes those tiles through. It now lists the codec
+    packages.
+  - **Lessons:**
+    - Go's build cache replays a cgo compile after pkg-config's output
+      changes. The first test of the version check passed on a stale
+      result, so use a fresh `GOCACHE`.
+    - A file list passed through `$(cat …)` splits names with spaces.
+      Three SVS files went unread in the first gate; use `mapfile`.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
