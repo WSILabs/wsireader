@@ -337,6 +337,7 @@ func TestCodeOf(t *testing.T) {
 		{fmt.Errorf("x: %w", decoder.ErrMemoryLimit), errUnsupported}, // #158: not corrupt
 		{fmt.Errorf("x: %w", wsireader.ErrBadJPEGSplice), errCorrupt},
 		{fmt.Errorf("x: %w", jpegxl.ErrNoJPEGReconstruction), errUnsupported}, // #156
+		{fmt.Errorf("x: %w", jpegxl.ErrJPEGDigestMismatch), errCorrupt},
 		{wsireader.ErrSparseTile, errSparse},
 		{fmt.Errorf("x: %w", wsireader.ErrTileNotStored), errNotStored},
 		{fmt.Errorf("x: %w", wsireader.ErrDICOMSeriesNotFound), errRange},

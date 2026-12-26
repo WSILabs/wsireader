@@ -774,6 +774,9 @@ int main(int argc, char** argv) {
         int32_t has = 7;
         OK(wr_jpegxl_has_reconstruction(junk, sizeof junk, &has));
         CHECK(has == 0, "junk has reconstruction data: %d", has);
+        CHECK(wr_jpegxl_reconstruct(junk, sizeof junk, 0, 240, NULL, 0, &n) == WR_ERR_ARG, "reconstruct of width 0");
+        jrc = wr_jpegxl_add_digest(junk, sizeof junk, junk, sizeof junk, NULL, 0, &n);
+        CHECK(jrc == WR_ERR_UNSUPPORTED && n == 0, "digest without jbrd: rc %d, %zu bytes", jrc, n);
     }
 
     /* sRGB: no profile passes through; a profile needs lcms2 and must be

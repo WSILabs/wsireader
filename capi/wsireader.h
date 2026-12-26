@@ -635,31 +635,50 @@ WR_API int wr_jpeg_referenced_tables(const uint8_t* prefix, size_t prefix_len,
                                      uint8_t* dst, size_t capacity, size_t* out_len);
 /* The JPEG a JPEG XL codestream was recompressed from, from its JPEG
  * reconstruction data (a jbrd box; DICOM's JPEG XL JPEG Recompression frames
- * carry it). width x height is the tile's or frame's expected size: a
- * codestream declaring another, or reconstruction data declaring more
- * marker bytes than such a JPEG may hold, is refused before libjxl runs.
+ * carry it). width x height is the JPEG's expected size, known apart from
+ * src: the stored tile's or frame's (DZI and SZI edge tiles are smaller
+ * than the level's tile size), or one recorded when archiving; taking it
+ * from src's own header defeats the bound. A codestream declaring another
+ * size, or reconstruction data declaring more marker bytes than the JPEG
+ * may hold, is refused before libjxl runs.
+ *   - WR_ERR_ARG: width or height not 1 to 65535.
  *   - WR_ERR_UNSUPPORTED: no reconstruction data (it never decodes and
  *     re-encodes instead; wr_jpegxl_has_reconstruction tells first), or the
  *     JPEG would be larger than allowed (16 bytes per pixel, 16 per input
  *     byte, 1 MiB).
  *   - WR_ERR_CORRUPT: a damaged codestream, another size than expected, or
- *     a JPEG that doesn't match the digest the container records.
+ *     a JPEG other than the one the container's digest names.
  *   - WR_ERR_CODEC: a build without JPEG XL.
  * The JPEG is byte for byte the one recompressed only if this library's
- * libjxl is at least as new as the encoder's: libjxl 0.12 rebuilt JPEGs
- * that libjxl 0.13 recompressed with differing scan data, and no error.
- * A container with a JPEG digest box (wsireader's jpegxl.AddJPEGDigest
- * writes one) is checked against it, so a wrong JPEG is never returned;
- * without one, nothing can tell. Each size query reconstructs: pass a
- * buffer of a few times src_len first (on the local samples a JPEG was
- * typically 1.2 to 2 times its JPEG XL, and up to 35 times for a
- * near-blank tile). */
+ * libjxl is at least as new as the encoder's: libjxl 0.11 and 0.12 rebuilt
+ * JPEGs that libjxl 0.13 recompressed with differing scan data, and no
+ * error. A container with a JPEG digest (wr_jpegxl_add_digest) is checked
+ * against it; without one, nothing can tell. The digest guards against
+ * that and accidental damage, not tampering: it isn't keyed. Each size
+ * query reconstructs: pass a buffer of a few times src_len first (on the
+ * local samples a JPEG was typically 1.2 to 2 times its JPEG XL, and up to
+ * 35 times for a near-blank tile). */
 WR_API int wr_jpegxl_reconstruct(const uint8_t* src, size_t src_len,
                                  int32_t width, int32_t height,
                                  uint8_t* dst, size_t capacity, size_t* out_len);
-/* *out = 1 when src carries JPEG reconstruction data libjxl would use (one
- * jbrd box, before the codestream ends), else 0. Reads only the container's
- * boxes, without libjxl. */
+/* jxl, a container with JPEG reconstruction data, with a box recording the
+ * length and SHA-256 of jpeg, the JPEG it was recompressed from, which
+ * wr_jpegxl_reconstruct then checks. The output is jxl_len + 65 bytes: a
+ * uuid box (JPEG XL readers skip it) before the codestream:
+ *   size 65 (4 bytes, big-endian), "uuid",
+ *   b22143d6-8b31-4365-b84e-72841a5354c0 (16 bytes), version 1 (1 byte),
+ *   the JPEG's length (8 bytes, big-endian), its SHA-256 (32 bytes).
+ * A container with a digest of jpeg already comes back unchanged; one with
+ * a digest of another JPEG is WR_ERR_CORRUPT, and one without
+ * reconstruction data WR_ERR_UNSUPPORTED. Needs no codec. */
+WR_API int wr_jpegxl_add_digest(const uint8_t* jxl, size_t jxl_len,
+                                const uint8_t* jpeg, size_t jpeg_len,
+                                uint8_t* dst, size_t capacity, size_t* out_len);
+/* *out = 1 when src carries JPEG reconstruction data libjxl would look for
+ * (one jbrd box before the codestream ends, with an ftyp box second), else
+ * 0. Reads only the container's boxes, without libjxl. A jbrd box placed
+ * inside the codestream's first frame also gives 1, though libjxl doesn't
+ * use it; libjxl's encoder puts it before the frame. */
 WR_API int wr_jpegxl_has_reconstruction(const uint8_t* src, size_t src_len, int32_t* out);
 
 #endif /* WR_NO_PROTOTYPES */

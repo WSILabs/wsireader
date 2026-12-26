@@ -23,6 +23,7 @@ wr_render_composite) need 2.1 and raise WSIReaderError on a 2.0 library.
 import ctypes
 import glob
 import json
+import operator
 import os
 
 import numpy as np
@@ -245,7 +246,7 @@ if _api_minor >= 1:
 
 # JPEG splice and JPEG XL reconstruction (API 2.8)
 _wr_jpeg_splice = _wr_jpeg_unsplice = _wr_jpeg_referenced_tables = None
-_wr_jpegxl_reconstruct = _wr_jpegxl_has_reconstruction = None
+_wr_jpegxl_reconstruct = _wr_jpegxl_has_reconstruction = _wr_jpegxl_add_digest = None
 if _api_minor >= 8:
     _two_in = (ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t)
     _wr_jpeg_splice = _decl("wr_jpeg_splice", *_two_in, *_bytes_out)
@@ -254,6 +255,7 @@ if _api_minor >= 8:
     _wr_jpegxl_reconstruct = _decl("wr_jpegxl_reconstruct", ctypes.c_char_p, ctypes.c_size_t, _i32, _i32,
                                    *_bytes_out)
     _wr_jpegxl_has_reconstruction = _decl("wr_jpegxl_has_reconstruction", ctypes.c_char_p, ctypes.c_size_t, _i32p)
+    _wr_jpegxl_add_digest = _decl("wr_jpegxl_add_digest", *_two_in, *_bytes_out)
 
 
 def _require(minor, what):
@@ -688,11 +690,20 @@ def jpeg_referenced_tables(prefix, tile):
 
 def jpegxl_reconstruct(src, width, height):
     _require(8, "jpegxl_reconstruct")
+    width, height = operator.index(width), operator.index(height)
+    if not (1 <= width <= 65535 and 1 <= height <= 65535):
+        raise ValueError(f"width and height must be 1 to 65535, not {width} and {height}")
     src = bytes(src)
     # Each size query reconstructs: guess generously (a JPEG is typically
     # 1.2 to 2 times its JPEG XL).
-    return _bytes_call(_wr_jpegxl_reconstruct, (src, len(src), int(width), int(height)),
+    return _bytes_call(_wr_jpegxl_reconstruct, (src, len(src), width, height),
                        guess=4 * len(src) + 65536)
+
+
+def jpegxl_add_digest(jxl, jpeg):
+    _require(8, "jpegxl_add_digest")
+    jxl, jpeg = bytes(jxl), bytes(jpeg)
+    return _bytes_call(_wr_jpegxl_add_digest, (jxl, len(jxl), jpeg, len(jpeg)), guess=len(jxl) + 65)
 
 
 def jpegxl_has_reconstruction(src):

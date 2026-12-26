@@ -68,9 +68,10 @@ func main() {
 		level       int
 		tx, ty      int
 	}{
-		{"aperio", "svs/CMU-1-Small-Region.svs", 0, 4, 6},   // tables Q0 D0 A0 + APP14, all used
-		{"philips", "philips-tiff/Philips-1.tiff", 5, 2, 2}, // Q1 D1 A1 unused
-		{"own-dqt", "generic-tiff/CMU-1.tiff", 4, 2, 2},     // the tile's own DQT before SOF
+		{"aperio", "svs/CMU-1-Small-Region.svs", 0, 4, 6},       // tables Q0 D0 A0 + APP14, all used
+		{"philips", "philips-tiff/Philips-1.tiff", 5, 2, 2},     // Q1 D1 A1 unused
+		{"own-dqt", "generic-tiff/CMU-1.tiff", 4, 2, 2},         // the tile's own DQT before SOF
+		{"nonsquare", "szi/scan_618_grundium_SZI.szi", 9, 0, 0}, // 288×160, no prefix
 	} {
 		s, err := wsireader.OpenFile(filepath.Join(samples, v.slide))
 		if err != nil {

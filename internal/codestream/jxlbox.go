@@ -3,6 +3,7 @@ package codestream
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 )
 
@@ -14,62 +15,105 @@ type JXLBox struct {
 }
 
 // JXLBoxes lists a container's top-level boxes, in order: none for a bare
-// codestream. It stops at a malformed box header.
-func JXLBoxes(data []byte) []JXLBox {
+// codestream. It stops at a malformed box header; whole is false then (or
+// when 1 to 7 bytes follow the last box), true when the boxes reach the
+// end of the data. A box declaring more bytes than follow is listed, cut.
+func JXLBoxes(data []byte) (boxes []JXLBox, whole bool) {
 	if !bytes.HasPrefix(data, jxlContainer) {
-		return nil
+		return nil, false
 	}
-	var boxes []JXLBox
-	for off := 0; len(data)-off >= 8; {
+	for off := 0; off < len(data); {
 		p := data[off:]
+		if len(p) < 8 {
+			return boxes, false
+		}
 		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
 		switch size {
 		case 0: // the box runs to the end
 			size = uint64(len(p))
 		case 1: // a 64-bit size follows the type
 			if len(p) < 16 {
-				return boxes
+				return boxes, false
 			}
 			size, hdr = binary.BigEndian.Uint64(p[8:]), 16
 		}
 		if size < hdr {
-			return boxes
+			return boxes, false
 		}
 		end := min(size, uint64(len(p)))
 		boxes = append(boxes, JXLBox{Type: string(p[4:8]), Start: off, Payload: p[hdr:end]})
 		if size >= uint64(len(p)) {
-			return boxes
+			return boxes, true
 		}
 		off += int(size)
 	}
-	return boxes
+	return boxes, true
 }
 
-// JXLReconstructionData returns the JPEG reconstruction data libjxl would
-// use (#156): the payload of a container's one top-level jbrd box, before
-// the codestream is complete. libjxl's encoder puts it between the
-// codestream's first jxlp box (the headers) and the rest. ok is false
-// without one. libjxl decodes pixels instead when the box follows the
-// whole codestream (a jxlc box, or the last jxlp box), fails on a second
-// one, and doesn't look inside compressed brob boxes.
-func JXLReconstructionData(data []byte) (jbrd []byte, ok bool) {
-	complete := false
-	for _, b := range JXLBoxes(data) {
+// ErrNoJBRD matches JXLReconstructionData's errors for a container that
+// is readable but has no JPEG reconstruction data libjxl would use; its
+// other errors are for a container libjxl would refuse.
+var ErrNoJBRD = errors.New("no JPEG reconstruction data")
+
+// noJBRD is an error matching ErrNoJBRD whose text is only its reason.
+type noJBRD string
+
+func (e noJBRD) Error() string        { return string(e) }
+func (e noJBRD) Is(target error) bool { return target == ErrNoJBRD }
+
+// JXLReconstructionData returns the JPEG reconstruction data of a JPEG XL
+// container (#156): the payload of its one top-level jbrd box before the
+// codestream is complete, as libjxl looks for it. libjxl's encoder puts
+// the box between the codestream's first jxlp box (the headers) and the
+// rest.
+//
+// Measured on libjxl 0.11 and 0.12 and read in its decode.cc: libjxl
+// stops reading boxes once the codestream (a jxlc box, or the jxlp box
+// whose index has its top bit set) is done, so a jbrd box after it is
+// never seen and a second one there is harmless; it refuses a second one
+// before that; it doesn't look inside compressed brob boxes; and it
+// attaches the data when it reaches the first frame. A box placed after
+// the start of the first frame is not detected here (that needs the image
+// header and ICC profile decoded): libjxl then decodes pixels, and
+// ReconstructJPEG reports no reconstruction data.
+func JXLReconstructionData(data []byte) ([]byte, error) {
+	boxes, _ := JXLBoxes(data)
+	if len(boxes) < 2 {
+		return nil, noJBRD("no jbrd box (not a JPEG XL container)")
+	}
+	if boxes[1].Type != "ftyp" {
+		return nil, fmt.Errorf("JPEG XL container's second box is %q, not ftyp", boxes[1].Type)
+	}
+	var jbrd []byte
+	found, late, complete := false, false, false
+	for _, b := range boxes[2:] {
+		if complete {
+			// libjxl reads no further; only for the error message.
+			late = late || b.Type == "jbrd"
+			continue
+		}
 		switch b.Type {
 		case "jxlc":
 			complete = true
 		case "jxlp":
-			if len(b.Payload) >= 4 && b.Payload[0]&0x80 != 0 {
-				complete = true // the last part
+			if len(b.Payload) < 4 {
+				return nil, fmt.Errorf("JPEG XL jxlp box of %d bytes, shorter than its index", len(b.Payload))
 			}
+			complete = b.Payload[0]&0x80 != 0 // the last part
 		case "jbrd":
-			if ok || complete {
-				return nil, false
+			if found {
+				return nil, fmt.Errorf("two jbrd boxes before the codestream ends, which libjxl refuses")
 			}
-			jbrd, ok = b.Payload, true
+			jbrd, found = b.Payload, true
 		}
 	}
-	return jbrd, ok
+	switch {
+	case found:
+		return jbrd, nil
+	case late:
+		return nil, noJBRD("a jbrd box only after the codestream, where libjxl doesn't read")
+	}
+	return nil, noJBRD("no jbrd box")
 }
 
 // JBRDMarkerBytes bounds what JPEG reconstruction data (a jbrd box's

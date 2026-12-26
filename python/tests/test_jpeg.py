@@ -6,7 +6,7 @@ import pytest
 import wsireader
 
 JBRD = pathlib.Path(__file__).resolve().parents[2] / "decoder" / "jpegxl" / "testdata" / "jbrd"
-CASES = ["aperio", "philips", "own-dqt"]
+CASES = ["aperio", "philips", "own-dqt", "nonsquare"]
 
 
 def _read(name):
@@ -30,6 +30,10 @@ def test_archive_round_trip(name):
     assert rec == jpg
     assert wsireader.jpeg_referenced_tables(prefix, rec) == ref
     assert wsireader.jpeg_unsplice(ref, rec) == body
+    with_digest = wsireader.jpegxl_add_digest(jxl, jpg)
+    assert len(with_digest) == len(jxl) + 65
+    assert wsireader.jpegxl_add_digest(with_digest, jpg) == with_digest
+    assert wsireader.jpegxl_reconstruct(with_digest, *_size(jpg)) == jpg
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -59,6 +63,19 @@ def test_errors():
     w, h = _size(jpg)
     with pytest.raises(wsireader.WSIReaderError, match="expected"):
         wsireader.jpegxl_reconstruct(jxl, w, h + 1)
+    ns = _read("nonsquare.jxl")
+    w, h = _size(_read("nonsquare.jpg"))
+    assert w != h
+    with pytest.raises(wsireader.WSIReaderError, match="expected"):
+        wsireader.jpegxl_reconstruct(ns, h, w)
+    for bad in [(0, 240), (240, 65536), (2**32 + 240, 240)]:
+        with pytest.raises(ValueError):
+            wsireader.jpegxl_reconstruct(jxl, *bad)
+    with pytest.raises(wsireader.WSIReaderError):
+        wsireader.jpegxl_add_digest(pixels, jpg)
+    with_digest = wsireader.jpegxl_add_digest(jxl, jpg)
+    with pytest.raises(wsireader.WSIReaderError, match="digest"):
+        wsireader.jpegxl_add_digest(with_digest, _read("philips.jpg"))
 
 
 def _size(jpg):

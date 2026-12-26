@@ -416,6 +416,8 @@ func testJPEGCallSized(op string, a, b []byte, w, h int32, capacity int) (status
 		rc = wr_jpeg_referenced_tables(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
 	case "reconstruct":
 		rc = wr_jpegxl_reconstruct(pa, C.size_t(len(a)), C.int32_t(w), C.int32_t(h), dst, C.size_t(max(capacity, 0)), &n)
+	case "digest":
+		rc = wr_jpegxl_add_digest(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
 	}
 	if rc == statusOK && dst != nil {
 		out = C.GoBytes(unsafe.Pointer(dst), C.int(n))

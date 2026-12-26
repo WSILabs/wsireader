@@ -99,7 +99,7 @@ func TestJPEGXLArchiveRoundTrip(t *testing.T) {
 		}
 		return b
 	}
-	for _, name := range []string{"aperio", "philips", "own-dqt"} {
+	for _, name := range []string{"aperio", "philips", "own-dqt", "nonsquare"} {
 		prefix, body, jxl := read(name+".prefix"), read(name+".body"), read(name+".jxl")
 		ref, err := wsireader.ReferencedJPEGTables(prefix, body)
 		if err != nil {
@@ -109,7 +109,9 @@ func TestJPEGXLArchiveRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, h, _, err := codestream.Size(codestream.JXL, jxl)
+		// The expected size is the stored tile's, as an archiver knows it
+		// (here from the tile itself), never the JPEG XL header's.
+		w, h, _, err := codestream.Size(codestream.JPEG, jpg)
 		if err != nil {
 			t.Fatal(err)
 		}

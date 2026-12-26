@@ -1,6 +1,8 @@
 package codestream
 
 import (
+	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +17,9 @@ func jbrdOf(t *testing.T, name string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jbrd, ok := JXLReconstructionData(b)
-	if !ok {
-		t.Fatalf("%s: no reconstruction data", name)
+	jbrd, err := JXLReconstructionData(b)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
 	return jbrd
 }
@@ -42,6 +44,19 @@ func TestJBRDMarkerBytesErrors(t *testing.T) {
 	w.put(0, 1)
 	for i := 0; i < 16385; i++ {
 		w.put(0xE0-0xC0, 6)
+	}
+	// libjxl's limit is 16384 markers, EOI included: SOS markers, which
+	// declare no sizes, then EOI.
+	for n, ok := range map[int]bool{16384: true, 16385: false} {
+		var m jxlBits
+		m.put(0, 1)
+		for i := 0; i < n-1; i++ {
+			m.put(0xDA-0xC0, 6)
+		}
+		m.put(0xD9-0xC0, 6)
+		if _, err := JBRDMarkerBytes(m.b); (err == nil) != ok {
+			t.Errorf("%d markers: err = %v, want ok %v", n, err, ok)
+		}
 	}
 	for name, tc := range map[string]struct {
 		jbrd []byte
@@ -77,11 +92,85 @@ func TestJXLReconstructionData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := JXLReconstructionData(b); ok {
-		t.Error("a bare codestream has reconstruction data")
+	if _, err := JXLReconstructionData(b); !errors.Is(err, ErrNoJBRD) {
+		t.Errorf("a bare codestream: err = %v, want ErrNoJBRD", err)
 	}
-	if boxes := JXLBoxes(b); boxes != nil {
+	if boxes, _ := JXLBoxes(b); boxes != nil {
 		t.Errorf("a bare codestream has %d boxes", len(boxes))
+	}
+}
+
+func box(typ string, payload []byte) []byte {
+	b := binary.BigEndian.AppendUint32(nil, uint32(8+len(payload)))
+	return append(append(b, typ...), payload...)
+}
+
+func jxlpBox(index uint32, last bool, data string) []byte {
+	return box("jxlp", jxlp(index, last, []byte(data)))
+}
+
+func boxesOf(boxes ...[]byte) []byte {
+	b := box("JXL ", []byte{0x0D, 0x0A, 0x87, 0x0A})
+	for _, x := range boxes {
+		b = append(b, x...)
+	}
+	return b
+}
+
+// TestJXLReconstructionDataRules: libjxl's rules (decode.cc, measured on
+// 0.11 and 0.12 by the #156 review): it reads no box after the last
+// codestream part, refuses a second jbrd before then, and requires ftyp
+// second and a jxlp index.
+func TestJXLReconstructionDataRules(t *testing.T) {
+	ftyp := box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))
+	jbrd := box("jbrd", []byte("data"))
+	other := box("jbrd", []byte("more"))
+	for name, tc := range map[string]struct {
+		src  []byte
+		want string // the payload, or the error's text
+		none bool   // the error wraps ErrNoJBRD
+	}{
+		"encoder layout":           {boxesOf(ftyp, jxlpBox(0, false, "hdr"), jbrd, jxlpBox(1, true, "frame")), "data", false},
+		"before jxlc":              {boxesOf(ftyp, jbrd, box("jxlc", []byte("cs"))), "data", false},
+		"a second after the end":   {boxesOf(ftyp, jbrd, box("jxlc", []byte("cs")), other), "data", false},
+		"after the end only":       {boxesOf(ftyp, box("jxlc", []byte("cs")), jbrd), "only after", true},
+		"after the last jxlp":      {boxesOf(ftyp, jxlpBox(0, false, "a"), jxlpBox(1, true, "b"), jbrd), "only after", true},
+		"none":                     {boxesOf(ftyp, box("jxlc", []byte("cs"))), "no jbrd", true},
+		"two before the end":       {boxesOf(ftyp, jbrd, other, box("jxlc", []byte("cs"))), "two jbrd", false},
+		"no ftyp second":           {boxesOf(jbrd, ftyp, box("jxlc", []byte("cs"))), "not ftyp", false},
+		"a jxlp without index":     {boxesOf(ftyp, box("jxlp", []byte{0, 0}), jbrd), "shorter than its index", false},
+		"short jxlp after the end": {boxesOf(ftyp, jbrd, box("jxlc", []byte("cs")), box("jxlp", nil)), "data", false},
+	} {
+		got, err := JXLReconstructionData(tc.src)
+		switch {
+		case err == nil:
+			if string(got) != tc.want {
+				t.Errorf("%s: %q, want %q", name, got, tc.want)
+			}
+		case !strings.Contains(err.Error(), tc.want) || errors.Is(err, ErrNoJBRD) != tc.none:
+			t.Errorf("%s: err = %v; want one about %q (ErrNoJBRD %v)", name, err, tc.want, tc.none)
+		}
+	}
+}
+
+func TestJXLBoxesWhole(t *testing.T) {
+	ftyp := box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))
+	last0 := append(binary.BigEndian.AppendUint32(nil, 0), "jxlc rest"...) // size 0: to the end
+	for name, tc := range map[string]struct {
+		src   []byte
+		boxes int
+		whole bool
+	}{
+		"whole":             {boxesOf(ftyp), 2, true},
+		"a size-0 last box": {append(boxesOf(ftyp), last0...), 3, true},
+		"cut short":         {append(boxesOf(ftyp), box("jxlc", []byte("cs"))[:9]...), 3, true},
+		"3 bytes after":     {append(boxesOf(ftyp), 1, 2, 3), 2, false},
+		"a size under 8":    {append(boxesOf(ftyp), 0, 0, 0, 4, 'j', 'x', 'l', 'c'), 2, false},
+	} {
+		boxes, whole := JXLBoxes(tc.src)
+		if len(boxes) != tc.boxes || whole != tc.whole {
+			t.Errorf("%s: %d boxes, whole %v; want %d, %v", name, len(boxes), whole, tc.boxes, tc.whole)
+		}
 	}
 }
 

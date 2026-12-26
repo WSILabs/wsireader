@@ -152,26 +152,47 @@ def jpegxl_reconstruct(src, width, height):
     """The JPEG a JPEG XL codestream was recompressed from.
 
     Uses the codestream's JPEG reconstruction data (a ``jbrd`` box).
-    ``width`` and ``height`` are the tile's or frame's expected size; a
-    codestream declaring another is refused before it's decoded. Raises
-    :class:`WSIReaderError` when there is no reconstruction data (it never
-    decodes and re-encodes instead; see :func:`jpegxl_has_reconstruction`),
-    and when the JPEG doesn't match the digest the container records.
+    ``width`` and ``height`` are the JPEG's expected size, known apart from
+    ``src``: the stored tile's (DZI and SZI edge tiles are smaller than the
+    level's tile size), or one recorded when archiving. Taking it from the
+    JPEG XL header defeats the bound. A codestream declaring another size is
+    refused before it's decoded; a size outside 1 to 65535 raises
+    :class:`ValueError`. Raises :class:`WSIReaderError` when there is no
+    reconstruction data (it never decodes and re-encodes instead; see
+    :func:`jpegxl_has_reconstruction`), and when the JPEG isn't the one the
+    container's digest names.
 
     The JPEG is byte for byte the one recompressed only if the library's
-    libjxl is at least as new as the encoder's: libjxl 0.12 rebuilt JPEGs
-    that libjxl 0.13 recompressed with differing scan data, and no error. A
-    container with a JPEG digest box is checked against it; without one,
-    nothing can tell, so an archive should record a digest.
+    libjxl is at least as new as the encoder's: libjxl 0.11 and 0.12 rebuilt
+    JPEGs that libjxl 0.13 recompressed with differing scan data, and no
+    error. A container with a JPEG digest (:func:`jpegxl_add_digest`) is
+    checked against it; without one, nothing can tell, so an archive should
+    record one. The digest guards against that and accidental damage, not
+    tampering: it isn't keyed.
     """
     return _ffi.jpegxl_reconstruct(src, width, height)
 
 
+def jpegxl_add_digest(jxl, jpeg):
+    """``jxl`` with a box recording the length and SHA-256 of ``jpeg``.
+
+    ``jxl`` is a container with JPEG reconstruction data and ``jpeg`` the
+    JPEG it was recompressed from; :func:`jpegxl_reconstruct` then refuses
+    to return any other JPEG. The box is 65 bytes, before the codestream,
+    and JPEG XL readers skip it. A container with a digest of ``jpeg``
+    already comes back unchanged; one with a digest of another JPEG, or
+    without reconstruction data, raises :class:`WSIReaderError`.
+    """
+    return _ffi.jpegxl_add_digest(jxl, jpeg)
+
+
 def jpegxl_has_reconstruction(src):
-    """Whether ``src`` carries JPEG reconstruction data libjxl would use.
+    """Whether ``src`` carries JPEG reconstruction data libjxl looks for.
 
     One ``jbrd`` box, before the codestream ends. Reads only the container's
-    boxes.
+    boxes. libjxl's encoder puts the box before the codestream's first frame;
+    one placed inside the frame also gives ``True``, though libjxl doesn't
+    use it.
     """
     return _ffi.jpegxl_has_reconstruction(src)
 
@@ -179,5 +200,5 @@ def jpegxl_has_reconstruction(src):
 __all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "Region", "ChannelDisplay", "Rotation",
            "WSIReaderError", "color_management_available", "dicom_list_series",
            "jpeg_splice", "jpeg_unsplice", "jpeg_referenced_tables", "jpegxl_reconstruct",
-           "jpegxl_has_reconstruction",
+           "jpegxl_has_reconstruction", "jpegxl_add_digest",
            "__version__"]
