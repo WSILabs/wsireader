@@ -213,14 +213,14 @@ func (r *gateReader) ImageRawTile(image, level, tx, ty int) ([]byte, error) {
 	return r.stripsTestReader.ImageRawTile(image, level, tx, ty)
 }
 
-// TestStripIteratorCloseFullCache: Close returns when the lookahead is
-// waiting for room in a cache full of tiles no worker will decode.
-// Before the cache was shut down on Close, the lookahead could wait
-// forever: it reserved tiles while the cancelled workers exited, until
-// the cache held only queued requests (the independent review hung it
-// within a few hundred rounds). Here 4 workers hold 4 tiles in decode,
-// 4 more requests are queued, and the lookahead waits for room in the
-// 8-tile cache; then Close runs and the decodes are let go.
+// TestStripIteratorCloseFullCache: Close wakes a lookahead waiting for
+// room in a full cache. Before the cache was shut down on Close, nothing
+// woke it but a worker producing a tile, so it could wait forever: it
+// reserved tiles while the cancelled workers exited, until the cache held
+// only queued requests (the independent review hung it within a few
+// hundred rounds). Here 4 workers hold 4 tiles in decode, 4 more requests
+// are queued, and the lookahead waits for room in the 8-tile cache. Close
+// runs, and the lookahead must exit while the decodes are still held.
 func TestStripIteratorCloseFullCache(t *testing.T) {
 	for round := 0; round < 20; round++ {
 		r := &gateReader{gate: make(chan struct{})}
@@ -250,6 +250,17 @@ func TestStripIteratorCloseFullCache(t *testing.T) {
 				t.Fatal("Close didn't start")
 			}
 			time.Sleep(time.Millisecond)
+		}
+		lookaheadExited := make(chan struct{})
+		go func() {
+			it.lookaheadDone.Wait()
+			close(lookaheadExited)
+		}()
+		select {
+		case <-lookaheadExited:
+		case <-time.After(5 * time.Second):
+			close(r.gate)
+			t.Fatalf("round %d: the lookahead still waits for cache room after Close", round)
 		}
 		close(r.gate)
 		select {
