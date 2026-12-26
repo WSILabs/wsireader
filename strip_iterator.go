@@ -14,7 +14,8 @@ import (
 // StripIterator yields horizontal strips of a slide scaled to a
 // target output resolution, in the plane's native pixel format
 // (Plane.Format: RGB8 for brightfield). Not safe for concurrent use; one
-// goroutine drives Next() / Close() per iterator.
+// goroutine drives Next() per iterator. Close may also be called from
+// another goroutine, as Slide.Close does for an iterator left open.
 type StripIterator struct {
 	// Construction-time constants.
 	slide       *Slide
@@ -163,18 +164,27 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 	it.tileReqs = make(chan tileKey, cfg.workers*2)
 	it.advance = make(chan struct{}, 1)
 
+	// Slide.Close closes the iterator if the caller doesn't (#157). It
+	// registers before its goroutines start, counted already, so a
+	// Slide.Close running now waits for them; on a closed slide it starts
+	// none, and Next returns io.ErrClosedPipe.
+	it.workersDone.Add(cfg.workers)
+	it.lookaheadDone.Add(1)
+	if !s.trackIterator(it) {
+		it.workersDone.Add(-cfg.workers)
+		it.lookaheadDone.Add(-1)
+		it.closed = true
+		it.cancelFn()
+		return it
+	}
+
 	// Start workers.
 	for i := 0; i < cfg.workers; i++ {
-		it.workersDone.Add(1)
 		go it.decodeWorker()
 	}
 
 	// Start lookahead.
-	it.lookaheadDone.Add(1)
 	go it.lookahead()
-
-	// Slide.Close closes the iterator if the caller doesn't (#157).
-	s.trackIterator(it)
 
 	return it
 }
@@ -431,6 +441,11 @@ func (it *StripIterator) Close() error {
 		default:
 		}
 		it.mu.Unlock()
+		// Wake a lookahead waiting for cache room: with the workers gone,
+		// nothing else would.
+		if it.cache != nil {
+			it.cache.shutdown()
+		}
 
 		it.lookaheadDone.Wait()
 		it.workersDone.Wait()

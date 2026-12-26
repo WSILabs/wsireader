@@ -37,6 +37,7 @@ type tileCache struct {
 	entries  map[tileKey]*tileEntry
 	lru      *list.List // front = most recently used
 	waiting  int        // callers waiting in makeRoomLocked (tests)
+	shut     bool       // set by shutdown: nothing new is cached or waited for
 }
 
 func newTileCache(capacity int) *tileCache {
@@ -58,7 +59,7 @@ func newTileCache(capacity int) *tileCache {
 func (c *tileCache) reserve(k tileKey) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.makeRoomLocked(k) != nil {
+	if c.makeRoomLocked(k) != nil || c.shut {
 		return false
 	}
 	e := &tileEntry{ready: make(chan struct{})}
@@ -85,6 +86,9 @@ func (c *tileCache) reserveOrAcquire(k tileKey) (created bool) {
 		c.lru.MoveToFront(e.lruElem)
 		return false
 	}
+	if c.shut {
+		return false // the caller's waitGet finds no entry
+	}
 	e := &tileEntry{ready: make(chan struct{}), refCount: 1}
 	e.lruElem = c.lru.PushFront(k)
 	c.entries[k] = e
@@ -106,6 +110,9 @@ func (c *tileCache) put(k tileKey, img *decoder.Image, err error) {
 		}
 		c.lru.MoveToFront(existing.lruElem)
 		c.cond.Broadcast()
+		return
+	}
+	if c.shut {
 		return
 	}
 	e := &tileEntry{img: img, err: err}
@@ -207,8 +214,10 @@ func (c *tileCache) release(k tileKey) {
 // waitGet() may already hold that entry's ready channel, and evicting
 // it would orphan the waiter forever (the producing put() creates a
 // fresh entry whose ready is a different channel). Skipping them is
-// safe for liveness because workers always produce reserved entries,
-// at which point they become evictable.
+// safe for liveness while workers run, because they produce reserved
+// entries, at which point they become evictable. Once the workers stop,
+// nothing would: so after shutdown it returns nil without making room
+// or waiting, and the caller must check c.shut before inserting.
 //
 // Caller must hold c.mu.
 func (c *tileCache) makeRoomLocked(k tileKey) *tileEntry {
@@ -216,7 +225,7 @@ func (c *tileCache) makeRoomLocked(k tileKey) *tileEntry {
 		if e, ok := c.entries[k]; ok {
 			return e
 		}
-		if len(c.entries) < c.capacity {
+		if len(c.entries) < c.capacity || c.shut {
 			return nil
 		}
 		// Scan LRU back-to-front for an unpinned, produced entry.
@@ -238,6 +247,18 @@ func (c *tileCache) makeRoomLocked(k tileKey) *tileEntry {
 		c.cond.Wait()
 		c.waiting--
 	}
+}
+
+// shutdown stops the cache from caching or waiting for anything new and
+// wakes every caller waiting for room. StripIterator.Close calls it once
+// it has cancelled the workers: the lookahead could otherwise wait for
+// room in a cache full of requests no worker would decode, and Close
+// would wait for the lookahead forever.
+func (c *tileCache) shutdown() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.shut = true
+	c.cond.Broadcast()
 }
 
 // close marks the cache as closed and wakes all waiters. After

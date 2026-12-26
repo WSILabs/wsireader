@@ -202,16 +202,25 @@ func TestTileCacheReserveOrAcquirePinsAgainstEviction(t *testing.T) {
 // the same key. Producing one in-flight entry lets the first insert it;
 // the second must then find it rather than insert it again once a second
 // entry is produced. It used to insert it twice, leaving an LRU element
-// without a map entry, and a later eviction scan panicked (#159).
+// without a map entry, and a later eviction scan panicked (#159). In a
+// strip iterator the pair is the lookahead's reserve and Next's
+// reserveOrAcquire. The put pair didn't corrupt the cache before either
+// (the second put evicted the first's ready entry and inserted it again),
+// and a worker's put never waits: its key is reserved and in flight.
 func TestTileCacheNoDoubleInsert(t *testing.T) {
 	img := &decoder.Image{Width: 1, Height: 1}
+	reserve := func(c *tileCache, k tileKey) { c.reserve(k) }
+	acquire := func(c *tileCache, k tileKey) { c.reserveOrAcquire(k) }
+	put := func(c *tileCache, k tileKey) { c.put(k, img, nil) }
 	for _, op := range []struct {
-		name string
-		do   func(c *tileCache, k tileKey)
+		name   string
+		do     [2]func(c *tileCache, k tileKey)
+		pinned int // k's refCount afterwards
 	}{
-		{"reserve", func(c *tileCache, k tileKey) { c.reserve(k) }},
-		{"reserveOrAcquire", func(c *tileCache, k tileKey) { c.reserveOrAcquire(k) }},
-		{"put", func(c *tileCache, k tileKey) { c.put(k, img, nil) }},
+		{"reserve", [2]func(*tileCache, tileKey){reserve, reserve}, 0},
+		{"reserveOrAcquire", [2]func(*tileCache, tileKey){acquire, acquire}, 2},
+		{"reserve+reserveOrAcquire", [2]func(*tileCache, tileKey){reserve, acquire}, 1},
+		{"put", [2]func(*tileCache, tileKey){put, put}, 0},
 	} {
 		t.Run(op.name, func(t *testing.T) {
 			c := newTileCache(2)
@@ -219,11 +228,11 @@ func TestTileCacheNoDoubleInsert(t *testing.T) {
 			c.reserve(a)
 			c.reserve(b) // full, both in flight: nothing can be evicted
 			var wg sync.WaitGroup
-			for i := 0; i < 2; i++ {
+			for _, do := range op.do {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					op.do(c, k)
+					do(c, k)
 				}()
 			}
 			waitUntil(t, "both callers waiting", func() bool { return c.waiting == 2 }, c)
@@ -238,12 +247,44 @@ func TestTileCacheNoDoubleInsert(t *testing.T) {
 				t.Fatal("callers didn't return")
 			}
 			checkTileCacheConsistent(t, c)
-			if op.name == "reserveOrAcquire" {
-				if e := c.entries[k]; e == nil || e.refCount != 2 {
-					t.Errorf("k's entry %+v, want one pinned twice", e)
-				}
+			if e := c.entries[k]; e == nil || e.refCount != op.pinned {
+				t.Errorf("k's entry %+v, want one pinned %d times", e, op.pinned)
 			}
 		})
+	}
+}
+
+// TestTileCacheShutdown: shutdown wakes a caller waiting for room, and
+// afterwards nothing new is cached or waited for. Without it, a strip
+// iterator's lookahead could wait forever on Close in a cache full of
+// tiles no worker would decode.
+func TestTileCacheShutdown(t *testing.T) {
+	c := newTileCache(2)
+	c.reserve(tileKey{0, 0})
+	c.reserve(tileKey{1, 0}) // full, both in flight: nothing can be evicted
+	got := make(chan bool, 1)
+	go func() { got <- c.reserve(tileKey{2, 0}) }()
+	waitUntil(t, "the caller waiting", func() bool { return c.waiting == 1 }, c)
+	c.shutdown()
+	select {
+	case ok := <-got:
+		if ok {
+			t.Error("reserve after shutdown reserved the key")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown didn't wake the waiting reserve")
+	}
+	if c.reserveOrAcquire(tileKey{3, 0}) {
+		t.Error("reserveOrAcquire after shutdown reserved a new key")
+	}
+	c.put(tileKey{4, 0}, &decoder.Image{Width: 1, Height: 1}, nil)
+	c.put(tileKey{0, 0}, &decoder.Image{Width: 1, Height: 1}, nil) // reserved: still stored
+	checkTileCacheConsistent(t, c)
+	if len(c.entries) != 2 {
+		t.Errorf("%d entries after shutdown, want the 2 reserved before", len(c.entries))
+	}
+	if img, _, ok := c.tryGet(tileKey{0, 0}); !ok || img == nil {
+		t.Error("a reserved tile put after shutdown wasn't stored")
 	}
 }
 

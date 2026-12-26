@@ -56,6 +56,9 @@ func (it *StripIterator) lookahead() {
 			tiles := it.tilesForStrip(dispatchedStrip)
 			for _, k := range tiles {
 				if !it.cache.reserve(k) {
+					if it.cancelCtx.Err() != nil {
+						return // shut down: reserve refuses every key
+					}
 					continue // already requested or cached
 				}
 				select {
