@@ -346,8 +346,8 @@ Full docstrings are available via `help(wsireader.Slide)` in a REPL.
 The binding is pure Python (ctypes + numpy) over **libwsireader**, the
 wsireader C API in [`capi/`](../capi). `build_dev.sh` builds it into the
 package as `wsireader/libwsireader.{so,dylib,dll}`. That needs Go 1.25+, a C
-compiler, the codec libraries (jpeg-turbo, openjpeg, openjph, jpeg-xl, libavif,
-libwebp) and lcms2. On macOS: `brew install jpeg-turbo openjpeg openjph jpeg-xl
+compiler, the codec libraries (jpeg-turbo, openjpeg, openjph, jpeg-xl 0.11 or
+later, libavif, libwebp) and lcms2. On macOS: `brew install jpeg-turbo openjpeg openjph jpeg-xl
 libavif webp little-cms2 pkg-config`.
 
 ```sh

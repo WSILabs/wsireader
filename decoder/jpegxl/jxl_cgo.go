@@ -12,6 +12,13 @@ package jpegxl
 #include <jxl/decode.h>
 #include <jxl/memory_manager.h>
 #include <jxl/types.h>
+#include <jxl/version.h>
+
+// libjxl 0.11 is the oldest version tested (CI's Ubuntu ships 0.11.1). Older
+// ones, such as Ubuntu 24.04's 0.7, have never been built or tested here.
+#if JPEGXL_MAJOR_VERSION == 0 && JPEGXL_MINOR_VERSION < 11
+#error "decoder/jpegxl needs libjxl 0.11 or later; build with -tags nojxl to leave JPEG XL out"
+#endif
 
 // The memory budget (#158). A codestream can make libjxl allocate far more
 // than its image size: up to 4096 extra channels, and frames of up to 2^30
