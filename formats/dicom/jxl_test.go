@@ -11,6 +11,7 @@ import (
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
 	_ "github.com/wsilabs/wsireader/decoder/all"
+	"github.com/wsilabs/wsireader/decoder/jpegxl"
 	_ "github.com/wsilabs/wsireader/formats/all"
 	"github.com/wsilabs/wsireader/internal/testutil"
 )
@@ -360,5 +361,54 @@ func TestJPEGXLOversizedFrame(t *testing.T) {
 	testutil.SkipIfNoDecode(t, err)
 	if err != nil {
 		t.Errorf("tile (1,0): %v", err)
+	}
+}
+
+// TestJPEGXLReconstruct: every .111 frame (JPEG XL JPEG Recompression)
+// reconstructs to the JPEG series' frame byte for byte (#156), the
+// thumbnail too; frames of the other JPEG XL syntaxes have no JPEG to
+// rebuild.
+func TestJPEGXLReconstruct(t *testing.T) {
+	if !wsireader.CodecAvailable(wsireader.CompressionJPEGXL) {
+		t.Skip("no JPEG XL codec in this build")
+	}
+	ref := openJXLSeries(t, "jpeg")
+	for _, sr := range jxlSeries[1:] {
+		s := openJXLSeries(t, sr.dir)
+		for i, lv := range s.Default().Levels {
+			rl := ref.Default().Levels[i]
+			for ty := 0; ty < lv.Grid.H; ty++ {
+				for tx := 0; tx < lv.Grid.W; tx++ {
+					frame, err := lv.Tile(tx, ty)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := jpegxl.ReconstructJPEG(frame)
+					if sr.dir != "jxl-jpeg" {
+						if !errors.Is(err, jpegxl.ErrNoJPEGReconstruction) {
+							t.Errorf("%s level %d (%d,%d): err = %v, want ErrNoJPEGReconstruction", sr.dir, i, tx, ty, err)
+						}
+						continue
+					}
+					want, err2 := rl.Tile(tx, ty)
+					if err != nil || err2 != nil || !bytes.Equal(got, want) {
+						t.Errorf("%s level %d (%d,%d): reconstructed %d bytes (%v), the JPEG frame %d", sr.dir, i, tx, ty, len(got), err, len(want))
+					}
+				}
+			}
+		}
+		if sr.dir == "jxl-jpeg" {
+			b, err := thumbnailOf(t, s).Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := thumbnailOf(t, ref).Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := jpegxl.ReconstructJPEG(b); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("thumbnail: reconstructed %d bytes (%v), the JPEG %d", len(got), err, len(want))
+			}
+		}
 	}
 }

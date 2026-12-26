@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/decoder/jpegxl"
 )
 
 // TestJPEGSpliceRoundTrip (#156): on sampled tiles of every JPEG level
@@ -78,4 +79,47 @@ func TestJPEGSpliceRoundTrip(t *testing.T) {
 		})
 	}
 	t.Logf("%d JPEG levels with shared tables; %d sampled tiles needed fewer tables", levels, trimmed)
+}
+
+// TestJPEGXLArchiveRoundTrip (#156): a stored tile spliced with its
+// referenced tables, recompressed with JPEG reconstruction data,
+// reconstructed and un-spliced, is the stored tile again. The files in
+// decoder/jpegxl/testdata/jbrd cover an Aperio, a Philips and a CMU-1.tiff
+// tile, so this needs no fixtures.
+func TestJPEGXLArchiveRoundTrip(t *testing.T) {
+	if !wsireader.CodecAvailable(wsireader.CompressionJPEGXL) {
+		t.Skip("no JPEG XL codec in this build")
+	}
+	dir := filepath.Join("..", "decoder", "jpegxl", "testdata", "jbrd")
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, name := range []string{"aperio", "philips", "own-dqt"} {
+		prefix, body, jxl := read(name+".prefix"), read(name+".body"), read(name+".jxl")
+		ref, err := wsireader.ReferencedJPEGTables(prefix, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jpg, err := wsireader.SpliceJPEGTile(ref, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := jpegxl.ReconstructJPEG(jxl)
+		if err != nil || !bytes.Equal(rec, jpg) {
+			t.Errorf("%s: reconstructed %d bytes (%v), the spliced JPEG %d", name, len(rec), err, len(jpg))
+			continue
+		}
+		ref, err = wsireader.ReferencedJPEGTables(prefix, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := wsireader.UnspliceJPEGTile(ref, rec)
+		if err != nil || !bytes.Equal(got, body) {
+			t.Errorf("%s: un-spliced %d bytes (%v), the stored tile %d", name, len(got), err, len(body))
+		}
+	}
 }

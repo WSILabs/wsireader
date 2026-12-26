@@ -234,6 +234,39 @@ func jxlCodestream(data []byte) ([]byte, error) {
 	return parts, nil
 }
 
+// JXLHasBox reports whether a JPEG XL container has a top-level box of
+// type typ (four bytes, such as "jbrd"). A bare codestream has none, and
+// a box inside a compressed brob box doesn't count: libjxl doesn't look
+// for JPEG reconstruction data there.
+func JXLHasBox(data []byte, typ string) bool {
+	if !bytes.HasPrefix(data, jxlContainer) || len(typ) != 4 {
+		return false
+	}
+	for p := data; len(p) >= 8; {
+		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
+		switch size {
+		case 0: // the box runs to the end
+			size = uint64(len(p))
+		case 1:
+			if len(p) < 16 {
+				return false
+			}
+			size, hdr = binary.BigEndian.Uint64(p[8:]), 16
+		}
+		if size < hdr {
+			return false
+		}
+		if string(p[4:8]) == typ {
+			return true
+		}
+		if size >= uint64(len(p)) {
+			return false
+		}
+		p = p[size:]
+	}
+	return false
+}
+
 // bitReader reads a JPEG XL bit stream: each byte's bits from the least
 // significant, and a value's bits from its least significant. Reading past
 // the end gives zeros and sets short.
