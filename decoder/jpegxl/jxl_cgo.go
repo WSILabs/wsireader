@@ -653,11 +653,15 @@ const maxJPEGSide = 65535
 // a 64×64 image) is refused. libjxl then runs under Decode's memory
 // budget, with the allocations #161 describes outside it.
 //
-// The JPEG is byte for byte the one recompressed only if this build's
-// libjxl is at least as new as the encoder's: libjxl 0.11 and 0.12 rebuilt
-// JPEGs that libjxl 0.13 recompressed with differing scan data, and no
-// error. So when the container records the JPEG's digest (AddJPEGDigest),
-// the JPEG is checked against it, and a mismatch returns
+// libjxl 0.11 and 0.12 rebuild another JPEG, with no error, from a 4:4:4
+// JPEG that libjxl 0.13 recompressed with its defaults: those leave
+// adaptive LF smoothing on, and 0.11 and 0.12 apply it to the DC
+// coefficients even while rebuilding. Recompressed with smoothing off
+// (libjxl 0.13's JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS = 0, as encoders
+// before 0.13 always wrote), a JPEG rebuilds exactly on every libjxl. 0.11
+// and 0.12 refuse a subsampled JPEG recompressed with smoothing on
+// (ErrCorruptInput; #166). When the container records the JPEG's digest
+// (AddJPEGDigest), the JPEG is checked against it, and a mismatch returns
 // ErrJPEGDigestMismatch instead. Without a digest, nothing can tell.
 //
 // HasJPEGReconstruction's box rules are checked first; a jbrd box placed

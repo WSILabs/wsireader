@@ -60,6 +60,12 @@ layout (override the root with `WR_TOOLS`):
    `.github/vcpkg-triplets` overlay. The first run compiles everything from
    source (about 20 minutes); later runs reuse vcpkg's binary cache.
 
+   When `vcpkg.json`'s `builtin-baseline` changes (it moved to libjxl
+   0.13.0's commit in v0.96.0), run `git -C ~/tools/mingw-go/vcpkg fetch`,
+   check out the new baseline, and run `bootstrap-vcpkg.sh` and
+   `wr_vcpkg_install` again. Expect every library to be rebuilt: a newer
+   vcpkg brings a newer CMake, which changes every port's build hash.
+
 The overlay triplet is vcpkg's stock `x64-mingw-static` plus
 `-Wa,-muse-unaligned-vector-move`, a guard against GCC bug 54412: MinGW GCC
 emits aligned AVX stores to the Win64 stack, which is only 16-byte aligned, and

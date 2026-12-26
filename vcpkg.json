@@ -17,8 +17,11 @@
       "description": "Kept so --x-feature=capi still works: lcms2 (ICC-to-sRGB) is now a default dependency. No lcms plugins: fastfloat and threaded are GPL-3.0."
     }
   },
-  "builtin-baseline": "469a0504e4a6ebf6173d1c0f51a7fa34c382fd43",
+  "builtin-baseline": "fe8e78fac7df2793f9848ed0d27aa59d9c035998",
   "overrides": [
-    { "name": "openjph", "version": "0.30.1" }
+    { "name": "openjph", "version": "0.30.1" },
+    { "name": "libjpeg-turbo", "version": "3.2.0", "port-version": 1 },
+    { "name": "zlib", "version": "1.3.2", "port-version": 2 },
+    { "name": "vcpkg-tool-meson", "version": "1.9.0", "port-version": 10 }
   ]
 }
