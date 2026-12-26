@@ -45,6 +45,7 @@ type StripIterator struct {
 	mu        sync.Mutex
 	nextStrip int // 0-based index of the next strip to yield
 	closed    bool
+	closeOnce sync.Once // Close's teardown; a concurrent Close waits for it
 
 	// Internal pipeline.
 	cache     *tileCache
@@ -171,6 +172,9 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 	// Start lookahead.
 	it.lookaheadDone.Add(1)
 	go it.lookahead()
+
+	// Slide.Close closes the iterator if the caller doesn't (#157).
+	s.trackIterator(it)
 
 	return it
 }
@@ -410,30 +414,31 @@ func (it *StripIterator) isIdentity() bool {
 	return it.effDownsample == 1 && it.outSize.X == it.l0Rect.Dx() && it.outSize.Y == it.l0Rect.Dy()
 }
 
-// Close releases the iterator's workers + cache. Safe to call
-// multiple times.
+// Close releases the iterator's workers + cache, and returns once the
+// workers have stopped. Safe to call multiple times, and from
+// Slide.Close, which closes an iterator left open (#157): a Close
+// running alongside another waits for it.
 func (it *StripIterator) Close() error {
-	it.mu.Lock()
-	if it.closed {
+	it.closeOnce.Do(func() {
+		it.mu.Lock()
+		it.closed = true
+		if it.cancelFn != nil {
+			it.cancelFn()
+		}
+		// Signal lookahead to wake so it can observe closed.
+		select {
+		case it.advance <- struct{}{}:
+		default:
+		}
 		it.mu.Unlock()
-		return nil
-	}
-	it.closed = true
-	if it.cancelFn != nil {
-		it.cancelFn()
-	}
-	// Signal lookahead to wake so it can observe closed.
-	select {
-	case it.advance <- struct{}{}:
-	default:
-	}
-	it.mu.Unlock()
 
-	it.lookaheadDone.Wait()
-	it.workersDone.Wait()
+		it.lookaheadDone.Wait()
+		it.workersDone.Wait()
 
-	if it.cache != nil {
-		it.cache.close()
-	}
+		if it.cache != nil {
+			it.cache.close()
+		}
+		it.slide.untrackIterator(it)
+	})
 	return nil
 }

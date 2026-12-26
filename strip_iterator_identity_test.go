@@ -23,6 +23,7 @@ func TestScaledStripsIdentityIsExact(t *testing.T) {
 	region := wsireader.Region{Origin: wsireader.Point{X: 37, Y: 101}, Size: wsireader.Size{W: l0.Size.W - 100, H: l0.Size.H - 200}}
 	for _, k := range []resample.Kernel{resample.Nearest, resample.Bilinear, resample.Lanczos, resample.Box} {
 		it := s.Default().ScaledStrips(region, region.Size, 200, wsireader.WithStripKernel(k))
+		defer it.Close() // a skip or failure below mustn't leave the workers running (#157)
 		y := 0
 		for {
 			img, err := it.Next()

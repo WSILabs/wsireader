@@ -213,6 +213,7 @@ func TestScaledStripsCancellation(t *testing.T) {
 		wsireader.Size{W: 2048, H: 2048},
 		64,
 	)
+	defer it.Close() // a skip below mustn't leave the workers running (#157)
 	// Read one strip then close mid-stream.
 	if _, err := it.Next(); err != nil {
 		testutil.SkipIfNoDecode(t, err)
