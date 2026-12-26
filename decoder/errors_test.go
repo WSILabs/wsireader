@@ -13,6 +13,7 @@ func TestSentinelErrorsExist(t *testing.T) {
 		ErrUnsupportedPixelFormat,
 		ErrDestinationSize,
 		ErrCorruptInput,
+		ErrMemoryLimit,
 	} {
 		if e == nil {
 			t.Errorf("nil sentinel error")

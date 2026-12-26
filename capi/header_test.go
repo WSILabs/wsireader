@@ -333,6 +333,7 @@ func TestCodeOf(t *testing.T) {
 		{fmt.Errorf("x: %w", wsireader.ErrPyramidOutOfRange), errRange},
 		{fmt.Errorf("x: %w", wsireader.ErrPlaneOutOfRange), errRange},
 		{fmt.Errorf("x: %w", decoder.ErrUnsupportedPixelFormat), errUnsupported},
+		{fmt.Errorf("x: %w", decoder.ErrMemoryLimit), errUnsupported}, // #158: not corrupt
 		{wsireader.ErrSparseTile, errSparse},
 		{fmt.Errorf("x: %w", wsireader.ErrTileNotStored), errNotStored},
 		{fmt.Errorf("x: %w", wsireader.ErrDICOMSeriesNotFound), errRange},

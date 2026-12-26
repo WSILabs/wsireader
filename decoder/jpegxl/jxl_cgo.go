@@ -6,29 +6,161 @@ package jpegxl
 
 /*
 #cgo pkg-config: libjxl libjxl_threads
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <jxl/decode.h>
+#include <jxl/memory_manager.h>
 #include <jxl/types.h>
 
-// wsi_jxl_decode decodes a JPEG-XL codestream (bare or container) into
-// packed UINT8 pixels.  channels must be 3 (RGB) or 4 (RGBA).
+// The memory budget (#158). A codestream can make libjxl allocate far more
+// than its image size: up to 4096 extra channels, and frames of up to 2^30
+// pixels a side, which it decodes in full before blending them onto the
+// image. An 11.7 KB file with an 8 × 8 header took 656 MB. So libjxl gets a
+// memory manager that refuses an allocation past the budget, the sum of:
+//   - WSI_JXL_BUDGET_BASE;
+//   - WSI_JXL_BUDGET_PER_SAMPLE bytes per pixel and channel of the image
+//     the basic info declares, counting 3 color channels even for gray
+//     (libjxl decodes a lossy gray image as XYB, in 3) and every extra
+//     channel;
+//   - WSI_JXL_BUDGET_PER_INPUT_BYTE bytes per byte of input, for buffers
+//     libjxl sizes by its input: an embedded ICC profile (a 13 MB Leica
+//     profile, 8.3 MB in the codestream, took 50 MiB to decode), and the
+//     rest of a container whose first jxlp box ends inside the header,
+//     which libjxl copies before it reads the basic info.
+// Before the basic info, only the first and last terms apply.
 //
-// On success, *out_w, *out_h contain the image dimensions, and *out_buf
-// points to a malloc'd buffer of (*out_w * *out_h * channels) bytes that
-// the caller must free.
-// Returns 0 on success, -1 on error.
+// Measured with libjxl 0.12 on every local JPEG XL tile and image, and on
+// libjxl encoder output up to 4096 × 4096 (lossless, lossy VarDCT and
+// modular, progressive, JPEG recompression, resampling, noise, patches;
+// 8-bit, 16-bit and float; RGB, gray, RGBA), a decode peaked at under 40%
+// of its budget.
+//
+// The budget bounds what libjxl allocates through the manager: image
+// planes, frame buffers, ICC buffers. libjxl 0.11 onward allocates its
+// image planes that way and reports a refused allocation as a decode
+// error. It allocates some structures with std::vector instead, which the
+// budget doesn't see: splines and MA trees can take hundreds of MB from a
+// file of about 100 bytes (#161).
+#define WSI_JXL_BUDGET_BASE ((size_t)32 << 20)
+#define WSI_JXL_BUDGET_PER_SAMPLE 16
+#define WSI_JXL_BUDGET_PER_INPUT_BYTE 16
+
+// JPEG XL Level 5 allows at most 4 extra channels (Level 10: 256).
+// wsireader decodes RGB or RGBA, so channels past alpha are decoded only to
+// be dropped; no local sample has more than one.
+#define WSI_JXL_MAX_EXTRA_CHANNELS 4
+
+enum {
+    WSI_JXL_OK = 0,
+    WSI_JXL_ERR = -1,        // libjxl failed
+    WSI_JXL_ERR_BUDGET = -2, // libjxl asked for more memory than the budget
+    WSI_JXL_ERR_SIZE = -3,   // libjxl's image size isn't the header's
+    WSI_JXL_ERR_EXTRA = -4,  // more than WSI_JXL_MAX_EXTRA_CHANNELS
+    WSI_JXL_ERR_DST = -5     // libjxl's image size isn't the caller's Dst
+};
+
+// wsi_jxl_budget counts what libjxl holds through the memory manager. A
+// decode runs on one thread (no parallel runner is set), so the counts need
+// no locking.
+typedef struct {
+    size_t used;    // bytes allocated and not yet freed
+    size_t peak;    // largest used
+    size_t limit;   // an allocation past this is refused
+    size_t count;   // allocations asked for
+    size_t fail_at; // tests: refuse allocation number fail_at; 0 = never
+    int refused;    // an allocation was refused
+} wsi_jxl_budget;
+
+// Each block carries its size in a 16-byte header, which keeps malloc's
+// alignment (libjxl aligns its planes itself).
+#define WSI_JXL_BLOCK_HEADER 16
+
+static void *wsi_jxl_alloc(void *opaque, size_t size) {
+    wsi_jxl_budget *b = (wsi_jxl_budget *)opaque;
+    b->count++;
+    if (b->count == b->fail_at || size > b->limit || b->used > b->limit - size ||
+        size > SIZE_MAX - WSI_JXL_BLOCK_HEADER) {
+        b->refused = 1;
+        return NULL;
+    }
+    unsigned char *p = (unsigned char *)malloc(size + WSI_JXL_BLOCK_HEADER);
+    if (!p) return NULL;
+    memcpy(p, &size, sizeof size);
+    b->used += size;
+    if (b->used > b->peak) b->peak = b->used;
+    return p + WSI_JXL_BLOCK_HEADER;
+}
+
+static void wsi_jxl_free(void *opaque, void *address) {
+    if (!address) return;
+    wsi_jxl_budget *b = (wsi_jxl_budget *)opaque;
+    unsigned char *p = (unsigned char *)address - WSI_JXL_BLOCK_HEADER;
+    size_t size;
+    memcpy(&size, p, sizeof size);
+    b->used -= size;
+    free(p);
+}
+
+// wsi_jxl_limit is the budget for src_len bytes of input declaring an image
+// of xsize × ysize pixels and extra extra channels, saturating at SIZE_MAX.
+// With xsize or ysize 0 it is the budget before the basic info.
+static size_t wsi_jxl_limit(size_t src_len, uint32_t xsize, uint32_t ysize, uint32_t extra) {
+    size_t limit = WSI_JXL_BUDGET_BASE;
+    if (src_len > (SIZE_MAX - limit) / WSI_JXL_BUDGET_PER_INPUT_BYTE) return SIZE_MAX;
+    limit += src_len * WSI_JXL_BUDGET_PER_INPUT_BYTE;
+    size_t px = (size_t)xsize * (size_t)ysize; // < 2^64
+    size_t per = (size_t)WSI_JXL_BUDGET_PER_SAMPLE * (3 + (size_t)extra);
+    if (px > (SIZE_MAX - limit) / per) return SIZE_MAX;
+    return limit + px * per;
+}
+
+typedef struct {
+    uint32_t xsize, ysize, extra; // from the basic info
+    size_t limit, peak, count;
+    size_t left; // bytes libjxl didn't free (tests: always 0)
+    int refused;
+} wsi_jxl_result;
+
+// wsi_jxl_decode decodes a JPEG-XL codestream (bare or container) into
+// packed UINT8 pixels. channels must be 3 (RGB) or 4 (RGBA).
+//
+// want_w × want_h is the image size the codestream's SizeHeader declares as
+// wsireader read it; libjxl must report the same size, either way round (it
+// applies a transposing orientation). dst_w × dst_h, when not 0, is the
+// size the caller's destination holds. Both are checked at the basic info,
+// before libjxl allocates the image.
+//
+// On WSI_JXL_OK, *out_buf points to a malloc'd buffer of
+// xsize × ysize × channels bytes that the caller must free.
 static int wsi_jxl_decode(
     const uint8_t *src, size_t src_len,
     int channels,
-    uint32_t *out_w, uint32_t *out_h,
+    uint32_t want_w, uint32_t want_h,
+    uint32_t dst_w, uint32_t dst_h,
+    size_t fail_at,
+    wsi_jxl_result *res,
     uint8_t **out_buf)
 {
-    *out_w   = 0;
-    *out_h   = 0;
+    memset(res, 0, sizeof *res);
     *out_buf = NULL;
 
-    JxlDecoder *dec = JxlDecoderCreate(NULL);
-    if (!dec) return -1;
+    wsi_jxl_budget b;
+    memset(&b, 0, sizeof b);
+    b.limit = wsi_jxl_limit(src_len, 0, 0, 0); // until the basic info
+    b.fail_at = fail_at;
+    JxlMemoryManager mm = {&b, wsi_jxl_alloc, wsi_jxl_free};
+
+    int rc = WSI_JXL_ERR;
+    uint8_t *buf = NULL;
+    JxlPixelFormat fmt;
+    fmt.num_channels = (uint32_t)channels;
+    fmt.data_type    = JXL_TYPE_UINT8;
+    fmt.endianness   = JXL_NATIVE_ENDIAN;
+    fmt.align        = 0;
+
+    JxlDecoder *dec = JxlDecoderCreate(&mm);
+    if (!dec) goto done;
 
     // Subscribe ONLY to the bit-flag events (BASIC_INFO, FULL_IMAGE).
     // JXL_DEC_NEED_IMAGE_OUT_BUFFER is a RETURN-ONLY status (value 5, not a
@@ -38,63 +170,72 @@ static int wsi_jxl_decode(
     // it is handled in the loop below.
     if (JxlDecoderSubscribeEvents(dec,
             JXL_DEC_BASIC_INFO | JXL_DEC_FULL_IMAGE)
-            != JXL_DEC_SUCCESS) {
-        JxlDecoderDestroy(dec);
-        return -1;
-    }
-
-    if (JxlDecoderSetInput(dec, src, src_len) != JXL_DEC_SUCCESS) {
-        JxlDecoderDestroy(dec);
-        return -1;
-    }
+            != JXL_DEC_SUCCESS) goto done;
+    if (JxlDecoderSetInput(dec, src, src_len) != JXL_DEC_SUCCESS) goto done;
     JxlDecoderCloseInput(dec);
-
-    JxlPixelFormat fmt;
-    fmt.num_channels = (uint32_t)channels;
-    fmt.data_type    = JXL_TYPE_UINT8;
-    fmt.endianness   = JXL_NATIVE_ENDIAN;
-    fmt.align        = 0;
-
-    uint8_t *buf  = NULL;
-    size_t   bsz  = 0;
 
     for (;;) {
         JxlDecoderStatus st = JxlDecoderProcessInput(dec);
         if (st == JXL_DEC_BASIC_INFO) {
             JxlBasicInfo info;
-            if (JxlDecoderGetBasicInfo(dec, &info) != JXL_DEC_SUCCESS) goto fail;
-            *out_w = info.xsize;
-            *out_h = info.ysize;
+            if (JxlDecoderGetBasicInfo(dec, &info) != JXL_DEC_SUCCESS) goto done;
+            res->xsize = info.xsize;
+            res->ysize = info.ysize;
+            res->extra = info.num_extra_channels;
+            if (!((info.xsize == want_w && info.ysize == want_h) ||
+                  (info.xsize == want_h && info.ysize == want_w))) {
+                rc = WSI_JXL_ERR_SIZE;
+                goto done;
+            }
+            if (info.num_extra_channels > WSI_JXL_MAX_EXTRA_CHANNELS) {
+                rc = WSI_JXL_ERR_EXTRA;
+                goto done;
+            }
+            if (dst_w != 0 && (info.xsize != dst_w || info.ysize != dst_h)) {
+                rc = WSI_JXL_ERR_DST;
+                goto done;
+            }
+            b.limit = wsi_jxl_limit(src_len, info.xsize, info.ysize, info.num_extra_channels);
         } else if (st == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
-            if (*out_w == 0 || *out_h == 0) goto fail;
-            bsz = (size_t)(*out_w) * (size_t)(*out_h) * (size_t)channels;
+            if (res->xsize == 0 || res->ysize == 0) goto done;
+            size_t bsz = (size_t)res->xsize * (size_t)res->ysize * (size_t)channels;
             buf = (uint8_t *)malloc(bsz);
-            if (!buf) goto fail;
-            if (JxlDecoderSetImageOutBuffer(dec, &fmt, buf, bsz) != JXL_DEC_SUCCESS) goto fail;
+            if (!buf) goto done;
+            if (JxlDecoderSetImageOutBuffer(dec, &fmt, buf, bsz) != JXL_DEC_SUCCESS) goto done;
         } else if (st == JXL_DEC_FULL_IMAGE) {
-            *out_buf = buf;
-            JxlDecoderDestroy(dec);
-            return 0;
+            rc = WSI_JXL_OK;
+            goto done;
         } else if (st == JXL_DEC_SUCCESS) {
             // Finished without seeing FULL_IMAGE — shouldn't happen normally.
-            if (buf) { *out_buf = buf; JxlDecoderDestroy(dec); return 0; }
-            goto fail;
+            if (buf) rc = WSI_JXL_OK;
+            goto done;
         } else if (st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT) {
-            goto fail;
+            goto done;
         }
         // Other status codes (e.g. JXL_DEC_COLOR_ENCODING, JXL_DEC_FRAME):
         // ignore and continue pumping.
     }
 
-fail:
-    free(buf);
-    JxlDecoderDestroy(dec);
-    return -1;
+done:
+    if (dec) JxlDecoderDestroy(dec);
+    if (rc == WSI_JXL_ERR && b.refused) rc = WSI_JXL_ERR_BUDGET;
+    if (rc == WSI_JXL_OK) {
+        *out_buf = buf;
+    } else {
+        free(buf);
+    }
+    res->limit = b.limit;
+    res->peak = b.peak;
+    res->count = b.count;
+    res->left = b.used;
+    res->refused = b.refused;
+    return rc;
 }
 
 // wsi_jxl_inspect reads ONLY the basic info (header) of a JPEG-XL codestream and
 // reports the color-channel count, extra-channel count, and bit depth. It stops
 // at JXL_DEC_BASIC_INFO and never decodes the image (opentile-go#41 header-only inspect).
+// The header is read within the budget before the basic info.
 // Returns 0 on success, -1 on error.
 static int wsi_jxl_inspect(
     const uint8_t *src, size_t src_len,
@@ -104,7 +245,11 @@ static int wsi_jxl_inspect(
     *out_extra    = 0;
     *out_bits     = 0;
 
-    JxlDecoder *dec = JxlDecoderCreate(NULL);
+    wsi_jxl_budget b;
+    memset(&b, 0, sizeof b);
+    b.limit = wsi_jxl_limit(src_len, 0, 0, 0);
+    JxlMemoryManager mm = {&b, wsi_jxl_alloc, wsi_jxl_free};
+    JxlDecoder *dec = JxlDecoderCreate(&mm);
     if (!dec) return -1;
     if (JxlDecoderSubscribeEvents(dec, JXL_DEC_BASIC_INFO) != JXL_DEC_SUCCESS) {
         JxlDecoderDestroy(dec);
@@ -145,6 +290,7 @@ import (
 	"unsafe"
 
 	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/internal/codestream"
 )
 
 func init() {
@@ -210,6 +356,17 @@ type cgoDecoder struct {
 	closed bool
 }
 
+// Decode limits what libjxl may allocate (#158):
+//   - libjxl must read the image size internal/codestream reads from the
+//     header, which the readers check against the tile or image size
+//     before decoding (#155);
+//   - the codestream may declare at most 4 extra channels, or Decode fails
+//     with ErrUnsupportedPixelFormat;
+//   - what libjxl allocates through its memory manager may total at most
+//     32 MiB, plus 16 bytes per pixel and channel of that image (3 color
+//     channels and the extra ones), plus 16 bytes per byte of src, or
+//     Decode fails with ErrMemoryLimit. libjxl allocates some structures
+//     outside the manager, which this doesn't bound (#161).
 func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if d.closed {
 		return nil, fmt.Errorf("decoder/jpegxl: decoder closed")
@@ -234,44 +391,94 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	if opts.Dst != nil && opts.Dst.Format.IsZero() {
 		opts.Dst.Format = format
 	}
+	w, h, _, err := codestream.Size(codestream.JXL, src)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpegxl: header: %v: %w", err, decoder.ErrCorruptInput)
+	}
+	img, _, err := decode(src, format, opts.Dst, w, h, 0)
+	return img, err
+}
+
+// decodeStats is what the memory manager counted during a decode.
+type decodeStats struct {
+	limit, peak, allocs uint64
+	left                uint64 // bytes libjxl didn't free
+	refused             bool
+}
+
+// decode runs wsi_jxl_decode on an image whose header declares wantW ×
+// wantH, into dst unless it is nil. failAt refuses that allocation, counting
+// from 1 (tests); 0 refuses none.
+func decode(src []byte, format decoder.PixelFormat, dst *decoder.Image, wantW, wantH int, failAt uint64) (*decoder.Image, decodeStats, error) {
 	channels := format.BytesPerPixel()
-
-	var outW, outH C.uint32_t
+	var dstW, dstH C.uint32_t
+	if dst != nil {
+		dstW, dstH = C.uint32_t(dst.Width), C.uint32_t(dst.Height)
+	}
+	var res C.wsi_jxl_result
 	var outBuf *C.uint8_t
-
 	rc := C.wsi_jxl_decode(
 		(*C.uint8_t)(unsafe.Pointer(&src[0])),
 		C.size_t(len(src)),
 		C.int(channels),
-		&outW, &outH,
+		C.uint32_t(wantW), C.uint32_t(wantH),
+		dstW, dstH,
+		C.size_t(failAt),
+		&res,
 		&outBuf,
 	)
 	runtime.KeepAlive(src)
+	st := decodeStats{
+		limit:   uint64(res.limit),
+		peak:    uint64(res.peak),
+		allocs:  uint64(res.count),
+		left:    uint64(res.left),
+		refused: res.refused != 0,
+	}
+	w, h := int(res.xsize), int(res.ysize)
 
-	if rc != 0 {
-		return nil, fmt.Errorf("decoder/jpegxl: decode failed: %w", decoder.ErrCorruptInput)
+	switch rc {
+	case C.WSI_JXL_OK:
+	case C.WSI_JXL_ERR_BUDGET:
+		if w == 0 || h == 0 {
+			return nil, st, fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB it may use before reading the image size: %w",
+				st.limit>>20, decoder.ErrMemoryLimit)
+		}
+		return nil, st, fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB allowed for this %d×%d image: %w",
+			st.limit>>20, w, h, decoder.ErrMemoryLimit)
+	case C.WSI_JXL_ERR_SIZE:
+		return nil, st, fmt.Errorf("decoder/jpegxl: libjxl reads a %d×%d image, the header %d×%d: %w",
+			w, h, wantW, wantH, decoder.ErrCorruptInput)
+	case C.WSI_JXL_ERR_EXTRA:
+		return nil, st, fmt.Errorf("decoder/jpegxl: the codestream declares %d extra channels, more than JPEG XL Level 5's %d: %w",
+			int(res.extra), int(C.WSI_JXL_MAX_EXTRA_CHANNELS), decoder.ErrUnsupportedPixelFormat)
+	case C.WSI_JXL_ERR_DST:
+		return nil, st, fmt.Errorf("decoder/jpegxl: dst %d×%d != decoded %d×%d: %w",
+			dst.Width, dst.Height, w, h, decoder.ErrDestinationSize)
+	default:
+		return nil, st, fmt.Errorf("decoder/jpegxl: decode failed: %w", decoder.ErrCorruptInput)
 	}
 	if outBuf == nil {
-		return nil, fmt.Errorf("decoder/jpegxl: nil output buffer: %w", decoder.ErrCorruptInput)
+		return nil, st, fmt.Errorf("decoder/jpegxl: nil output buffer: %w", decoder.ErrCorruptInput)
 	}
 	defer C.free(unsafe.Pointer(outBuf))
+	pix := unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), w*h*channels)
 
-	w, h := int(outW), int(outH)
-
-	if opts.Dst != nil {
-		if opts.Dst.Width != w || opts.Dst.Height != h {
-			return nil, fmt.Errorf("decoder/jpegxl: dst %dx%d != decoded %dx%d: %w",
-				opts.Dst.Width, opts.Dst.Height, w, h, decoder.ErrDestinationSize)
+	if dst != nil {
+		if dst.Width != w || dst.Height != h {
+			return nil, st, fmt.Errorf("decoder/jpegxl: dst %d×%d != decoded %d×%d: %w",
+				dst.Width, dst.Height, w, h, decoder.ErrDestinationSize)
 		}
-		// Copy pixels into the provided destination image.
-		pixLen := w * h * channels
-		copy(opts.Dst.Pix[:pixLen], C.GoBytes(unsafe.Pointer(outBuf), C.int(w*h*channels)))
-		return opts.Dst, nil
+		if len(dst.Pix) < len(pix) {
+			return nil, st, fmt.Errorf("decoder/jpegxl: dst holds %d bytes, a %d×%d image needs %d: %w",
+				len(dst.Pix), w, h, len(pix), decoder.ErrDestinationSize)
+		}
+		copy(dst.Pix[:len(pix)], pix)
+		return dst, st, nil
 	}
-
-	dst := decoder.NewImageFormat(w, h, format)
-	copy(dst.Pix, C.GoBytes(unsafe.Pointer(outBuf), C.int(w*h*channels)))
-	return dst, nil
+	img := decoder.NewImageFormat(w, h, format)
+	copy(img.Pix, pix)
+	return img, st, nil
 }
 
 func (d *cgoDecoder) Close() error {

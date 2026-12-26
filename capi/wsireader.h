@@ -87,8 +87,10 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_ERR_CODEC        -8  /* codec not available in this build, or a
                                    compression wsireader doesn't decode */
 #define WR_ERR_CORRUPT      -9  /* corrupt tile or codestream */
-#define WR_ERR_UNSUPPORTED -10  /* operation not meaningful for this slide/format, or
-                                   a pixel format the plane can't produce */
+#define WR_ERR_UNSUPPORTED -10  /* operation not meaningful for this slide/format,
+                                   a pixel format the plane can't produce, or a
+                                   tile that needs more memory to decode than
+                                   allowed */
 #define WR_ERR_SPARSE      -11  /* no stored tile at this position */
 #define WR_ERR_NOT_STORED  -12  /* tile not stored as one byte range (since API 1.4) */
 
