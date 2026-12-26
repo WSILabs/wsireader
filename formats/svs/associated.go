@@ -34,8 +34,9 @@ func newAssociatedImage(imageType wsireader.AssociatedType, p *tiff.Page, r io.R
 // strippedJPEGAssociated is the SVS AssociatedImage implementation for
 // thumbnail and overview pages. Bytes() assembles a standalone JPEG from the
 // TIFF strips via internal/jpeg.ConcatenateScans, injecting the page's
-// JPEGTables and an APP14 "Adobe" marker to signal RGB colorspace (Aperio
-// stores non-standard RGB JPEG).
+// JPEGTables and, unless the page is tagged YCbCr, an APP14 "Adobe" marker
+// to signal RGB colorspace (Aperio stores non-standard RGB JPEG; see
+// rgbMarker).
 //
 // mcuW/mcuH are the JPEG MCU pixel dimensions detected once at construction
 // time via jpeg.MCUSizeOf on the first strip (with JPEGTables prepended when
@@ -78,7 +79,8 @@ func (a *strippedJPEGAssociated) Decode(opts decoder.DecodeOptions) (*decoder.Im
 }
 
 // decodeStripStack decodes each strip's abbreviated JPEG (tables in
-// JPEGTables, RGB via APP14) and stacks them vertically by decoded height.
+// JPEGTables, RGB via APP14 unless tagged YCbCr) and stacks them vertically
+// by decoded height.
 func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*decoder.Image, error) {
 	if opts.Scale > 1 {
 		return nil, decoder.ErrUnsupportedScale
@@ -108,7 +110,11 @@ func (a *strippedJPEGAssociated) decodeStripStack(opts decoder.DecodeOptions) (*
 		}
 		data := buf
 		if len(a.jpegTables) > 0 {
-			d, err := jpeg.InsertTablesAndAPP14(buf, a.jpegTables)
+			insert := jpeg.InsertTables
+			if rgbMarker(uint32(a.photometric)) {
+				insert = jpeg.InsertTablesAndAPP14
+			}
+			d, err := insert(buf, a.jpegTables)
 			if err != nil {
 				return nil, fmt.Errorf("svs: splice tables strip %d: %w", i, err)
 			}
@@ -161,7 +167,7 @@ func (a *strippedJPEGAssociated) Bytes() ([]byte, error) {
 		Width:           uint16(a.size.W),
 		Height:          uint16(a.size.H),
 		JPEGTables:      a.jpegTables,
-		ColorspaceFix:   true,
+		ColorspaceFix:   rgbMarker(uint32(a.photometric)),
 		RestartInterval: ri,
 	})
 }

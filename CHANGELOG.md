@@ -15,6 +15,26 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SVS pages tagged YCbCr decoded with wrong colors** (#164). The SVS
+  reader splices an Adobe APP14 marker meaning RGB into every JPEG tile and
+  associated image it splices JPEGTables into. Aperio needs that: it stores
+  RGB in JPEG with no marker and tags it RGB. But a page tagged YCbCr whose
+  tiles have no JFIF marker then decoded as RGB: salmon background and teal
+  tissue. libtiff, and so OpenSlide, decode it by the tag.
+  - **The fix:** a page tagged YCbCr (6) now gets the tables only, in
+    `Tile`, `TileInto`, `TilePrefix`, `DecodedTile` and the associated
+    images. Every other value keeps the marker, as Python opentile does
+    (`docs/deferred.md` §1a).
+  - **Measured:** GATE_RESULT
+  - **For wsitools:** YCbCr tiles, such as Philips TIFF's, can now be
+    copied into SVS abbreviated, with the source's JPEGTables; on
+    Philips-4 the standalone alternative adds 13.5 MB.
+  - **Test file:** `formats/svs/testdata/ycbcr.svs` (CC0, made with
+    libtiff's tools from CMU-1-Small-Region). Its tiles and thumbnail now
+    decode with the generic TIFF reader's colors.
+
 ## [0.96.0] — 2026-12-26
 
 ### Added

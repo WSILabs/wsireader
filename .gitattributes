@@ -12,3 +12,4 @@ decoder/jpegxl/testdata/jbrd/*.body binary
 decoder/jpegxl/testdata/jbrd/*.prefix binary
 decoder/jpegxl/testdata/jbrd/*.jpg binary
 decoder/jpegxl/testdata/jbrd/*.jxl binary
+formats/svs/testdata/*.svs binary

@@ -82,6 +82,26 @@ Python opentile 0.20.0. Each entry names the upstream behavior, our
 deviation, and why. This section is the canonical source of truth;
 README.md and per-format docs link here.
 
+### SVS pages tagged YCbCr get no RGB marker (#164)
+
+- **Upstream:** every SVS JPEG tile and associated image spliced with
+  JPEGTables also gets an Adobe APP14 marker with ColorTransform 0 (RGB),
+  whatever the page's PhotometricInterpretation.
+- **wsireader:** a page tagged YCbCr (6) gets the tables only. Every other
+  value keeps the marker.
+- **Reason:** the marker makes libjpeg decode YCbCr data as RGB.
+  - An SVS tagged YCbCr whose tiles have no JFIF marker had wrong colors
+    (`formats/svs/testdata/ycbcr.svs`: mean RGB 134, 138, 146 against 159,
+    117, 151 for the same bytes read as generic TIFF). libtiff, and so
+    OpenSlide, follow the tag.
+  - wsitools can now copy such tiles into SVS abbreviated: on Philips-4
+    the alternative adds 13.5 MB.
+- **Parity:** unchanged for Aperio and ImageScope files, which are tagged
+  RGB, and for Grundium's, which carry no JPEGTables, so nothing is
+  spliced. Converted files tagged YCbCr with JPEGTables lose the marker
+  from `Tile` and `TilePrefix`. Their tiles carry a JFIF marker, which
+  libjpeg trusts over Adobe's, so their pixels are unchanged.
+
 ### SVS zero-length tiles (#138, #1)
 
 - **Upstream:** a zero-length tile on the right or bottom edge of a

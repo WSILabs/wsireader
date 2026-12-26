@@ -17,11 +17,12 @@ import (
 // tiledImage is the SVS Level implementation for tiled pages.
 //
 // v0.2 returns each tile as a standalone valid JPEG: for JPEG-compressed
-// tiles the shared JPEGTables (DQT/DHT) are spliced before SOS and an APP14
-// "Adobe" segment is inserted to advertise the non-standard RGB colorspace
-// Aperio uses. Matches Python opentile's SvsTiledImage.get_tile output
-// byte-for-byte. JP2K-compressed tiles are passthrough (self-contained
-// codestream, no shared tables).
+// tiles the shared JPEGTables (DQT/DHT) are spliced before SOS, with an
+// APP14 "Adobe" segment advertising the RGB colorspace Aperio uses unless
+// the page is tagged YCbCr (see rgbMarker). For Aperio's files this matches
+// Python opentile's SvsTiledImage.get_tile output byte-for-byte.
+// JP2K-compressed tiles are passthrough (self-contained codestream, no
+// shared tables).
 type tiledImage struct {
 	index       int
 	size        wsireader.Size
@@ -50,12 +51,16 @@ type tiledImage struct {
 	bodyMaxSize int
 
 	// splicePrefix is the constant-per-level payload inserted between
-	// SOI and SOS on every tile read: tablesMid + adobeAPP14. nil
-	// when the level doesn't need a splice (non-JPEG, or JPEG with no
-	// shared JPEGTables). v0.9 in-place splicer uses this; legacy
-	// Tile() retains the alloc-per-call jpeg.InsertTablesAndAPP14
-	// path for backward compat.
+	// SOI and SOS on every tile read: tablesMid, plus adobeAPP14 when
+	// rgbFix is set. nil when the level doesn't need a splice (non-JPEG,
+	// or JPEG with no shared JPEGTables). v0.9 in-place splicer uses
+	// this; legacy Tile() retains the alloc-per-call jpeg.InsertTables /
+	// InsertTablesAndAPP14 path for backward compat.
 	splicePrefix []byte
+
+	// rgbFix reports whether the splice adds the Adobe APP14 RGB marker
+	// (rgbMarker of the page's Photometric).
+	rgbFix bool
 
 	cfg *format.Config
 }
@@ -131,12 +136,11 @@ func newTiledImage(
 	mpp := wsireader.MPP{X: baseMPP * scale, Y: baseMPP * scale}
 
 	// Cache the upper-bound output size for Tile/TileInto. For JPEG
-	// pages with shared JPEGTables, the splice prepends (SOI + APP14 +
-	// DQT + DHT) — InsertTablesAndAPP14 inserts at most
-	// len(jpegTables) + 16 bytes (the +16 covers the APP14 marker
-	// segment; see internal/jpeg.InsertTablesAndAPP14). For JP2K /
-	// other compressions the tile bytes are returned verbatim. Only
-	// tiles inside the file count: one past its end fails when read.
+	// pages with shared JPEGTables, the splice inserts DQT + DHT (and
+	// the 16-byte APP14 marker when rgbFix): len(splicePrefix) bytes.
+	// For JP2K / other compressions the tile bytes are returned
+	// verbatim. Only tiles inside the file count: one past its end
+	// fails when read.
 	var maxCount uint64
 	for i, c := range counts {
 		if c > maxCount && tiff.InFile(fileSize, offsets[i], c) {
@@ -145,10 +149,12 @@ func newTiledImage(
 	}
 	bodyMaxSize := int(maxCount)
 	maxTileSize := bodyMaxSize
+	photo, _ := p.Photometric()
+	rgbFix := rgbMarker(photo)
 	var splicePrefix []byte
 	if ocomp == wsireader.CompressionJPEG && len(jpegTables) > 0 {
 		var err error
-		splicePrefix, err = jpeg.BuildSplicePrefix(jpegTables, true)
+		splicePrefix, err = jpeg.BuildSplicePrefix(jpegTables, rgbFix)
 		if err != nil {
 			return nil, fmt.Errorf("svs: build splice prefix: %w", err)
 		}
@@ -172,9 +178,31 @@ func newTiledImage(
 		maxTileSize:  maxTileSize,
 		bodyMaxSize:  bodyMaxSize,
 		splicePrefix: splicePrefix,
+		rgbFix:       rgbFix,
 		cfg:          cfg,
 	}, nil
 }
+
+// photometricYCbCr is TIFF PhotometricInterpretation (262) YCbCr.
+const photometricYCbCr = 6
+
+// rgbMarker reports whether JPEG data whose page has PhotometricInterpretation
+// photometric gets the Adobe APP14 RGB marker (ColorTransform 0) spliced in
+// with its JPEGTables (#164).
+//
+// Aperio stores RGB components in JPEG with no marker and tags the page RGB
+// (2). Without the marker, libjpeg would decode them as YCbCr. A page tagged
+// YCbCr (6) holds YCbCr components, so it gets the tables only and decodes as
+// libtiff and OpenSlide decode it; with the marker its colors came out wrong.
+// Every other value, or none (0), keeps the marker, as Python opentile always
+// adds it. Measured on the local SVS samples:
+//   - Aperio and ImageScope levels are tagged RGB.
+//   - Grundium levels are tagged YCbCr but carry no JPEGTables, so nothing
+//     is spliced.
+//   - Converted files (wsitools among them) tagged YCbCr with JPEGTables
+//     have a JFIF marker in every tile, which already made them decode as
+//     YCbCr.
+func rgbMarker(photometric uint32) bool { return photometric != photometricYCbCr }
 
 func (l *tiledImage) Index() int                         { return l.index }
 func (l *tiledImage) Size() wsireader.Size               { return l.size }
@@ -211,8 +239,9 @@ func (l *tiledImage) indexOf(x, y int) (int, error) {
 
 func (l *tiledImage) TileMaxSize() int { return l.maxTileSize }
 
-// TilePrefix returns the cached SVS splice prefix (DQT + DHT + APP14)
-// or nil if this level doesn't carry shared JPEGTables. SVS pyramid
+// TilePrefix returns the cached SVS splice prefix (DQT + DHT, + APP14
+// unless the page is tagged YCbCr) or nil if this level doesn't carry
+// shared JPEGTables. SVS pyramid
 // levels typically all carry shared tables; the nil case applies if
 // a future SVS variant ships without tag 347 or uses JP2K compression.
 //
@@ -274,9 +303,10 @@ func (l *tiledImage) warm() error {
 //
 // For JPEG pages, the per-tile TIFF payload is an abbreviated scan without
 // DQT/DHT tables — usable only alongside the page-level JPEGTables tag.
-// Tile() splices tables[2:-2] and an Adobe APP14 RGB colorspace marker
-// before SOS so the returned bytes decode as a self-contained JPEG. The
-// output matches Python opentile's SvsTiledImage.get_tile byte-for-byte.
+// Tile() splices tables[2:-2], and an Adobe APP14 RGB colorspace marker
+// unless the page is tagged YCbCr, before SOS so the returned bytes decode
+// as a self-contained JPEG. For Aperio's files the output matches Python
+// opentile's SvsTiledImage.get_tile byte-for-byte.
 //
 // Tile keeps the v0.8-and-earlier fast path: read tile bytes, splice
 // JPEGTables if needed, return the result. Allocates only the
@@ -292,7 +322,11 @@ func (l *tiledImage) Tile(x, y int) ([]byte, error) {
 		return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 	}
 	if l.compression == wsireader.CompressionJPEG && len(l.jpegTables) > 0 {
-		out, err := jpeg.InsertTablesAndAPP14(buf, l.jpegTables)
+		insert := jpeg.InsertTables
+		if l.rgbFix {
+			insert = jpeg.InsertTablesAndAPP14
+		}
+		out, err := insert(buf, l.jpegTables)
 		if err != nil {
 			return nil, &wsireader.TileError{Level: l.index, X: x, Y: y, Err: err}
 		}
@@ -346,7 +380,7 @@ func (l *tiledImage) TileInto(x, y int, dst []byte) (int, error) {
 //
 // For JP2K pages this is a zero-copy io.SectionReader over the underlying
 // TIFF file. For JPEG pages it is a bytes.Reader over the spliced buffer —
-// the JPEGTables + APP14 splice is an unavoidable pre-pend that cannot be
+// the JPEGTables (+ APP14) splice is an unavoidable pre-pend that cannot be
 // expressed as a pure offset/length window, so streaming buys nothing
 // compared to Tile(). Deliberate v0.2 correctness trade-off.
 func (l *tiledImage) TileReader(x, y int) (io.ReadCloser, error) {
