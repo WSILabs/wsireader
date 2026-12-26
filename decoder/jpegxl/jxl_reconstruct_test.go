@@ -312,10 +312,12 @@ func TestJPEGDigest(t *testing.T) {
 	}
 }
 
-// TestJPEGDigestOtherEncoder: aperio.jpg recompressed by cjxl 0.13.0.
-// libjxl 0.12 rebuilds it with differing scan data and no error; libjxl
-// 0.13 exactly. With a digest, ReconstructJPEG returns the exact JPEG or
-// ErrJPEGDigestMismatch, never another JPEG, whatever this build links.
+// TestJPEGDigestOtherEncoder: aperio.jpg (4:4:4) recompressed by cjxl 0.13.0
+// with its defaults, which leave LF smoothing on for 4:4:4 JPEGs. libjxl
+// 0.11 and 0.12 smooth the DC coefficients while rebuilding, giving another
+// JPEG and no error; libjxl 0.13 rebuilds it exactly. With a digest,
+// ReconstructJPEG returns the exact JPEG or ErrJPEGDigestMismatch, never
+// another JPEG, whatever this build links.
 func TestJPEGDigestOtherEncoder(t *testing.T) {
 	jxl := readVector(t, jbrdFile("aperio-cjxl013", ".jxl"))
 	jpg := readVector(t, jbrdFile("aperio", ".jpg"))
@@ -333,6 +335,38 @@ func TestJPEGDigestOtherEncoder(t *testing.T) {
 		t.Logf("libjxl %s rebuilds the cjxl 0.13 file wrongly (%d bytes, %v); the digest caught it", libjxlVersion(), len(plain), plainErr)
 	default:
 		t.Errorf("%d bytes, err = %v; want the exact JPEG or ErrJPEGDigestMismatch", len(got), err)
+	}
+}
+
+// TestReconstructJPEGSmoothingOff: aperio.jpg recompressed by cjxl 0.13.0
+// with LF smoothing off (--jpeg_reconstruction_lfs=0), as archives should be
+// written. Every libjxl rebuilds it exactly: CI links 0.11, 0.12 and 0.13.
+func TestReconstructJPEGSmoothingOff(t *testing.T) {
+	jxl := readVector(t, jbrdFile("aperio-cjxl013-lfs0", ".jxl"))
+	want := readVector(t, jbrdFile("aperio", ".jpg"))
+	w, h := sizeOf(t, jxl)
+	got, err := ReconstructJPEG(jxl, w, h)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("libjxl %s: %d bytes, %v; want the %d-byte JPEG", libjxlVersion(), len(got), err, len(want))
+	}
+}
+
+// TestReconstructJPEGSubsampledSmoothing: philips.jpg (4:2:0) recompressed by
+// cjxl 0.13.0 with LF smoothing forced on (--jpeg_reconstruction_lfs=1),
+// which 0.13 doesn't do by default yet. libjxl 0.11 and 0.12 refuse the
+// frame; 0.13 rebuilds it exactly. Either way, never another JPEG.
+func TestReconstructJPEGSubsampledSmoothing(t *testing.T) {
+	jxl := readVector(t, jbrdFile("philips-cjxl013-lfs1", ".jxl"))
+	want := readVector(t, jbrdFile("philips", ".jpg"))
+	w, h := sizeOf(t, jxl)
+	got, err := ReconstructJPEG(jxl, w, h)
+	switch {
+	case err == nil && bytes.Equal(got, want):
+		t.Logf("libjxl %s rebuilds it exactly", libjxlVersion())
+	case err != nil && got == nil:
+		t.Logf("libjxl %s refuses it: %v", libjxlVersion(), err)
+	default:
+		t.Errorf("libjxl %s: %d bytes, err = %v; want the exact JPEG or an error", libjxlVersion(), len(got), err)
 	}
 }
 

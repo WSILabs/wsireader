@@ -47,15 +47,26 @@ is archived.
       16:1 is refused (a 2 MB ICC profile of zeros on a 64 × 64 image);
       none of 2,418 sample tiles came near. libjxl then runs under
       `Decode`'s budget, with the allocations #161 describes outside it.
-    - **Versions:** the JPEG is byte for byte the one recompressed only if
-      the decoding libjxl is at least as new as the encoding one. libjxl
-      0.11 and 0.12 rebuilt `aperio.jpg`, recompressed by cjxl 0.13, as
-      25,673 bytes instead of 25,668, with differing scan data and no
-      error. The independent review saw this on 174 of 528 tiles tried,
-      from 12 files (Aperio and ImageScope SVS, Grundium SVS, generic
-      TIFF), and on a gray JPEG; libjxl 0.13 rebuilt all of them exactly.
-      Nothing in the file shows which libjxl encoded it.
-    - **JPEG digest:** so `jpegxl.AddJPEGDigest(jxl, jpeg)` records the
+    - **Versions:** libjxl 0.11 and 0.12 rebuild another JPEG, with no
+      error, from a 4:4:4 JPEG that libjxl 0.13 recompressed with its
+      defaults.
+      - **Why:** 0.13's defaults leave adaptive LF smoothing on for 4:4:4
+        JPEGs, and 0.11 and 0.12 apply it to the DC coefficients even while
+        rebuilding a JPEG. 0.13 doesn't (libjxl#4931, #4932).
+      - **Measured:** 120 tiles from 8 local slides, recompressed by cjxl
+        0.13. libjxl 0.12 rebuilt all 72 of the 4:4:4 tiles (Aperio SVS,
+        ImageScope, NDPI) wrongly; `aperio.jpg` came back as 25,673 bytes
+        instead of 25,668. It rebuilt the 4:2:0 ones exactly. libjxl 0.13
+        rebuilt them all exactly.
+      - **The fix, for archivers:** recompress with smoothing off: libjxl
+        0.13's `JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS` = 0, or `cjxl
+        --jpeg_reconstruction_lfs=0`. Encoders before 0.13 always did.
+        Every tile then rebuilt exactly on 0.12 and 0.13, for one byte more
+        per 4:4:4 tile.
+      - **Not a default yet:** 0.11 and 0.12 refuse a subsampled JPEG
+        recompressed with smoothing on.
+      - **No marker:** nothing in the file shows which libjxl encoded it.
+    - **JPEG digest:** `jpegxl.AddJPEGDigest(jxl, jpeg)` records the
       JPEG's length and SHA-256 in a 65-byte `uuid` box before the
       codestream, which JPEG XL readers skip. `ReconstructJPEG` checks it
       when it is there and returns the new `jpegxl.ErrJPEGDigestMismatch`
@@ -63,9 +74,10 @@ is archived.
       digest before 65 or more bytes that can't be read as boxes is
       refused, as one might be hidden there (fewer can't hold one; DICOM
       pads 6 of the 13 `.111` sample frames with a zero byte). Archivers
-      should add it. It guards against version skew and
-      accidental damage, not tampering: it isn't keyed, and a container
-      whose digest was taken out reconstructs unchecked.
+      should add it too: it catches a wrong JPEG whatever the cause. It
+      guards against version skew and accidental damage, not tampering:
+      it isn't keyed, and a container whose digest was taken out
+      reconstructs unchecked.
     - **DICOM:** every frame of the JPEG XL JPEG Recompression sample
       series (`.111`) rebuilds the JPEG series' frame exactly.
   - **`decoder.CodestreamInfo.JPEGReconstruction`:** `Inspect` reports
@@ -97,6 +109,28 @@ is archived.
   - **Python:** `wsireader.jpeg_splice`, `jpeg_unsplice`,
     `jpeg_referenced_tables`, `jpegxl_reconstruct(src, width, height)`,
     `jpegxl_add_digest` and `jpegxl_has_reconstruction`.
+
+### Changed
+
+- **libjxl 0.13.0 in the release libraries, the wheels and Windows CI**
+  (vcpkg; was 0.12.0). It rebuilds exactly the JPEGs that libjxl 0.13
+  recompresses with LF smoothing on. 0.12 rebuilt those wrongly (4:4:4) or
+  refused them (4:2:0); see the JPEG XL archive entry above.
+  - **Only libjxl moves:** the vcpkg baseline is now vcpkg's libjxl 0.13.0
+    commit, with libjpeg-turbo, zlib and meson pinned back by overrides.
+    brotli, which only libjxl uses, moves from 1.2.0 to 1.2.1 with it;
+    libjxl 0.13.0's changelog names a CVE fix.
+  - **Measured:** the local JPEG XL data, decoded and rebuilt with both
+    versions: the DICOM `.110`, `.111` and `.112` series, the test files,
+    and 240 recompressions of 120 sample tiles.
+    - Every pixel decode came out the same, apart from three subsampled
+      files with smoothing on that 0.12 refused.
+    - Every rebuilt JPEG came out the same, apart from the 80 files made
+      with smoothing on. 0.13 rebuilds all 80 exactly.
+  - **Go builds** that link a system libjxl are unchanged. CI links
+    Ubuntu's 0.11.1 and Homebrew's 0.13.0.
+  - **Local Windows builds:** check vcpkg out at the new baseline and run
+    `wr_vcpkg_install` again (`docs/windows-dev.md`).
 
 ### Fixed
 

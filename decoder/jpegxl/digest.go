@@ -13,9 +13,10 @@ import (
 
 // A JPEG digest box records, inside a JPEG XL container, the length and
 // SHA-256 of the JPEG its reconstruction data rebuilds (#156). libjxl
-// can't tell when it rebuilds the wrong JPEG: libjxl 0.12 rebuilt JPEGs
-// that libjxl 0.13 had recompressed with differing scan data, and no
-// error. ReconstructJPEG checks the digest when the box is there.
+// can't tell when it rebuilds the wrong JPEG: libjxl 0.11 and 0.12 rebuild
+// another JPEG, with no error, from a 4:4:4 JPEG that libjxl 0.13
+// recompressed with its defaults (LF smoothing on). ReconstructJPEG checks
+// the digest when the box is there, whatever the cause of a mismatch.
 //
 // The box is an ISOBMFF uuid box, which JPEG XL readers skip:
 //

@@ -301,14 +301,17 @@ For reversible JPEG XL archives (library API 2.8): recompress a stored JPEG
 tile as JPEG XL with JPEG reconstruction data, and later get the stored tile
 back byte for byte.
 
-The JPEG comes back byte for byte only if the library's libjxl is at least
-as new as the one that recompressed it: libjxl 0.11 and 0.12 rebuilt JPEGs
-that libjxl 0.13 recompressed with differing scan data, and no error. So add
-a JPEG digest when archiving (`jpegxl_add_digest`): reconstruction checks it
-and raises `WSIReaderError` rather than return a JPEG other than the one it
-names. The digest guards against that and accidental damage, not tampering:
-it isn't keyed, and a container whose digest was taken out reconstructs
-unchecked.
+libjxl 0.11 and 0.12 rebuild another JPEG, with no error, from a 4:4:4 JPEG
+that libjxl 0.13 recompressed with its defaults, which leave adaptive LF
+smoothing on. Recompressed with smoothing off (libjxl 0.13's
+`JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS` = 0, or `cjxl
+--jpeg_reconstruction_lfs=0`; encoders before 0.13 always turn it off), a
+JPEG comes back byte for byte on every libjxl. The wheels link libjxl 0.13.
+Also add a JPEG digest when archiving (`jpegxl_add_digest`): reconstruction
+checks it and raises `WSIReaderError` rather than return a JPEG other than
+the one it names, whatever the cause. The digest guards against that and
+accidental damage, not tampering: it isn't keyed, and a container whose
+digest was taken out reconstructs unchecked.
 
 | Function | Returns | Description |
 |----------|---------|-------------|

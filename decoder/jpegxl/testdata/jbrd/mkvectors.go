@@ -10,9 +10,12 @@ package main
 #cgo pkg-config: libjxl
 #include <stdlib.h>
 #include <jxl/encode.h>
+#include <jxl/version.h>
 
 // recompress recompresses a JPEG losslessly, keeping JPEG reconstruction
-// data, into a container. Returns 0 on success.
+// data, into a container. Returns 0 on success. LF smoothing is off, as
+// libjxl before 0.13 always wrote it: with it on (0.13's default for 4:4:4
+// JPEGs), libjxl 0.11 and 0.12 rebuild another JPEG.
 static int recompress(const uint8_t *jpg, size_t n, uint8_t **out, size_t *outsz) {
   *out = NULL; *outsz = 0;
   JxlEncoder *e = JxlEncoderCreate(NULL);
@@ -22,6 +25,9 @@ static int recompress(const uint8_t *jpg, size_t n, uint8_t **out, size_t *outsz
   if (JxlEncoderUseContainer(e, JXL_TRUE) != JXL_ENC_SUCCESS) goto done;
   if (JxlEncoderStoreJPEGMetadata(e, JXL_TRUE) != JXL_ENC_SUCCESS) goto done;
   JxlEncoderFrameSettings *fs = JxlEncoderFrameSettingsCreate(e, NULL);
+#if JPEGXL_NUMERIC_VERSION >= JPEGXL_COMPUTE_NUMERIC_VERSION(0, 13, 0)
+  if (JxlEncoderFrameSettingsSetOption(fs, JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS, 0) != JXL_ENC_SUCCESS) { rc = -3; goto done; }
+#endif
   if (JxlEncoderAddJPEGFrame(fs, jpg, n) != JXL_ENC_SUCCESS) { rc = -100 - (int)JxlEncoderGetError(e); goto done; }
   JxlEncoderCloseInput(e);
   size_t cap = 1 << 16, used = 0;
