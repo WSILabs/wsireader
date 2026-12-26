@@ -67,9 +67,9 @@ func SpliceJPEGTile(prefix, body []byte) ([]byte, error) {
 // splicing the result again gives jpeg back exactly. Returns jpeg
 // verbatim (copied) if prefix is empty.
 //
-// Algorithm: find the smallest s, at most the offset of jpeg's first
-// FF DA, where jpeg[s:] starts with prefix followed by FF DA; then
-// body = jpeg[:s] + jpeg[s+len(prefix):], checked by splicing it again.
+// Algorithm: find the first s, at most the offset of jpeg's first FF DA,
+// where jpeg[s:] starts with prefix followed by FF DA; then body =
+// jpeg[:s] + jpeg[s+len(prefix):], checked by splicing it again.
 func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 	if len(jpeg) == 0 {
 		return nil, fmt.Errorf("%w: jpeg is empty", ErrBadJPEGSplice)
@@ -80,15 +80,15 @@ func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 	sos := []byte{0xFF, 0xDA}
 	// SpliceJPEGTile put prefix at the body's first FF DA, s, so jpeg[:s]
 	// holds no FF DA and prefix follows at s. jpeg's own first FF DA is
-	// at s or inside prefix: s is at most that offset.
+	// at s or inside prefix: s is at most that offset, and one search of
+	// the bytes up to there finds it (time linear in len(jpeg)).
 	first := bytes.Index(jpeg, sos)
 	if first < 0 {
 		return nil, fmt.Errorf("%w: SOS marker (0xFF 0xDA) not found in jpeg", ErrBadJPEGSplice)
 	}
-	for s := 0; s <= first && s+len(prefix)+2 <= len(jpeg); s++ {
-		if !bytes.Equal(jpeg[s:s+len(prefix)], prefix) || !bytes.Equal(jpeg[s+len(prefix):s+len(prefix)+2], sos) {
-			continue
-		}
+	needle := append(append(make([]byte, 0, len(prefix)+2), prefix...), sos...)
+	s := bytes.Index(jpeg[:min(len(jpeg), first+len(needle))], needle)
+	if s >= 0 && s <= first {
 		body := make([]byte, 0, len(jpeg)-len(prefix))
 		body = append(append(body, jpeg[:s]...), jpeg[s+len(prefix):]...)
 		if again, err := SpliceJPEGTile(prefix, body); err == nil && bytes.Equal(again, jpeg) {
@@ -100,13 +100,15 @@ func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 
 // ReferencedJPEGTables returns prefix, a level's TilePrefix, keeping only
 // the DQT and DHT tables tile's frame and scans use and tile doesn't
-// define itself before its frame header (#156). Other segments, such as
-// Aperio's Adobe APP14, stay. Splice the result into the tile for a JPEG
-// to recompress as JPEG XL with reconstruction data:
+// define itself before its frame header (#156); of a table the prefix
+// defines twice, only the last. Other segments, such as Aperio's Adobe
+// APP14, stay. Splice the result into the tile for a JPEG to recompress as
+// JPEG XL with reconstruction data:
 //
 //	ref, err := wsireader.ReferencedJPEGTables(l.TilePrefix(), body)
 //	jpg, err := wsireader.SpliceJPEGTile(ref, body)
-//	// ... recompress jpg; later reconstruct it ...
+//	// ... recompress jpg; record its digest (jpegxl.AddJPEGDigest) ...
+//	jpg, err = jpegxl.ReconstructJPEG(jxl, l.TileSize.W, l.TileSize.H)
 //	ref, err = wsireader.ReferencedJPEGTables(l.TilePrefix(), jpg)
 //	body, err = wsireader.UnspliceJPEGTile(ref, jpg)
 //
@@ -120,8 +122,11 @@ func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 // tile is a tile body (Level.TileBodyInto) or the JPEG spliced from it.
 // The tables are spliced in after the frame header, so both give the same
 // result, and a reconstructed JPEG gives back the prefix to take out
-// again. Returns prefix verbatim (copied) if it is empty, and
-// ErrBadJPEGSplice if prefix or tile isn't a JPEG this can read.
+// again. That holds when the tile's first FF DA bytes are its SOS marker,
+// where SpliceJPEGTile splices, as in every local sample; FF DA inside an
+// earlier segment would put the tables inside it. Returns prefix verbatim
+// (copied) if it is empty, and ErrBadJPEGSplice if prefix or tile isn't a
+// JPEG this can read.
 func ReferencedJPEGTables(prefix, tile []byte) ([]byte, error) {
 	if len(prefix) == 0 {
 		return bytes.Clone(prefix), nil

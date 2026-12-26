@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/internal/codestream"
 )
 
 // The API 2.8 byte functions (#156), on decoder/jpegxl's reconstruction
@@ -30,6 +31,13 @@ func TestJPEGByteFunctions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		w, h, _, err := codestream.Size(codestream.JXL, jxl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has, st := testJPEGXLHas(jxl); st != statusOK || has != 1 {
+			t.Errorf("%s: has reconstruction %d, status %d; want 1", name, has, st)
+		}
 		for _, c := range []struct {
 			op   string
 			a, b []byte
@@ -43,15 +51,15 @@ func TestJPEGByteFunctions(t *testing.T) {
 			{"reconstruct", jxl, nil, jpg},
 		} {
 			// A size query, then the call.
-			st, n, _ := testJPEGCall(c.op, c.a, c.b, -1)
+			st, n, _ := testJPEGCallSized(c.op, c.a, c.b, int32(w), int32(h), -1)
 			if st != statusOK || n != len(c.want) {
 				t.Errorf("%s %s: size query status %d, %d bytes; want %d", name, c.op, st, n, len(c.want))
 				continue
 			}
-			if st, n, _ := testJPEGCall(c.op, c.a, c.b, n-1); st != errBuffer || n != len(c.want) {
+			if st, n, _ := testJPEGCallSized(c.op, c.a, c.b, int32(w), int32(h), n-1); st != errBuffer || n != len(c.want) {
 				t.Errorf("%s %s: a byte short: status %d, %d bytes; want WR_ERR_BUFFER and %d", name, c.op, st, n, len(c.want))
 			}
-			if st, _, out := testJPEGCall(c.op, c.a, c.b, n); st != statusOK || !bytes.Equal(out, c.want) {
+			if st, _, out := testJPEGCallSized(c.op, c.a, c.b, int32(w), int32(h), n); st != statusOK || !bytes.Equal(out, c.want) {
 				t.Errorf("%s %s: status %d, %d bytes; want the %d expected", name, c.op, st, len(out), len(c.want))
 			}
 		}
@@ -80,9 +88,19 @@ func TestJPEGByteFunctionErrors(t *testing.T) {
 		{"reconstruct without reconstruction data", "reconstruct", pixels, nil, errUnsupported},
 		{"reconstruct of garbage", "reconstruct", []byte("not JPEG XL"), nil, errUnsupported},
 	} {
-		if st, n, _ := testJPEGCall(c.op, c.a, c.b, 64); st != c.want || n != 0 {
+		if st, n, _ := testJPEGCallSized(c.op, c.a, c.b, 240, 240, 64); st != c.want || n != 0 {
 			t.Errorf("%s: status %d, out_len %d; want %d and 0", c.name, st, n, c.want)
 		}
+	}
+	jxl, err := os.ReadFile(filepath.Join(dir, "aperio.jxl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _, _ := testJPEGCallSized("reconstruct", jxl, nil, 240, 241, -1); st != errCorrupt {
+		t.Errorf("reconstruct at another size: status %d, want WR_ERR_CORRUPT", st)
+	}
+	if has, st := testJPEGXLHas(pixels); st != statusOK || has != 0 {
+		t.Errorf("has reconstruction of a pixel codestream: %d, status %d; want 0", has, st)
 	}
 	if st := testJPEGNullInput(); st != errArg {
 		t.Errorf("NULL input of nonzero length: status %d, want WR_ERR_ARG", st)

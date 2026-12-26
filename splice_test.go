@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestSpliceJPEGTile_HappyPath(t *testing.T) {
@@ -117,5 +118,28 @@ func TestReferencedJPEGTablesErrors(t *testing.T) {
 	}
 	if _, err := ReferencedJPEGTables([]byte{0xFF, 0xDB, 0x00, 0x03, 0x00}, []byte("not a JPEG")); !errors.Is(err, ErrBadJPEGSplice) {
 		t.Errorf("not a JPEG: err = %v, want ErrBadJPEGSplice", err)
+	}
+}
+
+// TestUnspliceJPEGTileLong: the search is linear. A 256 KB prefix of
+// repeated FF E0 and a 4.5 MB JPEG of the same, which took 75 s when
+// every offset was compared (the review's measurement), now take
+// milliseconds.
+func TestUnspliceJPEGTileLong(t *testing.T) {
+	seg := []byte{0xFF, 0xE0, 0x00, 0x06, 0xFF, 0xE0, 0xFF, 0xE0}
+	prefix := bytes.Repeat(seg, 32768)
+	body := append([]byte{0xFF, 0xD8}, bytes.Repeat(seg, 560000)...)
+	body = append(body, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9)
+	jpg, err := SpliceJPEGTile(prefix, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got, err := UnspliceJPEGTile(prefix, jpg)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if err != nil || !bytes.Equal(got, body) {
+		t.Errorf("%d bytes, %v; want the body", len(got), err)
 	}
 }

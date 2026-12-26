@@ -15,16 +15,21 @@ type tableRef struct {
 // ReferencedTables returns prefix, a level's splice prefix (DQT and DHT
 // segments, maybe an APP14), keeping only the tables jpg's frame and
 // scans use (#156). A table jpg defines itself before its frame header
-// isn't taken from prefix. Segments other than DQT and DHT stay as they
-// are; a DQT or DHT segment left with no table is dropped.
+// isn't taken from prefix, and of a table prefix defines twice only the
+// last definition, the one in effect, stays. Segments other than DQT and
+// DHT stay as they are; a DQT or DHT segment left with no table is
+// dropped.
 //
 // jpg is a tile as stored (a tile body) or that tile with a prefix
-// spliced in before its first scan: splicing puts tables after the frame
-// header, so both give the same result.
+// spliced in before its first scan. Splicing puts tables after the frame
+// header, so both give the same result, provided the tile's first FF DA
+// bytes are its SOS marker (SpliceJPEGTile splices there), as in every
+// local sample.
 //
 // libjxl can't keep JPEG reconstruction data for a JPEG defining a
 // quantization table it doesn't use whose values differ from the used
-// one, which Philips, ImageScope and other writers' JPEGTables do.
+// one, which Philips, ImageScope and other writers' JPEGTables do; an
+// earlier definition of a table defined again is such a table.
 func ReferencedTables(prefix, jpg []byte) ([]byte, error) {
 	segs, err := prefixSegments(prefix)
 	if err != nil {
@@ -34,15 +39,22 @@ func ReferencedTables(prefix, jpg []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The last definition of each table: [segment, table] indexes.
+	last := map[tableRef][2]int{}
+	for si, s := range segs {
+		for ti, t := range s.tables {
+			last[t.ref] = [2]int{si, ti}
+		}
+	}
 	out := make([]byte, 0, len(prefix))
-	for _, s := range segs {
+	for si, s := range segs {
 		if s.marker != byte(DQT) && s.marker != byte(DHT) {
 			out = append(out, prefix[s.start:s.end]...)
 			continue
 		}
 		var keep []byte
-		for _, t := range s.tables {
-			if refs[t.ref] {
+		for ti, t := range s.tables {
+			if refs[t.ref] && last[t.ref] == [2]int{si, ti} {
 				keep = append(keep, s.payload[t.start:t.end]...)
 			}
 		}

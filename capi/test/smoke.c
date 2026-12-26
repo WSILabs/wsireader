@@ -768,9 +768,12 @@ int main(int argc, char** argv) {
     {
         const uint8_t junk[] = "not JPEG XL";
         size_t n = 99;
-        int jrc = wr_jpegxl_reconstruct(junk, sizeof junk, NULL, 0, &n);
+        int jrc = wr_jpegxl_reconstruct(junk, sizeof junk, 240, 240, NULL, 0, &n);
         CHECK(jrc == WR_ERR_UNSUPPORTED && n == 0, "reconstruct without jbrd: rc %d, %zu bytes", jrc, n);
-        CHECK(wr_jpegxl_reconstruct(NULL, 4, NULL, 0, &n) == WR_ERR_ARG, "reconstruct NULL input");
+        CHECK(wr_jpegxl_reconstruct(NULL, 4, 240, 240, NULL, 0, &n) == WR_ERR_ARG, "reconstruct NULL input");
+        int32_t has = 7;
+        OK(wr_jpegxl_has_reconstruction(junk, sizeof junk, &has));
+        CHECK(has == 0, "junk has reconstruction data: %d", has);
     }
 
     /* sRGB: no profile passes through; a profile needs lcms2 and must be

@@ -383,7 +383,7 @@ func TestJPEGXLReconstruct(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					got, err := jpegxl.ReconstructJPEG(frame)
+					got, err := jpegxl.ReconstructJPEG(frame, lv.TileSize.W, lv.TileSize.H)
 					if sr.dir != "jxl-jpeg" {
 						if !errors.Is(err, jpegxl.ErrNoJPEGReconstruction) {
 							t.Errorf("%s level %d (%d,%d): err = %v, want ErrNoJPEGReconstruction", sr.dir, i, tx, ty, err)
@@ -406,7 +406,8 @@ func TestJPEGXLReconstruct(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := jpegxl.ReconstructJPEG(b); err != nil || !bytes.Equal(got, want) {
+			sz := thumbnailOf(t, s).Size()
+			if got, err := jpegxl.ReconstructJPEG(b, sz.W, sz.H); err != nil || !bytes.Equal(got, want) {
 				t.Errorf("thumbnail: reconstructed %d bytes (%v), the JPEG %d", len(got), err, len(want))
 			}
 		}

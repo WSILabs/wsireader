@@ -25,7 +25,8 @@ def test_archive_round_trip(name):
     ref = wsireader.jpeg_referenced_tables(prefix, body)
     assert len(ref) <= len(prefix)
     assert wsireader.jpeg_splice(ref, body) == jpg
-    rec = wsireader.jpegxl_reconstruct(jxl)
+    assert wsireader.jpegxl_has_reconstruction(jxl)
+    rec = wsireader.jpegxl_reconstruct(jxl, *_size(jpg))
     assert rec == jpg
     assert wsireader.jpeg_referenced_tables(prefix, rec) == ref
     assert wsireader.jpeg_unsplice(ref, rec) == body
@@ -51,5 +52,18 @@ def test_errors():
     with pytest.raises(wsireader.WSIReaderError):
         wsireader.jpeg_referenced_tables(prefix, b"not a JPEG")
     pixels = (JBRD.parent / "sample_tile.jxl").read_bytes()
+    assert not wsireader.jpegxl_has_reconstruction(pixels)
     with pytest.raises(wsireader.WSIReaderError, match="reconstruction"):
-        wsireader.jpegxl_reconstruct(pixels)
+        wsireader.jpegxl_reconstruct(pixels, 240, 240)
+    jxl, jpg = _read("aperio.jxl"), _read("aperio.jpg")
+    w, h = _size(jpg)
+    with pytest.raises(wsireader.WSIReaderError, match="expected"):
+        wsireader.jpegxl_reconstruct(jxl, w, h + 1)
+
+
+def _size(jpg):
+    """A baseline JPEG's (width, height), from its SOF0."""
+    i = jpg.index(b"\xff\xc0")
+    h = int.from_bytes(jpg[i + 5:i + 7], "big")
+    w = int.from_bytes(jpg[i + 7:i + 9], "big")
+    return w, h

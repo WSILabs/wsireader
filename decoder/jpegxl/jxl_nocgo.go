@@ -29,7 +29,7 @@ func (d *stubDecoder) Decode(_ []byte, _ decoder.DecodeOptions) (*decoder.Image,
 func (d *stubDecoder) Close() error { return nil }
 
 // ReconstructJPEG needs libjxl: this build has none.
-func ReconstructJPEG(_ []byte) ([]byte, error) {
+func ReconstructJPEG(_ []byte, _, _ int) ([]byte, error) {
 	return nil, fmt.Errorf("decoder/jpegxl: JPEG reconstruction requires cgo + libjxl (rebuild without -tags nojxl or nocgo): %w",
 		decoder.ErrCodecUnavailable)
 }

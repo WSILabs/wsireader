@@ -9,6 +9,7 @@ import (
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder/jpegxl"
+	"github.com/wsilabs/wsireader/internal/codestream"
 )
 
 // TestJPEGSpliceRoundTrip (#156): on sampled tiles of every JPEG level
@@ -108,7 +109,11 @@ func TestJPEGXLArchiveRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec, err := jpegxl.ReconstructJPEG(jxl)
+		w, h, _, err := codestream.Size(codestream.JXL, jxl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := jpegxl.ReconstructJPEG(jxl, w, h)
 		if err != nil || !bytes.Equal(rec, jpg) {
 			t.Errorf("%s: reconstructed %d bytes (%v), the spliced JPEG %d", name, len(rec), err, len(jpg))
 			continue

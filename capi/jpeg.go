@@ -10,9 +10,11 @@ package main
 import "C"
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/wsilabs/wsireader"
+	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/decoder/jpegxl"
 )
 
@@ -67,7 +69,8 @@ func wr_jpeg_referenced_tables(prefix *C.uint8_t, prefixLen C.size_t, tile *C.ui
 }
 
 //export wr_jpegxl_reconstruct
-func wr_jpegxl_reconstruct(src *C.uint8_t, srcLen C.size_t, dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
+func wr_jpegxl_reconstruct(src *C.uint8_t, srcLen C.size_t, width, height C.int32_t,
+	dst *C.uint8_t, capacity C.size_t, outLen *C.size_t) C.int {
 	if outLen == nil {
 		return fail(errArg, "wsireader: out_len is NULL")
 	}
@@ -75,10 +78,28 @@ func wr_jpegxl_reconstruct(src *C.uint8_t, srcLen C.size_t, dst *C.uint8_t, capa
 	if !ok {
 		return fail(errArg, "wsireader: NULL input with a nonzero length")
 	}
-	out, err := jpegxl.ReconstructJPEG(b)
+	out, err := jpegxl.ReconstructJPEG(b, int(width), int(height))
 	if err != nil {
 		*outLen = 0
+		if errors.Is(err, decoder.ErrDestinationSize) {
+			// Not the expected tile: as a reader reports a tile whose
+			// header doesn't fit it.
+			return fail(errCorrupt, err.Error())
+		}
 		return failErr(err)
 	}
 	return writeBytes(unsafe.Pointer(dst), capacity, outLen, out, false)
+}
+
+//export wr_jpegxl_has_reconstruction
+func wr_jpegxl_has_reconstruction(src *C.uint8_t, srcLen C.size_t, out *C.int32_t) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: out is NULL")
+	}
+	b, ok := inBytes(src, srcLen)
+	if !ok {
+		return fail(errArg, "wsireader: NULL input with a nonzero length")
+	}
+	*out = cbool(jpegxl.HasJPEGReconstruction(b))
+	return statusOK
 }

@@ -440,7 +440,7 @@ func (f *factory) Inspect(src []byte) (decoder.CodestreamInfo, error) {
 		Lossless:   decoder.LosslessUnknown, // libjxl's JxlBasicInfo carries no lossless flag
 		Boxed:      isJXLContainer(src),
 
-		JPEGReconstruction: codestream.JXLHasBox(src, "jbrd"),
+		JPEGReconstruction: HasJPEGReconstruction(src),
 	}
 	switch ch {
 	case 1:
@@ -629,36 +629,66 @@ func resultError(rc C.int, res *C.wsi_jxl_result, st decodeStats, wantW, wantH i
 const maxJPEGSide = 65535
 
 // ReconstructJPEG returns the JPEG a JPEG XL codestream was recompressed
-// from, byte for byte, using the codestream's JPEG reconstruction data (a
-// jbrd box, as libjxl's encoder writes when it recompresses a JPEG with
-// JxlEncoderStoreJPEGMetadata, and as DICOM's JPEG XL JPEG Recompression
-// transfer syntax, 1.2.840.10008.1.2.4.111, carries) (#156). It never
-// decodes and re-encodes: a codestream without reconstruction data
-// returns ErrNoJPEGReconstruction. Inspect's JPEGReconstruction tells
-// without reconstructing.
+// from, using its JPEG reconstruction data: a jbrd box, as libjxl's encoder
+// writes when it recompresses a JPEG with JxlEncoderStoreJPEGMetadata, and
+// as DICOM's JPEG XL JPEG Recompression frames (1.2.840.10008.1.2.4.111)
+// carry (#156). It never decodes and re-encodes: a codestream without
+// reconstruction data returns ErrNoJPEGReconstruction, and
+// HasJPEGReconstruction tells without reconstructing.
 //
-// It is bounded as Decode is: the header's size must be libjxl's, at most
-// 4 extra channels, and the same memory budget. The JPEG may be at most
-// 16 bytes per pixel, plus 16 per byte of src, plus 1 MiB: past that,
-// ErrMemoryLimit. On the local samples, a JPEG was at most 35 times the
-// size of its JPEG XL (a blank tile), and far below 16 bytes per pixel.
-func ReconstructJPEG(src []byte) ([]byte, error) {
+// width × height is the image's expected size, the tile's or the frame's:
+// a codestream declaring another is refused (ErrDestinationSize) before
+// libjxl runs. libjxl allocates for the size a header declares, some of
+// it outside the memory budget (#161), so the caller's size is what bounds
+// it. Also refused before libjxl: reconstruction data declaring more
+// marker bytes than the output may hold. The JPEG may be at most 16 bytes
+// per pixel, plus 16 per byte of src, plus 1 MiB (ErrMemoryLimit); on the
+// local samples, a JPEG was at most 35 times its JPEG XL, far below that.
+// libjxl decodes within Decode's memory budget.
+//
+// The JPEG is byte for byte the one recompressed only if this build's
+// libjxl is at least as new as the encoder's: libjxl 0.12 rebuilt JPEGs
+// recompressed by libjxl 0.13 with differing scan data, and no error. So
+// when the container records the JPEG's digest (AddJPEGDigest), the JPEG
+// is checked against it, and a mismatch returns ErrJPEGDigestMismatch
+// instead of the wrong JPEG. Without a digest, nothing can tell.
+func ReconstructJPEG(src []byte, width, height int) ([]byte, error) {
 	if len(src) == 0 {
 		return nil, fmt.Errorf("decoder/jpegxl: empty input: %w", decoder.ErrCorruptInput)
 	}
-	if !codestream.JXLHasBox(src, "jbrd") {
-		return nil, fmt.Errorf("decoder/jpegxl: the codestream has no jbrd box: %w", ErrNoJPEGReconstruction)
+	if width <= 0 || height <= 0 || width > maxJPEGSide || height > maxJPEGSide {
+		return nil, fmt.Errorf("decoder/jpegxl: expected size %d×%d isn't a JPEG's (1 to %d a side): %w",
+			width, height, maxJPEGSide, decoder.ErrDestinationSize)
+	}
+	jbrd, ok := codestream.JXLReconstructionData(src)
+	if !ok {
+		return nil, fmt.Errorf("decoder/jpegxl: no jbrd box before the codestream: %w", ErrNoJPEGReconstruction)
 	}
 	w, h, _, err := codestream.Size(codestream.JXL, src)
 	if err != nil {
 		return nil, fmt.Errorf("decoder/jpegxl: header: %v: %w", err, decoder.ErrCorruptInput)
 	}
-	if w > maxJPEGSide || h > maxJPEGSide {
-		return nil, fmt.Errorf("decoder/jpegxl: the codestream declares %d×%d, larger than a JPEG can be: %w", w, h, decoder.ErrCorruptInput)
+	if w != width || h != height {
+		return nil, fmt.Errorf("decoder/jpegxl: the codestream declares %d×%d, not the expected %d×%d: %w",
+			w, h, width, height, decoder.ErrDestinationSize)
 	}
 	maxOut := 16*uint64(w)*uint64(h) + 16*uint64(len(src)) + 1<<20
+	markers, err := codestream.JBRDMarkerBytes(jbrd)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpegxl: %v: %w", err, decoder.ErrCorruptInput)
+	}
+	if markers > maxOut {
+		return nil, fmt.Errorf("decoder/jpegxl: the reconstruction data declares %d bytes of markers, more than the %d bytes allowed for a %d×%d JPEG: %w",
+			markers, maxOut, w, h, decoder.ErrMemoryLimit)
+	}
 	out, _, err := reconstruct(src, w, h, 0, maxOut, 0)
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDigest(src, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // reconstruct runs wsi_jxl_reconstruct on a codestream whose header
@@ -693,4 +723,10 @@ func reconstruct(src []byte, wantW, wantH int, initCap, maxOut, failAt uint64) (
 	out := make([]byte, int(outLen))
 	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), int(outLen)))
 	return out, st, nil
+}
+
+// libjxlVersion is the linked libjxl's version, "major.minor.patch".
+func libjxlVersion() string {
+	v := uint32(C.JxlDecoderVersion())
+	return fmt.Sprintf("%d.%d.%d", v/1000000, v/1000%1000, v%1000)
 }

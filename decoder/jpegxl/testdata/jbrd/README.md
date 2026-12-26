@@ -20,3 +20,5 @@ go run ./decoder/jpegxl/testdata/jbrd/mkvectors.go <sample_files> decoder/jpegxl
 | `own-dqt` | `generic-tiff/CMU-1.tiff` L4 (2,2) | Q0 Q1 D0 A0 D1 A1 | the Huffman tables: the tile has its own DQT before its frame header |
 
 libjxl can't keep reconstruction data for the `philips` and `own-dqt` tiles spliced with all their level's tables.
+
+`aperio-cjxl013.jxl` is `aperio.jpg` recompressed by cjxl 0.13.0 (`cjxl aperio.jpg aperio-cjxl013.jxl`, the default `--lossless_jpeg=1`). libjxl 0.13 rebuilds `aperio.jpg` from it exactly; libjxl 0.12 rebuilds 25,673 bytes with differing scan data, and no error. `TestJPEGDigestOtherEncoder` checks that, with a digest box, either the exact JPEG or `ErrJPEGDigestMismatch` comes back.

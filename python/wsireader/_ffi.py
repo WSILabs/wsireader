@@ -244,13 +244,16 @@ if _api_minor >= 1:
                                  ctypes.POINTER(_Pixels))
 
 # JPEG splice and JPEG XL reconstruction (API 2.8)
-_wr_jpeg_splice = _wr_jpeg_unsplice = _wr_jpeg_referenced_tables = _wr_jpegxl_reconstruct = None
+_wr_jpeg_splice = _wr_jpeg_unsplice = _wr_jpeg_referenced_tables = None
+_wr_jpegxl_reconstruct = _wr_jpegxl_has_reconstruction = None
 if _api_minor >= 8:
     _two_in = (ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t)
     _wr_jpeg_splice = _decl("wr_jpeg_splice", *_two_in, *_bytes_out)
     _wr_jpeg_unsplice = _decl("wr_jpeg_unsplice", *_two_in, *_bytes_out)
     _wr_jpeg_referenced_tables = _decl("wr_jpeg_referenced_tables", *_two_in, *_bytes_out)
-    _wr_jpegxl_reconstruct = _decl("wr_jpegxl_reconstruct", ctypes.c_char_p, ctypes.c_size_t, *_bytes_out)
+    _wr_jpegxl_reconstruct = _decl("wr_jpegxl_reconstruct", ctypes.c_char_p, ctypes.c_size_t, _i32, _i32,
+                                   *_bytes_out)
+    _wr_jpegxl_has_reconstruction = _decl("wr_jpegxl_has_reconstruction", ctypes.c_char_p, ctypes.c_size_t, _i32p)
 
 
 def _require(minor, what):
@@ -683,9 +686,20 @@ def jpeg_referenced_tables(prefix, tile):
                        guess=len(prefix) + 1)
 
 
-def jpegxl_reconstruct(src):
+def jpegxl_reconstruct(src, width, height):
     _require(8, "jpegxl_reconstruct")
     src = bytes(src)
     # Each size query reconstructs: guess generously (a JPEG is typically
     # 1.2 to 2 times its JPEG XL).
-    return _bytes_call(_wr_jpegxl_reconstruct, (src, len(src)), guess=4 * len(src) + 65536)
+    return _bytes_call(_wr_jpegxl_reconstruct, (src, len(src), int(width), int(height)),
+                       guess=4 * len(src) + 65536)
+
+
+def jpegxl_has_reconstruction(src):
+    _require(8, "jpegxl_has_reconstruction")
+    src = bytes(src)
+    out = _i32()
+    rc = _wr_jpegxl_has_reconstruction(src, len(src), ctypes.byref(out))
+    if rc != WR_OK:
+        _raise(rc, "jpegxl_has_reconstruction")
+    return out.value != 0

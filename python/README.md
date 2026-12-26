@@ -301,19 +301,27 @@ For reversible JPEG XL archives (library API 2.8): recompress a stored JPEG
 tile as JPEG XL with JPEG reconstruction data, and later get the stored tile
 back byte for byte.
 
+The JPEG comes back byte for byte only if the library's libjxl is at least
+as new as the one that recompressed it: libjxl 0.12 rebuilt JPEGs that libjxl
+0.13 recompressed with differing scan data, and no error. A container with a
+JPEG digest box (wsireader's Go `jpegxl.AddJPEGDigest` writes one) is checked
+against it, so a wrong JPEG raises `WSIReaderError` instead of being
+returned.
+
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `jpeg_splice(prefix, body)` | `bytes` | The stored tile `body` with `prefix` (a level's `tile_prefix()`) spliced in before its first SOS; with the full prefix, `tile(x, y)`. |
 | `jpeg_unsplice(prefix, jpeg)` | `bytes` | Undoes `jpeg_splice`, byte for byte. |
 | `jpeg_referenced_tables(prefix, tile)` | `bytes` | `prefix` with only the JPEG tables the tile uses. Splice this before recompressing: libjxl can't keep reconstruction data for Philips or ImageScope tiles spliced with all their tables. `tile` may be the stored tile or the JPEG spliced from it. |
-| `jpegxl_reconstruct(src)` | `bytes` | The JPEG a JPEG XL codestream was recompressed from. Raises `WSIReaderError` when it has no reconstruction data; it never re-encodes. |
+| `jpegxl_reconstruct(src, width, height)` | `bytes` | The JPEG a JPEG XL codestream was recompressed from, for a tile or frame of that size (another size is refused before decoding). Raises `WSIReaderError` when there's no reconstruction data (it never re-encodes) or the JPEG doesn't match the digest the container records. |
+| `jpegxl_has_reconstruction(src)` | `bool` | Whether `src` carries reconstruction data libjxl would use; reads only the container's boxes. |
 
 ```python
 body = ...                                            # a stored tile
 ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), body)
 jpg = wsireader.jpeg_splice(ref, body)                # recompress jpg as JPEG XL
 # ... later:
-jpg = wsireader.jpegxl_reconstruct(jxl)
+jpg = wsireader.jpegxl_reconstruct(jxl, *level.tile_size)
 ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
 assert wsireader.jpeg_unsplice(ref, jpg) == body
 ```

@@ -49,6 +49,7 @@ var errorCodes = []struct {
 	{wsireader.ErrBadJPEGBitstream, errCorrupt},
 	{wsireader.ErrBadJPEGSplice, errCorrupt},
 	{jpegxl.ErrNoJPEGReconstruction, errUnsupported},
+	{jpegxl.ErrJPEGDigestMismatch, errCorrupt},
 	{decoder.ErrUnsupportedScale, errUnsupported},
 	{decoder.ErrUnsupportedPixelFormat, errUnsupported},
 	{decoder.ErrMemoryLimit, errUnsupported},

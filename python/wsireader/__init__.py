@@ -41,7 +41,8 @@ Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
 :class:`WSIReaderError`, :func:`color_management_available`,
 :func:`dicom_list_series`, the JPEG tile and JPEG XL reconstruction
 functions :func:`jpeg_splice`, :func:`jpeg_unsplice`,
-:func:`jpeg_referenced_tables` and :func:`jpegxl_reconstruct`, and
+:func:`jpeg_referenced_tables`, :func:`jpegxl_reconstruct` and
+:func:`jpegxl_has_reconstruction`, and
 :func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
 shadow the builtin ``open``).
 """
@@ -140,24 +141,43 @@ def jpeg_referenced_tables(prefix, tile):
     keep it for Philips or ImageScope tiles spliced with all their tables).
     To restore a tile::
 
-        jpg = wsireader.jpegxl_reconstruct(jxl)
+        jpg = wsireader.jpegxl_reconstruct(jxl, *level.tile_size)
         ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
         stored = wsireader.jpeg_unsplice(ref, jpg)
     """
     return _ffi.jpeg_referenced_tables(prefix, tile)
 
 
-def jpegxl_reconstruct(src):
-    """The JPEG a JPEG XL codestream was recompressed from, byte for byte.
+def jpegxl_reconstruct(src, width, height):
+    """The JPEG a JPEG XL codestream was recompressed from.
 
-    Uses the codestream's JPEG reconstruction data (a ``jbrd`` box). Raises
-    :class:`WSIReaderError` when it has none: it never decodes and
-    re-encodes instead.
+    Uses the codestream's JPEG reconstruction data (a ``jbrd`` box).
+    ``width`` and ``height`` are the tile's or frame's expected size; a
+    codestream declaring another is refused before it's decoded. Raises
+    :class:`WSIReaderError` when there is no reconstruction data (it never
+    decodes and re-encodes instead; see :func:`jpegxl_has_reconstruction`),
+    and when the JPEG doesn't match the digest the container records.
+
+    The JPEG is byte for byte the one recompressed only if the library's
+    libjxl is at least as new as the encoder's: libjxl 0.12 rebuilt JPEGs
+    that libjxl 0.13 recompressed with differing scan data, and no error. A
+    container with a JPEG digest box is checked against it; without one,
+    nothing can tell, so an archive should record a digest.
     """
-    return _ffi.jpegxl_reconstruct(src)
+    return _ffi.jpegxl_reconstruct(src, width, height)
+
+
+def jpegxl_has_reconstruction(src):
+    """Whether ``src`` carries JPEG reconstruction data libjxl would use.
+
+    One ``jbrd`` box, before the codestream ends. Reads only the container's
+    boxes.
+    """
+    return _ffi.jpegxl_has_reconstruction(src)
 
 
 __all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "Region", "ChannelDisplay", "Rotation",
            "WSIReaderError", "color_management_available", "dicom_list_series",
            "jpeg_splice", "jpeg_unsplice", "jpeg_referenced_tables", "jpegxl_reconstruct",
+           "jpegxl_has_reconstruction",
            "__version__"]

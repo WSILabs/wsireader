@@ -41,11 +41,22 @@ func container(cs []byte, boxes ...[]byte) []byte {
 	return append(b, jxlBox("jxlc", cs)...)
 }
 
+// sizeOf is the size a JPEG XL header declares.
+func sizeOf(t *testing.T, jxl []byte) (int, int) {
+	t.Helper()
+	w, h, _, err := codestream.Size(codestream.JXL, jxl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, h
+}
+
 func TestReconstructJPEG(t *testing.T) {
 	for _, name := range jbrdCases {
 		jxl := readVector(t, jbrdFile(name, ".jxl"))
 		want := readVector(t, jbrdFile(name, ".jpg"))
-		got, err := ReconstructJPEG(jxl)
+		w, h := sizeOf(t, jxl)
+		got, err := ReconstructJPEG(jxl, w, h)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -54,7 +65,7 @@ func TestReconstructJPEG(t *testing.T) {
 			t.Errorf("%s: reconstructed %d bytes, not the %d-byte JPEG", name, len(got), len(want))
 		}
 		info, err := (&factory{}).Inspect(jxl)
-		if err != nil || !info.JPEGReconstruction {
+		if err != nil || !info.JPEGReconstruction || !HasJPEGReconstruction(jxl) {
 			t.Errorf("%s: Inspect %+v, %v; want JPEGReconstruction", name, info, err)
 		}
 	}
@@ -69,18 +80,15 @@ func TestReconstructJPEGNone(t *testing.T) {
 		filepath.Join("testdata", "sample_tile.jxl"),
 	} {
 		b := readVector(t, p)
+		w, h := sizeOf(t, b)
 		// Refused from the boxes, before libjxl runs.
-		if _, err := ReconstructJPEG(b); !errors.Is(err, ErrNoJPEGReconstruction) || !strings.Contains(err.Error(), "no jbrd box") {
+		if _, err := ReconstructJPEG(b, w, h); !errors.Is(err, ErrNoJPEGReconstruction) || !strings.Contains(err.Error(), "no jbrd box") {
 			t.Errorf("%s: err = %v, want ErrNoJPEGReconstruction for no jbrd box", filepath.Base(p), err)
 		}
-		if info, err := (&factory{}).Inspect(b); err != nil || info.JPEGReconstruction {
+		if info, err := (&factory{}).Inspect(b); err != nil || info.JPEGReconstruction || HasJPEGReconstruction(b) {
 			t.Errorf("%s: Inspect %+v, %v; want no JPEGReconstruction", filepath.Base(p), info, err)
 		}
 		// And by libjxl, which would want to decode pixels instead.
-		w, h, _, err := codestream.Size(codestream.JXL, b)
-		if err != nil {
-			t.Fatal(err)
-		}
 		_, st, err := reconstruct(b, w, h, 0, 1<<30, 0)
 		if !errors.Is(err, ErrNoJPEGReconstruction) || !strings.Contains(err.Error(), "libjxl found no JPEG") {
 			t.Errorf("%s: libjxl alone: err = %v, want ErrNoJPEGReconstruction", filepath.Base(p), err)
@@ -91,32 +99,184 @@ func TestReconstructJPEGNone(t *testing.T) {
 	}
 }
 
+// TestReconstructionDataPlacement: only one jbrd box, before the
+// codestream, is reconstruction data libjxl uses. libjxl decodes pixels
+// for a jbrd after the codestream, fails on two, and doesn't look inside
+// a brob box.
+func TestReconstructionDataPlacement(t *testing.T) {
+	// libjxl's encoder writes jxlp (the headers), jbrd, jxlp (the rest).
+	jxl := readVector(t, jbrdFile("philips", ".jxl"))
+	var jbrd, cs []byte
+	for _, b := range codestream.JXLBoxes(jxl) {
+		switch b.Type {
+		case "jbrd":
+			jbrd = b.Payload
+		case "jxlp":
+			cs = append(cs, b.Payload[4:]...)
+		}
+	}
+	if jbrd == nil || cs == nil {
+		t.Fatal("philips.jxl has no jbrd or jxlp boxes")
+	}
+	w, h := sizeOf(t, jxl)
+	after := append(container(cs), jxlBox("jbrd", jbrd)...)
+	for name, src := range map[string][]byte{
+		"after the codestream": after,
+		"two jbrd boxes":       container(cs, jxlBox("jbrd", jbrd), jxlBox("jbrd", jbrd)),
+		"inside brob":          container(cs, jxlBox("brob", append([]byte("jbrd"), jbrd...))),
+	} {
+		if HasJPEGReconstruction(src) {
+			t.Errorf("%s: HasJPEGReconstruction", name)
+		}
+		if _, err := ReconstructJPEG(src, w, h); !errors.Is(err, ErrNoJPEGReconstruction) {
+			t.Errorf("%s: err = %v, want ErrNoJPEGReconstruction", name, err)
+		}
+	}
+	// libjxl itself, past the box check, decodes pixels for one after.
+	if _, _, err := reconstruct(after, w, h, 0, 1<<30, 0); !errors.Is(err, ErrNoJPEGReconstruction) {
+		t.Errorf("after the codestream, libjxl alone: err = %v, want ErrNoJPEGReconstruction", err)
+	}
+	// Placed before the codestream again, it reconstructs.
+	if got, err := ReconstructJPEG(container(cs, jxlBox("jbrd", jbrd)), w, h); err != nil || !bytes.Equal(got, readVector(t, jbrdFile("philips", ".jpg"))) {
+		t.Errorf("before the codestream: %d bytes, %v", len(got), err)
+	}
+}
+
 func TestReconstructJPEGRefusals(t *testing.T) {
 	cs := readVector(t, codestreamFile("64x40.jxl"))
+	aperio := readVector(t, jbrdFile("aperio", ".jxl"))
+	w, h := sizeOf(t, aperio)
 	for name, tc := range map[string]struct {
 		src  []byte
+		w, h int
 		want error
 		msg  string
 	}{
-		"empty": {nil, decoder.ErrCorruptInput, "empty"},
-		// Reconstruction data libjxl can't read, beside a pixel codestream.
-		"bogus jbrd": {container(cs, jxlBox("jbrd", bytes.Repeat([]byte{0xA5}, 64))), decoder.ErrCorruptInput, "failed"},
+		"empty":                {nil, 64, 40, decoder.ErrCorruptInput, "empty"},
+		"another size":         {aperio, w, h + 1, decoder.ErrDestinationSize, "not the expected"},
+		"no size":              {aperio, 0, 0, decoder.ErrDestinationSize, "isn't a JPEG's"},
+		"wider than a JPEG":    {aperio, 65536, 1, decoder.ErrDestinationSize, "isn't a JPEG's"},
+		"bogus jbrd":           {container(cs, jxlBox("jbrd", bytes.Repeat([]byte{0xA5}, 64))), 64, 40, decoder.ErrCorruptInput, ""},
+		"jbrd of 2000 markers": {container(cs, jxlBox("jbrd", markerBomb(2000))), 64, 40, decoder.ErrMemoryLimit, "declares"},
 	} {
-		_, err := ReconstructJPEG(tc.src)
+		_, err := ReconstructJPEG(tc.src, tc.w, tc.h)
 		if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.msg) {
 			t.Errorf("%s: err = %v, want %v mentioning %q", name, err, tc.want, tc.msg)
 		}
 	}
 }
 
-// TestReconstructJPEGTooWide: a header wider than 65535 (a JPEG's limit) is
-// refused before libjxl, even with a jbrd box.
-func TestReconstructJPEGTooWide(t *testing.T) {
-	src := readVector(t, codestreamFile("262200x1.jxl")) // a container: jxll, jxlc
-	src = append(src, jxlBox("jbrd", []byte{0})...)
-	_, err := ReconstructJPEG(src)
-	if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "larger than a JPEG can be") {
-		t.Errorf("err = %v, want the JPEG size refusal", err)
+// bitWriter writes JPEG XL bits: each value from its least significant
+// bit, into bytes from their least significant bit.
+type bitWriter struct {
+	b []byte
+	n int
+}
+
+func (w *bitWriter) put(v uint64, bits int) {
+	for i := 0; i < bits; i++ {
+		if w.n%8 == 0 {
+			w.b = append(w.b, 0)
+		}
+		w.b[len(w.b)-1] |= byte(v>>i&1) << (w.n % 8)
+		w.n++
+	}
+}
+
+// markerBomb is the start of JPEG reconstruction data declaring n APP0
+// markers of 65536 bytes each, a scan and EOI, and nothing more: libjxl
+// allocated every declared marker before reading further (the review's
+// 24 KB file of 8,000 took 500 MB).
+func markerBomb(n int) []byte {
+	var w bitWriter
+	w.put(0, 1) // not gray
+	for i := 0; i < n; i++ {
+		w.put(0xE0-0xC0, 6)
+	}
+	w.put(0xDA-0xC0, 6)
+	w.put(0xD9-0xC0, 6)
+	for i := 0; i < n; i++ {
+		w.put(0, 2)       // type: unknown
+		w.put(0xFFFF, 16) // length - 1
+	}
+	return w.b
+}
+
+// TestJPEGDigest: a container with a digest of its JPEG reconstructs as
+// before; a digest that doesn't match, of an unknown version, or doubled
+// returns no JPEG.
+func TestJPEGDigest(t *testing.T) {
+	jxl := readVector(t, jbrdFile("aperio", ".jxl"))
+	jpg := readVector(t, jbrdFile("aperio", ".jpg"))
+	w, h := sizeOf(t, jxl)
+	withDigest, err := AddJPEGDigest(jxl, jpg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withDigest) != len(jxl)+65 {
+		t.Errorf("digest box of %d bytes, want 65", len(withDigest)-len(jxl))
+	}
+	if got, err := ReconstructJPEG(withDigest, w, h); err != nil || !bytes.Equal(got, jpg) {
+		t.Errorf("with the digest: %d bytes, %v", len(got), err)
+	}
+	if !HasJPEGReconstruction(withDigest) {
+		t.Error("the digest box hid the reconstruction data")
+	}
+	if _, err := AddJPEGDigest(withDigest, jpg); err == nil {
+		t.Error("a second digest was added")
+	}
+	if _, err := AddJPEGDigest(readVector(t, codestreamFile("64x40.jxl")), jpg); !errors.Is(err, ErrNoJPEGReconstruction) {
+		t.Errorf("digest of a bare codestream: err = %v, want ErrNoJPEGReconstruction", err)
+	}
+	// The digest box sits before the codestream: find it.
+	var box codestream.JXLBox
+	for _, b := range codestream.JXLBoxes(withDigest) {
+		if isDigestBox(b) {
+			box = b
+		}
+	}
+	at := box.Start + 8 + 16 // the version byte
+	for name, tc := range map[string]struct {
+		edit func([]byte) []byte
+		want error
+	}{
+		"another JPEG":    {func(b []byte) []byte { b[at+20] ^= 1; return b }, ErrJPEGDigestMismatch},
+		"another length":  {func(b []byte) []byte { b[at+8] ^= 1; return b }, ErrJPEGDigestMismatch},
+		"unknown version": {func(b []byte) []byte { b[at] = 2; return b }, decoder.ErrCorruptInput},
+		"two digests": {func(b []byte) []byte {
+			d := b[box.Start : box.Start+65]
+			return append(append(append([]byte(nil), b[:box.Start]...), d...), b[box.Start:]...)
+		}, decoder.ErrCorruptInput},
+	} {
+		src := tc.edit(append([]byte(nil), withDigest...))
+		got, err := ReconstructJPEG(src, w, h)
+		if !errors.Is(err, tc.want) || got != nil {
+			t.Errorf("%s: %d bytes, err = %v; want none and %v", name, len(got), err, tc.want)
+		}
+	}
+}
+
+// TestJPEGDigestOtherEncoder: aperio.jpg recompressed by cjxl 0.13.0.
+// libjxl 0.12 rebuilds it with differing scan data and no error; libjxl
+// 0.13 exactly. With a digest, ReconstructJPEG returns the exact JPEG or
+// ErrJPEGDigestMismatch, never another JPEG, whatever this build links.
+func TestJPEGDigestOtherEncoder(t *testing.T) {
+	jxl := readVector(t, jbrdFile("aperio-cjxl013", ".jxl"))
+	jpg := readVector(t, jbrdFile("aperio", ".jpg"))
+	w, h := sizeOf(t, jxl)
+	plain, plainErr := ReconstructJPEG(jxl, w, h)
+	withDigest, err := AddJPEGDigest(jxl, jpg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReconstructJPEG(withDigest, w, h)
+	switch {
+	case err == nil && bytes.Equal(got, jpg):
+		t.Logf("libjxl %s rebuilds the cjxl 0.13 file exactly", libjxlVersion())
+	case errors.Is(err, ErrJPEGDigestMismatch) && got == nil:
+		t.Logf("libjxl %s rebuilds the cjxl 0.13 file wrongly (%d bytes, %v); the digest caught it", libjxlVersion(), len(plain), plainErr)
+	default:
+		t.Errorf("%d bytes, err = %v; want the exact JPEG or ErrJPEGDigestMismatch", len(got), err)
 	}
 }
 

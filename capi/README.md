@@ -333,7 +333,7 @@ list of `{"x", "y", "width", "height"}` (#145).
 
 ## API 2.8: JPEG splice and JPEG XL reconstruction
 
-Four byte functions for reversible JPEG XL archives, taking no handle
+Five byte functions for reversible JPEG XL archives, taking no handle
 (#156): recompress a stored JPEG tile as JPEG XL with JPEG reconstruction
 data, and later get the stored tile back byte for byte. Outputs use the
 usual size query.
@@ -357,16 +357,33 @@ usual size query.
   - **Restoring:** `tile` may be the stored tile or the JPEG spliced from
     it, with the same result. So to restore, compute the tables again from
     the reconstructed JPEG and `wr_jpeg_unsplice` them.
-- **`wr_jpegxl_reconstruct(src)`:** the JPEG a JPEG XL codestream was
-  recompressed from, byte for byte, from its JPEG reconstruction data (a
+- **`wr_jpegxl_reconstruct(src, width, height)`:** the JPEG a JPEG XL
+  codestream was recompressed from, from its JPEG reconstruction data (a
   `jbrd` box).
+  - **Expected size:** `width` × `height` is the tile's or frame's size. A
+    codestream declaring another, or reconstruction data declaring more
+    marker bytes than the JPEG may hold (16 bytes per pixel, plus 16 per
+    input byte, plus 1 MiB), is refused before libjxl runs: libjxl
+    allocates for what a file declares, partly outside its memory budget.
   - **No reconstruction data:** `WR_ERR_UNSUPPORTED`; the library never
     decodes and re-encodes instead.
-  - **Other errors:** `WR_ERR_CODEC` in a build without JPEG XL, and
-    `WR_ERR_CORRUPT` for a damaged codestream.
+  - **Other errors:** `WR_ERR_UNSUPPORTED` for a JPEG past the limit,
+    `WR_ERR_CODEC` in a build without JPEG XL, and `WR_ERR_CORRUPT` for a
+    damaged codestream, another size, or a digest mismatch.
+  - **Versions:** the JPEG is byte for byte the one recompressed only if
+    the library's libjxl is at least as new as the encoder's. libjxl 0.12
+    rebuilt JPEGs that libjxl 0.13 recompressed with differing scan data,
+    and no error. A container with a JPEG digest box (written by
+    wsireader's Go `jpegxl.AddJPEGDigest`: a 65-byte `uuid` box with the
+    JPEG's length and SHA-256) is checked against it, so a wrong JPEG is
+    never returned. Without one, nothing can tell.
   - **Sizes:** each size query reconstructs, so pass a buffer of a few
     times `src_len` first. On the local samples a JPEG was typically 1.2 to
     2 times its JPEG XL, and up to 35 times for a near-blank tile.
+- **`wr_jpegxl_has_reconstruction(src, &out)`:** 1 when `src` carries
+  reconstruction data libjxl would use (one `jbrd` box, before the
+  codestream ends), from the boxes alone. Tells "no reconstruction data"
+  apart from a refusal, before reconstructing.
 
 A NULL input with a nonzero length is `WR_ERR_ARG`.
 

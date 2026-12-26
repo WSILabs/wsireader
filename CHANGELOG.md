@@ -21,24 +21,43 @@ is archived.
   workflow: splice a stored JPEG tile with its tables, recompress it as
   JPEG XL with JPEG reconstruction data, and later rebuild the JPEG and
   take the tables back out, giving the stored tile byte for byte.
-  - **`jpegxl.ReconstructJPEG(src)`:** the JPEG a JPEG XL codestream was
-    recompressed from, from its `jbrd` box.
+  - **`jpegxl.ReconstructJPEG(src, width, height)`:** the JPEG a JPEG XL
+    codestream was recompressed from, from its `jbrd` box.
     - **No reconstruction data:** it returns the new
       `jpegxl.ErrNoJPEGReconstruction` and never decodes and re-encodes
-      instead.
-    - **Bounds:** the same as `Decode` (header size, extra channels, memory
-      budget). The header may be at most 65535 a side, and the JPEG at most
-      16 bytes per pixel plus 16 per input byte plus 1 MiB.
+      instead. `jpegxl.HasJPEGReconstruction` tells first, from the boxes
+      alone.
+    - **Bounds:** `width` × `height` is the tile's or frame's expected
+      size; a codestream declaring another is refused before libjxl runs.
+      libjxl allocates for the size a header declares, partly outside its
+      memory budget: a 2.8 KB file declaring 8192 × 8192 took 1 GB.
+      Reconstruction data declaring more marker bytes than the JPEG may
+      hold (16 bytes per pixel, plus 16 per input byte, plus 1 MiB) is
+      refused before libjxl too; libjxl allocated a 24 KB file's 8,000
+      declared 64 KiB markers (500 MB) before reading on. libjxl then
+      decodes within `Decode`'s budget.
+    - **Versions:** the JPEG is byte for byte the one recompressed only if
+      the decoding libjxl is at least as new as the encoding one. libjxl
+      0.12 rebuilt `aperio.jpg`, recompressed by cjxl 0.13, as 25,673 bytes
+      instead of 25,668, with differing scan data and no error, and so on
+      every Aperio tile the independent review tried (174 of 528); libjxl
+      0.13 is exact. Nothing in the file shows it.
+    - **JPEG digest:** so `jpegxl.AddJPEGDigest(jxl, jpeg)` records the
+      JPEG's length and SHA-256 in a 65-byte `uuid` box, which JPEG XL
+      readers skip. `ReconstructJPEG` checks it when it is there and
+      returns the new `jpegxl.ErrJPEGDigestMismatch` rather than a wrong
+      JPEG. Archivers should add it.
     - **DICOM:** every frame of the JPEG XL JPEG Recompression sample
       series (`.111`) rebuilds the JPEG series' frame exactly.
   - **`decoder.CodestreamInfo.JPEGReconstruction`:** `Inspect` reports
-    whether a JPEG XL container carries reconstruction data.
+    whether a container carries reconstruction data libjxl would use (one
+    `jbrd` box, before the codestream ends).
   - **`wsireader.UnspliceJPEGTile(prefix, jpeg)`:** undoes
     `SpliceJPEGTile`, byte for byte.
   - **`wsireader.ReferencedJPEGTables(prefix, tile)`:**
     - **What it returns:** the level's prefix, with only the DQT and DHT
       tables the tile's frame and scans use and the tile doesn't define
-      before its frame header.
+      before its frame header; of a table defined twice, the last.
     - **Why:** libjxl can't keep reconstruction data for a JPEG that
       defines an unused quantization table differing from the used one.
       Philips TIFF, ImageScope SVS and some other writers' JPEGTables do.
@@ -48,11 +67,17 @@ is archived.
       every stored tile.
     - **Restoring:** a tile and the JPEG spliced from it give the same
       tables, so they can be computed again from the reconstructed JPEG.
+      This holds when the tile's first FF DA bytes are its SOS marker,
+      where `SpliceJPEGTile` splices, as in every local sample.
   - **C API 2.8:** `wr_jpeg_splice`, `wr_jpeg_unsplice`,
-    `wr_jpeg_referenced_tables` and `wr_jpegxl_reconstruct`. They take no
-    handle; no reconstruction data is `WR_ERR_UNSUPPORTED`.
+    `wr_jpeg_referenced_tables`, `wr_jpegxl_reconstruct` (with the expected
+    width and height) and `wr_jpegxl_has_reconstruction`. They take no
+    handle. No reconstruction data, or a JPEG over the limit, is
+    `WR_ERR_UNSUPPORTED`; a digest mismatch or another size is
+    `WR_ERR_CORRUPT`.
   - **Python:** `wsireader.jpeg_splice`, `jpeg_unsplice`,
-    `jpeg_referenced_tables` and `jpegxl_reconstruct`.
+    `jpeg_referenced_tables`, `jpegxl_reconstruct(src, width, height)` and
+    `jpegxl_has_reconstruction`.
 
 ### Fixed
 

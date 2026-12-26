@@ -388,10 +388,15 @@ func cBytes(b []byte) *C.uint8_t {
 }
 
 // testJPEGCall runs one of the API 2.8 byte functions ("splice",
-// "unsplice", "referenced" with a and b; "reconstruct" with a) with its
-// inputs in C memory: a size query when capacity < 0, else a buffer of
-// capacity bytes. It returns the status, *out_len and the output bytes.
+// "unsplice", "referenced" with a and b; "reconstruct" with a, expecting
+// the size w × h) with its inputs in C memory: a size query when capacity
+// < 0, else a buffer of capacity bytes. It returns the status, *out_len and
+// the output bytes.
 func testJPEGCall(op string, a, b []byte, capacity int) (status, outLen int, out []byte) {
+	return testJPEGCallSized(op, a, b, 0, 0, capacity)
+}
+
+func testJPEGCallSized(op string, a, b []byte, w, h int32, capacity int) (status, outLen int, out []byte) {
 	pa, pb := cBytes(a), cBytes(b)
 	defer C.free(unsafe.Pointer(pa))
 	defer C.free(unsafe.Pointer(pb))
@@ -410,7 +415,7 @@ func testJPEGCall(op string, a, b []byte, capacity int) (status, outLen int, out
 	case "referenced":
 		rc = wr_jpeg_referenced_tables(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
 	case "reconstruct":
-		rc = wr_jpegxl_reconstruct(pa, C.size_t(len(a)), dst, C.size_t(max(capacity, 0)), &n)
+		rc = wr_jpegxl_reconstruct(pa, C.size_t(len(a)), C.int32_t(w), C.int32_t(h), dst, C.size_t(max(capacity, 0)), &n)
 	}
 	if rc == statusOK && dst != nil {
 		out = C.GoBytes(unsafe.Pointer(dst), C.int(n))
@@ -422,4 +427,13 @@ func testJPEGCall(op string, a, b []byte, capacity int) (status, outLen int, out
 func testJPEGNullInput() int {
 	var n C.size_t
 	return int(wr_jpeg_splice(nil, 0, nil, 5, nil, 0, &n))
+}
+
+// testJPEGXLHas is wr_jpegxl_has_reconstruction with src in C memory.
+func testJPEGXLHas(src []byte) (has, status int) {
+	p := cBytes(src)
+	defer C.free(unsafe.Pointer(p))
+	var out C.int32_t = 7
+	st := wr_jpegxl_has_reconstruction(p, C.size_t(len(src)), &out)
+	return int(out), int(st)
 }

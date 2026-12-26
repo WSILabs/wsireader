@@ -171,6 +171,24 @@ func TestReferencedTables(t *testing.T) {
 		}
 	})
 
+	t.Run("a table defined twice", func(t *testing.T) {
+		// Only the last definition is in effect; the earlier one would be
+		// an unused table, which libjxl can't keep reconstruction data for.
+		body, prefix := abbreviate(t, full, nil)
+		early := append([]byte{0xFF, 0xDB, 0x00, 0x43, 0x00}, bytes.Repeat([]byte{1}, 64)...)
+		got, err := ReferencedTables(append(append([]byte(nil), early...), prefix...), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := ReferencedTables(prefix, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("tables %v, want %v (the later Q0 only)", tablesOf(t, got), tablesOf(t, want))
+		}
+	})
+
 	t.Run("one segment of several tables", func(t *testing.T) {
 		segs := splitJPEG(t, full)
 		var prefix []byte

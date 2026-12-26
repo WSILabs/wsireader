@@ -20,6 +20,7 @@ EXPORTS
     wr_jpeg_referenced_tables
     wr_jpeg_splice
     wr_jpeg_unsplice
+    wr_jpegxl_has_reconstruction
     wr_jpegxl_reconstruct
     wr_last_error
     wr_last_error_code

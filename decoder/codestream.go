@@ -76,9 +76,10 @@ type CodestreamInfo struct {
 	Boxed bool
 
 	// JPEGReconstruction reports whether a JPEG XL container carries JPEG
-	// reconstruction data (a jbrd box), from which jpegxl.ReconstructJPEG
-	// rebuilds the JPEG it was made from byte for byte (#156). False for a
-	// bare codestream and for other codecs.
+	// reconstruction data libjxl would use (one jbrd box, before the
+	// codestream), from which jpegxl.ReconstructJPEG rebuilds the JPEG it
+	// was recompressed from (#156). False for a bare codestream and for
+	// other codecs.
 	JPEGReconstruction bool
 }
 
