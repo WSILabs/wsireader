@@ -243,6 +243,15 @@ if _api_minor >= 1:
                                  ctypes.POINTER(_ChannelDisplay), _i32, _i32,
                                  ctypes.POINTER(_Pixels))
 
+# JPEG splice and JPEG XL reconstruction (API 2.8)
+_wr_jpeg_splice = _wr_jpeg_unsplice = _wr_jpeg_referenced_tables = _wr_jpegxl_reconstruct = None
+if _api_minor >= 8:
+    _two_in = (ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t)
+    _wr_jpeg_splice = _decl("wr_jpeg_splice", *_two_in, *_bytes_out)
+    _wr_jpeg_unsplice = _decl("wr_jpeg_unsplice", *_two_in, *_bytes_out)
+    _wr_jpeg_referenced_tables = _decl("wr_jpeg_referenced_tables", *_two_in, *_bytes_out)
+    _wr_jpegxl_reconstruct = _decl("wr_jpegxl_reconstruct", ctypes.c_char_p, ctypes.c_size_t, *_bytes_out)
+
 
 def _require(minor, what):
     """Fail clearly when the loaded library predates API 2.<minor>."""
@@ -651,3 +660,32 @@ def check_associated_srgb(handle, name):
     rc = _wr_associated_srgb_check(handle, i)
     if rc != WR_OK:
         _raise(rc, "wr_associated_srgb_check")
+
+
+# ---- JPEG splice and JPEG XL reconstruction (API 2.8) ---------------------------
+def jpeg_splice(prefix, body):
+    _require(8, "jpeg_splice")
+    prefix, body = bytes(prefix), bytes(body)
+    return _bytes_call(_wr_jpeg_splice, (prefix, len(prefix), body, len(body)),
+                       guess=len(prefix) + len(body))
+
+
+def jpeg_unsplice(prefix, jpeg):
+    _require(8, "jpeg_unsplice")
+    prefix, jpeg = bytes(prefix), bytes(jpeg)
+    return _bytes_call(_wr_jpeg_unsplice, (prefix, len(prefix), jpeg, len(jpeg)), guess=len(jpeg))
+
+
+def jpeg_referenced_tables(prefix, tile):
+    _require(8, "jpeg_referenced_tables")
+    prefix, tile = bytes(prefix), bytes(tile)
+    return _bytes_call(_wr_jpeg_referenced_tables, (prefix, len(prefix), tile, len(tile)),
+                       guess=len(prefix) + 1)
+
+
+def jpegxl_reconstruct(src):
+    _require(8, "jpegxl_reconstruct")
+    src = bytes(src)
+    # Each size query reconstructs: guess generously (a JPEG is typically
+    # 1.2 to 2 times its JPEG XL).
+    return _bytes_call(_wr_jpegxl_reconstruct, (src, len(src)), guess=4 * len(src) + 65536)

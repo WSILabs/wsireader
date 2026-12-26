@@ -39,8 +39,11 @@ one by UID::
 Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
 :class:`Channel`, :class:`FocalPlane`, :class:`Region`, :class:`ChannelDisplay`, :class:`Rotation`,
 :class:`WSIReaderError`, :func:`color_management_available`,
-:func:`dicom_list_series` and :func:`open` (not in ``__all__``, so
-``from wsireader import *`` doesn't shadow the builtin ``open``).
+:func:`dicom_list_series`, the JPEG tile and JPEG XL reconstruction
+functions :func:`jpeg_splice`, :func:`jpeg_unsplice`,
+:func:`jpeg_referenced_tables` and :func:`jpegxl_reconstruct`, and
+:func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
+shadow the builtin ``open``).
 """
 
 __version__ = "0.1.0.dev0"
@@ -106,6 +109,55 @@ def dicom_list_series(path):
     return _ffi.dicom_list_series(path)
 
 
+def jpeg_splice(prefix, body):
+    """A stored JPEG tile with its level's tables spliced in.
+
+    ``body`` is the tile as stored (the bytes :meth:`Level.tile_location`
+    points at) and ``prefix`` its level's :meth:`Level.tile_prefix`, or
+    :func:`jpeg_referenced_tables` of it; the prefix goes before the body's
+    first ``FF DA``. With the full prefix this is :meth:`Level.tile`.
+    """
+    return _ffi.jpeg_splice(prefix, body)
+
+
+def jpeg_unsplice(prefix, jpeg):
+    """Undo :func:`jpeg_splice`: ``jpeg`` without ``prefix``, byte for byte.
+
+    Raises :class:`WSIReaderError` unless ``prefix`` sits right before the
+    JPEG's first SOS marker.
+    """
+    return _ffi.jpeg_unsplice(prefix, jpeg)
+
+
+def jpeg_referenced_tables(prefix, tile):
+    """``prefix`` (a level's tables) with only the tables ``tile`` uses.
+
+    Keeps the DQT and DHT tables the tile's frame and scans use and the tile
+    doesn't define before its frame header; other segments (an Adobe APP14)
+    stay. ``tile`` is a stored tile or the JPEG spliced from it, with the
+    same result. Splice this, not the whole prefix, into a tile before
+    recompressing it as JPEG XL with JPEG reconstruction data (libjxl can't
+    keep it for Philips or ImageScope tiles spliced with all their tables).
+    To restore a tile::
+
+        jpg = wsireader.jpegxl_reconstruct(jxl)
+        ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
+        stored = wsireader.jpeg_unsplice(ref, jpg)
+    """
+    return _ffi.jpeg_referenced_tables(prefix, tile)
+
+
+def jpegxl_reconstruct(src):
+    """The JPEG a JPEG XL codestream was recompressed from, byte for byte.
+
+    Uses the codestream's JPEG reconstruction data (a ``jbrd`` box). Raises
+    :class:`WSIReaderError` when it has none: it never decodes and
+    re-encodes instead.
+    """
+    return _ffi.jpegxl_reconstruct(src)
+
+
 __all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "Region", "ChannelDisplay", "Rotation",
            "WSIReaderError", "color_management_available", "dicom_list_series",
+           "jpeg_splice", "jpeg_unsplice", "jpeg_referenced_tables", "jpegxl_reconstruct",
            "__version__"]

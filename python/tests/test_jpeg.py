@@ -1,0 +1,55 @@
+"""JPEG splice and JPEG XL reconstruction (API 2.8, #156)."""
+import pathlib
+
+import pytest
+
+import wsireader
+
+JBRD = pathlib.Path(__file__).resolve().parents[2] / "decoder" / "jpegxl" / "testdata" / "jbrd"
+CASES = ["aperio", "philips", "own-dqt"]
+
+
+def _read(name):
+    p = JBRD / name
+    if not p.exists():
+        pytest.skip(f"{p} not present")
+    return p.read_bytes()
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_archive_round_trip(name):
+    """Splice the tables a tile uses, reconstruct the JPEG from its JPEG XL,
+    and take the tables back out: the stored tile again."""
+    prefix, body = _read(name + ".prefix"), _read(name + ".body")
+    jpg, jxl = _read(name + ".jpg"), _read(name + ".jxl")
+    ref = wsireader.jpeg_referenced_tables(prefix, body)
+    assert len(ref) <= len(prefix)
+    assert wsireader.jpeg_splice(ref, body) == jpg
+    rec = wsireader.jpegxl_reconstruct(jxl)
+    assert rec == jpg
+    assert wsireader.jpeg_referenced_tables(prefix, rec) == ref
+    assert wsireader.jpeg_unsplice(ref, rec) == body
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_full_splice_round_trip(name):
+    prefix, body = _read(name + ".prefix"), _read(name + ".body")
+    full = wsireader.jpeg_splice(prefix, body)
+    assert wsireader.jpeg_unsplice(prefix, full) == body
+
+
+def test_referenced_tables_trim():
+    """Philips tables carry a second table set no component uses."""
+    prefix, body = _read("philips.prefix"), _read("philips.body")
+    assert len(wsireader.jpeg_referenced_tables(prefix, body)) < len(prefix)
+
+
+def test_errors():
+    prefix = _read("aperio.prefix")
+    with pytest.raises(wsireader.WSIReaderError):
+        wsireader.jpeg_unsplice(prefix, b"\xff\xd8\xff\xda\x00\x02\xff\xd9")
+    with pytest.raises(wsireader.WSIReaderError):
+        wsireader.jpeg_referenced_tables(prefix, b"not a JPEG")
+    pixels = (JBRD.parent / "sample_tile.jxl").read_bytes()
+    with pytest.raises(wsireader.WSIReaderError, match="reconstruction"):
+        wsireader.jpegxl_reconstruct(pixels)
