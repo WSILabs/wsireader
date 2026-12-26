@@ -295,6 +295,29 @@ slide's `properties` include `dicom.SeriesInstanceUID`,
 folder holds), among others. `open` isn't in `__all__`, so
 `from wsireader import *` doesn't shadow the builtin.
 
+### JPEG tiles and JPEG XL reconstruction
+
+For reversible JPEG XL archives (library API 2.8): recompress a stored JPEG
+tile as JPEG XL with JPEG reconstruction data, and later get the stored tile
+back byte for byte.
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `jpeg_splice(prefix, body)` | `bytes` | The stored tile `body` with `prefix` (a level's `tile_prefix()`) spliced in before its first SOS; with the full prefix, `tile(x, y)`. |
+| `jpeg_unsplice(prefix, jpeg)` | `bytes` | Undoes `jpeg_splice`, byte for byte. |
+| `jpeg_referenced_tables(prefix, tile)` | `bytes` | `prefix` with only the JPEG tables the tile uses. Splice this before recompressing: libjxl can't keep reconstruction data for Philips or ImageScope tiles spliced with all their tables. `tile` may be the stored tile or the JPEG spliced from it. |
+| `jpegxl_reconstruct(src)` | `bytes` | The JPEG a JPEG XL codestream was recompressed from. Raises `WSIReaderError` when it has no reconstruction data; it never re-encodes. |
+
+```python
+body = ...                                            # a stored tile
+ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), body)
+jpg = wsireader.jpeg_splice(ref, body)                # recompress jpg as JPEG XL
+# ... later:
+jpg = wsireader.jpegxl_reconstruct(jxl)
+ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
+assert wsireader.jpeg_unsplice(ref, jpg) == body
+```
+
 ### `WSIReaderError`
 
 Exception raised for any binding error — open failures, out-of-range

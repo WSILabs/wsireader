@@ -15,6 +15,45 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Reversible JPEG XL archives** (#156, for WSILabs/wsitools#176). The
+  workflow: splice a stored JPEG tile with its tables, recompress it as
+  JPEG XL with JPEG reconstruction data, and later rebuild the JPEG and
+  take the tables back out, giving the stored tile byte for byte.
+  - **`jpegxl.ReconstructJPEG(src)`:** the JPEG a JPEG XL codestream was
+    recompressed from, from its `jbrd` box.
+    - **No reconstruction data:** it returns the new
+      `jpegxl.ErrNoJPEGReconstruction` and never decodes and re-encodes
+      instead.
+    - **Bounds:** the same as `Decode` (header size, extra channels, memory
+      budget). The header may be at most 65535 a side, and the JPEG at most
+      16 bytes per pixel plus 16 per input byte plus 1 MiB.
+    - **DICOM:** every frame of the JPEG XL JPEG Recompression sample
+      series (`.111`) rebuilds the JPEG series' frame exactly.
+  - **`decoder.CodestreamInfo.JPEGReconstruction`:** `Inspect` reports
+    whether a JPEG XL container carries reconstruction data.
+  - **`wsireader.UnspliceJPEGTile(prefix, jpeg)`:** undoes
+    `SpliceJPEGTile`, byte for byte.
+  - **`wsireader.ReferencedJPEGTables(prefix, tile)`:**
+    - **What it returns:** the level's prefix, with only the DQT and DHT
+      tables the tile's frame and scans use and the tile doesn't define
+      before its frame header.
+    - **Why:** libjxl can't keep reconstruction data for a JPEG that
+      defines an unused quantization table differing from the used one.
+      Philips TIFF, ImageScope SVS and some other writers' JPEGTables do.
+    - **Measured:** on the local samples, libjxl 0.12 reconstructed 776 of
+      1,052 tiles (263 JPEG levels) spliced with all their tables, and all
+      1,052 spliced with the referenced ones. Taking those back out gave
+      every stored tile.
+    - **Restoring:** a tile and the JPEG spliced from it give the same
+      tables, so they can be computed again from the reconstructed JPEG.
+  - **C API 2.8:** `wr_jpeg_splice`, `wr_jpeg_unsplice`,
+    `wr_jpeg_referenced_tables` and `wr_jpegxl_reconstruct`. They take no
+    handle; no reconstruction data is `WR_ERR_UNSUPPORTED`.
+  - **Python:** `wsireader.jpeg_splice`, `jpeg_unsplice`,
+    `jpeg_referenced_tables` and `jpegxl_reconstruct`.
+
 ### Fixed
 
 - **DICOM JPEG XL transfer syntaxes were read as JPEG** (#155). A level in
