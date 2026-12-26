@@ -75,3 +75,47 @@ func TestSpliceJPEGTile_NoSOS_Errors(t *testing.T) {
 		t.Errorf("got %v, want ErrBadJPEGSplice", err)
 	}
 }
+
+func TestUnspliceJPEGTile(t *testing.T) {
+	body := []byte{0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x03, 0x08, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9}
+	for name, prefix := range map[string][]byte{
+		"tables":             {0xFF, 0xDB, 0x00, 0x03, 0x00, 0xFF, 0xC4, 0x00, 0x03, 0x10},
+		"prefix with FF DA":  {0xFF, 0xDB, 0x00, 0x04, 0xFF, 0xDA, 0xFF, 0xEE, 0x00, 0x02},
+		"prefix ending FF":   {0xFF, 0xFE, 0x00, 0x03, 0xFF},
+		"one byte of prefix": {0x01},
+	} {
+		jpg, err := SpliceJPEGTile(prefix, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := UnspliceJPEGTile(prefix, jpg)
+		if err != nil || !bytes.Equal(got, body) {
+			t.Errorf("%s: %x, %v; want the body back", name, got, err)
+		}
+	}
+	if got, err := UnspliceJPEGTile(nil, body); err != nil || !bytes.Equal(got, body) || &got[0] == &body[0] {
+		t.Errorf("no prefix: %x, %v; want a copy of the input", got, err)
+	}
+	prefix := []byte{0xFF, 0xDB, 0x00, 0x03, 0x00}
+	jpg, _ := SpliceJPEGTile(prefix, body)
+	for name, tc := range map[string]struct{ prefix, jpg []byte }{
+		"empty jpeg":            {prefix, nil},
+		"no SOS":                {prefix, body[:7]},
+		"prefix not there":      {[]byte{0xFF, 0xDB, 0x00, 0x03, 0x01}, jpg},
+		"prefix not before SOS": {prefix, append(append(append([]byte(nil), body[:7]...), prefix...), 0x00, 0xFF, 0xDA, 0xFF, 0xD9)},
+		"prefix after SOS":      {prefix, append(append([]byte(nil), body...), prefix...)},
+	} {
+		if _, err := UnspliceJPEGTile(tc.prefix, tc.jpg); !errors.Is(err, ErrBadJPEGSplice) {
+			t.Errorf("%s: err = %v, want ErrBadJPEGSplice", name, err)
+		}
+	}
+}
+
+func TestReferencedJPEGTablesErrors(t *testing.T) {
+	if got, err := ReferencedJPEGTables(nil, []byte{0xFF, 0xD8}); err != nil || len(got) != 0 {
+		t.Errorf("no prefix: %x, %v", got, err)
+	}
+	if _, err := ReferencedJPEGTables([]byte{0xFF, 0xDB, 0x00, 0x03, 0x00}, []byte("not a JPEG")); !errors.Is(err, ErrBadJPEGSplice) {
+		t.Errorf("not a JPEG: err = %v, want ErrBadJPEGSplice", err)
+	}
+}
