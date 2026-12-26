@@ -111,12 +111,13 @@ func isDigestBox(b codestream.JXLBox) bool {
 }
 
 // jpegDigest is the length and SHA-256 a container records for its JPEG;
-// nil without a digest box. A container whose boxes can't all be read and
-// that shows no digest before the damage is refused: a digest might be
-// past it, and an unchecked JPEG could be the wrong one. A digest box of
-// an unknown version is refused for the same reason.
+// nil without a digest box. A container with no digest before bytes that
+// can't be read as boxes, enough of them to hold one, is refused: a digest
+// might be there, and an unchecked JPEG could be the wrong one. (Fewer
+// can't hold one: DICOM pads an odd-length frame with a zero byte.) A
+// digest box of an unknown version is refused for the same reason.
 func jpegDigest(src []byte) (*digest, error) {
-	boxes, whole := codestream.JXLBoxes(src)
+	boxes, unread := codestream.JXLBoxes(src)
 	var d *digest
 	for _, b := range boxes {
 		if !isDigestBox(b) {
@@ -134,7 +135,7 @@ func jpegDigest(src []byte) (*digest, error) {
 		}
 		d = &digest{n: binary.BigEndian.Uint64(p[1:]), sum: p[9:]}
 	}
-	if d == nil && !whole {
+	if d == nil && unread >= 8+digestPayloadLen {
 		return nil, fmt.Errorf("decoder/jpegxl: the container's boxes are damaged, so a JPEG digest can't be looked for: %w", decoder.ErrCorruptInput)
 	}
 	return d, nil

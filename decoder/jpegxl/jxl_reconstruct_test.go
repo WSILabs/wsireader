@@ -272,15 +272,24 @@ func TestJPEGDigest(t *testing.T) {
 	if box.Payload == nil {
 		t.Fatal("no digest box")
 	}
-	// Bytes after the last box that aren't a box: without a digest seen
-	// before them, one might be hidden there, so no JPEG; with one, the
-	// JPEG it checks.
-	junk := []byte{1, 2, 3}
-	if got, err := ReconstructJPEG(append(append([]byte(nil), jxl...), junk...), w, h); !errors.Is(err, decoder.ErrCorruptInput) || got != nil {
-		t.Errorf("no digest, damaged boxes: %d bytes, err = %v; want none and ErrCorruptInput", len(got), err)
-	}
-	if got, err := ReconstructJPEG(append(append([]byte(nil), withDigest...), junk...), w, h); err != nil || !bytes.Equal(got, jpg) {
-		t.Errorf("a digest, then damaged boxes: %d bytes, %v", len(got), err)
+	// After the last box, a malformed one (size 3) and room for a digest:
+	// without a digest seen before it, one might be hidden there, so no
+	// JPEG; with one, the JPEG it checks. Fewer bytes can't hold a digest
+	// (DICOM pads an odd-length frame with one).
+	junk := append([]byte{0, 0, 0, 3}, make([]byte, 61)...)
+	for name, tc := range map[string]struct {
+		src  []byte
+		want error
+	}{
+		"no digest, then a damaged box":  {append(append([]byte(nil), jxl...), junk...), decoder.ErrCorruptInput},
+		"a digest, then a damaged box":   {append(append([]byte(nil), withDigest...), junk...), nil},
+		"no digest, then 64 bytes":       {append(append([]byte(nil), jxl...), junk[:64]...), nil},
+		"no digest, then a padding byte": {append(append([]byte(nil), jxl...), 0), nil},
+	} {
+		got, err := ReconstructJPEG(tc.src, w, h)
+		if !errors.Is(err, tc.want) || (tc.want == nil && !bytes.Equal(got, jpg)) {
+			t.Errorf("%s: %d bytes, err = %v; want %v", name, len(got), err, tc.want)
+		}
 	}
 	at := box.Start + 8 + 16 // the version byte
 	for name, tc := range map[string]struct {

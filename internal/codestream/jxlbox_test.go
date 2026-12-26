@@ -153,23 +153,24 @@ func TestJXLReconstructionDataRules(t *testing.T) {
 	}
 }
 
-func TestJXLBoxesWhole(t *testing.T) {
+func TestJXLBoxesUnread(t *testing.T) {
 	ftyp := box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))
 	last0 := append(binary.BigEndian.AppendUint32(nil, 0), "jxlc rest"...) // size 0: to the end
 	for name, tc := range map[string]struct {
-		src   []byte
-		boxes int
-		whole bool
+		src    []byte
+		boxes  int
+		unread int
 	}{
-		"whole":             {boxesOf(ftyp), 2, true},
-		"a size-0 last box": {append(boxesOf(ftyp), last0...), 3, true},
-		"cut short":         {append(boxesOf(ftyp), box("jxlc", []byte("cs"))[:9]...), 3, true},
-		"3 bytes after":     {append(boxesOf(ftyp), 1, 2, 3), 2, false},
-		"a size under 8":    {append(boxesOf(ftyp), 0, 0, 0, 4, 'j', 'x', 'l', 'c'), 2, false},
+		"whole":                {boxesOf(ftyp), 2, 0},
+		"a size-0 last box":    {append(boxesOf(ftyp), last0...), 3, 0},
+		"cut short":            {append(boxesOf(ftyp), box("jxlc", []byte("cs"))[:9]...), 3, 0},
+		"DICOM's padding byte": {append(boxesOf(ftyp), 0), 2, 1},
+		"a size under 8":       {append(boxesOf(ftyp), 0, 0, 0, 4, 'j', 'x', 'l', 'c'), 2, 8},
+		"a short 64-bit size":  {append(boxesOf(ftyp), 0, 0, 0, 1, 'j', 'x', 'l', 'c', 0), 2, 9},
 	} {
-		boxes, whole := JXLBoxes(tc.src)
-		if len(boxes) != tc.boxes || whole != tc.whole {
-			t.Errorf("%s: %d boxes, whole %v; want %d, %v", name, len(boxes), whole, tc.boxes, tc.whole)
+		boxes, unread := JXLBoxes(tc.src)
+		if len(boxes) != tc.boxes || unread != tc.unread {
+			t.Errorf("%s: %d boxes, %d bytes unread; want %d, %d", name, len(boxes), unread, tc.boxes, tc.unread)
 		}
 	}
 }

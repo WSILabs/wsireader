@@ -15,17 +15,18 @@ type JXLBox struct {
 }
 
 // JXLBoxes lists a container's top-level boxes, in order: none for a bare
-// codestream. It stops at a malformed box header; whole is false then (or
-// when 1 to 7 bytes follow the last box), true when the boxes reach the
-// end of the data. A box declaring more bytes than follow is listed, cut.
-func JXLBoxes(data []byte) (boxes []JXLBox, whole bool) {
+// codestream. It stops at a malformed box header, or at fewer bytes than a
+// box header (DICOM pads an odd-length frame with a zero byte); unread is
+// how many bytes it left, 0 when the boxes reach the end of the data. A
+// box declaring more bytes than follow is listed, cut.
+func JXLBoxes(data []byte) (boxes []JXLBox, unread int) {
 	if !bytes.HasPrefix(data, jxlContainer) {
-		return nil, false
+		return nil, len(data)
 	}
 	for off := 0; off < len(data); {
 		p := data[off:]
 		if len(p) < 8 {
-			return boxes, false
+			return boxes, len(p)
 		}
 		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
 		switch size {
@@ -33,21 +34,21 @@ func JXLBoxes(data []byte) (boxes []JXLBox, whole bool) {
 			size = uint64(len(p))
 		case 1: // a 64-bit size follows the type
 			if len(p) < 16 {
-				return boxes, false
+				return boxes, len(p)
 			}
 			size, hdr = binary.BigEndian.Uint64(p[8:]), 16
 		}
 		if size < hdr {
-			return boxes, false
+			return boxes, len(p)
 		}
 		end := min(size, uint64(len(p)))
 		boxes = append(boxes, JXLBox{Type: string(p[4:8]), Start: off, Payload: p[hdr:end]})
 		if size >= uint64(len(p)) {
-			return boxes, true
+			return boxes, 0
 		}
 		off += int(size)
 	}
-	return boxes, true
+	return boxes, 0
 }
 
 // ErrNoJBRD matches JXLReconstructionData's errors for a container that
