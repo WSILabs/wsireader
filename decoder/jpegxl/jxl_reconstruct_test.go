@@ -120,8 +120,17 @@ func TestReconstructionDataPlacement(t *testing.T) {
 	}
 	w, h := sizeOf(t, jxl)
 	after := append(container(cs), jxlBox("jbrd", jbrd)...)
+	// The encoder's own layout with jbrd moved past its last jxlp box.
+	var afterParts []byte
+	for _, b := range codestream.JXLBoxes(jxl) {
+		if b.Type != "jbrd" {
+			afterParts = append(afterParts, jxl[b.Start:b.Start+8+len(b.Payload)]...)
+		}
+	}
+	afterParts = append(afterParts, jxlBox("jbrd", jbrd)...)
 	for name, src := range map[string][]byte{
 		"after the codestream": after,
+		"after the last jxlp":  afterParts,
 		"two jbrd boxes":       container(cs, jxlBox("jbrd", jbrd), jxlBox("jbrd", jbrd)),
 		"inside brob":          container(cs, jxlBox("brob", append([]byte("jbrd"), jbrd...))),
 	} {

@@ -84,3 +84,54 @@ func TestJXLReconstructionData(t *testing.T) {
 		t.Errorf("a bare codestream has %d boxes", len(boxes))
 	}
 }
+
+// TestJBRDMarkerBytesFields: crafted headers whose totals are known. APP
+// types use every U32 form (0; 1; 2 plus 1 bit; 4 plus 2 bits, which
+// libjxl then refuses, but its bits must still be read), COM markers count
+// their lengths, and each run of data between markers (0xFF) 64 KiB.
+func TestJBRDMarkerBytesFields(t *testing.T) {
+	type app struct {
+		selector, extraBits, extra uint64
+		length                     uint64 // declared, minus 1
+	}
+	for name, tc := range map[string]struct {
+		apps    []app
+		coms    []uint64
+		between int
+		want    uint64
+	}{
+		"type 0":                {apps: []app{{0, 0, 0, 13}}, want: 14},
+		"type 1":                {apps: []app{{1, 0, 0, 99}}, want: 100},
+		"type 2 or 3":           {apps: []app{{2, 1, 1, 9}}, want: 10},
+		"types 4 to 7":          {apps: []app{{3, 2, 3, 99}, {0, 0, 0, 4}}, want: 105},
+		"COM markers":           {coms: []uint64{4, 65535}, want: 5 + 65536},
+		"data between":          {between: 2, want: 2 << 16},
+		"all of them, in order": {apps: []app{{2, 1, 0, 1}, {3, 2, 1, 2}}, coms: []uint64{3}, between: 1, want: 2 + 3 + 4 + 1<<16},
+	} {
+		var w jxlBits
+		w.put(0, 1)
+		for range tc.apps {
+			w.put(0xE1-0xC0, 6)
+		}
+		for range tc.coms {
+			w.put(0xFE-0xC0, 6)
+		}
+		for i := 0; i < tc.between; i++ {
+			w.put(0xFF-0xC0, 6)
+		}
+		w.put(0xDA-0xC0, 6)
+		w.put(0xD9-0xC0, 6)
+		for _, a := range tc.apps {
+			w.put(a.selector, 2)
+			w.put(a.extra, int(a.extraBits))
+			w.put(a.length, 16)
+		}
+		for _, c := range tc.coms {
+			w.put(c, 16)
+		}
+		got, err := JBRDMarkerBytes(w.b)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %d, %v; want %d", name, got, err, tc.want)
+		}
+	}
+}
