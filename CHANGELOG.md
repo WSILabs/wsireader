@@ -27,7 +27,15 @@ is archived.
     `Tile`, `TileInto`, `TilePrefix`, `DecodedTile` and the associated
     images. Every other value keeps the marker, as Python opentile does
     (`docs/deferred.md` §1a).
-  - **Measured:** GATE_RESULT
+  - **Measured:** 52 local SVS files with 164 JPEG levels; some files
+    are copies. Each was read before and after the fix.
+    - **Raw tiles and `TilePrefix`:** changed on exactly the 52 levels
+      tagged YCbCr with JPEGTables, all in converted files whose tiles
+      carry a JFIF marker, and nowhere else.
+    - **Unchanged:** decoded pixels (16 tiles a level) and every
+      associated image.
+    - **Before, by level:** 63 levels were tagged RGB with tables, and 44
+      YCbCr without tables, which have nothing spliced.
   - **For wsitools:** YCbCr tiles, such as Philips TIFF's, can now be
     copied into SVS abbreviated, with the source's JPEGTables; on
     Philips-4 the standalone alternative adds 13.5 MB.
