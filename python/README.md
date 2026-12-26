@@ -295,6 +295,41 @@ slide's `properties` include `dicom.SeriesInstanceUID`,
 folder holds), among others. `open` isn't in `__all__`, so
 `from wsireader import *` doesn't shadow the builtin.
 
+### JPEG tiles and JPEG XL reconstruction
+
+For reversible JPEG XL archives (library API 2.8): recompress a stored JPEG
+tile as JPEG XL with JPEG reconstruction data, and later get the stored tile
+back byte for byte.
+
+The JPEG comes back byte for byte only if the library's libjxl is at least
+as new as the one that recompressed it: libjxl 0.11 and 0.12 rebuilt JPEGs
+that libjxl 0.13 recompressed with differing scan data, and no error. So add
+a JPEG digest when archiving (`jpegxl_add_digest`): reconstruction checks it
+and raises `WSIReaderError` rather than return a JPEG other than the one it
+names. The digest guards against that and accidental damage, not tampering:
+it isn't keyed, and a container whose digest was taken out reconstructs
+unchecked.
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `jpeg_splice(prefix, body)` | `bytes` | The stored tile `body` with `prefix` (a level's `tile_prefix()`) spliced in before its first SOS; with the full prefix, `tile(x, y)`. |
+| `jpeg_unsplice(prefix, jpeg)` | `bytes` | Undoes `jpeg_splice`, byte for byte. |
+| `jpeg_referenced_tables(prefix, tile)` | `bytes` | `prefix` with only the JPEG tables the tile uses. Splice this before recompressing: libjxl can't keep reconstruction data for Philips or ImageScope tiles spliced with all their tables. `tile` may be the stored tile or the JPEG spliced from it. |
+| `jpegxl_reconstruct(src, width, height)` | `bytes` | The JPEG a JPEG XL codestream was recompressed from. `width` and `height` are its expected size, known apart from `src`: the stored tile's (DZI and SZI edge tiles are smaller than the level's tile size) or one recorded when archiving, never the JPEG XL header's. Another size is refused before decoding. Raises `WSIReaderError` when there's no reconstruction data (it never re-encodes) or the JPEG isn't the one the container's digest names, and `ValueError` for a size outside 1 to 65535. |
+| `jpegxl_add_digest(jxl, jpeg)` | `bytes` | `jxl` with a 65-byte box recording the length and SHA-256 of `jpeg`, the JPEG it was recompressed from, which `jpegxl_reconstruct` checks. |
+| `jpegxl_has_reconstruction(src)` | `bool` | Whether `src` carries the reconstruction data libjxl looks for (one `jbrd` box before the codestream ends); reads only the container's boxes. |
+
+```python
+body = ...                                            # a stored tile
+ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), body)
+jpg = wsireader.jpeg_splice(ref, body)                # recompress jpg as JPEG XL
+jxl = wsireader.jpegxl_add_digest(jxl, jpg)
+# ... later:
+jpg = wsireader.jpegxl_reconstruct(jxl, *level.tile_size)
+ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
+assert wsireader.jpeg_unsplice(ref, jpg) == body
+```
+
 ### `WSIReaderError`
 
 Exception raised for any binding error — open failures, out-of-range

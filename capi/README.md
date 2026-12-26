@@ -331,6 +331,78 @@ list of `{"x", "y", "width", "height"}` (#145).
   (`wr_level_info` width and height), not by `downsample`, which is the
   width's ratio: the edges then land within about a pixel.
 
+## API 2.8: JPEG splice and JPEG XL reconstruction
+
+Six byte functions for reversible JPEG XL archives, taking no handle
+(#156): recompress a stored JPEG tile as JPEG XL with JPEG reconstruction
+data, and later get the stored tile back byte for byte. Outputs use the
+usual size query.
+
+- **`wr_jpeg_splice(prefix, body)`:** a stored tile with its level's
+  `wr_tile_prefix` spliced in before its first FF DA. This is the operation
+  `wr_tile_prefix` describes, so `wr_tile_raw` is
+  `wr_jpeg_splice(prefix, located bytes)`.
+- **`wr_jpeg_unsplice(prefix, jpeg)`:** the reverse, byte for byte.
+  `WR_ERR_CORRUPT` unless `prefix` sits right before `jpeg`'s first SOS.
+- **`wr_jpeg_referenced_tables(prefix, tile)`:**
+  - **Result:** `prefix` with only the DQT and DHT tables the tile's frame
+    and scans use and the tile doesn't define before its frame header.
+    Other segments, such as Aperio's Adobe APP14, stay.
+  - **Why:** libjxl can't keep reconstruction data for a JPEG that defines
+    an unused quantization table differing from the used one. Philips TIFF
+    and ImageScope SVS tables do.
+  - **Measured:** on the local samples, the full splice of their tiles
+    failed to recompress with reconstruction data, and the referenced
+    splice reconstructed byte for byte (1,052 tiles of 263 JPEG levels).
+  - **Restoring:** `tile` may be the stored tile or the JPEG spliced from
+    it, with the same result. So to restore, compute the tables again from
+    the reconstructed JPEG and `wr_jpeg_unsplice` them.
+- **`wr_jpegxl_reconstruct(src, width, height)`:** the JPEG a JPEG XL
+  codestream was recompressed from, from its JPEG reconstruction data (a
+  `jbrd` box).
+  - **Expected size:** `width` × `height` is the JPEG's size, known apart
+    from `src`: the stored tile's (DZI and SZI edge tiles are smaller than
+    the level's tile size) or one recorded when archiving, never the JPEG
+    XL header's. A codestream declaring another, or reconstruction data
+    declaring more marker bytes than the JPEG may hold (16 bytes per
+    pixel, plus 16 per input byte, plus 1 MiB), is refused before libjxl
+    runs: libjxl allocates for what a file declares, partly outside its
+    memory budget. A width or height outside 1 to 65535 is `WR_ERR_ARG`.
+  - **No reconstruction data:** `WR_ERR_UNSUPPORTED`; the library never
+    decodes and re-encodes instead.
+  - **Other errors:** `WR_ERR_UNSUPPORTED` for a JPEG past the limit,
+    `WR_ERR_CODEC` in a build without JPEG XL, and `WR_ERR_CORRUPT` for a
+    damaged codestream, another size, or a digest mismatch.
+  - **Versions:** the JPEG is byte for byte the one recompressed only if
+    the library's libjxl is at least as new as the encoder's. libjxl 0.11
+    and 0.12 rebuilt JPEGs that libjxl 0.13 recompressed with differing
+    scan data, and no error. A container with a JPEG digest
+    (`wr_jpegxl_add_digest`) is checked against it, and a JPEG other than
+    the one it names is `WR_ERR_CORRUPT`. Without one, nothing can tell.
+    The digest guards against that and accidental damage, not tampering:
+    it isn't keyed, and a container whose digest was taken out
+    reconstructs unchecked.
+  - **Sizes:** each size query reconstructs, so pass a buffer of a few
+    times `src_len` first. On the local samples a JPEG was typically 1.2 to
+    2 times its JPEG XL, and up to 35 times for a near-blank tile.
+- **`wr_jpegxl_add_digest(jxl, jpeg)`:** `jxl` with a 65-byte `uuid` box
+  before its codestream recording the length and SHA-256 of `jpeg`, the
+  JPEG it was recompressed from; JPEG XL readers skip it. Its layout:
+  size 65 (4 bytes, big-endian), `uuid`, the UUID
+  `b22143d6-8b31-4365-b84e-72841a5354c0`, version 1 (1 byte), the JPEG's
+  length (8 bytes, big-endian) and its SHA-256 (32 bytes). A container with
+  a digest of `jpeg` already comes back unchanged; one with a digest of
+  another JPEG is `WR_ERR_CORRUPT`, one without reconstruction data
+  `WR_ERR_UNSUPPORTED`.
+- **`wr_jpegxl_has_reconstruction(src, &out)`:** 1 when `src` carries the
+  reconstruction data libjxl looks for (one `jbrd` box before the
+  codestream ends, with `ftyp` second), from the boxes alone. Tells "no
+  reconstruction data" apart from a refusal, before reconstructing. A
+  `jbrd` box placed inside the first frame also gives 1, though libjxl
+  doesn't use it; libjxl's encoder never puts it there.
+
+A NULL input with a nonzero length is `WR_ERR_ARG`.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -377,7 +449,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 7], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, 8], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

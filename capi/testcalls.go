@@ -376,3 +376,66 @@ func (t *testDisplays) raw(i int) []byte { return C.GoBytes(t.elem(i), C.int(t.s
 
 // testClose is wr_close.
 func testClose(s uint64) int { return int(wr_close(C.wr_slide(s))) }
+
+// cBytes copies b into C memory (nil for an empty b); free it after.
+func cBytes(b []byte) *C.uint8_t {
+	if len(b) == 0 {
+		return nil
+	}
+	p := (*C.uint8_t)(C.malloc(C.size_t(len(b))))
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(p)), len(b)), b)
+	return p
+}
+
+// testJPEGCall runs one of the API 2.8 byte functions ("splice",
+// "unsplice", "referenced" with a and b; "reconstruct" with a, expecting
+// the size w × h) with its inputs in C memory: a size query when capacity
+// < 0, else a buffer of capacity bytes. It returns the status, *out_len and
+// the output bytes.
+func testJPEGCall(op string, a, b []byte, capacity int) (status, outLen int, out []byte) {
+	return testJPEGCallSized(op, a, b, 0, 0, capacity)
+}
+
+func testJPEGCallSized(op string, a, b []byte, w, h int32, capacity int) (status, outLen int, out []byte) {
+	pa, pb := cBytes(a), cBytes(b)
+	defer C.free(unsafe.Pointer(pa))
+	defer C.free(unsafe.Pointer(pb))
+	var dst *C.uint8_t
+	if capacity >= 0 {
+		dst = (*C.uint8_t)(C.malloc(C.size_t(max(capacity, 1))))
+		defer C.free(unsafe.Pointer(dst))
+	}
+	var n C.size_t
+	var rc C.int
+	switch op {
+	case "splice":
+		rc = wr_jpeg_splice(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
+	case "unsplice":
+		rc = wr_jpeg_unsplice(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
+	case "referenced":
+		rc = wr_jpeg_referenced_tables(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
+	case "reconstruct":
+		rc = wr_jpegxl_reconstruct(pa, C.size_t(len(a)), C.int32_t(w), C.int32_t(h), dst, C.size_t(max(capacity, 0)), &n)
+	case "digest":
+		rc = wr_jpegxl_add_digest(pa, C.size_t(len(a)), pb, C.size_t(len(b)), dst, C.size_t(max(capacity, 0)), &n)
+	}
+	if rc == statusOK && dst != nil {
+		out = C.GoBytes(unsafe.Pointer(dst), C.int(n))
+	}
+	return int(rc), int(n), out
+}
+
+// testJPEGNullInput calls wr_jpeg_splice with a NULL body of nonzero length.
+func testJPEGNullInput() int {
+	var n C.size_t
+	return int(wr_jpeg_splice(nil, 0, nil, 5, nil, 0, &n))
+}
+
+// testJPEGXLHas is wr_jpegxl_has_reconstruction with src in C memory.
+func testJPEGXLHas(src []byte) (has, status int) {
+	p := cBytes(src)
+	defer C.free(unsafe.Pointer(p))
+	var out C.int32_t = 7
+	st := wr_jpegxl_has_reconstruction(p, C.size_t(len(src)), &out)
+	return int(out), int(st)
+}

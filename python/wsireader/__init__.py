@@ -39,8 +39,12 @@ one by UID::
 Public API: :class:`Slide`, :class:`Pyramid`, :class:`Plane`, :class:`Level`,
 :class:`Channel`, :class:`FocalPlane`, :class:`Region`, :class:`ChannelDisplay`, :class:`Rotation`,
 :class:`WSIReaderError`, :func:`color_management_available`,
-:func:`dicom_list_series` and :func:`open` (not in ``__all__``, so
-``from wsireader import *`` doesn't shadow the builtin ``open``).
+:func:`dicom_list_series`, the JPEG tile and JPEG XL reconstruction
+functions :func:`jpeg_splice`, :func:`jpeg_unsplice`,
+:func:`jpeg_referenced_tables`, :func:`jpegxl_reconstruct` and
+:func:`jpegxl_has_reconstruction`, and
+:func:`open` (not in ``__all__``, so ``from wsireader import *`` doesn't
+shadow the builtin ``open``).
 """
 
 __version__ = "0.1.0.dev0"
@@ -106,6 +110,95 @@ def dicom_list_series(path):
     return _ffi.dicom_list_series(path)
 
 
+def jpeg_splice(prefix, body):
+    """A stored JPEG tile with its level's tables spliced in.
+
+    ``body`` is the tile as stored (the bytes :meth:`Level.tile_location`
+    points at) and ``prefix`` its level's :meth:`Level.tile_prefix`, or
+    :func:`jpeg_referenced_tables` of it; the prefix goes before the body's
+    first ``FF DA``. With the full prefix this is :meth:`Level.tile`.
+    """
+    return _ffi.jpeg_splice(prefix, body)
+
+
+def jpeg_unsplice(prefix, jpeg):
+    """Undo :func:`jpeg_splice`: ``jpeg`` without ``prefix``, byte for byte.
+
+    Raises :class:`WSIReaderError` unless ``prefix`` sits right before the
+    JPEG's first SOS marker.
+    """
+    return _ffi.jpeg_unsplice(prefix, jpeg)
+
+
+def jpeg_referenced_tables(prefix, tile):
+    """``prefix`` (a level's tables) with only the tables ``tile`` uses.
+
+    Keeps the DQT and DHT tables the tile's frame and scans use and the tile
+    doesn't define before its frame header; other segments (an Adobe APP14)
+    stay. ``tile`` is a stored tile or the JPEG spliced from it, with the
+    same result. Splice this, not the whole prefix, into a tile before
+    recompressing it as JPEG XL with JPEG reconstruction data (libjxl can't
+    keep it for Philips or ImageScope tiles spliced with all their tables).
+    To restore a tile::
+
+        jpg = wsireader.jpegxl_reconstruct(jxl, *level.tile_size)
+        ref = wsireader.jpeg_referenced_tables(level.tile_prefix(), jpg)
+        stored = wsireader.jpeg_unsplice(ref, jpg)
+    """
+    return _ffi.jpeg_referenced_tables(prefix, tile)
+
+
+def jpegxl_reconstruct(src, width, height):
+    """The JPEG a JPEG XL codestream was recompressed from.
+
+    Uses the codestream's JPEG reconstruction data (a ``jbrd`` box).
+    ``width`` and ``height`` are the JPEG's expected size, known apart from
+    ``src``: the stored tile's (DZI and SZI edge tiles are smaller than the
+    level's tile size), or one recorded when archiving. Taking it from the
+    JPEG XL header defeats the bound. A codestream declaring another size is
+    refused before it's decoded; a size outside 1 to 65535 raises
+    :class:`ValueError`. Raises :class:`WSIReaderError` when there is no
+    reconstruction data (it never decodes and re-encodes instead; see
+    :func:`jpegxl_has_reconstruction`), and when the JPEG isn't the one the
+    container's digest names.
+
+    The JPEG is byte for byte the one recompressed only if the library's
+    libjxl is at least as new as the encoder's: libjxl 0.11 and 0.12 rebuilt
+    JPEGs that libjxl 0.13 recompressed with differing scan data, and no
+    error. A container with a JPEG digest (:func:`jpegxl_add_digest`) is
+    checked against it; without one, nothing can tell, so an archive should
+    record one. The digest guards against that and accidental damage, not
+    tampering: it isn't keyed.
+    """
+    return _ffi.jpegxl_reconstruct(src, width, height)
+
+
+def jpegxl_add_digest(jxl, jpeg):
+    """``jxl`` with a box recording the length and SHA-256 of ``jpeg``.
+
+    ``jxl`` is a container with JPEG reconstruction data and ``jpeg`` the
+    JPEG it was recompressed from; :func:`jpegxl_reconstruct` then refuses
+    to return any other JPEG. The box is 65 bytes, before the codestream,
+    and JPEG XL readers skip it. A container with a digest of ``jpeg``
+    already comes back unchanged; one with a digest of another JPEG, or
+    without reconstruction data, raises :class:`WSIReaderError`.
+    """
+    return _ffi.jpegxl_add_digest(jxl, jpeg)
+
+
+def jpegxl_has_reconstruction(src):
+    """Whether ``src`` carries JPEG reconstruction data libjxl looks for.
+
+    One ``jbrd`` box, before the codestream ends. Reads only the container's
+    boxes. libjxl's encoder puts the box before the codestream's first frame;
+    one placed inside the frame also gives ``True``, though libjxl doesn't
+    use it.
+    """
+    return _ffi.jpegxl_has_reconstruction(src)
+
+
 __all__ = ["Slide", "Pyramid", "Plane", "Level", "Channel", "FocalPlane", "Region", "ChannelDisplay", "Rotation",
            "WSIReaderError", "color_management_available", "dicom_list_series",
+           "jpeg_splice", "jpeg_unsplice", "jpeg_referenced_tables", "jpegxl_reconstruct",
+           "jpegxl_has_reconstruction", "jpegxl_add_digest",
            "__version__"]

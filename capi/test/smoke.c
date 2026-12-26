@@ -1,4 +1,4 @@
-/* C smoke test for libwsireader (API 2.1): exercises every entry point
+/* C smoke test for libwsireader (API 2.8): exercises every entry point
  * against one slide, walks its navigation (pyramids, channels, focal
  * planes, planes, levels) and prints a checksum of the pixels of a region, a
  * scaled read and a decoded tile, and of raw tile bytes.
@@ -454,6 +454,38 @@ static void gray16_slide(void) {
     OK(wr_close(s));
 }
 
+/* Size query, then call, of a two-input API 2.8 byte function; NULL on
+ * failure (counted). */
+typedef int (*bytes2_fn)(const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, size_t*);
+static uint8_t* bytes2(const char* what, bytes2_fn fn, const uint8_t* a, size_t alen,
+                       const uint8_t* b, size_t blen, size_t* out_len) {
+    int rc = fn(a, alen, b, blen, NULL, 0, out_len);
+    if (rc != WR_OK) { print_error(what, rc); failures++; return NULL; }
+    uint8_t* out = malloc(*out_len ? *out_len : 1);
+    rc = fn(a, alen, b, blen, out, *out_len, out_len);
+    if (rc != WR_OK) { print_error(what, rc); failures++; free(out); return NULL; }
+    return out;
+}
+
+/* The API 2.8 JPEG byte functions on one stored tile: splice and unsplice
+ * with the level's prefix, and the referenced-tables round trip. */
+static void jpeg_bytes(const uint8_t* prefix, size_t plen, const uint8_t* body, size_t blen,
+                       const uint8_t* tile, size_t tlen) {
+    size_t n, rn, jn, rn2, bn;
+    uint8_t* spliced = bytes2("wr_jpeg_splice", wr_jpeg_splice, prefix, plen, body, blen, &n);
+    CHECK(spliced && n == tlen && memcmp(spliced, tile, tlen) == 0, "splice of the located bytes isn't the raw tile");
+    uint8_t* back = bytes2("wr_jpeg_unsplice", wr_jpeg_unsplice, prefix, plen, tile, tlen, &n);
+    CHECK(back && n == blen && memcmp(back, body, blen) == 0, "unsplice of the raw tile isn't the located bytes");
+    uint8_t* ref = bytes2("wr_jpeg_referenced_tables", wr_jpeg_referenced_tables, prefix, plen, body, blen, &rn);
+    uint8_t* jpg = ref ? bytes2("wr_jpeg_splice", wr_jpeg_splice, ref, rn, body, blen, &jn) : NULL;
+    uint8_t* ref2 = jpg ? bytes2("wr_jpeg_referenced_tables", wr_jpeg_referenced_tables, prefix, plen, jpg, jn, &rn2) : NULL;
+    CHECK(ref2 && rn2 == rn && memcmp(ref2, ref, rn) == 0, "referenced tables of the spliced JPEG differ");
+    uint8_t* body2 = ref2 ? bytes2("wr_jpeg_unsplice", wr_jpeg_unsplice, ref2, rn2, jpg, jn, &bn) : NULL;
+    CHECK(body2 && bn == blen && memcmp(body2, body, blen) == 0, "referenced round trip isn't the located bytes");
+    printf("jpeg tables: prefix %zu bytes, %zu referenced\n", plen, rn);
+    free(spliced); free(back); free(ref); free(jpg); free(ref2); free(body2);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { fprintf(stderr, "usage: smoke <slide>\n"); return 2; }
 
@@ -719,11 +751,32 @@ int main(int argc, char** argv) {
             OK(wr_tile_raw(lv0, 0, 0, want, rlen, &rlen));
             CHECK((size_t)loc.length + plen == rlen, "located %lld + prefix %zu != raw %zu", (long long)loc.length, plen, rlen);
             if (plen == 0) CHECK(memcmp(body, want, rlen) == 0, "located bytes differ from raw tile");
+            if (plen > 0) {
+                uint8_t* prefix = malloc(plen);
+                OK(wr_tile_prefix(lv0, prefix, plen, &plen));
+                jpeg_bytes(prefix, plen, body, (size_t)loc.length, want, rlen);
+                free(prefix);
+            }
             printf("tile location: %s @ %lld, %lld bytes, prefix %zu\n", rel, (long long)loc.offset, (long long)loc.length, plen);
             free(want); free(body); free(full); free(rel);
         } else {
             printf("tile location rc %d\n", lrc);
         }
+    }
+
+    /* JPEG XL reconstruction refuses what has no JPEG reconstruction data. */
+    {
+        const uint8_t junk[] = "not JPEG XL";
+        size_t n = 99;
+        int jrc = wr_jpegxl_reconstruct(junk, sizeof junk, 240, 240, NULL, 0, &n);
+        CHECK(jrc == WR_ERR_UNSUPPORTED && n == 0, "reconstruct without jbrd: rc %d, %zu bytes", jrc, n);
+        CHECK(wr_jpegxl_reconstruct(NULL, 4, 240, 240, NULL, 0, &n) == WR_ERR_ARG, "reconstruct NULL input");
+        int32_t has = 7;
+        OK(wr_jpegxl_has_reconstruction(junk, sizeof junk, &has));
+        CHECK(has == 0, "junk has reconstruction data: %d", has);
+        CHECK(wr_jpegxl_reconstruct(junk, sizeof junk, 0, 240, NULL, 0, &n) == WR_ERR_ARG, "reconstruct of width 0");
+        jrc = wr_jpegxl_add_digest(junk, sizeof junk, junk, sizeof junk, NULL, 0, &n);
+        CHECK(jrc == WR_ERR_UNSUPPORTED && n == 0, "digest without jbrd: rc %d, %zu bytes", jrc, n);
     }
 
     /* sRGB: no profile passes through; a profile needs lcms2 and must be

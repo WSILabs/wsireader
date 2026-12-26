@@ -74,6 +74,13 @@ type CodestreamInfo struct {
 	// require a specific encapsulated form (e.g. HTJ2K wants the raw .j2c
 	// codestream, not the .jph box), so consumers need this before frame-copy.
 	Boxed bool
+
+	// JPEGReconstruction reports whether a JPEG XL container carries the
+	// JPEG reconstruction data libjxl looks for (jpegxl.HasJPEGReconstruction:
+	// one jbrd box, before the codestream ends), from which
+	// jpegxl.ReconstructJPEG rebuilds the JPEG it was recompressed from
+	// (#156). False for a bare codestream and for other codecs.
+	JPEGReconstruction bool
 }
 
 // Lossless is the tri-state reversibility of a codestream.

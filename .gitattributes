@@ -7,3 +7,8 @@
 # line by line, so they stay LF.
 tests/fuzz/testdata/seeds/** binary
 tests/fuzz/testdata/fuzz/** text eol=lf
+# JPEG reconstruction test files (#156): tile bytes, never converted.
+decoder/jpegxl/testdata/jbrd/*.body binary
+decoder/jpegxl/testdata/jbrd/*.prefix binary
+decoder/jpegxl/testdata/jbrd/*.jpg binary
+decoder/jpegxl/testdata/jbrd/*.jxl binary

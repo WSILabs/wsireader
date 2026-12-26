@@ -57,7 +57,9 @@ enum {
     WSI_JXL_ERR_BUDGET = -2, // libjxl asked for more memory than the budget
     WSI_JXL_ERR_SIZE = -3,   // libjxl's image size isn't the header's
     WSI_JXL_ERR_EXTRA = -4,  // more than WSI_JXL_MAX_EXTRA_CHANNELS
-    WSI_JXL_ERR_DST = -5     // libjxl's image size isn't the caller's Dst
+    WSI_JXL_ERR_DST = -5,    // libjxl's image size isn't the caller's Dst
+    WSI_JXL_ERR_NO_JPEG = -6, // no JPEG reconstruction (it would decode pixels)
+    WSI_JXL_ERR_OUTPUT = -7  // the reconstructed JPEG outgrew max_out
 };
 
 // wsi_jxl_budget counts what libjxl holds through the memory manager. A
@@ -232,6 +234,121 @@ done:
     return rc;
 }
 
+// wsi_jxl_reconstruct rebuilds the JPEG a JPEG XL codestream was recompressed
+// from, using its JPEG reconstruction data (#156). It checks the basic info
+// as wsi_jxl_decode does and decodes within the same budget. The output
+// starts at init_cap bytes (0: twice src_len plus 64 KiB) and grows,
+// doubling, to at most max_out. libjxl 0.12 writes the whole JPEG or
+// nothing: when it runs out of room it asks for more and writes it all
+// again, so the first guess is generous (a JPEG was at most 35 times its
+// JPEG XL on the local samples, a near-blank tile of a few KB).
+//
+// On WSI_JXL_OK, *out_buf points to a malloc'd buffer of *out_len bytes
+// that the caller must free.
+static int wsi_jxl_reconstruct(
+    const uint8_t *src, size_t src_len,
+    uint32_t want_w, uint32_t want_h,
+    size_t init_cap, size_t max_out,
+    size_t fail_at,
+    wsi_jxl_result *res,
+    uint8_t **out_buf, size_t *out_len)
+{
+    memset(res, 0, sizeof *res);
+    *out_buf = NULL;
+    *out_len = 0;
+
+    wsi_jxl_budget b;
+    memset(&b, 0, sizeof b);
+    b.limit = wsi_jxl_limit(src_len, 0, 0, 0); // until the basic info
+    b.fail_at = fail_at;
+    JxlMemoryManager mm = {&b, wsi_jxl_alloc, wsi_jxl_free};
+
+    int rc = WSI_JXL_ERR;
+    uint8_t *buf = NULL;
+    size_t cap = 0;
+    int got = 0;
+    JxlDecoder *dec = JxlDecoderCreate(&mm);
+    if (!dec) goto done;
+    if (JxlDecoderSubscribeEvents(dec,
+            JXL_DEC_BASIC_INFO | JXL_DEC_JPEG_RECONSTRUCTION | JXL_DEC_FULL_IMAGE)
+            != JXL_DEC_SUCCESS) goto done;
+    if (JxlDecoderSetInput(dec, src, src_len) != JXL_DEC_SUCCESS) goto done;
+    JxlDecoderCloseInput(dec);
+
+    for (;;) {
+        JxlDecoderStatus st = JxlDecoderProcessInput(dec);
+        if (st == JXL_DEC_BASIC_INFO) {
+            JxlBasicInfo info;
+            if (JxlDecoderGetBasicInfo(dec, &info) != JXL_DEC_SUCCESS) goto done;
+            res->xsize = info.xsize;
+            res->ysize = info.ysize;
+            res->extra = info.num_extra_channels;
+            if (!((info.xsize == want_w && info.ysize == want_h) ||
+                  (info.xsize == want_h && info.ysize == want_w))) {
+                rc = WSI_JXL_ERR_SIZE;
+                goto done;
+            }
+            if (info.num_extra_channels > WSI_JXL_MAX_EXTRA_CHANNELS) {
+                rc = WSI_JXL_ERR_EXTRA;
+                goto done;
+            }
+            b.limit = wsi_jxl_limit(src_len, info.xsize, info.ysize, info.num_extra_channels);
+        } else if (st == JXL_DEC_JPEG_RECONSTRUCTION) {
+            got = 1;
+            cap = init_cap ? init_cap : 2 * src_len + 65536;
+            if (cap > max_out) cap = max_out;
+            buf = (uint8_t *)malloc(cap);
+            if (!buf) goto done;
+            if (JxlDecoderSetJPEGBuffer(dec, buf, cap) != JXL_DEC_SUCCESS) goto done;
+        } else if (st == JXL_DEC_JPEG_NEED_MORE_OUTPUT) {
+            size_t used = cap - JxlDecoderReleaseJPEGBuffer(dec);
+            if (cap >= max_out) {
+                rc = WSI_JXL_ERR_OUTPUT;
+                goto done;
+            }
+            size_t grown = cap > max_out / 2 ? max_out : cap * 2;
+            uint8_t *nb = (uint8_t *)realloc(buf, grown);
+            if (!nb) goto done;
+            buf = nb;
+            cap = grown;
+            if (JxlDecoderSetJPEGBuffer(dec, buf + used, cap - used) != JXL_DEC_SUCCESS) goto done;
+        } else if (st == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
+            // libjxl wants pixels: it has no JPEG to rebuild.
+            rc = got ? WSI_JXL_ERR : WSI_JXL_ERR_NO_JPEG;
+            goto done;
+        } else if (st == JXL_DEC_FULL_IMAGE) {
+            if (!got) {
+                rc = WSI_JXL_ERR_NO_JPEG;
+                goto done;
+            }
+            *out_len = cap - JxlDecoderReleaseJPEGBuffer(dec);
+            rc = WSI_JXL_OK;
+            goto done;
+        } else if (st == JXL_DEC_SUCCESS) {
+            rc = got ? WSI_JXL_ERR : WSI_JXL_ERR_NO_JPEG;
+            goto done;
+        } else if (st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT) {
+            goto done;
+        }
+    }
+
+done:
+    if (dec) JxlDecoderDestroy(dec);
+    if (rc == WSI_JXL_ERR && b.refused) rc = WSI_JXL_ERR_BUDGET;
+    if (rc == WSI_JXL_OK) {
+        *out_buf = buf;
+    } else {
+        free(buf);
+        *out_len = 0;
+    }
+    res->limit = b.limit;
+    res->peak = b.peak;
+    res->count = b.count;
+    res->left = b.used;
+    res->refused = b.refused;
+    return rc;
+}
+
 // wsi_jxl_inspect reads ONLY the basic info (header) of a JPEG-XL codestream and
 // reports the color-channel count, extra-channel count, and bit depth. It stops
 // at JXL_DEC_BASIC_INFO and never decodes the image (opentile-go#41 header-only inspect).
@@ -322,6 +439,8 @@ func (f *factory) Inspect(src []byte) (decoder.CodestreamInfo, error) {
 		BitDepth:   int(bits),
 		Lossless:   decoder.LosslessUnknown, // libjxl's JxlBasicInfo carries no lossless flag
 		Boxed:      isJXLContainer(src),
+
+		JPEGReconstruction: HasJPEGReconstruction(src),
 	}
 	switch ch {
 	case 1:
@@ -428,35 +547,15 @@ func decode(src []byte, format decoder.PixelFormat, dst *decoder.Image, wantW, w
 		&outBuf,
 	)
 	runtime.KeepAlive(src)
-	st := decodeStats{
-		limit:   uint64(res.limit),
-		peak:    uint64(res.peak),
-		allocs:  uint64(res.count),
-		left:    uint64(res.left),
-		refused: res.refused != 0,
-	}
+	st := statsOf(&res)
 	w, h := int(res.xsize), int(res.ysize)
 
-	switch rc {
-	case C.WSI_JXL_OK:
-	case C.WSI_JXL_ERR_BUDGET:
-		if w == 0 || h == 0 {
-			return nil, st, fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB it may use before reading the image size: %w",
-				st.limit>>20, decoder.ErrMemoryLimit)
-		}
-		return nil, st, fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB allowed for this %d×%d image: %w",
-			st.limit>>20, w, h, decoder.ErrMemoryLimit)
-	case C.WSI_JXL_ERR_SIZE:
-		return nil, st, fmt.Errorf("decoder/jpegxl: libjxl reads a %d×%d image, the header %d×%d: %w",
-			w, h, wantW, wantH, decoder.ErrCorruptInput)
-	case C.WSI_JXL_ERR_EXTRA:
-		return nil, st, fmt.Errorf("decoder/jpegxl: the codestream declares %d extra channels, more than JPEG XL Level 5's %d: %w",
-			int(res.extra), int(C.WSI_JXL_MAX_EXTRA_CHANNELS), decoder.ErrUnsupportedPixelFormat)
-	case C.WSI_JXL_ERR_DST:
+	if rc == C.WSI_JXL_ERR_DST {
 		return nil, st, fmt.Errorf("decoder/jpegxl: dst %d×%d != decoded %d×%d: %w",
 			dst.Width, dst.Height, w, h, decoder.ErrDestinationSize)
-	default:
-		return nil, st, fmt.Errorf("decoder/jpegxl: decode failed: %w", decoder.ErrCorruptInput)
+	}
+	if err := resultError(rc, &res, st, wantW, wantH, "decode"); err != nil {
+		return nil, st, err
 	}
 	if outBuf == nil {
 		return nil, st, fmt.Errorf("decoder/jpegxl: nil output buffer: %w", decoder.ErrCorruptInput)
@@ -484,4 +583,165 @@ func decode(src []byte, format decoder.PixelFormat, dst *decoder.Image, wantW, w
 func (d *cgoDecoder) Close() error {
 	d.closed = true
 	return nil
+}
+
+// statsOf is what the memory manager counted, from a wsi_jxl_result.
+func statsOf(res *C.wsi_jxl_result) decodeStats {
+	return decodeStats{
+		limit:   uint64(res.limit),
+		peak:    uint64(res.peak),
+		allocs:  uint64(res.count),
+		left:    uint64(res.left),
+		refused: res.refused != 0,
+	}
+}
+
+// resultError is the error for a wsi_jxl_decode or wsi_jxl_reconstruct
+// status other than WSI_JXL_ERR_DST, or nil for WSI_JXL_OK; what names the
+// operation in a generic failure.
+func resultError(rc C.int, res *C.wsi_jxl_result, st decodeStats, wantW, wantH int, what string) error {
+	w, h := int(res.xsize), int(res.ysize)
+	switch rc {
+	case C.WSI_JXL_OK:
+		return nil
+	case C.WSI_JXL_ERR_BUDGET:
+		if w == 0 || h == 0 {
+			return fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB it may use before reading the image size: %w",
+				st.limit>>20, decoder.ErrMemoryLimit)
+		}
+		return fmt.Errorf("decoder/jpegxl: libjxl needed more than the %d MiB allowed for this %d×%d image: %w",
+			st.limit>>20, w, h, decoder.ErrMemoryLimit)
+	case C.WSI_JXL_ERR_SIZE:
+		return fmt.Errorf("decoder/jpegxl: libjxl reads a %d×%d image, the header %d×%d: %w",
+			w, h, wantW, wantH, decoder.ErrCorruptInput)
+	case C.WSI_JXL_ERR_EXTRA:
+		return fmt.Errorf("decoder/jpegxl: the codestream declares %d extra channels, more than JPEG XL Level 5's %d: %w",
+			int(res.extra), int(C.WSI_JXL_MAX_EXTRA_CHANNELS), decoder.ErrUnsupportedPixelFormat)
+	case C.WSI_JXL_ERR_NO_JPEG:
+		return fmt.Errorf("decoder/jpegxl: libjxl found no JPEG to reconstruct (its jbrd box unused: a libjxl built without JPEG transcoding, or the box inside the first frame): %w",
+			ErrNoJPEGReconstruction)
+	default:
+		return fmt.Errorf("decoder/jpegxl: %s failed: %w", what, decoder.ErrCorruptInput)
+	}
+}
+
+// maxJPEGSide is the largest width or height a JPEG frame header holds.
+const maxJPEGSide = 65535
+
+// ReconstructJPEG returns the JPEG a JPEG XL codestream was recompressed
+// from, using its JPEG reconstruction data: a jbrd box, as libjxl's encoder
+// writes when it recompresses a JPEG with JxlEncoderStoreJPEGMetadata, and
+// as DICOM's JPEG XL JPEG Recompression frames (1.2.840.10008.1.2.4.111)
+// carry (#156). It never decodes and re-encodes: a codestream without
+// reconstruction data returns ErrNoJPEGReconstruction, and
+// HasJPEGReconstruction tells without reconstructing.
+//
+// width × height is the JPEG's expected size, as the caller knows it
+// independently of src: the stored tile's or frame's size (the level's
+// tile size where every stored tile has it; DZI and SZI edge tiles and
+// small levels are smaller), or a size recorded when archiving. Taking it
+// from src's own header defeats the bound. A codestream declaring another
+// size is refused (ErrDestinationSize) before libjxl runs: libjxl
+// allocates for the size a header declares, some of it outside its memory
+// budget (#161), so the caller's size is what bounds it.
+//
+// Also refused before libjxl: reconstruction data declaring more marker
+// bytes than the output may hold. The JPEG may be at most 16 bytes per
+// pixel, plus 16 per byte of src, plus 1 MiB (ErrMemoryLimit). On the
+// local samples, a JPEG was at most 35 times its JPEG XL, far below that;
+// metadata that compresses more than 16:1 (a 2 MB ICC profile of zeros on
+// a 64×64 image) is refused. libjxl then runs under Decode's memory
+// budget, with the allocations #161 describes outside it.
+//
+// The JPEG is byte for byte the one recompressed only if this build's
+// libjxl is at least as new as the encoder's: libjxl 0.11 and 0.12 rebuilt
+// JPEGs that libjxl 0.13 recompressed with differing scan data, and no
+// error. So when the container records the JPEG's digest (AddJPEGDigest),
+// the JPEG is checked against it, and a mismatch returns
+// ErrJPEGDigestMismatch instead. Without a digest, nothing can tell.
+//
+// HasJPEGReconstruction's box rules are checked first; a jbrd box placed
+// inside the codestream's first frame passes them, and libjxl then finds
+// no reconstruction data (ErrNoJPEGReconstruction).
+func ReconstructJPEG(src []byte, width, height int) ([]byte, error) {
+	if len(src) == 0 {
+		return nil, fmt.Errorf("decoder/jpegxl: empty input: %w", decoder.ErrCorruptInput)
+	}
+	if width <= 0 || height <= 0 || width > maxJPEGSide || height > maxJPEGSide {
+		return nil, fmt.Errorf("decoder/jpegxl: expected size %d×%d isn't a JPEG's (1 to %d a side): %w",
+			width, height, maxJPEGSide, decoder.ErrDestinationSize)
+	}
+	jbrd, err := codestream.JXLReconstructionData(src)
+	if err != nil {
+		return nil, reconstructionError("reconstruct a JPEG", err)
+	}
+	dig, err := jpegDigest(src)
+	if err != nil {
+		return nil, err
+	}
+	w, h, _, err := codestream.Size(codestream.JXL, src)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpegxl: header: %v: %w", err, decoder.ErrCorruptInput)
+	}
+	if w != width || h != height {
+		return nil, fmt.Errorf("decoder/jpegxl: the codestream declares %d×%d, not the expected %d×%d: %w",
+			w, h, width, height, decoder.ErrDestinationSize)
+	}
+	maxOut := 16*uint64(w)*uint64(h) + 16*uint64(len(src)) + 1<<20
+	markers, err := codestream.JBRDMarkerBytes(jbrd)
+	if err != nil {
+		return nil, fmt.Errorf("decoder/jpegxl: %v: %w", err, decoder.ErrCorruptInput)
+	}
+	if markers > maxOut {
+		return nil, fmt.Errorf("decoder/jpegxl: the reconstruction data declares %d bytes of markers, more than the %d bytes allowed for a %d×%d JPEG: %w",
+			markers, maxOut, w, h, decoder.ErrMemoryLimit)
+	}
+	out, _, err := reconstruct(src, w, h, 0, maxOut, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := dig.check(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// reconstruct runs wsi_jxl_reconstruct on a codestream whose header
+// declares wantW × wantH. initCap is the output's first size (0: a guess
+// from len(src)), maxOut its limit; failAt refuses that allocation (tests).
+func reconstruct(src []byte, wantW, wantH int, initCap, maxOut, failAt uint64) ([]byte, decodeStats, error) {
+	var res C.wsi_jxl_result
+	var outBuf *C.uint8_t
+	var outLen C.size_t
+	rc := C.wsi_jxl_reconstruct(
+		(*C.uint8_t)(unsafe.Pointer(&src[0])),
+		C.size_t(len(src)),
+		C.uint32_t(wantW), C.uint32_t(wantH),
+		C.size_t(initCap), C.size_t(maxOut),
+		C.size_t(failAt),
+		&res,
+		&outBuf, &outLen,
+	)
+	runtime.KeepAlive(src)
+	st := statsOf(&res)
+	if rc == C.WSI_JXL_ERR_OUTPUT {
+		return nil, st, fmt.Errorf("decoder/jpegxl: the reconstructed JPEG is larger than the %d bytes allowed for a %d×%d image: %w",
+			maxOut, wantW, wantH, decoder.ErrMemoryLimit)
+	}
+	if err := resultError(rc, &res, st, wantW, wantH, "JPEG reconstruction"); err != nil {
+		return nil, st, err
+	}
+	if outBuf == nil {
+		return nil, st, fmt.Errorf("decoder/jpegxl: nil output buffer: %w", decoder.ErrCorruptInput)
+	}
+	defer C.free(unsafe.Pointer(outBuf))
+	out := make([]byte, int(outLen))
+	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), int(outLen)))
+	return out, st, nil
+}
+
+// libjxlVersion is the linked libjxl's version, "major.minor.patch".
+func libjxlVersion() string {
+	v := uint32(C.JxlDecoderVersion())
+	return fmt.Sprintf("%d.%d.%d", v/1000000, v/1000%1000, v%1000)
 }

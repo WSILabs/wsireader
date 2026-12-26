@@ -17,6 +17,12 @@ EXPORTS
     wr_display_defaults
     wr_focal_plane_info_get
     wr_icc_profile
+    wr_jpeg_referenced_tables
+    wr_jpeg_splice
+    wr_jpeg_unsplice
+    wr_jpegxl_add_digest
+    wr_jpegxl_has_reconstruction
+    wr_jpegxl_reconstruct
     wr_last_error
     wr_last_error_code
     wr_level_get

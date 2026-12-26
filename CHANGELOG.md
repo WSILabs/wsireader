@@ -15,6 +15,89 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Reversible JPEG XL archives** (#156, for WSILabs/wsitools#176). The
+  workflow: splice a stored JPEG tile with its tables, recompress it as
+  JPEG XL with JPEG reconstruction data, and later rebuild the JPEG and
+  take the tables back out, giving the stored tile byte for byte.
+  - **`jpegxl.ReconstructJPEG(src, width, height)`:** the JPEG a JPEG XL
+    codestream was recompressed from, from its `jbrd` box.
+    - **No reconstruction data:** it returns the new
+      `jpegxl.ErrNoJPEGReconstruction` and never decodes and re-encodes
+      instead. `jpegxl.HasJPEGReconstruction` tells first, from the boxes
+      alone, with libjxl's rules (one `jbrd` box before the codestream
+      ends; a second one after it is never read, two before it are
+      refused). A `jbrd` box placed inside the first frame isn't told
+      apart; libjxl's encoder never puts it there.
+    - **Expected size:** `width` × `height` is the JPEG's size as the
+      caller knows it apart from `src`: the stored tile's (DZI and SZI edge
+      tiles are smaller than the level's tile size) or one recorded when
+      archiving, never the JPEG XL header's. A codestream declaring another
+      is refused before libjxl runs: libjxl allocates for the size a header
+      declares, partly outside its memory budget, and a 2.8 KB file
+      declaring 8192 × 8192 took 1 GB.
+    - **Marker sizes:** reconstruction data declaring more marker bytes
+      than the JPEG may hold (16 bytes per pixel, plus 16 per input byte,
+      plus 1 MiB) is refused before libjxl too. libjxl allocated a 24 KB
+      file's 8,000 declared 64 KiB markers (500 MB) before reading on. The
+      count is read as libjxl 0.11 and 0.12 read it and matched the real
+      APP and COM sizes of 30 test files (ICC, EXIF, XMP, COM, progressive
+      and gray JPEGs, two encoders). Metadata that compresses more than
+      16:1 is refused (a 2 MB ICC profile of zeros on a 64 × 64 image);
+      none of 2,418 sample tiles came near. libjxl then runs under
+      `Decode`'s budget, with the allocations #161 describes outside it.
+    - **Versions:** the JPEG is byte for byte the one recompressed only if
+      the decoding libjxl is at least as new as the encoding one. libjxl
+      0.11 and 0.12 rebuilt `aperio.jpg`, recompressed by cjxl 0.13, as
+      25,673 bytes instead of 25,668, with differing scan data and no
+      error. The independent review saw this on 174 of 528 tiles tried,
+      from 12 files (Aperio and ImageScope SVS, Grundium SVS, generic
+      TIFF), and on a gray JPEG; libjxl 0.13 rebuilt all of them exactly.
+      Nothing in the file shows which libjxl encoded it.
+    - **JPEG digest:** so `jpegxl.AddJPEGDigest(jxl, jpeg)` records the
+      JPEG's length and SHA-256 in a 65-byte `uuid` box before the
+      codestream, which JPEG XL readers skip. `ReconstructJPEG` checks it
+      when it is there and returns the new `jpegxl.ErrJPEGDigestMismatch`
+      rather than a JPEG other than the one it names. A container with no
+      digest before 65 or more bytes that can't be read as boxes is
+      refused, as one might be hidden there (fewer can't hold one; DICOM
+      pads 6 of the 13 `.111` sample frames with a zero byte). Archivers
+      should add it. It guards against version skew and
+      accidental damage, not tampering: it isn't keyed, and a container
+      whose digest was taken out reconstructs unchecked.
+    - **DICOM:** every frame of the JPEG XL JPEG Recompression sample
+      series (`.111`) rebuilds the JPEG series' frame exactly.
+  - **`decoder.CodestreamInfo.JPEGReconstruction`:** `Inspect` reports
+    `HasJPEGReconstruction`.
+  - **`wsireader.UnspliceJPEGTile(prefix, jpeg)`:** undoes
+    `SpliceJPEGTile`, byte for byte.
+  - **`wsireader.ReferencedJPEGTables(prefix, tile)`:**
+    - **What it returns:** the level's prefix, with only the DQT and DHT
+      tables the tile's frame and scans use and the tile doesn't define
+      before its frame header; of a table defined twice, the last.
+    - **Why:** libjxl can't keep reconstruction data for a JPEG that
+      defines an unused quantization table differing from the used one.
+      Philips TIFF, ImageScope SVS and some other writers' JPEGTables do.
+    - **Measured:** on the local samples, libjxl 0.12 reconstructed 776 of
+      1,052 tiles (263 JPEG levels) spliced with all their tables, and all
+      1,052 spliced with the referenced ones. Taking those back out gave
+      every stored tile.
+    - **Restoring:** a tile and the JPEG spliced from it give the same
+      tables, so they can be computed again from the reconstructed JPEG.
+      This holds when the tile's first FF DA bytes are its SOS marker,
+      where `SpliceJPEGTile` splices, as in every local sample.
+  - **C API 2.8:** `wr_jpeg_splice`, `wr_jpeg_unsplice`,
+    `wr_jpeg_referenced_tables`, `wr_jpegxl_reconstruct` (with the expected
+    width and height), `wr_jpegxl_add_digest` and
+    `wr_jpegxl_has_reconstruction`. They take no handle. No reconstruction
+    data, or a JPEG over the limit, is `WR_ERR_UNSUPPORTED`; a digest
+    mismatch or another size is `WR_ERR_CORRUPT`; a width or height outside
+    1 to 65535 is `WR_ERR_ARG`.
+  - **Python:** `wsireader.jpeg_splice`, `jpeg_unsplice`,
+    `jpeg_referenced_tables`, `jpegxl_reconstruct(src, width, height)`,
+    `jpegxl_add_digest` and `jpegxl_has_reconstruction`.
+
 ### Fixed
 
 - **DICOM JPEG XL transfer syntaxes were read as JPEG** (#155). A level in

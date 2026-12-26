@@ -617,6 +617,11 @@ wsireader's tile reads are designed for high-RPS HTTP serving and per-frame desk
 - **Use `Level.TileInto(x, y, dst) (int, error)`** with a `sync.Pool` of `[]byte` buffers sized to `Level.TileMaxSize()` for zero-allocation tile reads. Cervix serial: 152 ns/op, 0 allocs (vs v0.8's 22µs).
 - **`level.Warm() error`** pre-warms the page cache for predictable warm-cache latency.
 - **Bandwidth deduplication (v0.13):** `Level.TilePrefix()` returns the constant JPEG prefix; `Level.TileBodyInto(x, y, dst)` returns on-disk bytes without the prefix. Client-server consumers can send the prefix once per session and body bytes per tile. `wsireader.SpliceJPEGTile(prefix, body)` reconstitutes a complete JPEG on the client side. Savings are fixture-author-dependent — see [`docs/perf.md`](./docs/perf.md) for details.
+- **Reversible JPEG XL archives (#156):**
+  - **Recompress:** `wsireader.ReferencedJPEGTables(prefix, body)` keeps only the tables a tile uses. Splice that into the tile before recompressing it with JPEG reconstruction data; libjxl can't keep that data for Philips or ImageScope tiles spliced with all their tables.
+  - **Restore:** `jpegxl.ReconstructJPEG(jxl, width, height)` rebuilds the JPEG; the size is the stored tile's, known apart from the JPEG XL file, and bounds what libjxl allocates. `wsireader.UnspliceJPEGTile(prefix, jpeg)` then takes the tables back out, giving the stored tile.
+  - **Versions:** the rebuilt JPEG is exact only when the decoding libjxl is at least as new as the encoding one; libjxl 0.11 and 0.12 rebuilt libjxl 0.13's files wrongly, without an error. So record a digest with `jpegxl.AddJPEGDigest`: `ReconstructJPEG` checks it and fails rather than return a JPEG other than the one it names. It guards against that and accidental damage, not tampering.
+  - **Elsewhere:** the C API (2.8) and Python have the same calls.
 
 ### Memory (ScaledStrips / DZI path)
 
