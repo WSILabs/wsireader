@@ -102,6 +102,23 @@ is archived.
   `decoder.ErrCodecUnavailable`, which pointed at a missing codec import or
   build tag. The C API's code is unchanged (`WR_ERR_CODEC`); its header
   comment now says so.
+- **Closing a slide with a `StripIterator` still open could crash**
+  (#157). The iterator's decode workers kept reading tiles after
+  `Slide.Close` closed or unmapped the file: an access violation with the
+  default mmap backing. `Slide.Close` now closes every iterator still open
+  first and waits for its workers; the iterator's `Next` then returns
+  `io.ErrClosedPipe`. `StripIterator.Close` waits for the workers even when
+  another `Close` is already running. Found when the no-cgo test suite,
+  run with the local samples, crashed in 5 of 6 runs: two tests skipped
+  before closing their iterator. They now close it on every path.
+- **The decoder pool could panic when a slide closed** (#157):
+  `send on closed channel` when a decode returned its decoder while
+  `Slide.Close` drained the pool. The return now happens under the pool's
+  lock.
+- **`ScaledStrips` could panic in its tile cache** (#159, a fuzz find).
+  Two workers waiting for room in a full cache could both insert the same
+  tile, which corrupted the cache, and a later eviction dereferenced a
+  missing entry. The cache now checks again for the tile after every wait.
 
 ## [0.95.0] — 2026-12-24
 
