@@ -67,9 +67,19 @@ func SpliceJPEGTile(prefix, body []byte) ([]byte, error) {
 // splicing the result again gives jpeg back exactly. Returns jpeg
 // verbatim (copied) if prefix is empty.
 //
+// Also returns ErrBadJPEGSplice when two bodies splice to jpeg, since
+// which one was spliced can't be told. That needs a prefix starting with
+// a DA byte, spliced in after an FF: prefix DA turns both DA FF FF DA and
+// FF DA FF DA into DA FF DA FF DA. A prefix of marker segments, such as a
+// TilePrefix or ReferencedJPEGTables of one, starts with FF, so every body
+// it splices into comes back.
+//
 // Algorithm: find the first s, at most the offset of jpeg's first FF DA,
 // where jpeg[s:] starts with prefix followed by FF DA; then body =
-// jpeg[:s] + jpeg[s+len(prefix):], checked by splicing it again.
+// jpeg[:s] + jpeg[s+len(prefix):], checked by splicing it again. The only
+// other offset a body could have been spliced at is the one right after
+// the FF of jpeg's first FF DA; if prefix followed by FF DA starts there
+// too, jpeg is refused.
 func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 	if len(jpeg) == 0 {
 		return nil, fmt.Errorf("%w: jpeg is empty", ErrBadJPEGSplice)
@@ -80,8 +90,10 @@ func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 	sos := []byte{0xFF, 0xDA}
 	// SpliceJPEGTile put prefix at the body's first FF DA, s, so jpeg[:s]
 	// holds no FF DA and prefix follows at s. jpeg's own first FF DA is
-	// at s or inside prefix: s is at most that offset, and one search of
-	// the bytes up to there finds it (time linear in len(jpeg)).
+	// at s or inside prefix, so s is at most that offset, and one search
+	// of the bytes up to there finds it (time linear in len(jpeg)) —
+	// unless the body's byte before s is FF and prefix starts with DA:
+	// then jpeg's first FF DA is at s-1, and s is right after its FF.
 	first := bytes.Index(jpeg, sos)
 	if first < 0 {
 		return nil, fmt.Errorf("%w: SOS marker (0xFF 0xDA) not found in jpeg", ErrBadJPEGSplice)
@@ -92,6 +104,11 @@ func UnspliceJPEGTile(prefix, jpeg []byte) ([]byte, error) {
 		body := make([]byte, 0, len(jpeg)-len(prefix))
 		body = append(append(body, jpeg[:s]...), jpeg[s+len(prefix):]...)
 		if again, err := SpliceJPEGTile(prefix, body); err == nil && bytes.Equal(again, jpeg) {
+			// A body spliced right after the FF of jpeg's first FF DA
+			// would have its own first FF DA there and splice to jpeg too.
+			if bytes.HasPrefix(jpeg[first+1:], needle) {
+				return nil, fmt.Errorf("%w: two bodies splice to jpeg with this prefix (it starts with DA after an FF)", ErrBadJPEGSplice)
+			}
 			return body, nil
 		}
 	}

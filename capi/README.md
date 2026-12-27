@@ -343,7 +343,9 @@ usual size query.
   `wr_tile_prefix` describes, so `wr_tile_raw` is
   `wr_jpeg_splice(prefix, located bytes)`.
 - **`wr_jpeg_unsplice(prefix, jpeg)`:** the reverse, byte for byte.
-  `WR_ERR_CORRUPT` unless `prefix` sits right before `jpeg`'s first SOS.
+  `WR_ERR_CORRUPT` unless `prefix` sits right before `jpeg`'s first SOS,
+  and when two bodies splice to `jpeg`: a prefix starting with a DA byte
+  can do that, a prefix of marker segments can't.
 - **`wr_jpeg_referenced_tables(prefix, tile)`:**
   - **Result:** `prefix` with only the DQT and DHT tables the tile's frame
     and scans use and the tile doesn't define before its frame header.
