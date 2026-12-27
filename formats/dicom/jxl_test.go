@@ -367,7 +367,8 @@ func TestJPEGXLOversizedFrame(t *testing.T) {
 // TestJPEGXLReconstruct: every .111 frame (JPEG XL JPEG Recompression)
 // reconstructs to the JPEG series' frame byte for byte (#156), the
 // thumbnail too; frames of the other JPEG XL syntaxes have no JPEG to
-// rebuild.
+// rebuild. Skipped where ReconstructJPEG can't run: libjxl older than 0.13
+// (#166).
 func TestJPEGXLReconstruct(t *testing.T) {
 	if !wsireader.CodecAvailable(wsireader.CompressionJPEGXL) {
 		t.Skip("no JPEG XL codec in this build")
@@ -389,6 +390,9 @@ func TestJPEGXLReconstruct(t *testing.T) {
 							t.Errorf("%s level %d (%d,%d): err = %v, want ErrNoJPEGReconstruction", sr.dir, i, tx, ty, err)
 						}
 						continue
+					}
+					if errors.Is(err, decoder.ErrCodecUnavailable) {
+						t.Skipf("JPEG reconstruction unavailable: %v", err)
 					}
 					want, err2 := rl.Tile(tx, ty)
 					if err != nil || err2 != nil || !bytes.Equal(got, want) {

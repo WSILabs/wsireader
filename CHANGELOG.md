@@ -31,6 +31,23 @@ is archived.
     nothing else: 25 minutes with that case set aside (5.6 million inputs)
     and 15 with the fix (2.9 million).
 
+### Changed
+
+- **Rebuilding a JPEG from JPEG XL needs libjxl 0.13** (#166).
+  - **Why:** libjxl 0.11 and 0.12 apply adaptive LF smoothing to the DC
+    coefficients while rebuilding a JPEG whose frame has it on. libjxl
+    0.13's encoder leaves it on by default for a 4:4:4 JPEG, so 0.11 and
+    0.12 rebuilt those files to another JPEG with no error.
+  - **Now:** linked with a libjxl older than 0.13, `jpegxl.ReconstructJPEG`
+    returns an error wrapping `decoder.ErrCodecUnavailable`, as a build
+    without libjxl does (C `WR_ERR_CODEC`, Python `WSIReaderError`), for
+    every file, digest or not. Its checks of the input come first, so a
+    file without reconstruction data still gets `ErrNoJPEGReconstruction`.
+  - **Unchanged:** decoding JPEG XL to pixels, which is correct from 0.11,
+    and `HasJPEGReconstruction`, which reads only the container's boxes.
+  - **Who sees it:** builds on Ubuntu's libjxl 0.11.1, our Linux CI among
+    them. The release libraries, the wheels and wsitools link 0.13.
+
 ### Fixed
 
 - **`UnspliceJPEGTile` could return a body other than the one spliced**

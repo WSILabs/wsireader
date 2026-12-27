@@ -22,7 +22,7 @@ go run ./decoder/jpegxl/testdata/jbrd/mkvectors.go <sample_files> decoder/jpegxl
 
 libjxl can't keep reconstruction data for the `philips` and `own-dqt` tiles spliced with all their level's tables.
 
-`mkvectors.go` turns LF smoothing off (`JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS = 0`) when built against libjxl 0.13 or later, as libjxl before 0.13 always did, so its files rebuild exactly on every libjxl.
+`mkvectors.go` turns LF smoothing off (`JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS = 0`) when built against libjxl 0.13 or later, as libjxl before 0.13 always did, so its files rebuild exactly on every libjxl, including other readers' older ones.
 
 Three files come from cjxl 0.13.0 (MSYS2), with its default `--lossless_jpeg=1`:
 
@@ -32,9 +32,8 @@ Three files come from cjxl 0.13.0 (MSYS2), with its default `--lossless_jpeg=1`:
 | `aperio-cjxl013-lfs0.jxl` | `cjxl --jpeg_reconstruction_lfs=0 aperio.jpg aperio-cjxl013-lfs0.jxl` | off | exact | exact |
 | `philips-cjxl013-lfs1.jxl` | `cjxl --jpeg_reconstruction_lfs=1 philips.jpg philips-cjxl013-lfs1.jxl` | on, for a 4:2:0 JPEG (not a default yet) | refuse the frame | exact |
 
-libjxl 0.11 and 0.12 apply adaptive LF smoothing to the DC coefficients even while rebuilding a JPEG (`FinalizeDC`, `lib/jxl/dec_frame.cc`). libjxl 0.13 doesn't (libjxl#4931) and leaves smoothing on for 4:4:4 JPEGs by default (libjxl#4932). The tests:
-- `TestJPEGDigestOtherEncoder` checks that, with a digest box, either the exact JPEG or `ErrJPEGDigestMismatch` comes back.
-- `TestReconstructJPEGSmoothingOff` checks for the exact JPEG on every libjxl.
-- `TestReconstructJPEGSubsampledSmoothing` checks for the exact JPEG or an error, never another JPEG.
+libjxl 0.11 and 0.12 apply adaptive LF smoothing to the DC coefficients even while rebuilding a JPEG (`FinalizeDC`, `lib/jxl/dec_frame.cc`). libjxl 0.13 doesn't (libjxl#4931) and leaves smoothing on for 4:4:4 JPEGs by default (libjxl#4932). So `ReconstructJPEG` needs libjxl 0.13 (#166). The tests:
+- `TestReconstructJPEGCjxl013` checks that libjxl 0.13 rebuilds all three exactly, with and without a digest.
+- `TestReconstructJPEGOldLibjxl` checks that, linked with an older libjxl (or made to see one), `ReconstructJPEG` returns no JPEG and an error wrapping `ErrCodecUnavailable`.
 
 `nonsquare` catches a width and height swapped anywhere along the way.

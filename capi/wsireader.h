@@ -650,16 +650,12 @@ WR_API int wr_jpeg_referenced_tables(const uint8_t* prefix, size_t prefix_len,
  *     byte, 1 MiB).
  *   - WR_ERR_CORRUPT: a damaged codestream, another size than expected, or
  *     a JPEG other than the one the container's digest names.
- *   - WR_ERR_CODEC: a build without JPEG XL.
- * libjxl 0.11 and 0.12 rebuild another JPEG, with no error, from a 4:4:4
- * JPEG that libjxl 0.13 recompressed with its defaults, which leave
- * adaptive LF smoothing on; recompressed with smoothing off
- * (JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS = 0, as encoders before 0.13
- * always wrote), it rebuilds exactly on every libjxl. The release
- * libraries link libjxl 0.13. A container with a JPEG digest
- * (wr_jpegxl_add_digest) is checked against it; without one, nothing can
- * tell. The digest guards against that and accidental damage, not
- * tampering: it isn't keyed. Each size
+ *   - WR_ERR_CODEC: a build without JPEG XL, or with a libjxl older than
+ *     0.13, which rebuilds some JPEGs wrongly with no error (the release
+ *     libraries link 0.13).
+ * A container with a JPEG digest (wr_jpegxl_add_digest) is checked against
+ * it. The digest guards against accidental damage, not tampering: it
+ * isn't keyed. Each size
  * query reconstructs: pass a buffer of a few times src_len first (on the
  * local samples a JPEG was typically 1.2 to 2 times its JPEG XL, and up to
  * 35 times for a near-blank tile). */

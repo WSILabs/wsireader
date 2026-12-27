@@ -162,15 +162,12 @@ def jpegxl_reconstruct(src, width, height):
     :func:`jpegxl_has_reconstruction`), and when the JPEG isn't the one the
     container's digest names.
 
-    libjxl 0.11 and 0.12 rebuild another JPEG, with no error, from a 4:4:4
-    JPEG that libjxl 0.13 recompressed with its defaults, which leave
-    adaptive LF smoothing on; recompressed with smoothing off
-    (``JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS`` = 0, as encoders before 0.13
-    always wrote), it rebuilds exactly on every libjxl. A container with a
-    JPEG digest (:func:`jpegxl_add_digest`) is checked against it; without
-    one, nothing can tell, so an archive should record one. The digest
-    guards against that and accidental damage, not tampering: it isn't
-    keyed.
+    Needs libjxl 0.13 or later: libjxl 0.11 and 0.12 rebuild some JPEGs
+    wrongly with no error, so a library linked with one raises
+    :class:`WSIReaderError` (the wheels link 0.13). A container with a JPEG
+    digest (:func:`jpegxl_add_digest`) is checked against it, so an archive
+    should record one. The digest guards against accidental damage, not
+    tampering: it isn't keyed.
     """
     return _ffi.jpegxl_reconstruct(src, width, height)
 

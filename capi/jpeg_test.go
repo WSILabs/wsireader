@@ -59,6 +59,11 @@ func TestJPEGByteFunctions(t *testing.T) {
 		} {
 			// A size query, then the call.
 			st, n, _ := testJPEGCallSized(c.op, c.a, c.b, int32(w), int32(h), -1)
+			if c.op == "reconstruct" && st == errCodec {
+				// libjxl older than 0.13: reconstruction is refused (#166).
+				t.Logf("%s reconstruct: WR_ERR_CODEC, no JPEG reconstruction in this build", name)
+				continue
+			}
 			if st != statusOK || n != len(c.want) {
 				t.Errorf("%s %s: size query status %d, %d bytes; want %d", name, c.op, st, n, len(c.want))
 				continue

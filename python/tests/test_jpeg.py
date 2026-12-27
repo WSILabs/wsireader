@@ -26,7 +26,7 @@ def test_archive_round_trip(name):
     assert len(ref) <= len(prefix)
     assert wsireader.jpeg_splice(ref, body) == jpg
     assert wsireader.jpegxl_has_reconstruction(jxl)
-    rec = wsireader.jpegxl_reconstruct(jxl, *_size(jpg))
+    rec = _reconstruct(jxl, *_size(jpg))
     assert rec == jpg
     assert wsireader.jpeg_referenced_tables(prefix, rec) == ref
     assert wsireader.jpeg_unsplice(ref, rec) == body
@@ -76,6 +76,18 @@ def test_errors():
     with_digest = wsireader.jpegxl_add_digest(jxl, jpg)
     with pytest.raises(wsireader.WSIReaderError, match="digest"):
         wsireader.jpegxl_add_digest(with_digest, _read("philips.jpg"))
+
+
+def _reconstruct(jxl, w, h):
+    """jpegxl_reconstruct, skipping the test where the library can't:
+    it links a libjxl older than 0.13 (#166), as a dev build on Ubuntu's
+    libjxl does."""
+    try:
+        return wsireader.jpegxl_reconstruct(jxl, w, h)
+    except wsireader.WSIReaderError as e:
+        if "needs libjxl 0.13" in str(e):
+            pytest.skip(str(e))
+        raise
 
 
 def _size(jpg):
