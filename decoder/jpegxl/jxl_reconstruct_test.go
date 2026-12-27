@@ -51,7 +51,26 @@ func sizeOf(t *testing.T, jxl []byte) (int, int) {
 	return w, h
 }
 
+// needReconstruction skips a test that rebuilds a JPEG when the linked
+// libjxl is older than 0.13, where ReconstructJPEG refuses to (#166);
+// TestReconstructJPEGOldLibjxl checks the refusal.
+func needReconstruction(t *testing.T) {
+	t.Helper()
+	if linkedVersion() < minReconstructVersion {
+		t.Skipf("libjxl %s: ReconstructJPEG needs 0.13", libjxlVersion())
+	}
+}
+
+// withLinkedVersion makes ReconstructJPEG see libjxl version v (in
+// JxlDecoderVersion's encoding) until the test ends.
+func withLinkedVersion(t *testing.T, v uint32) {
+	saved := linkedVersion
+	linkedVersion = func() uint32 { return v }
+	t.Cleanup(func() { linkedVersion = saved })
+}
+
 func TestReconstructJPEG(t *testing.T) {
+	needReconstruction(t)
 	for _, name := range jbrdCases {
 		jxl := readVector(t, jbrdFile(name, ".jxl"))
 		want := readVector(t, jbrdFile(name, ".jpg"))
@@ -156,6 +175,7 @@ func TestReconstructionDataPlacement(t *testing.T) {
 	}
 	// Before the codestream again, it reconstructs, with or without a
 	// second one after it, which libjxl doesn't read.
+	needReconstruction(t)
 	want := readVector(t, jbrdFile("philips", ".jpg"))
 	for name, src := range map[string][]byte{
 		"before the codestream":     container(cs, jxlBox("jbrd", jbrd)),
@@ -232,6 +252,7 @@ func markerBomb(n int) []byte {
 // before; a digest that doesn't match, of an unknown version, or doubled
 // returns no JPEG.
 func TestJPEGDigest(t *testing.T) {
+	needReconstruction(t)
 	jxl := readVector(t, jbrdFile("aperio", ".jxl"))
 	jpg := readVector(t, jbrdFile("aperio", ".jpg"))
 	w, h := sizeOf(t, jxl)
@@ -312,61 +333,90 @@ func TestJPEGDigest(t *testing.T) {
 	}
 }
 
-// TestJPEGDigestOtherEncoder: aperio.jpg (4:4:4) recompressed by cjxl 0.13.0
-// with its defaults, which leave LF smoothing on for 4:4:4 JPEGs. libjxl
-// 0.11 and 0.12 smooth the DC coefficients while rebuilding, giving another
-// JPEG and no error; libjxl 0.13 rebuilds it exactly. With a digest,
-// ReconstructJPEG returns the exact JPEG or ErrJPEGDigestMismatch, never
-// another JPEG, whatever this build links.
-func TestJPEGDigestOtherEncoder(t *testing.T) {
-	jxl := readVector(t, jbrdFile("aperio-cjxl013", ".jxl"))
-	jpg := readVector(t, jbrdFile("aperio", ".jpg"))
-	w, h := sizeOf(t, jxl)
-	plain, plainErr := ReconstructJPEG(jxl, w, h)
-	withDigest, err := AddJPEGDigest(jxl, jpg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := ReconstructJPEG(withDigest, w, h)
-	switch {
-	case err == nil && bytes.Equal(got, jpg):
-		t.Logf("libjxl %s rebuilds the cjxl 0.13 file exactly", libjxlVersion())
-	case errors.Is(err, ErrJPEGDigestMismatch) && got == nil:
-		t.Logf("libjxl %s rebuilds the cjxl 0.13 file wrongly (%d bytes, %v); the digest caught it", libjxlVersion(), len(plain), plainErr)
-	default:
-		t.Errorf("%d bytes, err = %v; want the exact JPEG or ErrJPEGDigestMismatch", len(got), err)
+// cjxlFiles are the files cjxl 0.13.0 recompressed, with the JPEG each was
+// made from: with its defaults, which leave LF smoothing on for a 4:4:4
+// JPEG; with smoothing off (--jpeg_reconstruction_lfs=0); and a 4:2:0 JPEG
+// with smoothing forced on (=1). libjxl 0.11 and 0.12 rebuilt the first to
+// another JPEG with no error and refused the third (#166).
+var cjxlFiles = map[string]string{
+	"aperio-cjxl013":       "aperio",
+	"aperio-cjxl013-lfs0":  "aperio",
+	"philips-cjxl013-lfs1": "philips",
+}
+
+// TestReconstructJPEGCjxl013: libjxl 0.13 rebuilds each of cjxlFiles
+// exactly, with or without a digest of its JPEG.
+func TestReconstructJPEGCjxl013(t *testing.T) {
+	needReconstruction(t)
+	for name, from := range cjxlFiles {
+		jxl := readVector(t, jbrdFile(name, ".jxl"))
+		jpg := readVector(t, jbrdFile(from, ".jpg"))
+		w, h := sizeOf(t, jxl)
+		withDigest, err := AddJPEGDigest(jxl, jpg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, src := range map[string][]byte{"plain": jxl, "with a digest": withDigest} {
+			if got, err := ReconstructJPEG(src, w, h); err != nil || !bytes.Equal(got, jpg) {
+				t.Errorf("%s, %s, libjxl %s: %d bytes, %v; want the %d-byte JPEG", name, what, libjxlVersion(), len(got), err, len(jpg))
+			}
+		}
 	}
 }
 
-// TestReconstructJPEGSmoothingOff: aperio.jpg recompressed by cjxl 0.13.0
-// with LF smoothing off (--jpeg_reconstruction_lfs=0), as archives should be
-// written. Every libjxl rebuilds it exactly: CI links 0.11, 0.12 and 0.13.
-func TestReconstructJPEGSmoothingOff(t *testing.T) {
-	jxl := readVector(t, jbrdFile("aperio-cjxl013-lfs0", ".jxl"))
-	want := readVector(t, jbrdFile("aperio", ".jpg"))
-	w, h := sizeOf(t, jxl)
-	got, err := ReconstructJPEG(jxl, w, h)
-	if err != nil || !bytes.Equal(got, want) {
-		t.Errorf("libjxl %s: %d bytes, %v; want the %d-byte JPEG", libjxlVersion(), len(got), err, len(want))
+// TestReconstructJPEGOldLibjxl: linked with a libjxl older than 0.13,
+// ReconstructJPEG returns no JPEG, with an error wrapping
+// ErrCodecUnavailable that names the version (#166), and refuses a
+// malformed input as it does on 0.13.
+func TestReconstructJPEGOldLibjxl(t *testing.T) {
+	files := append([]string(nil), jbrdCases...)
+	for name := range cjxlFiles {
+		files = append(files, name)
 	}
-}
-
-// TestReconstructJPEGSubsampledSmoothing: philips.jpg (4:2:0) recompressed by
-// cjxl 0.13.0 with LF smoothing forced on (--jpeg_reconstruction_lfs=1),
-// which 0.13 doesn't do by default yet. libjxl 0.11 and 0.12 refuse the
-// frame; 0.13 rebuilds it exactly. Either way, never another JPEG.
-func TestReconstructJPEGSubsampledSmoothing(t *testing.T) {
-	jxl := readVector(t, jbrdFile("philips-cjxl013-lfs1", ".jxl"))
-	want := readVector(t, jbrdFile("philips", ".jpg"))
-	w, h := sizeOf(t, jxl)
-	got, err := ReconstructJPEG(jxl, w, h)
-	switch {
-	case err == nil && bytes.Equal(got, want):
-		t.Logf("libjxl %s rebuilds it exactly", libjxlVersion())
-	case err != nil && got == nil:
-		t.Logf("libjxl %s refuses it: %v", libjxlVersion(), err)
-	default:
-		t.Errorf("libjxl %s: %d bytes, err = %v; want the exact JPEG or an error", libjxlVersion(), len(got), err)
+	check := func(t *testing.T, version string) {
+		for _, name := range files {
+			jxl := readVector(t, jbrdFile(name, ".jxl"))
+			w, h := sizeOf(t, jxl)
+			got, err := ReconstructJPEG(jxl, w, h)
+			if got != nil || !errors.Is(err, decoder.ErrCodecUnavailable) ||
+				!strings.Contains(err.Error(), "needs libjxl 0.13") || !strings.Contains(err.Error(), version) {
+				t.Errorf("%s: %d bytes, err = %v; want ErrCodecUnavailable naming libjxl %s", name, len(got), err, version)
+			}
+		}
+		aperio := readVector(t, jbrdFile("aperio", ".jxl"))
+		w, h := sizeOf(t, aperio)
+		pixels := readVector(t, codestreamFile("64x40.jxl"))
+		for what, tc := range map[string]struct {
+			src  []byte
+			w, h int
+			want error
+		}{
+			"no reconstruction data": {pixels, 64, 40, ErrNoJPEGReconstruction},
+			"another size":           {aperio, w, h + 1, decoder.ErrDestinationSize},
+			"empty":                  {nil, 64, 40, decoder.ErrCorruptInput},
+		} {
+			if _, err := ReconstructJPEG(tc.src, tc.w, tc.h); !errors.Is(err, tc.want) {
+				t.Errorf("%s: err = %v, want %v", what, err, tc.want)
+			}
+		}
+	}
+	if linkedVersion() < minReconstructVersion {
+		t.Run("linked", func(t *testing.T) { check(t, libjxlVersion()) })
+	}
+	for _, v := range []uint32{12000, 11002} {
+		t.Run(versionString(v), func(t *testing.T) {
+			withLinkedVersion(t, v)
+			check(t, versionString(v))
+		})
+	}
+	// 0.13.0 itself is new enough.
+	if linkedVersion() >= minReconstructVersion {
+		withLinkedVersion(t, minReconstructVersion)
+		jxl := readVector(t, jbrdFile("aperio", ".jxl"))
+		w, h := sizeOf(t, jxl)
+		if _, err := ReconstructJPEG(jxl, w, h); err != nil {
+			t.Errorf("as libjxl 0.13.0: %v", err)
+		}
 	}
 }
 

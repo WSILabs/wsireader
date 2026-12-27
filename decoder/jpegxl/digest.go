@@ -13,10 +13,11 @@ import (
 
 // A JPEG digest box records, inside a JPEG XL container, the length and
 // SHA-256 of the JPEG its reconstruction data rebuilds (#156). libjxl
-// can't tell when it rebuilds the wrong JPEG: libjxl 0.11 and 0.12 rebuild
-// another JPEG, with no error, from a 4:4:4 JPEG that libjxl 0.13
-// recompressed with its defaults (LF smoothing on). ReconstructJPEG checks
-// the digest when the box is there, whatever the cause of a mismatch.
+// can't tell when it rebuilds the wrong JPEG: libjxl 0.11 and 0.12 did, with
+// no error, for a 4:4:4 JPEG that libjxl 0.13 recompressed with its
+// defaults, which is why ReconstructJPEG needs 0.13 (#166). ReconstructJPEG
+// checks the digest when the box is there, whatever the cause of a
+// mismatch.
 //
 // The box is an ISOBMFF uuid box, which JPEG XL readers skip:
 //
@@ -34,9 +35,9 @@ const (
 )
 
 // ErrJPEGDigestMismatch is returned by ReconstructJPEG when the JPEG it
-// rebuilt doesn't match the digest the container records: the libjxl it
-// runs on is older than the one that recompressed the JPEG, or the file
-// is damaged. Nothing is returned rather than the wrong JPEG.
+// rebuilt doesn't match the digest the container records: the file is
+// damaged, or libjxl rebuilt it wrongly. Nothing is returned rather than
+// the wrong JPEG.
 //
 // The digest guards against those, not against tampering: it isn't keyed,
 // and a container whose digest box was taken out reconstructs unchecked.
@@ -46,7 +47,9 @@ var ErrJPEGDigestMismatch = errors.New("decoder/jpegxl: the reconstructed JPEG d
 // data libjxl would use: one jbrd box, before the codestream is complete
 // (#156). It reads only the container's boxes, so it works in every build.
 // libjxl's encoder puts the box after the codestream's headers; one placed
-// inside the first frame isn't told apart (see ReconstructJPEG).
+// inside the first frame isn't told apart (see ReconstructJPEG). Whether
+// this build can rebuild the JPEG is another question: ReconstructJPEG
+// needs libjxl 0.13.
 func HasJPEGReconstruction(src []byte) bool {
 	_, err := codestream.JXLReconstructionData(src)
 	return err == nil
@@ -155,7 +158,7 @@ func (d *digest) check(jpeg []byte) error {
 	}
 	got := sha256.Sum256(jpeg)
 	if uint64(len(jpeg)) != d.n || !bytes.Equal(got[:], d.sum) {
-		return fmt.Errorf("decoder/jpegxl: rebuilt %d bytes, the digest records %d bytes with another SHA-256 (a libjxl older than the encoder's, or a damaged file): %w",
+		return fmt.Errorf("decoder/jpegxl: rebuilt %d bytes, the digest records %d bytes with another SHA-256 (a damaged file, or a libjxl bug): %w",
 			len(jpeg), d.n, ErrJPEGDigestMismatch)
 	}
 	return nil

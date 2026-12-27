@@ -373,19 +373,17 @@ usual size query.
   - **No reconstruction data:** `WR_ERR_UNSUPPORTED`; the library never
     decodes and re-encodes instead.
   - **Other errors:** `WR_ERR_UNSUPPORTED` for a JPEG past the limit,
-    `WR_ERR_CODEC` in a build without JPEG XL, and `WR_ERR_CORRUPT` for a
-    damaged codestream, another size, or a digest mismatch.
-  - **Versions:** libjxl 0.11 and 0.12 rebuild another JPEG, with no
-    error, from a 4:4:4 JPEG that libjxl 0.13 recompressed with its
-    defaults, which leave adaptive LF smoothing on. Recompressed with
-    smoothing off (libjxl 0.13's `JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS` =
-    0; encoders before 0.13 always turn it off), a JPEG rebuilds exactly on
-    every libjxl. The release libraries link libjxl 0.13. A container with
-    a JPEG digest (`wr_jpegxl_add_digest`) is checked against it, and a
-    JPEG other than the one it names is `WR_ERR_CORRUPT`. Without one,
-    nothing can tell. The digest guards against that and accidental
-    damage, not tampering: it isn't keyed, and a container whose digest
-    was taken out reconstructs unchecked.
+    `WR_ERR_CODEC` in a build without JPEG XL or with a libjxl older than
+    0.13, and `WR_ERR_CORRUPT` for a damaged codestream, another size, or
+    a digest mismatch.
+  - **Versions:** needs libjxl 0.13 or later. libjxl 0.11 and 0.12 rebuild
+    some JPEGs wrongly with no error, so with one of them it's
+    `WR_ERR_CODEC` (#166). The release libraries link libjxl 0.13.
+  - **Digest:** a container with a JPEG digest (`wr_jpegxl_add_digest`) is
+    checked against it, and a JPEG other than the one it names is
+    `WR_ERR_CORRUPT`. The digest guards against accidental damage, not
+    tampering: it isn't keyed, and a container whose digest was taken out
+    reconstructs unchecked.
   - **Sizes:** each size query reconstructs, so pass a buffer of a few
     times `src_len` first. On the local samples a JPEG was typically 1.2 to
     2 times its JPEG XL, and up to 35 times for a near-blank tile.

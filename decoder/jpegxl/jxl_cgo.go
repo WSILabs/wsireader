@@ -660,16 +660,16 @@ const maxJPEGSide = 65535
 // a 64×64 image) is refused. libjxl then runs under Decode's memory
 // budget, with the allocations #161 describes outside it.
 //
-// libjxl 0.11 and 0.12 rebuild another JPEG, with no error, from a 4:4:4
-// JPEG that libjxl 0.13 recompressed with its defaults: those leave
-// adaptive LF smoothing on, and 0.11 and 0.12 apply it to the DC
-// coefficients even while rebuilding. Recompressed with smoothing off
-// (libjxl 0.13's JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS = 0, as encoders
-// before 0.13 always wrote), a JPEG rebuilds exactly on every libjxl. 0.11
-// and 0.12 refuse a subsampled JPEG recompressed with smoothing on
-// (ErrCorruptInput; #166). When the container records the JPEG's digest
-// (AddJPEGDigest), the JPEG is checked against it, and a mismatch returns
-// ErrJPEGDigestMismatch instead. Without a digest, nothing can tell.
+// It needs libjxl 0.13 or later (#166). libjxl 0.11 and 0.12 apply
+// adaptive LF smoothing to the DC coefficients while rebuilding a JPEG
+// whose frame has it on, as libjxl 0.13's encoder leaves it by default
+// for a 4:4:4 JPEG, and so return another JPEG with no error. Linked with
+// an older libjxl, ReconstructJPEG checks src as described here, then
+// returns an error wrapping decoder.ErrCodecUnavailable, as a build
+// without libjxl does. Decoding to pixels isn't affected.
+//
+// When the container records the JPEG's digest (AddJPEGDigest), the JPEG
+// is checked against it, and a mismatch returns ErrJPEGDigestMismatch.
 //
 // HasJPEGReconstruction's box rules are checked first; a jbrd box placed
 // inside the codestream's first frame passes them, and libjxl then finds
@@ -706,6 +706,10 @@ func ReconstructJPEG(src []byte, width, height int) ([]byte, error) {
 	if markers > maxOut {
 		return nil, fmt.Errorf("decoder/jpegxl: the reconstruction data declares %d bytes of markers, more than the %d bytes allowed for a %d×%d JPEG: %w",
 			markers, maxOut, w, h, decoder.ErrMemoryLimit)
+	}
+	if v := linkedVersion(); v < minReconstructVersion {
+		return nil, fmt.Errorf("decoder/jpegxl: JPEG reconstruction needs libjxl 0.13 or later; this build links %s, which can rebuild a JPEG wrongly with no error: %w",
+			versionString(v), decoder.ErrCodecUnavailable)
 	}
 	out, _, err := reconstruct(src, w, h, 0, maxOut, 0)
 	if err != nil {
@@ -751,8 +755,18 @@ func reconstruct(src []byte, wantW, wantH int, initCap, maxOut, failAt uint64) (
 	return out, st, nil
 }
 
+// minReconstructVersion is the oldest libjxl ReconstructJPEG runs on,
+// 0.13.0, in JxlDecoderVersion's encoding (major·10⁶ + minor·10³ + patch).
+const minReconstructVersion = 13000
+
+// linkedVersion is the linked libjxl's JxlDecoderVersion: the library
+// loaded at run time, which is what rebuilds the JPEG. Tests replace it.
+var linkedVersion = func() uint32 { return uint32(C.JxlDecoderVersion()) }
+
 // libjxlVersion is the linked libjxl's version, "major.minor.patch".
-func libjxlVersion() string {
-	v := uint32(C.JxlDecoderVersion())
+func libjxlVersion() string { return versionString(linkedVersion()) }
+
+// versionString is a JxlDecoderVersion as "major.minor.patch".
+func versionString(v uint32) string {
 	return fmt.Sprintf("%d.%d.%d", v/1000000, v/1000%1000, v%1000)
 }
