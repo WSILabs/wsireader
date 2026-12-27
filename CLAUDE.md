@@ -721,7 +721,8 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     - **Test file:** `formats/svs/testdata/ycbcr.svs`, made with libtiff's
       tools because no local sample has the failing layout.
     - **For wsitools:** Philips tiles can now be copied into SVS
-      abbreviated, saving 13.5 MB on Philips-4.
+      abbreviated, saving 8.5 MB on Philips-4 (299.3 → 290.8 MB,
+      measured by wsitools).
   - **libjxl 0.11 or later** is needed to build `decoder/jpegxl`. An older
     version stops with a compile-time `#error` that names `-tags nojxl`.
     Ubuntu 24.04's 0.7 had never been built or tested.
