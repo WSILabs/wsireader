@@ -18,7 +18,7 @@ FUZZTIME ?= 10m
 FUZZPARALLEL ?= 2
 FUZZTARGET ?= FuzzOpen
 
-fuzz: ## Fuzz FUZZTARGET (FuzzOpen, FuzzOpenDICOM, FuzzOpenMRXS or FuzzOpenDZI in tests/fuzz) for FUZZTIME with FUZZPARALLEL workers
+fuzz: ## Fuzz FUZZTARGET (FuzzOpen, FuzzOpenDICOM, FuzzOpenMRXS, FuzzOpenDZI, FuzzJPEGXLArchive or FuzzJPEGSplice in tests/fuzz) for FUZZTIME with FUZZPARALLEL workers
 	go test ./tests/fuzz -run '^$$' -fuzz '^$(FUZZTARGET)$$' -fuzztime $(FUZZTIME) -fuzzminimizetime 5s -parallel $(FUZZPARALLEL)
 
 fuzz-seeds: ## Rewrite tests/fuzz/testdata/seeds from the format packages' TestFuzzSeeds
