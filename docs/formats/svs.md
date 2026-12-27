@@ -92,8 +92,44 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 | `User` | `Properties[PropertyUserName]` (canonical) AND `Properties["aperio.User"]` (vendor passthrough) |
 | every other Aperio kv | `Properties["aperio.<key>"]` (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
 | SoftwareLine (canonical Aperio) / comma-suffix writer (Grundium et al., from v0.18 detection) | `Metadata.Writer` (v0.20) |
+| the newest ImageScope export's Description text, when it has one | `Properties[PropertyComments]` (#172) |
 
-`svs.MetadataOf(t)` continues to expose the format-specific `MPP`, `SoftwareLine`, and `Filename` fields; the cross-format additions are duplicates surfaced through the embedded `wsireader.Metadata`.
+`svs.MetadataOf(t)` continues to expose the format-specific `MPP`, `SoftwareLine`, and `Filename` fields; the cross-format additions are duplicates surfaced through the embedded `wsireader.Metadata`. It also has `Exports`, below.
+
+## ImageScope exports and their descriptions
+
+Aperio ImageScope's Extract Image Region writes a new SVS file. Its Description box goes into level 0's ImageDescription, and the export keeps the source's own description after it (#172). `svs.Metadata.Exports` lists the exports, newest first, each with its `Software` line, `Geometry` and `Description`. It is empty for a file as the scanner wrote it.
+
+Measured on ImageScope 11.2.1 and 12.4.7 exports of Aperio and Grundium scans (2026-12-27). An export writes:
+
+```
+software \r\n geometry ;description ;source |properties
+```
+
+- **Geometry** is the source's level-0 size, the region, the tile size, the output size after ` -> ` when the region was scaled, and the compression: `46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70`.
+- **The description** is left out when the box is empty.
+- **The source part** is the source file's ImageDescription up to its first `|`. For a crop of a crop it holds the earlier exports in the same form, so a chain reads newest first:
+
+  ```
+  Aperio Image Library v12.4.7 \r\n1610x1490 [100,100 1270x1142] (256x256) JPEG/RGB Q=70;third export;
+  Aperio Image Library v12.4.7 \r\n2000x2000 [300,300 1610x1490] (256x256) JPEG/RGB Q=70;second export; with a semicolon;
+  Aperio Image Library v12.4.7 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70;first export;
+  Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|...
+  ```
+
+  (broken into lines at each export here; the file has line breaks only where `\r\n` is shown).
+
+How the reader splits it:
+
+- **A description ends at the first `;` segment holding a line break.** That segment starts the source's description: its first line ends in `\r\n`, or a bare `\n` in older Aperio libraries and in wsitools' copies. ImageScope's Description box can't take a line break, since Enter presses Export.
+- **A `;` typed in the box is written as is**, so the segments before that point are joined back with `;`.
+- **A `|` typed in the box ends the description there.** ImageScope treats the box as `description|properties`: `before the pipe|Injected = yes` gives the description `before the pipe`, and `Injected = yes` joins the property list, so it reads as `Properties["aperio.Injected"]`.
+- **Characters outside ASCII** are written in the Windows code page. On an English-language Windows that is Windows-1252, and characters it lacks were already `?` in the dialog. The reader takes the text as UTF-8 when its bytes are valid UTF-8, else as Windows-1252, as QPTIFF's descriptions are read. An export from Windows set to another code page would be decoded wrongly; no sample has one.
+- **A level-0 line without `;` after its geometry** is the scanner's own, and ends the chain. So does an export of a source with an empty description whose box was left empty, which records nothing to report.
+
+wsitools' `crop --description` writes the same form, with its own version on the software line (`Aperio Image Library v0.48.0`), and is read the same way.
+
+`Properties[PropertyComments]` is the newest export's description, set only when that description isn't empty. The earlier ones are in `Exports`. `ImageDescription` keeps the tag's bytes unchanged.
 
 ## Tile order in the file
 

@@ -1,0 +1,231 @@
+package svs
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/wsilabs/wsireader"
+)
+
+// Level-0 ImageDescriptions from real files, cut after a few properties.
+const (
+	// CMU-1.svs, as the scanner wrote it.
+	descCMU1 = "Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.4990"
+	// CMU-1-Small-Region.svs: an ImageScope 11.2.1 export of CMU-1, no description.
+	descCMU1SmallRegion = "Aperio Image Library v11.2.1 \r\n46000x32914 [42673,5576 2220x2967] (240x240) JPEG/RGB Q=30;Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.4990"
+	// 590_crop_jpeg70_imagescope.svs: the source's first line ends in a bare \n.
+	desc590Crop = "Aperio Image Library v12.4.7 \r\n18000x15796 [3350,3250 2500x2530] (256x256) JPEG/RGB Q=70;Aperio Image Library v8.0.19\n18360x15896 [0,100 18000x15796] (240x240) J2K/MIL Q=30|AppMag = 20|MPP = 0.4982"
+	// cmu1_description_3_imagescope.svs: three exports, the middle one's description holding a ";".
+	descChain = "Aperio Image Library v12.4.7 \r\n1610x1490 [100,100 1270x1142] (256x256) JPEG/RGB Q=70;third export;" +
+		"Aperio Image Library v12.4.7 \r\n2000x2000 [300,300 1610x1490] (256x256) JPEG/RGB Q=70;second export; with a semicolon;" +
+		"Aperio Image Library v12.4.7 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70;first export;" +
+		"Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.4990"
+	// cmu1_description_chars_imagescope.svs: "  café µm 5°C 日本  " typed; Windows-1252 bytes.
+	descChars = "Aperio Image Library v12.4.7 \r\n46000x32914 [43001,5036 1000x1000] (256x256) JPEG/RGB Q=70; caf\xe9 \xb5m 5\xb0C ?? ;" +
+		"Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.4990"
+	// cmu1_description_pipe_imagescope.svs: "before the pipe|Injected = yes" typed.
+	descPipe = "Aperio Image Library v12.4.7 \r\n46000x32914 [42945,5262 1000x1000] (256x256) JPEG/RGB Q=70;before the pipe;" +
+		"Aperio Image Library v10.0.51\r\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.4990|" +
+		"Filtered = 5|Injected = yes|OriginalWidth = 46000|OriginalHeight = 32914|ICC Profile = ScanScope v1"
+	// 616_description_imagescope.svs: a Grundium source, whose description has no geometry line.
+	descGrundium = "Aperio Image Library v12.4.7 \r\n49152x40960 [30229,16384 100x1000] (256x256) JPEG/RGB Q=70;from a Grundium scan;" +
+		"Aperio Image, Grundium Ocus\r\n|MPP =0.250552|AppMag=40|BigTIFF = true|OriginalWidth = 49152|OriginalHeight = 40960"
+	// A scaled ImageScope export of the Grundium scan (" -> " output size), no description.
+	descScaled = "Aperio Image Library v12.4.7 \r\n49152x40960 [3536,3862 30951x20127] (256x256) -> 3095x2012 JPEG/RGB Q=70;" +
+		"Aperio Image, Grundium Ocus\r\n|BigTIFF = true|OriginalWidth = 49152|OriginalHeight = 40960|AppMag = 4|MPP = 2.5056"
+	// An ImageScope export whose description had ";" and "|" in it: the text
+	// after the "|" went to the end of the properties.
+	descMoved = "Aperio Image Library v12.4.7 \r\n11323x11382 [0,30 10959x10657] (256x256) JPEG/RGB Q=70;contains ;, ;" +
+		"Aperio Image Library v12.4.7 \r\n15068x14958 [1231,1053 11323x11382] (256x256) JPEG/RGB Q=70;this is a crop of a crop;" +
+		"Aperio Image Library v12.4.7 \r\n49152x40960 [1088,8595 15068x14958] (256x256) JPEG/RGB Q=70;this is the first extract region (crop);" +
+		"Aperio Image, Grundium Ocus\r\n|MPP =0.250552|AppMag=40|BigTIFF = true| or a line break. A | or a line break"
+	// A wsitools 0.26.10 crop, which writes ImageScope's form; its copy of the
+	// source's first line ends in a bare \n.
+	descWsitools = "Aperio Image Library v0.26.10\r\n78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85;" +
+		"Aperio Image Library v10.0.51\n79560x30562 [0,100 78000x30462] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.499"
+)
+
+func TestParseExports(t *testing.T) {
+	cmu1 := Export{"Aperio Image Library v12.4.7", "46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70", "first export"}
+	for _, c := range []struct {
+		name string
+		desc string
+		want []Export
+	}{
+		{"scanner", descCMU1, nil},
+		{"no description", descCMU1SmallRegion, []Export{
+			{"Aperio Image Library v11.2.1", "46000x32914 [42673,5576 2220x2967] (240x240) JPEG/RGB Q=30", ""},
+		}},
+		{"source line ends in \\n", desc590Crop, []Export{
+			{"Aperio Image Library v12.4.7", "18000x15796 [3350,3250 2500x2530] (256x256) JPEG/RGB Q=70", ""},
+		}},
+		{"chain", descChain, []Export{
+			{"Aperio Image Library v12.4.7", "1610x1490 [100,100 1270x1142] (256x256) JPEG/RGB Q=70", "third export"},
+			{"Aperio Image Library v12.4.7", "2000x2000 [300,300 1610x1490] (256x256) JPEG/RGB Q=70", "second export; with a semicolon"},
+			cmu1,
+		}},
+		{"Windows-1252", descChars, []Export{
+			{"Aperio Image Library v12.4.7", "46000x32914 [43001,5036 1000x1000] (256x256) JPEG/RGB Q=70", " café µm 5°C ?? "},
+		}},
+		{"pipe", descPipe, []Export{
+			{"Aperio Image Library v12.4.7", "46000x32914 [42945,5262 1000x1000] (256x256) JPEG/RGB Q=70", "before the pipe"},
+		}},
+		{"Grundium source", descGrundium, []Export{
+			{"Aperio Image Library v12.4.7", "49152x40960 [30229,16384 100x1000] (256x256) JPEG/RGB Q=70", "from a Grundium scan"},
+		}},
+		{"scaled", descScaled, []Export{
+			{"Aperio Image Library v12.4.7", "49152x40960 [3536,3862 30951x20127] (256x256) -> 3095x2012 JPEG/RGB Q=70", ""},
+		}},
+		{"text moved past the pipe", descMoved, []Export{
+			{"Aperio Image Library v12.4.7", "11323x11382 [0,30 10959x10657] (256x256) JPEG/RGB Q=70", "contains ;, "},
+			{"Aperio Image Library v12.4.7", "15068x14958 [1231,1053 11323x11382] (256x256) JPEG/RGB Q=70", "this is a crop of a crop"},
+			{"Aperio Image Library v12.4.7", "49152x40960 [1088,8595 15068x14958] (256x256) JPEG/RGB Q=70", "this is the first extract region (crop)"},
+		}},
+		{"wsitools", descWsitools, []Export{
+			{"Aperio Image Library v0.26.10", "78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85", ""},
+		}},
+		// Constructed: what the rule gives where no sample exists.
+		{"empty source", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text", []Export{
+			{"Aperio Image Library v12.4.7", "100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70", "just text"},
+		}},
+		{"UTF-8 kept", "Aperio Image Library v1\r\n10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70;café;" + descCMU1, []Export{
+			{"Aperio Image Library v1", "10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70", "café"},
+		}},
+		{"only a semicolon", "Aperio Image Library v1\r\n10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70;;;" + descCMU1, []Export{
+			{"Aperio Image Library v1", "10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70", ";"},
+		}},
+		{"no geometry", "Aperio Image Library v1\r\nfoo;bar|AppMag = 20", nil},
+		{"one line", "Aperio Image Library v1;x|AppMag = 20", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := parseExports(c.desc); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("parseExports:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestParseDescriptionComments: the newest export's description is
+// Properties[PropertyComments], and only when it has one.
+func TestParseDescriptionComments(t *testing.T) {
+	for _, c := range []struct {
+		desc string
+		want string
+		ok   bool
+	}{
+		{descCMU1, "", false},
+		{descCMU1SmallRegion, "", false},
+		{descChain, "third export", true},
+		{descChars, " café µm 5°C ?? ", true},
+		{descGrundium, "from a Grundium scan", true},
+		// Constructed: the newest export has none, an earlier one has.
+		{"Aperio Image Library v1\r\n10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70;" + descChain, "", false},
+	} {
+		md, err := parseDescription(c.desc)
+		if err != nil {
+			t.Fatalf("parseDescription(%.40q): %v", c.desc, err)
+		}
+		got, ok := md.Properties[wsireader.PropertyComments]
+		if got != c.want || ok != c.ok {
+			t.Errorf("%.60q: comments = %q, %v; want %q, %v", c.desc, got, ok, c.want, c.ok)
+		}
+	}
+	// The text after a "|" in the Description box is a property, as
+	// ImageScope wrote it.
+	md, err := parseDescription(descPipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := md.Properties["aperio.Injected"]; got != "yes" {
+		t.Errorf("aperio.Injected = %q, want yes", got)
+	}
+}
+
+// TestExportsFixtures reads the ImageScope exports made for #172.
+func TestExportsFixtures(t *testing.T) {
+	dir := os.Getenv("WSIREADER_TESTDIR")
+	if dir == "" {
+		t.Skip("WSIREADER_TESTDIR not set")
+	}
+	for _, c := range []struct {
+		name         string
+		descriptions []string // newest first
+	}{
+		{"cmu1_description_1_imagescope.svs", []string{"first export"}},
+		{"cmu1_description_2_imagescope.svs", []string{"second export; with a semicolon", "first export"}},
+		{"cmu1_description_3_imagescope.svs", []string{"third export", "second export; with a semicolon", "first export"}},
+		{"cmu1_description_empty_imagescope.svs", []string{""}},
+		{"cmu1_description_chars_imagescope.svs", []string{" café µm 5°C ?? "}},
+		{"cmu1_description_pipe_imagescope.svs", []string{"before the pipe"}},
+		{"616_description_imagescope.svs", []string{"from a Grundium scan"}},
+		// wsitools 0.48.0 crops with --description, which write ImageScope's
+		// form (the second of an ImageScope export).
+		{"cmu1_description_wsitools.svs", []string{"wsitools export; with a semicolon"}},
+		{"cmu1_description_1_then_wsitools.svs", []string{"wsitools second export", "first export"}},
+		{"CMU-1-Small-Region.svs", []string{""}},
+		{"590_crop_jpeg70_imagescope.svs", []string{""}},
+		{"CMU-1.svs", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(dir, "svs", c.name)
+			if _, err := os.Stat(path); err != nil {
+				t.Skipf("fixture missing: %v", err)
+			}
+			s, err := wsireader.OpenFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			md, ok := MetadataOf(s)
+			if !ok {
+				t.Fatal("not SVS")
+			}
+			var got []string
+			for _, e := range md.Exports {
+				got = append(got, e.Description)
+				if !strings.HasPrefix(e.Software, "Aperio Image Library v") || !isGeometry(e.Geometry) {
+					t.Errorf("export %+v", e)
+				}
+			}
+			if !reflect.DeepEqual(got, c.descriptions) {
+				t.Errorf("descriptions %q, want %q", got, c.descriptions)
+			}
+			want := ""
+			if len(c.descriptions) > 0 {
+				want = c.descriptions[0]
+			}
+			if got := s.Metadata().Properties[wsireader.PropertyComments]; got != want {
+				t.Errorf("comments %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// FuzzParseExports: no panic, every export comes from a line of the input,
+// and a description of valid UTF-8 is a piece of the input.
+func FuzzParseExports(f *testing.F) {
+	for _, d := range []string{descCMU1, descCMU1SmallRegion, desc590Crop, descChain, descChars, descPipe, descGrundium, descScaled, descMoved, descWsitools} {
+		f.Add(d)
+	}
+	f.Fuzz(func(t *testing.T, desc string) {
+		got := parseExports(desc)
+		if len(got) > strings.Count(desc, "\n") {
+			t.Fatalf("%d exports from %d lines", len(got), strings.Count(desc, "\n"))
+		}
+		for _, e := range got {
+			if !isGeometry(e.Geometry) || !strings.Contains(desc, e.Geometry) {
+				t.Fatalf("geometry %q", e.Geometry)
+			}
+			if utf8.ValidString(desc) && !strings.Contains(desc, e.Description) {
+				t.Fatalf("description %q isn't in the input", e.Description)
+			}
+			if strings.ContainsAny(e.Description, "\r\n|") {
+				t.Fatalf("description %q holds a line break or |", e.Description)
+			}
+		}
+	})
+}

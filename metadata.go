@@ -20,7 +20,9 @@ const (
 	// seconds (string-formatted float; parse via strconv.ParseFloat).
 	PropertyScanDurationSec = "scan-duration-seconds"
 	// PropertyComments is free-text user comments (distinct from
-	// ImageDescription, which is the structured per-format description).
+	// ImageDescription, which is the structured per-format description):
+	// SZI and bare DZI <Comments>, and the Description text of the newest
+	// Aperio ImageScope export in an SVS file.
 	PropertyComments = "comments"
 )
 

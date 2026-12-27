@@ -17,6 +17,30 @@ is archived.
 
 ### Added
 
+- **SVS: the descriptions ImageScope writes** (#172).
+  - **What:** Aperio ImageScope's Extract Image Region writes its
+    Description box into level 0's ImageDescription, followed by the
+    source's own description, so a crop of a crop records every export.
+    `svs.Metadata.Exports` lists them newest first, each with its software
+    line, geometry and description. The newest description, when it isn't
+    empty, is also `Properties[PropertyComments]`, so the C API and Python
+    have it in the metadata JSON's `properties.comments`.
+  - **Measured** on real ImageScope 11.2.1 and 12.4.7 exports (2026-12-27):
+    - A `;` typed in the box is written as is.
+    - A `|` ends the description: ImageScope adds the rest to the
+      `key = value` properties.
+    - The box can't take a line break.
+    - Characters outside ASCII are written in the Windows code page, read
+      here as UTF-8 when valid, else as Windows-1252.
+  - **Same form from wsitools:** wsitools' `crop --description` output is
+    read the same way.
+  - **Unchanged:** on the 59 local SVS files, every other metadata field
+    and property is unchanged. `comments` appeared on the six files with a
+    description.
+  - **Test files:** seven ImageScope exports of CMU-1 and a Grundium scan,
+    and two wsitools crops, for wsi-fixtures (local for now).
+    `docs/formats/svs.md` has the format.
+
 - **Fuzz targets for the JPEG XL archive calls** (`tests/fuzz`):
   - `FuzzJPEGXLArchive` fuzzes `jpegxl.HasJPEGReconstruction`,
     `AddJPEGDigest` and `ReconstructJPEG` on a fuzzed container, JPEG and
