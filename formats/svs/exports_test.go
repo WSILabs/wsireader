@@ -43,6 +43,13 @@ const (
 		"Aperio Image Library v12.4.7 \r\n15068x14958 [1231,1053 11323x11382] (256x256) JPEG/RGB Q=70;this is a crop of a crop;" +
 		"Aperio Image Library v12.4.7 \r\n49152x40960 [1088,8595 15068x14958] (256x256) JPEG/RGB Q=70;this is the first extract region (crop);" +
 		"Aperio Image, Grundium Ocus\r\n|MPP =0.250552|AppMag=40|BigTIFF = true| or a line break. A | or a line break"
+	// 235567_50percent_001.svs (wsi-knowledge prior art): exports by ImageScope
+	// 12.0.14, 10.2.41 and 9.1.5 of an FS90 scan. 9.1.5's copy of the scan's
+	// description has two spaces where its line break was.
+	descFS90 = "Aperio Image Library v12.0.14 \r\n14722x14269 [6772,8309 4609x4401] (240x240) J2K/KDU Q=30;" +
+		"Aperio Image Library v10.2.41\r\n31272x30493 [1003,1262 29445x28538] (256x256) -> 14722x14269 J2K/KDU Q=30;" +
+		"Aperio Image Library v9.1.5\r\n33975x31944 [1203,425 31272x30493] (240x240) J2K/MIL Q=30;" +
+		"Aperio Image Library vFS90 01  34680x32044 [0,100 33975x31944] (256x256) J2K/YUV16 Q=70|StripeWidth = 2040|Filename = 235567"
 	// A wsitools 0.26.10 crop, which writes ImageScope's form; its copy of the
 	// source's first line ends in a bare \n.
 	descWsitools = "Aperio Image Library v0.26.10\r\n78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85;" +
@@ -88,7 +95,18 @@ func TestParseExports(t *testing.T) {
 		{"wsitools", descWsitools, []Export{
 			{"Aperio Image Library v0.26.10", "78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85", ""},
 		}},
-		// Constructed: what the rule gives where no sample exists.
+		{"FS90 source without a line break", descFS90, []Export{
+			{"Aperio Image Library v12.0.14", "14722x14269 [6772,8309 4609x4401] (240x240) J2K/KDU Q=30", ""},
+			{"Aperio Image Library v10.2.41", "31272x30493 [1003,1262 29445x28538] (256x256) -> 14722x14269 J2K/KDU Q=30", ""},
+			{"Aperio Image Library v9.1.5", "33975x31944 [1203,425 31272x30493] (240x240) J2K/MIL Q=30", ""},
+		}},
+		{"FS90 source, description typed", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;my note;" +
+			"Aperio Image Library vFS90 01  34680x32044 [0,100 33975x31944] (256x256) J2K/YUV16 Q=70|StripeWidth = 2040", []Export{
+			{"Aperio Image Library v12.4.7", "100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70", "my note"},
+		}},
+		// Constructed: what the rule gives for shapes no file shows. An
+		// export of a source with an empty description; if ImageScope wrote a
+		// ";" after the description there, it would stay in the text.
 		{"empty source", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text", []Export{
 			{"Aperio Image Library v12.4.7", "100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70", "just text"},
 		}},
@@ -103,12 +121,24 @@ func TestParseExports(t *testing.T) {
 		}},
 		{"no geometry", "Aperio Image Library v1\r\nfoo;bar|AppMag = 20", nil},
 		{"one line", "Aperio Image Library v1;x|AppMag = 20", nil},
+		{"geometry across lines", "Aperio Image Library v1\r\n10x10 [junk\r\nmore;stuff|AppMag = 20", nil},
+		{"a description starting like a source", "Aperio Image Library v1\r\n10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70;Aperio Image of a node;" + descCMU1, []Export{
+			{"Aperio Image Library v1", "10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70", "Aperio Image of a node"},
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := parseExports(c.desc); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("parseExports:\n got %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// TestParseExportsBounded: a crafted chain stops at maxExports.
+func TestParseExportsBounded(t *testing.T) {
+	desc := strings.Repeat("Aperio Image Library v1\r\n1x1 [0,0 1x1] (1x1) J;", 10*maxExports)
+	if got := len(parseExports(desc)); got != maxExports {
+		t.Errorf("%d exports, want %d", got, maxExports)
 	}
 }
 
@@ -211,16 +241,16 @@ func TestExportsFixtures(t *testing.T) {
 // FuzzParseExports: no panic, every export comes from a line of the input,
 // and a description of valid UTF-8 is a piece of the input.
 func FuzzParseExports(f *testing.F) {
-	for _, d := range []string{descCMU1, descCMU1SmallRegion, desc590Crop, descChain, descChars, descPipe, descGrundium, descScaled, descMoved, descWsitools} {
+	for _, d := range []string{descCMU1, descCMU1SmallRegion, desc590Crop, descChain, descChars, descPipe, descGrundium, descScaled, descMoved, descFS90, descWsitools} {
 		f.Add(d)
 	}
 	f.Fuzz(func(t *testing.T, desc string) {
 		got := parseExports(desc)
-		if len(got) > strings.Count(desc, "\n") {
+		if len(got) > strings.Count(desc, "\n") || len(got) > maxExports {
 			t.Fatalf("%d exports from %d lines", len(got), strings.Count(desc, "\n"))
 		}
 		for _, e := range got {
-			if !isGeometry(e.Geometry) || !strings.Contains(desc, e.Geometry) {
+			if !isGeometry(e.Geometry) || !strings.Contains(desc, e.Geometry) || strings.ContainsAny(e.Geometry, "\r\n|;") {
 				t.Fatalf("geometry %q", e.Geometry)
 			}
 			if utf8.ValidString(desc) && !strings.Contains(desc, e.Description) {

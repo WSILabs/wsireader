@@ -25,18 +25,21 @@ is archived.
     line, geometry and description. The newest description, when it isn't
     empty, is also `Properties[PropertyComments]`, so the C API and Python
     have it in the metadata JSON's `properties.comments`.
-  - **Measured** on real ImageScope 11.2.1 and 12.4.7 exports (2026-12-27):
+  - **Measured** on real ImageScope 12.4.7 exports (2026-12-27):
     - A `;` typed in the box is written as is.
     - A `|` ends the description: ImageScope adds the rest to the
       `key = value` properties.
     - The box can't take a line break.
     - Characters outside ASCII are written in the Windows code page, read
       here as UTF-8 when valid, else as Windows-1252.
+  - **Older exports:** the chain has the same form in exports by
+    ImageScope 9.1.5 to 12.2.2. One, of an Aperio FS90 scan, has two spaces
+    where the scan's line break was, and is read too.
   - **Same form from wsitools:** wsitools' `crop --description` output is
     read the same way.
-  - **Unchanged:** on the 59 local SVS files, every other metadata field
-    and property is unchanged. `comments` appeared on the six files with a
-    description.
+  - **Unchanged:** on the 63 local SVS files, every other metadata field
+    and property is unchanged. `comments` appeared on the eight files with
+    a description.
   - **Test files:** seven ImageScope exports of CMU-1 and a Grundium scan,
     and two wsitools crops, for wsi-fixtures (local for now).
     `docs/formats/svs.md` has the format.

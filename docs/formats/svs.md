@@ -100,13 +100,13 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 
 Aperio ImageScope's Extract Image Region writes a new SVS file. Its Description box goes into level 0's ImageDescription, and the export keeps the source's own description after it (#172). `svs.Metadata.Exports` lists the exports, newest first, each with its `Software` line, `Geometry` and `Description`. It is empty for a file as the scanner wrote it.
 
-Measured on ImageScope 11.2.1 and 12.4.7 exports of Aperio and Grundium scans (2026-12-27). An export writes:
+Descriptions were measured on ImageScope 12.4.7 exports of Aperio and Grundium scans (2026-12-27). The chain without descriptions has the same form in exports by ImageScope 9.1.5, 10.2.41, 11.2.1, 12.0.14 and 12.2.2. An export writes:
 
 ```
 software \r\n geometry ;description ;source |properties
 ```
 
-- **Geometry** is the source's level-0 size, the region, the tile size, the output size after ` -> ` when the region was scaled, and the compression: `46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70`.
+- **Geometry** is the source's level-0 size, the region in brackets (left out for the whole image), the tile size, the output size after ` -> ` when the region was scaled, and the compression: `46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70`.
 - **The description** is left out when the box is empty.
 - **The source part** is the source file's ImageDescription up to its first `|`. For a crop of a crop it holds the earlier exports in the same form, so a chain reads newest first:
 
@@ -121,11 +121,12 @@ software \r\n geometry ;description ;source |properties
 
 How the reader splits it:
 
-- **A description ends at the first `;` segment holding a line break.** That segment starts the source's description: its first line ends in `\r\n`, or a bare `\n` in older Aperio libraries and in wsitools' copies. ImageScope's Description box can't take a line break, since Enter presses Export.
+- **A description ends at the first `;` segment that starts the source's description.** That segment holds the source's software line, which ends in `\r\n`, or a bare `\n` in older Aperio libraries and in wsitools' copies. ImageScope's Description box can't take a line break, since Enter presses Export. One file shows a third form: ImageScope 9.1.5's copy of an Aperio FS90 scan's description has two spaces where the line break was (`Aperio Image Library vFS90 01  34680x32044 [...`). So a segment that starts with `Aperio Image` and has a geometry after it also starts the source. A description typed to look like that would be cut there.
 - **A `;` typed in the box is written as is**, so the segments before that point are joined back with `;`.
 - **A `|` typed in the box ends the description there.** ImageScope treats the box as `description|properties`: `before the pipe|Injected = yes` gives the description `before the pipe`, and `Injected = yes` joins the property list, so it reads as `Properties["aperio.Injected"]`.
 - **Characters outside ASCII** are written in the Windows code page. On an English-language Windows that is Windows-1252, and characters it lacks were already `?` in the dialog. The reader takes the text as UTF-8 when its bytes are valid UTF-8, else as Windows-1252, as QPTIFF's descriptions are read. An export from Windows set to another code page would be decoded wrongly; no sample has one.
-- **A level-0 line without `;` after its geometry** is the scanner's own, and ends the chain. So does an export of a source with an empty description whose box was left empty, which records nothing to report.
+- **A level-0 line without `;` after its geometry** is the scanner's own, and ends the chain. So does an export of a source with an empty description whose box was left empty, which records nothing to report. No file shows a source with an empty description.
+- **At most 64 exports are read** from one description. Real files have up to four; the limit stops a crafted tag from listing millions.
 
 wsitools' `crop --description` writes the same form, with its own version on the software line (`Aperio Image Library v0.48.0`), and is read the same way.
 

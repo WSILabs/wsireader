@@ -240,6 +240,10 @@ func parseDescription(desc string) (Metadata, error) {
 	return md, nil
 }
 
+// maxExports bounds the chain read from one ImageDescription. Real files
+// record at most four exports; a crafted tag could describe millions.
+const maxExports = 64
+
 // parseExports reads the chain of Aperio ImageScope Extract Image Region
 // exports from an ImageDescription, newest first (#172). An export writes
 //
@@ -247,22 +251,23 @@ func parseDescription(desc string) (Metadata, error) {
 //
 // where source is the source file's ImageDescription up to its first "|",
 // so it holds every earlier export in the same form. The description ends
-// at the first ";" segment that contains a line break: that segment starts
-// the source's description, whose first line ends in one, and ImageScope's
-// Description box can't take a line break (Enter presses Export). A ";"
-// typed in the box is written as is, so the segments before that point are
-// one description. Measured on ImageScope 11.2.1 and 12.4.7 exports of
-// Aperio and Grundium scans.
+// at the first ";" segment that starts the source (see startsSource).
+// ImageScope's Description box can't take a line break (Enter presses
+// Export), and a ";" typed in it is written as is, so the segments before
+// that point are one description. Descriptions were measured on ImageScope
+// 12.4.7 exports of Aperio and Grundium scans; the chain without
+// descriptions also on exports by ImageScope 9.1.5 to 12.2.2.
 //
 // A level-0 line with no ";" after its geometry is the scanner's own and
 // ends the chain. So does an export of a source with an empty description
-// whose box was left empty; there is nothing in it to report.
+// whose box was left empty, which records nothing; no file shows a source
+// with an empty description.
 func parseExports(desc string) []Export {
 	if i := strings.IndexByte(desc, '|'); i >= 0 {
 		desc = desc[:i]
 	}
 	var out []Export
-	for {
+	for len(out) < maxExports {
 		nl := strings.IndexByte(desc, '\n')
 		if nl < 0 {
 			return out
@@ -270,11 +275,11 @@ func parseExports(desc string) []Export {
 		software := strings.TrimRight(desc[:nl], "\r ")
 		rest := desc[nl+1:]
 		semi := strings.IndexByte(rest, ';')
-		if semi < 0 || !isGeometry(rest[:semi]) {
+		if semi < 0 || !isGeometry(rest[:semi]) || strings.ContainsAny(rest[:semi], "\r\n") {
 			return out
 		}
-		// Walk the segments after the geometry to the first one holding a
-		// line break; the description is everything before it.
+		// Walk the segments after the geometry to the first one that starts
+		// the source; the description is everything before it.
 		start, end, next := semi+1, len(rest), ""
 		for p := start; ; {
 			q := strings.IndexByte(rest[p:], ';')
@@ -282,7 +287,7 @@ func parseExports(desc string) []Export {
 			if q >= 0 {
 				segEnd = p + q
 			}
-			if strings.ContainsAny(rest[p:segEnd], "\r\n") {
+			if startsSource(rest[p:segEnd]) {
 				end, next = p-1, rest[p:]
 				break
 			}
@@ -298,10 +303,35 @@ func parseExports(desc string) []Export {
 		out = append(out, Export{Software: software, Geometry: rest[:semi], Description: text})
 		desc = next
 	}
+	return out
 }
 
-// isGeometry reports whether s starts as ImageScope's geometry does, with
-// the source's level-0 size: "46000x32914 [...".
+// startsSource reports whether seg, a ";" segment after an export's
+// geometry, starts the source's description rather than continuing the
+// export's own. The source starts with its software line, which ends in
+// "\r\n" or a bare "\n" (older Aperio libraries, wsitools' copies). In
+// ImageScope 9.1.5's copy of an Aperio FS90 scan's description the line
+// break is two spaces ("Aperio Image Library vFS90 01  34680x32044 [..."),
+// so a segment starting "Aperio Image" with a geometry after it also counts.
+func startsSource(seg string) bool {
+	if strings.ContainsAny(seg, "\r\n") {
+		return true
+	}
+	if !strings.HasPrefix(seg, "Aperio Image") {
+		return false
+	}
+	for i := 1; i < len(seg); i++ {
+		if seg[i-1] == ' ' && isGeometry(seg[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isGeometry reports whether s starts as ImageScope's geometry does: the
+// source's level-0 size, then the region in brackets or, for the whole
+// image, the tile size in parentheses ("46000x32914 [..." or
+// "18000x15796 (256x256)...").
 func isGeometry(s string) bool {
 	i := 0
 	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
@@ -314,7 +344,7 @@ func isGeometry(s string) bool {
 	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
 		j++
 	}
-	return j > i+1
+	return j > i+1 && j+1 < len(s) && s[j] == ' ' && (s[j+1] == '[' || s[j+1] == '(')
 }
 
 // descriptionText is ImageDescription text as UTF-8: taken as UTF-8 when its
