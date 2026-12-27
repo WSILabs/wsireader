@@ -85,7 +85,7 @@ func FuzzOpen(f *testing.F) {
 }
 
 // capWorker caps a fuzz worker's memory at 2 GiB, or
-// WSIREADER_FUZZ_MEMLIMIT_MB (Windows only).
+// WSIREADER_FUZZ_MEMLIMIT_MB (Windows and Linux).
 func capWorker(f *testing.F) {
 	if !fuzzWorker() {
 		return
@@ -98,7 +98,7 @@ func capWorker(f *testing.F) {
 		}
 		mb = v
 	}
-	if err := limitMemory(mb << 20); err != nil {
+	if err := testutil.LimitMemory(mb << 20); err != nil {
 		f.Logf("memory not capped: %v", err)
 	}
 }

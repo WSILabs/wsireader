@@ -58,6 +58,31 @@ is archived.
   said it would. A prefix of marker segments, such as a `TilePrefix` or
   `ReferencedJPEGTables` of one, starts with FF, so real tiles were never
   affected.
+- **A JPEG XL decode that runs out of memory returns an error instead of
+  ending the process** (#161).
+  - **Before:** libjxl allocates some structures with `std::vector`,
+    outside the memory budget: splines, MA trees, JPEG coefficients and
+    `jbrd` markers. When one of those allocations failed, under a memory
+    cap or because the system ran out, libjxl's `std::bad_alloc` reached no
+    handler and ended the process. A crafted file of about 100 bytes could
+    do it.
+  - **Now:** a C++ wrapper (`decoder/jpegxl/guard.cpp`) catches the
+    exception. `Decode`, `ReconstructJPEG` and `Inspect` return
+    `decoder.ErrMemoryLimit` (C `WR_ERR_UNSUPPORTED`). So does a `malloc`
+    that fails in the memory manager or for the output buffer, which was
+    reported as corrupt input.
+  - **Linux and macOS:** libjxl's CMake turns C++ exceptions off outside
+    Windows, so its destructors don't run on the way out. On Ubuntu's
+    libjxl 0.11.1 under a 256 MiB cap, a failure while drawing a spline
+    leaked about 24 MiB each time; the other five test files leaked
+    nothing. On Windows nothing leaked. macOS isn't measured: it doesn't
+    enforce a memory cap to test with.
+  - **Unchanged:** the allocations themselves are still unbounded. Without
+    a cap, the same files commit hundreds of MB before libjxl gives up.
+  - **Test:** `TestOutOfMemory` decodes six crafted files, each in a child
+    process under a 256 MiB cap (a Windows job object, or `RLIMIT_DATA` on
+    Linux). The fuzz harness's memory cap moved to `internal/testutil` and
+    now works on Linux too.
 
 ## [0.96.1] — 2026-12-26
 
