@@ -124,8 +124,11 @@ is archived.
     profile (`ColorSourceSlide`), since wsitools rebuilds it from the
     cropped pyramid. Measured on four wsitools crops: the thumbnail
     registers with the pyramid at zero offset, with channel shifts under 1.
-    wsitools conversions (`... (from <source>)`) may carry their source's
-    thumbnail, and stay `ColorSourceNone`.
+    A wsitools#220 downsample of an SVS, chained the same way, keeps its
+    source's thumbnail, rebuilt from the same pixels; it keeps the slide's
+    color too (checked on wsitools#220 samples). wsitools conversions
+    (`... (from <source>)`) may carry their source's thumbnail, and stay
+    `ColorSourceNone`.
 
 - **`UnspliceJPEGTile` could return a body other than the one spliced**
   (a fuzz find). Spliced in after an FF byte, a prefix starting with DA

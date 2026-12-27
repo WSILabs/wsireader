@@ -149,7 +149,7 @@ How the reader splits it:
 - **A level-0 line without `;` after its geometry** is the scanner's own, and ends the chain. So does an export of a source with an empty description whose box was left empty, which records nothing to report. No file shows a source with an empty description.
 - **At most 64 exports are read** from one description. Real files have up to four; the limit stops a crafted tag from listing millions.
 
-wsitools' crops write the same form and are read the same way. Through wsitools 0.48 their first line is `Aperio Image Library v<wsitools version>`; WSILabs/wsitools#220 changes it to `Aperio Image, wsitools/<version>`. Either way the scanner comes from the oldest banner (above), and the thumbnail, which wsitools rebuilds from the cropped pyramid, keeps the slide's color.
+wsitools' crops write the same form and are read the same way. Through wsitools 0.48 their first line is `Aperio Image Library v<wsitools version>`; WSILabs/wsitools#220 changes it to `Aperio Image, wsitools/<version>`. Either way the scanner comes from the oldest banner (above), and the thumbnail, which wsitools rebuilds from the cropped pyramid, keeps the slide's color. wsitools#220 also chains a downsample of an SVS this way, with the whole source as its region (`2000x2000 [0,0 2000x2000] (256x256) -> 1000x1000 JPEG/RGB Q=85`); it keeps the source's thumbnail, rebuilt from the same pixels, so that thumbnail keeps the slide's color too.
 
 `Properties[PropertyComments]` is the newest export's description, set only when that description isn't empty. The earlier ones are in `Exports`. `ImageDescription` keeps the tag's bytes unchanged.
 

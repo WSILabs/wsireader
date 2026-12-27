@@ -531,7 +531,10 @@ func readStrips(r io.ReaderAt, fileSize int64, offsets, counts []uint64) ([][]by
 // chained after it, as an ImageScope export does (#177). On four wsitools
 // crops (0.26, 0.39, 0.48) the thumbnail registers with the pyramid at zero
 // offset, mean absolute difference 1.7-7.4, mean channel shift under 1, as
-// ImageScope's do. wsitools conversions ("Aperio Image, wsitools/<version>",
+// ImageScope's do. wsitools#220 chains a downsample of an SVS the same way;
+// it keeps the source crop's thumbnail, rebuilt from the same pixels (a 2x
+// downsample: 1 px off at 1024 over a 1000 px level 0, MAD 7.5, channel
+// shift under 1). wsitools conversions ("Aperio Image, wsitools/<version>",
 // usually followed by "(from <source>)") have no crop chain and may carry
 // the source's thumbnail, so they are left out; so are wsitools crops of
 // non-SVS slides, which it writes in that form.

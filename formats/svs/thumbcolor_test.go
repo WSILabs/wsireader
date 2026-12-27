@@ -19,6 +19,9 @@ func TestThumbnailFromPyramid(t *testing.T) {
 			"Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20": true,
 		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 [0,0 1000x1000] (256x256) JPEG/RGB Q=85;" +
 			"Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20": true,
+		// A wsitools#220 downsample keeps the crop's thumbnail, rebuilt from
+		// the same pixels (cmu1_crop_downsample_description_wsitools220.svs).
+		descDownsample: true,
 		// The banner without a crop chain is not a crop.
 		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 (256x256) JPEG/RGB Q=85|AppMag = 20": false,
 		"Aperio Image": false,
