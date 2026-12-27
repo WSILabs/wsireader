@@ -54,6 +54,13 @@ const (
 	// source's first line ends in a bare \n.
 	descWsitools = "Aperio Image Library v0.26.10\r\n78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85;" +
 		"Aperio Image Library v10.0.51\n79560x30562 [0,100 78000x30462] (256x256) JPEG/RGB Q=30|AppMag = 20|MPP = 0.499"
+	// cmu1_crop_downsample_description_wsitools220.svs: a wsitools#220
+	// downsample (2x, "downsampled 2x") of a #220 crop of CMU-1 made without
+	// a description. The downsample's geometry is ImageScope's scaled form
+	// over the whole source.
+	descDownsample = "Aperio Image, wsitools/0.48.0 \r\n2000x2000 [0,0 2000x2000] (256x256) -> 1000x1000 JPEG/RGB Q=85;downsampled 2x;" +
+		"Aperio Image, wsitools/0.48.0 \n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85;" +
+		"Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 10|MPP = 0.998"
 )
 
 func TestParseExports(t *testing.T) {
@@ -95,6 +102,10 @@ func TestParseExports(t *testing.T) {
 		{"wsitools", descWsitools, []Export{
 			{"Aperio Image Library v0.26.10", "78000x30462 [0,0 8192x8192] (256x256) JPEG/RGB Q=85", ""},
 		}},
+		{"wsitools#220 downsample of a crop", descDownsample, []Export{
+			{"Aperio Image, wsitools/0.48.0", "2000x2000 [0,0 2000x2000] (256x256) -> 1000x1000 JPEG/RGB Q=85", "downsampled 2x"},
+			{"Aperio Image, wsitools/0.48.0", "46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85", ""},
+		}},
 		{"FS90 source without a line break", descFS90, []Export{
 			{"Aperio Image Library v12.0.14", "14722x14269 [6772,8309 4609x4401] (240x240) J2K/KDU Q=30", ""},
 			{"Aperio Image Library v10.2.41", "31272x30493 [1003,1262 29445x28538] (256x256) -> 14722x14269 J2K/KDU Q=30", ""},
@@ -127,7 +138,7 @@ func TestParseExports(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := parseExports(c.desc); !reflect.DeepEqual(got, c.want) {
+			if got, _ := parseExports(c.desc); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("parseExports:\n got %q\nwant %q", got, c.want)
 			}
 		})
@@ -137,8 +148,81 @@ func TestParseExports(t *testing.T) {
 // TestParseExportsBounded: a crafted chain stops at maxExports.
 func TestParseExportsBounded(t *testing.T) {
 	desc := strings.Repeat("Aperio Image Library v1\r\n1x1 [0,0 1x1] (1x1) J;", 10*maxExports)
-	if got := len(parseExports(desc)); got != maxExports {
-		t.Errorf("%d exports, want %d", got, maxExports)
+	if got, _ := parseExports(desc); len(got) != maxExports {
+		t.Errorf("%d exports, want %d", len(got), maxExports)
+	}
+}
+
+// TestSourceSoftware: the scanner's own software line after the oldest
+// export, including ImageScope 9.1.5's two-space copy of an FS90 line.
+func TestSourceSoftware(t *testing.T) {
+	for _, c := range []struct{ desc, want string }{
+		{descChain, "Aperio Image Library v10.0.51"},
+		{desc590Crop, "Aperio Image Library v8.0.19"},
+		{descGrundium, "Aperio Image, Grundium Ocus"},
+		{descFS90, "Aperio Image Library vFS90 01"},
+		{descWsitools, "Aperio Image Library v10.0.51"},
+	} {
+		if _, source := parseExports(c.desc); sourceSoftware(source) != c.want {
+			t.Errorf("%.50q: source software %q, want %q", c.desc, sourceSoftware(source), c.want)
+		}
+	}
+}
+
+// TestScannerFromChain: an export reports the scanner of the oldest banner
+// in its chain, the writer of its first line, and names the properties
+// after the scanner's maker without a version (#177).
+func TestScannerFromChain(t *testing.T) {
+	for _, c := range []struct {
+		name, desc          string
+		maker, model, wrote string
+		key                 string // a property key that must be set
+	}{
+		{"scanner", descCMU1, "Aperio", "", "Aperio Image Library v10.0.51", "aperio.AppMag"},
+		{"ImageScope export of an Aperio scan", descChain, "Aperio", "", "Aperio Image Library v12.4.7", "aperio.AppMag"},
+		{"ImageScope export of a Grundium scan", descGrundium, "Grundium", "Ocus", "Aperio Image Library v12.4.7", "grundium.MPP"},
+		{"FS90 chain", descFS90, "Aperio", "", "Aperio Image Library v12.0.14", "aperio.StripeWidth"},
+		{"wsitools 0.26 crop", descWsitools, "Aperio", "", "Aperio Image Library v0.26.10", "aperio.AppMag"},
+		{"wsitools#220 downsample of a crop", descDownsample, "Aperio", "", "wsitools/0.48.0", "aperio.MPP"},
+		{"wsitools#220 crop", "Aperio Image, wsitools/0.48.0 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85;" +
+			"wsitools export; with a semicolon;Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20",
+			"Aperio", "", "wsitools/0.48.0", "aperio.AppMag"},
+		// wsitools conversions: the scanner is the source named in "(from X)"
+		// (openscope samples CMU-2.from-cog.svs, Ventana-1.from-bif.svs; the
+		// BIF reader reports Ventana-1.bif as Roche / VENTANA DP 200).
+		{"wsitools conversion of an Aperio scan", "Aperio Image, wsitools/0.26.10 (from Aperio)\r\n78000x30462 (256x256) JPEG/RGB Q=85|AppMag = 20|MPP = 0.499",
+			"Aperio", "", "wsitools/0.26.10", "aperio.AppMag"},
+		{"wsitools conversion of a BIF", "Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)\r\n8192x8192 (1024x1024) JPEG/RGB Q=94|AppMag = 40|MPP = 0.25",
+			"Roche", "VENTANA DP 200", "wsitools/0.26.10", "roche.AppMag"},
+		// A source with no maker: wsitools writes no "(from" (cervix_4x_jpeg_001_crop_and_50percent_from_iris.svs).
+		{"wsitools conversion without a source", "Aperio Image, wsitools/0.39.0\r\n26001x21262 (256x256) JPEG/RGB Q=85|AppMag = 80|MPP = 0.1315",
+			"wsitools/0.39.0", "", "wsitools/0.39.0", "wsitools.AppMag"},
+		// Constructed: an ImageScope export of a wsitools conversion takes the
+		// conversion's source as the scanner.
+		{"export of a wsitools conversion", "Aperio Image Library v12.4.7 \r\n8192x8192 [0,0 1000x1000] (1024x1024) JPEG/RGB Q=70;" +
+			"Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)\r\n8192x8192 (1024x1024) JPEG/RGB Q=94|AppMag = 40|MPP = 0.25",
+			"Roche", "VENTANA DP 200", "Aperio Image Library v12.4.7", "roche.AppMag"},
+		// An oldest banner with no maker DetectWriter knows keeps the first
+		// line's writer. The GT450 line is from cervix_2x_jpeg.iris, made
+		// from a GT450 SVS; no local SVS export has it.
+		{"export of a GT450 scan", "Aperio Image Library v12.4.7 \r\n126940x88416 [100,100 1000x1000] (256x256) JPEG/RGB Q=70;" +
+			"Aperio Leica Biosystems GT450 v1.0.1 \n126940x88416 [0,0,126940x88416] (256x256) JPEG/YCC Q=91|AppMag = 40|MPP = 0.263",
+			"Aperio", "", "Aperio Image Library v12.4.7", "aperio.AppMag"},
+		{"export of a source with no description", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text|AppMag = 20",
+			"Aperio", "", "Aperio Image Library v12.4.7", "aperio.AppMag"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			md, err := parseDescription(c.desc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if md.ScannerManufacturer != c.maker || md.ScannerModel != c.model || md.Writer != c.wrote {
+				t.Errorf("scanner %q %q, writer %q; want %q %q, %q", md.ScannerManufacturer, md.ScannerModel, md.Writer, c.maker, c.model, c.wrote)
+			}
+			if _, ok := md.Properties[c.key]; !ok {
+				t.Errorf("no property %q in %v", c.key, md.Properties)
+			}
+		})
 	}
 }
 
@@ -178,6 +262,57 @@ func TestParseDescriptionComments(t *testing.T) {
 	}
 }
 
+// TestScannerFixtures: real exports report the scanner of their chain's
+// oldest banner, name properties after it, and keep the slide's color on a
+// thumbnail rebuilt from the pyramid (#177).
+func TestScannerFixtures(t *testing.T) {
+	dir := os.Getenv("WSIREADER_TESTDIR")
+	if dir == "" {
+		t.Skip("WSIREADER_TESTDIR not set")
+	}
+	for _, c := range []struct {
+		name, maker, model, writer, key string
+		thumb                           wsireader.ColorSource
+	}{
+		{"CMU-1-Small-Region.svs", "Aperio", "", "Aperio Image Library v11.2.1", "aperio.AppMag", wsireader.ColorSourceSlide},
+		{"616_description_imagescope.svs", "Grundium", "Ocus", "Aperio Image Library v12.4.7", "grundium.MPP", wsireader.ColorSourceSlide},
+		{"cmu1_description_wsitools.svs", "Aperio", "", "Aperio Image Library v0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+		// wsitools#220 crops and downsamples: local until they are in wsi-fixtures.
+		{"cmu1_description_wsitools220.svs", "Aperio", "", "wsitools/0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+		{"cmu1_description_1_then_wsitools220.svs", "Aperio", "", "wsitools/0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+		{"cmu1_crop_wsitools220.svs", "Aperio", "", "wsitools/0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+		{"cmu1_crop_downsample_wsitools220.svs", "Aperio", "", "wsitools/0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+		{"cmu1_crop_downsample_description_wsitools220.svs", "Aperio", "", "wsitools/0.48.0", "aperio.AppMag", wsireader.ColorSourceSlide},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(dir, "svs", c.name)
+			if _, err := os.Stat(path); err != nil {
+				t.Skipf("fixture missing: %v", err)
+			}
+			s, err := wsireader.OpenFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			md := s.Metadata()
+			if md.ScannerManufacturer != c.maker || md.ScannerModel != c.model || md.Writer != c.writer {
+				t.Errorf("scanner %q %q, writer %q; want %q %q, %q", md.ScannerManufacturer, md.ScannerModel, md.Writer, c.maker, c.model, c.writer)
+			}
+			if _, ok := md.Properties[c.key]; !ok {
+				t.Errorf("no property %q", c.key)
+			}
+			for _, a := range s.AssociatedImages() {
+				if a.Type() != wsireader.AssociatedThumbnail {
+					continue
+				}
+				if got, _ := s.AssociatedColor(a); got != c.thumb {
+					t.Errorf("thumbnail color %v, want %v", got, c.thumb)
+				}
+			}
+		})
+	}
+}
+
 // TestExportsFixtures reads the ImageScope exports made for #172.
 func TestExportsFixtures(t *testing.T) {
 	dir := os.Getenv("WSIREADER_TESTDIR")
@@ -199,6 +334,11 @@ func TestExportsFixtures(t *testing.T) {
 		// form (the second of an ImageScope export).
 		{"cmu1_description_wsitools.svs", []string{"wsitools export; with a semicolon"}},
 		{"cmu1_description_1_then_wsitools.svs", []string{"wsitools second export", "first export"}},
+		// wsitools#220 output (local until in wsi-fixtures).
+		{"cmu1_description_wsitools220.svs", []string{"wsitools export; with a semicolon"}},
+		{"cmu1_crop_wsitools220.svs", []string{""}},
+		{"cmu1_crop_downsample_wsitools220.svs", []string{"", ""}},
+		{"cmu1_crop_downsample_description_wsitools220.svs", []string{"downsampled 2x", ""}},
 		{"CMU-1-Small-Region.svs", []string{""}},
 		{"590_crop_jpeg70_imagescope.svs", []string{""}},
 		{"CMU-1.svs", nil},
@@ -220,7 +360,7 @@ func TestExportsFixtures(t *testing.T) {
 			var got []string
 			for _, e := range md.Exports {
 				got = append(got, e.Description)
-				if !strings.HasPrefix(e.Software, "Aperio Image Library v") || !isGeometry(e.Geometry) {
+				if !strings.HasPrefix(e.Software, "Aperio Image") || !isGeometry(e.Geometry) {
 					t.Errorf("export %+v", e)
 				}
 			}
@@ -241,11 +381,11 @@ func TestExportsFixtures(t *testing.T) {
 // FuzzParseExports: no panic, every export comes from a line of the input,
 // and a description of valid UTF-8 is a piece of the input.
 func FuzzParseExports(f *testing.F) {
-	for _, d := range []string{descCMU1, descCMU1SmallRegion, desc590Crop, descChain, descChars, descPipe, descGrundium, descScaled, descMoved, descFS90, descWsitools} {
+	for _, d := range []string{descCMU1, descCMU1SmallRegion, desc590Crop, descChain, descChars, descPipe, descGrundium, descScaled, descMoved, descFS90, descWsitools, descDownsample} {
 		f.Add(d)
 	}
 	f.Fuzz(func(t *testing.T, desc string) {
-		got := parseExports(desc)
+		got, _ := parseExports(desc)
 		if len(got) > strings.Count(desc, "\n") || len(got) > maxExports {
 			t.Fatalf("%d exports from %d lines", len(got), strings.Count(desc, "\n"))
 		}

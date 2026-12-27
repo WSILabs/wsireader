@@ -74,8 +74,61 @@ is archived.
     and `HasJPEGReconstruction`, which reads only the container's boxes.
   - **Who sees it:** builds on Ubuntu's libjxl 0.11.1, our Linux CI among
     them. The release libraries, the wheels and wsitools link 0.13.
+- **SVS property keys are named after the scanner's maker, without a
+  version** (#177). **Breaking** for code that reads these keys by name.
+  - **Before:** keys were named after the first line's writer, version
+    included: wsitools conversions gave `wsitools/0.26.10.MPP`, so the
+    names changed with each wsitools release.
+  - **Now:** the namespace is the scanner's maker (see Fixed), in lower
+    case, with any `/<version>` dropped.
+    - wsitools conversions give the source's maker: `aperio.*` for a
+      conversion of an Aperio scan, `roche.*` for one of a Ventana BIF.
+      Without `(from …)`, they give `wsitools.*`.
+    - ImageScope exports of Grundium scans give `grundium.*`, which was
+      `aperio.*`.
+    - wsitools crops of Aperio scans keep `aperio.*` after
+      WSILabs/wsitools#220 changes their first line.
+  - **Measured:** of the 65 local SVS files, keys changed on two groups:
+    - five files in wsitools' conversion form (`Aperio Image,
+      wsitools/<v>` with no crop chain; two of them are crops of non-SVS
+      slides);
+    - the two ImageScope exports of Grundium scans.
+
+    They also changed on the two wsitools#220 crops, which would otherwise
+    get `wsitools/0.48.0.*`.
 
 ### Fixed
+
+- **SVS exports report the scanner, not the exporting software** (#177).
+  - **The bug:** an ImageScope or wsitools export's first line names the
+    software that made it, and `ScannerManufacturer`/`ScannerModel` came
+    from it. ImageScope exports of Grundium scans reported "Aperio", with
+    no model.
+  - **The fix:** in an export, they now come from the oldest banner in the
+    chain #172 parses, normally the scanner's own line. `Writer` and
+    `ScannerSoftware` still come from the first line. The two local
+    ImageScope exports of Grundium scans now report Grundium / Ocus.
+  - **When the banner names no known maker:** the first line's writer is
+    kept, as before. This covers a GT450 scan's `Aperio Leica Biosystems
+    GT450 v1.0.1` and a source with no description.
+  - **wsitools#220:** it changes wsitools crops to start
+    `Aperio Image, wsitools/<v>`. Its crops of CMU-1 now report Aperio as
+    the scanner and wsitools as the writer.
+  - **wsitools conversions:** these start `Aperio Image, wsitools/<v> (from
+    <maker> <model>)` and have no chain. They reported `wsitools/<v>` as the
+    scanner and `(from …)` as the model. They now report the source they
+    name as the scanner, which is what wsireader reports for that source
+    (Roche / VENTANA DP 200 for Ventana-1.bif), with `Writer` "wsitools/<v>".
+    Measured on four local conversions.
+  - **Thumbnail color:** a crop's thumbnail keeps the slide's color
+    profile (`ColorSourceSlide`), since wsitools rebuilds it from the
+    cropped pyramid. Measured on four wsitools crops: the thumbnail
+    registers with the pyramid at zero offset, with channel shifts under 1.
+    A wsitools#220 downsample of an SVS, chained the same way, keeps its
+    source's thumbnail, rebuilt from the same pixels; it keeps the slide's
+    color too (checked on wsitools#220 samples). wsitools conversions
+    (`... (from <source>)`) may carry their source's thumbnail, and stay
+    `ColorSourceNone`.
 
 - **`UnspliceJPEGTile` could return a body other than the one spliced**
   (a fuzz find). Spliced in after an FF byte, a prefix starting with DA

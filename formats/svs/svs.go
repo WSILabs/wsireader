@@ -143,7 +143,7 @@ func openFromTIFFFile(file *tiff.File, cfg *format.Config) (format.Reader, error
 		if err != nil {
 			return nil, fmt.Errorf("svs: associated %s (page %d): %w", spec.imageType, spec.pageIdx, err)
 		}
-		if spec.imageType == wsireader.AssociatedThumbnail && thumbnailFromPyramid(md.SoftwareLine) {
+		if spec.imageType == wsireader.AssociatedThumbnail && thumbnailFromPyramid(md) {
 			markSlideColor(a)
 		}
 		associated = append(associated, a)
