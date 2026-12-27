@@ -86,8 +86,12 @@ is archived.
       `aperio.*`.
     - wsitools crops of Aperio scans keep `aperio.*` after
       WSILabs/wsitools#220 changes their first line.
-  - **Measured:** of the 65 local SVS files, keys changed on the five
-    wsitools conversions and the two ImageScope exports of Grundium scans.
+  - **Measured:** of the 65 local SVS files, keys changed on two groups:
+    - five files in wsitools' conversion form (`Aperio Image,
+      wsitools/<v>` with no crop chain; two of them are crops of non-SVS
+      slides);
+    - the two ImageScope exports of Grundium scans.
+
     They also changed on the two wsitools#220 crops, which would otherwise
     get `wsitools/0.48.0.*`.
 
@@ -99,9 +103,12 @@ is archived.
     from it. ImageScope exports of Grundium scans reported "Aperio", with
     no model.
   - **The fix:** in an export, they now come from the oldest banner in the
-    chain #172 parses, which is the scanner's own line. `Writer` and
+    chain #172 parses, normally the scanner's own line. `Writer` and
     `ScannerSoftware` still come from the first line. The two local
     ImageScope exports of Grundium scans now report Grundium / Ocus.
+  - **When the banner names no known maker:** the first line's writer is
+    kept, as before. This covers a GT450 scan's `Aperio Leica Biosystems
+    GT450 v1.0.1` and a source with no description.
   - **wsitools#220:** it changes wsitools crops to start
     `Aperio Image, wsitools/<v>`. Its crops of CMU-1 now report Aperio as
     the scanner and wsitools as the writer.

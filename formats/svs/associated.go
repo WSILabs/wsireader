@@ -528,11 +528,13 @@ func readStrips(r io.ReaderAt, fileSize int64, offsets, counts []uint64) ([][]by
 // cropped pyramid. Through wsitools 0.48 they began "Aperio Image Library
 // v<wsitools version>"; WSILabs/wsitools#220 makes that "Aperio Image,
 // wsitools/<version>", with the crop geometry and the source's description
-// chained after it, as an ImageScope export does (#177). On four wsitools crops (0.26, 0.39,
-// 0.48) the thumbnail registers with the pyramid at zero offset, mean
-// absolute difference 1.7-7.4, mean channel shift under 1, as ImageScope's
-// do. wsitools conversions ("Aperio Image, wsitools/<version> (from
-// <source>)") may carry the source's thumbnail, so they are left out.
+// chained after it, as an ImageScope export does (#177). On four wsitools
+// crops (0.26, 0.39, 0.48) the thumbnail registers with the pyramid at zero
+// offset, mean absolute difference 1.7-7.4, mean channel shift under 1, as
+// ImageScope's do. wsitools conversions ("Aperio Image, wsitools/<version>",
+// usually followed by "(from <source>)") have no crop chain and may carry
+// the source's thumbnail, so they are left out; so are wsitools crops of
+// non-SVS slides, which it writes in that form.
 func thumbnailFromPyramid(md Metadata) bool {
 	if DetectWriter(md.SoftwareLine).Manufacturer == "Aperio" {
 		return true

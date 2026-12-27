@@ -18,7 +18,7 @@ Aperio's scanned-slide format, produced by Leica Aperio scanners (most common di
 | Tiled levels (JPEG 2000) | ✅ passthrough | We emit raw JP2K codestream bytes; downstream caller decodes. Decode/encode is parked at [#1](https://github.com/WSILabs/wsireader/issues/1) |
 | Associated label | ✅ | LZW-compressed strip page (often Predictor=2). `Bytes()` restitches multi-strip → single re-encoded LZW stream (L10, v0.3); `Decode()` returns faithful RGB(A) pixels with the predictor reversed (opentile-go#20) — prefer it for pixels |
 | Associated overview | ✅ | JPEG strip page; assembled via `internal/jpeg.ConcatenateScans` with restart-interval byte-equality vs Python |
-| Associated thumbnail | ✅ | Same shape as overview. Written by Aperio software, it is built from the pyramid (measured, #53), so the slide's ICC profile describes it (`ColorSourceSlide`); so is a wsitools crop's (first line `Aperio Image, wsitools/<v>` with a crop chain, measured, #177). Grundium's is recolored, and a wsitools conversion (`... (from <source>)`) may carry its source's: both stay `ColorSourceNone` |
+| Associated thumbnail | ✅ | Same shape as overview. Written by Aperio software, it is built from the pyramid (measured, #53), so the slide's ICC profile describes it (`ColorSourceSlide`); so is a wsitools crop's (first line `Aperio Image, wsitools/<v>` with a crop chain, measured, #177). Grundium's is recolored, and a wsitools conversion (`Aperio Image, wsitools/<v>`, usually followed by `(from <source>)`, with no crop chain) may carry its source's: both stay `ColorSourceNone` |
 | BigTIFF | ✅ since v0.2 (`scan_620_.svs`, `svs_40x_bigtiff.svs` exercise this) |
 | Format-specific metadata | ✅ via `svs.MetadataOf(t)` — exposes MPP, SoftwareLine, Filename |
 
@@ -49,13 +49,22 @@ ImageDescription tag's first line and adjusts `ScannerManufacturer`,
 
 **Exports report the scanner, not the exporter** (#177). In an ImageScope
 or wsitools export (below), the first line names the software that made the
-export, and the scanner's own line is the oldest banner in the chain. There,
-`ScannerManufacturer`, `ScannerModel` and the Properties namespace come from
-that oldest banner, while `Writer` and `ScannerSoftware` still come from the
-first line. So an ImageScope export of a Grundium scan reports
-`Grundium`/`Ocus` and `grundium.<key>`, with `Writer` "Aperio Image Library
-v12.4.7", and a wsitools crop of CMU-1 reports `Aperio` and `aperio.<key>`,
-with `Writer` "wsitools/0.48.0".
+export, and the oldest banner in the chain is normally the scanner's own
+line. There, `ScannerManufacturer`, `ScannerModel` and the Properties
+namespace come from that oldest banner, while `Writer` and
+`ScannerSoftware` still come from the first line. So an ImageScope export
+of a Grundium scan reports `Grundium`/`Ocus` and `grundium.<key>`, with
+`Writer` "Aperio Image Library v12.4.7", and a wsitools crop of CMU-1
+reports `Aperio` and `aperio.<key>`, with `Writer` "wsitools/0.48.0".
+
+Two cases keep the first line's writer or name wsitools:
+- **No recognized maker:** when the oldest banner names no maker the table
+  above recognizes, the first line's writer is kept, as before #177. Two
+  examples are a GT450 scan's `Aperio Leica Biosystems GT450 v1.0.1` and a
+  source with no description.
+- **A wsitools conversion at the root:** when the oldest banner is a
+  wsitools conversion's (`Aperio Image, wsitools/<v> ...`), wsitools is
+  reported as the scanner, as it is for the conversion itself.
 
 **Standardized vs. vendor-specific keys.** SVS-format-defined keys
 (`MPP`, `AppMag`, `ScanScope ID`, `Filename`, `User`, `Date`, `Time`)
@@ -100,7 +109,7 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 | `AppMag` | `Magnification` |
 | ImageDescription verbatim | `ImageDescription` |
 | `User` | `Properties[PropertyUserName]` (canonical) AND `Properties["aperio.User"]` (vendor passthrough) |
-| every other Aperio kv | `Properties["aperio.<key>"]` (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
+| every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
 | SoftwareLine (canonical Aperio) / comma-suffix writer (Grundium et al., from v0.18 detection) | `Metadata.Writer` (v0.20) |
 | the newest ImageScope export's Description text, when it has one | `Properties[PropertyComments]` (#172) |
 

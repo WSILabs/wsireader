@@ -173,12 +173,17 @@ func parseDescription(desc string) (Metadata, error) {
 
 	// The scanner is the first line's writer, except in an ImageScope or
 	// wsitools export, whose first line names the exporting software: there
-	// it is the oldest banner in the chain, the scanner's own line (#177).
+	// it is the oldest banner in the chain, normally the scanner's own line
+	// (#177). When DetectWriter recognizes no maker in that banner (a GT450
+	// scan's "Aperio Leica Biosystems GT450 v1.0.1", or a source with no
+	// description), the first line's writer is kept, as before #177.
 	var source string
 	md.Exports, source = parseExports(desc)
 	scanner := w
 	if len(md.Exports) > 0 {
-		scanner = DetectWriter(sourceSoftware(source))
+		if s := DetectWriter(sourceSoftware(source)); s.Manufacturer != "" {
+			scanner = s
+		}
 	}
 	md.ScannerManufacturer = scanner.Manufacturer
 	md.ScannerModel = scanner.Model

@@ -177,6 +177,14 @@ func TestScannerFromChain(t *testing.T) {
 			"Aperio", "", "wsitools/0.48.0", "aperio.AppMag"},
 		{"wsitools conversion", "Aperio Image, wsitools/0.26.10 (from Aperio)\r\n78000x30462 (256x256) JPEG/RGB Q=85|AppMag = 20|MPP = 0.499",
 			"wsitools/0.26.10", "(from Aperio)", "wsitools/0.26.10 (from Aperio)", "wsitools.AppMag"},
+		// An oldest banner with no maker DetectWriter knows keeps the first
+		// line's writer. The GT450 line is from cervix_2x_jpeg.iris, made
+		// from a GT450 SVS; no local SVS export has it.
+		{"export of a GT450 scan", "Aperio Image Library v12.4.7 \r\n126940x88416 [100,100 1000x1000] (256x256) JPEG/RGB Q=70;" +
+			"Aperio Leica Biosystems GT450 v1.0.1 \n126940x88416 [0,0,126940x88416] (256x256) JPEG/YCC Q=91|AppMag = 40|MPP = 0.263",
+			"Aperio", "", "Aperio Image Library v12.4.7", "aperio.AppMag"},
+		{"export of a source with no description", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text|AppMag = 20",
+			"Aperio", "", "Aperio Image Library v12.4.7", "aperio.AppMag"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			md, err := parseDescription(c.desc)
