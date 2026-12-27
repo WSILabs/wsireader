@@ -617,7 +617,9 @@ WR_API int wr_jpeg_splice(const uint8_t* prefix, size_t prefix_len,
                           const uint8_t* body, size_t body_len,
                           uint8_t* dst, size_t capacity, size_t* out_len);
 /* Undoes wr_jpeg_splice: jpeg without prefix, byte for byte. WR_ERR_CORRUPT
- * unless prefix sits right before jpeg's first SOS marker. */
+ * unless prefix sits right before jpeg's first SOS marker, and when two
+ * bodies splice to jpeg (a prefix starting with DA can do that; a prefix of
+ * marker segments can't). */
 WR_API int wr_jpeg_unsplice(const uint8_t* prefix, size_t prefix_len,
                             const uint8_t* jpeg, size_t jpeg_len,
                             uint8_t* dst, size_t capacity, size_t* out_len);

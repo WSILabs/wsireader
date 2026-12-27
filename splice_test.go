@@ -112,6 +112,30 @@ func TestUnspliceJPEGTile(t *testing.T) {
 	}
 }
 
+// TestUnspliceJPEGTileAmbiguous: with a prefix starting with DA, two
+// bodies can splice to one JPEG, and UnspliceJPEGTile can't tell which was
+// spliced, so it refuses. It returned the other body until FuzzJPEGSplice
+// found it (tests/fuzz/testdata/fuzz/FuzzJPEGSplice/302dba81169c6aae).
+func TestUnspliceJPEGTileAmbiguous(t *testing.T) {
+	prefix := []byte{0xDA}
+	jpg := []byte{0xDA, 0xFF, 0xDA, 0xFF, 0xDA}
+	for _, body := range [][]byte{{0xDA, 0xFF, 0xFF, 0xDA}, {0xFF, 0xDA, 0xFF, 0xDA}} {
+		if got, err := SpliceJPEGTile(prefix, body); err != nil || !bytes.Equal(got, jpg) {
+			t.Fatalf("splicing %x: %x, %v; want %x", body, got, err, jpg)
+		}
+	}
+	if got, err := UnspliceJPEGTile(prefix, jpg); !errors.Is(err, ErrBadJPEGSplice) {
+		t.Errorf("%x, %v; want ErrBadJPEGSplice", got, err)
+	}
+	// Where only one body splices to the JPEG, a DA prefix still comes
+	// back out.
+	body := []byte{0xFF, 0xD8, 0xFF, 0xDA, 0x00}
+	jpg, _ = SpliceJPEGTile(prefix, body)
+	if got, err := UnspliceJPEGTile(prefix, jpg); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("one body: %x, %v; want %x", got, err, body)
+	}
+}
+
 func TestReferencedJPEGTablesErrors(t *testing.T) {
 	if got, err := ReferencedJPEGTables(nil, []byte{0xFF, 0xD8}); err != nil || len(got) != 0 {
 		t.Errorf("no prefix: %x, %v", got, err)

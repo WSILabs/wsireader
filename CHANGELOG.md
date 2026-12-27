@@ -15,6 +15,33 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **Fuzz targets for the JPEG XL archive calls** (`tests/fuzz`):
+  - `FuzzJPEGXLArchive` fuzzes `jpegxl.HasJPEGReconstruction`,
+    `AddJPEGDigest` and `ReconstructJPEG` on a fuzzed container, JPEG and
+    expected size.
+  - `FuzzJPEGSplice` fuzzes `SpliceJPEGTile`, `UnspliceJPEGTile` and
+    `ReferencedJPEGTables` on a fuzzed prefix and tile body.
+  - Besides panics, allocations and undocumented errors, both check that
+    the calls agree with each other and that each round trip gives its
+    input back. `make fuzz FUZZTARGET=FuzzJPEGXLArchive` runs one.
+  - 35 minutes of `FuzzJPEGXLArchive` on libjxl 0.13 (5.5 million inputs)
+    found nothing. `FuzzJPEGSplice` found the bug below in 8 minutes, then
+    nothing else: 25 minutes with that case set aside (5.6 million inputs)
+    and 15 with the fix (2.9 million).
+
+### Fixed
+
+- **`UnspliceJPEGTile` could return a body other than the one spliced**
+  (a fuzz find). Spliced in after an FF byte, a prefix starting with DA
+  can make two bodies give the same JPEG: prefix DA turns both
+  DA FF FF DA and FF DA FF DA into DA FF DA FF DA. It returned one of them
+  with no error, and now returns `ErrBadJPEGSplice`, as its documentation
+  said it would. A prefix of marker segments, such as a `TilePrefix` or
+  `ReferencedJPEGTables` of one, starts with FF, so real tiles were never
+  affected.
+
 ## [0.96.1] — 2026-12-26
 
 ### Changed

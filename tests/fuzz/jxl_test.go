@@ -162,7 +162,7 @@ func (r *run) checkReconstructedDigest(src, out []byte, w, h, pixels int) {
 // trip doesn't give its input back:
 //
 //   - UnspliceJPEGTile(prefix, SpliceJPEGTile(prefix, body)) is body; it
-//     may refuse only where the splice is ambiguous (see ambiguousSplice);
+//     may refuse only where its documentation says (see ambiguousSplice);
 //   - the archive round trip ReferencedJPEGTables(prefix, body) = ref,
 //     splice ref in, ReferencedJPEGTables(prefix, spliced) = ref again,
 //     UnspliceJPEGTile(ref, spliced) = body, wherever body's first FF DA
@@ -197,7 +197,7 @@ func FuzzJPEGSplice(f *testing.F) {
 				t.Fatalf("UnspliceJPEGTile gave %d bytes, not the %d-byte body spliced", len(back), len(body))
 			case err != nil && !errors.Is(err, wsireader.ErrBadJPEGSplice):
 				t.Fatalf("UnspliceJPEGTile: an undocumented error: %v", err)
-			case err != nil && !ambiguousSplice(prefix, body):
+			case err != nil && !ambiguousSplice(prefix, body, jpg):
 				t.Fatalf("UnspliceJPEGTile refused an unambiguous splice: %v", err)
 			}
 		}
@@ -234,13 +234,24 @@ func FuzzJPEGSplice(f *testing.F) {
 
 var sos = []byte{0xFF, 0xDA}
 
-// ambiguousSplice reports whether SpliceJPEGTile(prefix, body) leaves FF
-// DA bytes before the body's first: inside prefix, or across the bytes
-// where it was spliced in. UnspliceJPEGTile documents a refusal there.
-func ambiguousSplice(prefix, body []byte) bool {
+// ambiguousSplice reports whether UnspliceJPEGTile documents a refusal of
+// jpg, which SpliceJPEGTile(prefix, body) made: FF DA bytes come before
+// the body's first, inside prefix or across the bytes where it was
+// spliced in, or another body splices to jpg too. The other body is the
+// one with prefix spliced in right after the FF of jpg's first FF DA,
+// checked by splicing it.
+func ambiguousSplice(prefix, body, jpg []byte) bool {
 	s := bytes.Index(body, sos)
-	return bytes.Contains(prefix, sos) ||
-		(len(prefix) > 0 && s > 0 && body[s-1] == 0xFF && prefix[0] == 0xDA)
+	if bytes.Contains(prefix, sos) || (len(prefix) > 0 && s > 0 && body[s-1] == 0xFF && prefix[0] == 0xDA) {
+		return true
+	}
+	at := bytes.Index(jpg, sos) + 1
+	if at <= 0 || at+len(prefix) > len(jpg) {
+		return false
+	}
+	other := append(bytes.Clone(jpg[:at]), jpg[at+len(prefix):]...)
+	again, err := wsireader.SpliceJPEGTile(prefix, other)
+	return err == nil && bytes.Equal(again, jpg) && !bytes.Equal(other, body)
 }
 
 // archivable reports whether the archive round trip is documented to hold
