@@ -730,6 +730,12 @@ const maxJPEGSide = 65535
 // budget, with the allocations #161 describes outside it, and a failed
 // allocation returns ErrMemoryLimit as Decode's does.
 //
+// One of those is the JPEG's DCT coefficients, which libjxl holds for the
+// whole image at 2 bytes each: 6 bytes per pixel of width × height for a
+// 4:4:4 JPEG, 3 for 4:2:0, besides the budget. Rebuilding a uniform
+// 8192 × 8192 4:2:0 JPEG with libjxl 0.12 committed 1,050 MiB, 853 MiB of
+// it through the budget and 192 MiB of coefficients outside it.
+//
 // It needs libjxl 0.13 or later (#166). libjxl 0.11 and 0.12 apply
 // adaptive LF smoothing to the DC coefficients while rebuilding a JPEG
 // whose frame has it on, as libjxl 0.13's encoder leaves it by default

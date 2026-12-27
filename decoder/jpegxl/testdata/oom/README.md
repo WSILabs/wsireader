@@ -26,7 +26,7 @@ Without a cap, libjxl 0.12 committed this much for each file (measured for
 | `splines-8x8-f2048x1024.jxl` | 94 | an 8×8 header, a 2048×1024 frame, 2^20 − 2 splines (libjxl's cap) | 1,361 MiB, 4.1 s |
 | `longspline-8x8.jxl` | 106 | an 8×8 image with one spline 8,000,000 pixels long | 546 MiB, 3.8 s |
 | `tree-8x8-f8192x4096.jxl` | 134 | an 8×8 header, an 8192×4096 frame, an MA tree of 2^22 nodes (libjxl's cap) | 493 MiB |
-| `jpeg8192.jxl` | 2,842 | a real 8192×8192 JPEG, rebuilt | 1,050 MiB of JPEG coefficients |
+| `jpeg8192.jxl` | 2,842 | a real 8192×8192 JPEG, rebuilt | 1,050 MiB, 853 MiB of it through the memory manager; its JPEG coefficients (192 MiB) are outside it |
 
 The test builds one more file itself. It is a 64×40 codestream after a
 `jbrd` box that declares 8,000 APP markers of 64 KiB and then ends. libjxl
