@@ -160,8 +160,6 @@ func parseDescription(desc string) (Metadata, error) {
 	}
 	md.SoftwareLine = strings.TrimRight(desc[:newline], "\r\n ")
 	w := DetectWriter(md.SoftwareLine)
-	md.ScannerManufacturer = w.Manufacturer
-	md.ScannerModel = w.Model
 	md.ScannerSoftware = w.Softwares
 	// v0.20: Writer = the actual writer (per v0.18's detection).
 	// For Aperio canonical (single-element softwares), use the full
@@ -171,6 +169,21 @@ func parseDescription(desc string) (Metadata, error) {
 		md.Writer = w.Softwares[1]
 	} else if len(w.Softwares) == 1 {
 		md.Writer = w.Softwares[0]
+	}
+
+	// The scanner is the first line's writer, except in an ImageScope or
+	// wsitools export, whose first line names the exporting software: there
+	// it is the oldest banner in the chain, the scanner's own line (#177).
+	var source string
+	md.Exports, source = parseExports(desc)
+	scanner := w
+	if len(md.Exports) > 0 {
+		scanner = DetectWriter(sourceSoftware(source))
+	}
+	md.ScannerManufacturer = scanner.Manufacturer
+	md.ScannerModel = scanner.Model
+	if len(md.Exports) > 0 && md.Exports[0].Description != "" {
+		md.SetProperty(wsireader.PropertyComments, md.Exports[0].Description)
 	}
 
 	// Parse '|' separated key-value pairs in the remainder.
@@ -204,27 +217,18 @@ func parseDescription(desc string) (Metadata, error) {
 	}
 
 	// Cross-format vendor passthrough: surface every kv under the
-	// detected writer's namespace so consumers can reach format-
-	// specific fields without reparsing the raw ImageDescription.
-	// Falls back to "svs" if the writer was not detected. Skip keys
-	// that contain characters never seen in real Aperio key names —
-	// splitKV sees the codec/geometry prelude (e.g. "46000x32914 [...]
-	// JPEG/RGB Q=30") as a "key" because it embeds an '=' sign, but
+	// scanner maker's namespace (propertyNamespace) so consumers can reach
+	// format-specific fields without reparsing the raw ImageDescription.
+	// Skip keys that contain characters never seen in real Aperio key
+	// names — splitKV sees the codec/geometry prelude (e.g. "46000x32914
+	// [...] JPEG/RGB Q=30") as a "key" because it embeds an '=' sign, but
 	// it's not a real kv pair.
-	namespace := strings.ToLower(w.Manufacturer)
-	if namespace == "" {
-		namespace = "svs"
-	}
+	namespace := propertyNamespace(scanner.Manufacturer)
 	for k, v := range kv {
 		if !isAperioKey(k) {
 			continue
 		}
 		md.SetProperty(namespace+"."+k, v)
-	}
-
-	md.Exports = parseExports(desc)
-	if len(md.Exports) > 0 && md.Exports[0].Description != "" {
-		md.SetProperty(wsireader.PropertyComments, md.Exports[0].Description)
 	}
 
 	// Aperio Date/Time are separate fields in MM/DD/YYYY and HH:MM:SS form.
@@ -262,7 +266,10 @@ const maxExports = 64
 // ends the chain. So does an export of a source with an empty description
 // whose box was left empty, which records nothing; no file shows a source
 // with an empty description.
-func parseExports(desc string) []Export {
+//
+// source is what follows the oldest export: the scanner's own description
+// up to its first "|" (all of desc up to it when there are no exports).
+func parseExports(desc string) (exports []Export, source string) {
 	if i := strings.IndexByte(desc, '|'); i >= 0 {
 		desc = desc[:i]
 	}
@@ -270,13 +277,13 @@ func parseExports(desc string) []Export {
 	for len(out) < maxExports {
 		nl := strings.IndexByte(desc, '\n')
 		if nl < 0 {
-			return out
+			return out, desc
 		}
 		software := strings.TrimRight(desc[:nl], "\r ")
 		rest := desc[nl+1:]
 		semi := strings.IndexByte(rest, ';')
 		if semi < 0 || !isGeometry(rest[:semi]) || strings.ContainsAny(rest[:semi], "\r\n") {
-			return out
+			return out, desc
 		}
 		// Walk the segments after the geometry to the first one that starts
 		// the source; the description is everything before it.
@@ -303,7 +310,37 @@ func parseExports(desc string) []Export {
 		out = append(out, Export{Software: software, Geometry: rest[:semi], Description: text})
 		desc = next
 	}
-	return out
+	return out, desc
+}
+
+// sourceSoftware is the software line that starts source, the scanner's
+// own description in an export's chain: its first line, or, where the line
+// break became two spaces (ImageScope 9.1.5's copy of an FS90 scan's), the
+// text before the geometry.
+func sourceSoftware(source string) string {
+	if nl := strings.IndexByte(source, '\n'); nl >= 0 {
+		return strings.TrimRight(source[:nl], "\r ")
+	}
+	for i := 1; i < len(source); i++ {
+		if source[i-1] == ' ' && isGeometry(source[i:]) {
+			return strings.TrimRight(source[:i], " ")
+		}
+	}
+	return strings.TrimSpace(source)
+}
+
+// propertyNamespace is the prefix of the "key = value" properties: the
+// scanner's maker in lower case, without a version after "/" (wsitools
+// writes "wsitools/0.48.0"), so the keys don't change with the writer's
+// version; "svs" when the maker isn't recognized.
+func propertyNamespace(maker string) string {
+	if i := strings.IndexByte(maker, '/'); i >= 0 {
+		maker = maker[:i]
+	}
+	if ns := strings.ToLower(strings.TrimSpace(maker)); ns != "" {
+		return ns
+	}
+	return "svs"
 }
 
 // startsSource reports whether seg, a ";" segment after an export's

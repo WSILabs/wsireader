@@ -18,7 +18,7 @@ Aperio's scanned-slide format, produced by Leica Aperio scanners (most common di
 | Tiled levels (JPEG 2000) | ✅ passthrough | We emit raw JP2K codestream bytes; downstream caller decodes. Decode/encode is parked at [#1](https://github.com/WSILabs/wsireader/issues/1) |
 | Associated label | ✅ | LZW-compressed strip page (often Predictor=2). `Bytes()` restitches multi-strip → single re-encoded LZW stream (L10, v0.3); `Decode()` returns faithful RGB(A) pixels with the predictor reversed (opentile-go#20) — prefer it for pixels |
 | Associated overview | ✅ | JPEG strip page; assembled via `internal/jpeg.ConcatenateScans` with restart-interval byte-equality vs Python |
-| Associated thumbnail | ✅ | Same shape as overview. Written by Aperio software, it is built from the pyramid (measured, #53), so the slide's ICC profile describes it (`ColorSourceSlide`); Grundium's is recolored and stays `ColorSourceNone` |
+| Associated thumbnail | ✅ | Same shape as overview. Written by Aperio software, it is built from the pyramid (measured, #53), so the slide's ICC profile describes it (`ColorSourceSlide`); so is a wsitools crop's (first line `Aperio Image, wsitools/<v>` with a crop chain, measured, #177). Grundium's is recolored, and a wsitools conversion (`... (from <source>)`) may carry its source's: both stay `ColorSourceNone` |
 | BigTIFF | ✅ since v0.2 (`scan_620_.svs`, `svs_40x_bigtiff.svs` exercise this) |
 | Format-specific metadata | ✅ via `svs.MetadataOf(t)` — exposes MPP, SoftwareLine, Filename |
 
@@ -44,8 +44,18 @@ ImageDescription tag's first line and adjusts `ScannerManufacturer`,
 |---|---|---|---|---|
 | `Aperio Image Library v...` | `Aperio` | empty | `aperio.<key>` | ✅ canonical; verified on `CMU-1-Small-Region.svs`, `CMU-1.svs`, `JP2K-33003-1.svs` |
 | `Aperio Image, Grundium Ocus` | `Grundium` | `Ocus` | `grundium.<key>` | ✅ verified on `scan_620_.svs`, `svs_40x_bigtiff.svs` |
-| `Aperio Image, <vendor> [<model>]` | `<vendor>` (first whitespace-separated word) | `<model>` (remainder) | `<vendor>.<key>` (lowercased) | best-effort; pattern extension when fixtures surface |
+| `Aperio Image, <vendor> [<model>]` | `<vendor>` (first whitespace-separated word) | `<model>` (remainder) | `<vendor>.<key>` (lowercased, any `/<version>` dropped: wsitools writes `wsitools/0.48.0`) | best-effort; pattern extension when fixtures surface |
 | Any other first-line pattern | empty | empty | `svs.<key>` (format-default fallback) | best-effort; standardized SVS keys (MPP, AppMag) still populate cross-format Metadata |
+
+**Exports report the scanner, not the exporter** (#177). In an ImageScope
+or wsitools export (below), the first line names the software that made the
+export, and the scanner's own line is the oldest banner in the chain. There,
+`ScannerManufacturer`, `ScannerModel` and the Properties namespace come from
+that oldest banner, while `Writer` and `ScannerSoftware` still come from the
+first line. So an ImageScope export of a Grundium scan reports
+`Grundium`/`Ocus` and `grundium.<key>`, with `Writer` "Aperio Image Library
+v12.4.7", and a wsitools crop of CMU-1 reports `Aperio` and `aperio.<key>`,
+with `Writer` "wsitools/0.48.0".
 
 **Standardized vs. vendor-specific keys.** SVS-format-defined keys
 (`MPP`, `AppMag`, `ScanScope ID`, `Filename`, `User`, `Date`, `Time`)
@@ -128,7 +138,7 @@ How the reader splits it:
 - **A level-0 line without `;` after its geometry** is the scanner's own, and ends the chain. So does an export of a source with an empty description whose box was left empty, which records nothing to report. No file shows a source with an empty description.
 - **At most 64 exports are read** from one description. Real files have up to four; the limit stops a crafted tag from listing millions.
 
-wsitools' `crop --description` writes the same form, with its own version on the software line (`Aperio Image Library v0.48.0`), and is read the same way.
+wsitools' crops write the same form and are read the same way. Through wsitools 0.48 their first line is `Aperio Image Library v<wsitools version>`; WSILabs/wsitools#220 changes it to `Aperio Image, wsitools/<version>`. Either way the scanner comes from the oldest banner (above), and the thumbnail, which wsitools rebuilds from the cropped pyramid, keeps the slide's color.
 
 `Properties[PropertyComments]` is the newest export's description, set only when that description isn't empty. The earlier ones are in `Exports`. `ImageDescription` keeps the tag's bytes unchanged.
 
