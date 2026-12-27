@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 
 	"github.com/wsilabs/wsireader"
 )
@@ -27,6 +30,33 @@ type Metadata struct {
 	MPP          float64 // microns per pixel
 	SoftwareLine string  // first line of ImageDescription
 	Filename     string  // Aperio "Filename" key if present
+
+	// Exports are the Aperio ImageScope Extract Image Region exports that
+	// made this file, newest first; empty for a file as the scanner wrote it.
+	// The newest export's description, when it has one, is also
+	// Properties[wsireader.PropertyComments].
+	Exports []Export
+}
+
+// Export is one Aperio ImageScope Extract Image Region export recorded in an
+// SVS file's ImageDescription. ImageScope writes the region's geometry and
+// the text of its Description box, then the source file's own description,
+// so a crop of a crop records every export before it.
+type Export struct {
+	// Software is the first line the export wrote, such as
+	// "Aperio Image Library v12.4.7".
+	Software string
+	// Geometry is the source's level-0 size, the region taken from it, the
+	// tile size, the output size when the region was scaled, and the
+	// compression, such as
+	// "46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=70".
+	Geometry string
+	// Description is the text typed in the export's Description box, "" when
+	// it was left empty. ImageScope cuts the text at its first "|" (the rest
+	// joins the "key = value" properties) and writes it in the Windows code
+	// page; it is decoded as UTF-8 when its bytes are valid UTF-8, else as
+	// Windows-1252.
+	Description string
 }
 
 // WriterVendor describes the SVS writer detected from the
@@ -192,6 +222,11 @@ func parseDescription(desc string) (Metadata, error) {
 		md.SetProperty(namespace+"."+k, v)
 	}
 
+	md.Exports = parseExports(desc)
+	if len(md.Exports) > 0 && md.Exports[0].Description != "" {
+		md.SetProperty(wsireader.PropertyComments, md.Exports[0].Description)
+	}
+
 	// Aperio Date/Time are separate fields in MM/DD/YYYY and HH:MM:SS form.
 	date, hasDate := kv["Date"]
 	tm, hasTime := kv["Time"]
@@ -203,6 +238,127 @@ func parseDescription(desc string) (Metadata, error) {
 		md.AcquisitionDateTime = parsed
 	}
 	return md, nil
+}
+
+// maxExports bounds the chain read from one ImageDescription. Real files
+// record at most four exports; a crafted tag could describe millions.
+const maxExports = 64
+
+// parseExports reads the chain of Aperio ImageScope Extract Image Region
+// exports from an ImageDescription, newest first (#172). An export writes
+//
+//	software \r\n geometry ;description ;source |properties
+//
+// where source is the source file's ImageDescription up to its first "|",
+// so it holds every earlier export in the same form. The description ends
+// at the first ";" segment that starts the source (see startsSource).
+// ImageScope's Description box can't take a line break (Enter presses
+// Export), and a ";" typed in it is written as is, so the segments before
+// that point are one description. Descriptions were measured on ImageScope
+// 12.4.7 exports of Aperio and Grundium scans; the chain without
+// descriptions also on exports by ImageScope 9.1.5 to 12.2.2.
+//
+// A level-0 line with no ";" after its geometry is the scanner's own and
+// ends the chain. So does an export of a source with an empty description
+// whose box was left empty, which records nothing; no file shows a source
+// with an empty description.
+func parseExports(desc string) []Export {
+	if i := strings.IndexByte(desc, '|'); i >= 0 {
+		desc = desc[:i]
+	}
+	var out []Export
+	for len(out) < maxExports {
+		nl := strings.IndexByte(desc, '\n')
+		if nl < 0 {
+			return out
+		}
+		software := strings.TrimRight(desc[:nl], "\r ")
+		rest := desc[nl+1:]
+		semi := strings.IndexByte(rest, ';')
+		if semi < 0 || !isGeometry(rest[:semi]) || strings.ContainsAny(rest[:semi], "\r\n") {
+			return out
+		}
+		// Walk the segments after the geometry to the first one that starts
+		// the source; the description is everything before it.
+		start, end, next := semi+1, len(rest), ""
+		for p := start; ; {
+			q := strings.IndexByte(rest[p:], ';')
+			segEnd := len(rest)
+			if q >= 0 {
+				segEnd = p + q
+			}
+			if startsSource(rest[p:segEnd]) {
+				end, next = p-1, rest[p:]
+				break
+			}
+			if q < 0 {
+				break
+			}
+			p = segEnd + 1
+		}
+		text := ""
+		if end > start {
+			text = descriptionText(rest[start:end])
+		}
+		out = append(out, Export{Software: software, Geometry: rest[:semi], Description: text})
+		desc = next
+	}
+	return out
+}
+
+// startsSource reports whether seg, a ";" segment after an export's
+// geometry, starts the source's description rather than continuing the
+// export's own. The source starts with its software line, which ends in
+// "\r\n" or a bare "\n" (older Aperio libraries, wsitools' copies). In
+// ImageScope 9.1.5's copy of an Aperio FS90 scan's description the line
+// break is two spaces ("Aperio Image Library vFS90 01  34680x32044 [..."),
+// so a segment starting "Aperio Image" with a geometry after it also counts.
+func startsSource(seg string) bool {
+	if strings.ContainsAny(seg, "\r\n") {
+		return true
+	}
+	if !strings.HasPrefix(seg, "Aperio Image") {
+		return false
+	}
+	for i := 1; i < len(seg); i++ {
+		if seg[i-1] == ' ' && isGeometry(seg[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isGeometry reports whether s starts as ImageScope's geometry does: the
+// source's level-0 size, then the region in brackets or, for the whole
+// image, the tile size in parentheses ("46000x32914 [..." or
+// "18000x15796 (256x256)...").
+func isGeometry(s string) bool {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 || i == len(s) || s[i] != 'x' {
+		return false
+	}
+	j := i + 1
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	return j > i+1 && j+1 < len(s) && s[j] == ' ' && (s[j+1] == '[' || s[j+1] == '(')
+}
+
+// descriptionText is ImageDescription text as UTF-8: taken as UTF-8 when its
+// bytes are valid UTF-8, else as Windows-1252, which ImageScope writes on an
+// English-language Windows (é is E9). The same rule as QPTIFF's descriptions.
+func descriptionText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	t, err := charmap.Windows1252.NewDecoder().String(s)
+	if err != nil {
+		return s // unreachable: every byte has a Windows-1252 decoding
+	}
+	return t
 }
 
 // parseAperioDateTime accepts the Aperio MM/DD/YY or MM/DD/YYYY + HH:MM:SS
