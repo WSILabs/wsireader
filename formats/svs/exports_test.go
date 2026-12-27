@@ -92,6 +92,9 @@ func TestParseExports(t *testing.T) {
 		{"empty source", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text", []Export{
 			{"Aperio Image Library v12.4.7", "100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70", "just text"},
 		}},
+		{"empty source, properties", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text|AppMag = 20", []Export{
+			{"Aperio Image Library v12.4.7", "100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70", "just text"},
+		}},
 		{"UTF-8 kept", "Aperio Image Library v1\r\n10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70;café;" + descCMU1, []Export{
 			{"Aperio Image Library v1", "10x10 [0,0 5x5] (256x256) JPEG/RGB Q=70", "café"},
 		}},
