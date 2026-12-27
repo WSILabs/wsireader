@@ -54,7 +54,8 @@ is archived.
       YCbCr without tables, which have nothing spliced.
   - **For wsitools:** YCbCr tiles, such as Philips TIFF's, can now be
     copied into SVS abbreviated, with the source's JPEGTables; on
-    Philips-4 the standalone alternative adds 13.5 MB.
+    Philips-4 the standalone alternative adds 8.5 MB (wsitools measured
+    299.3 MB standalone, 290.8 MB abbreviated).
   - **Test file:** `formats/svs/testdata/ycbcr.svs` (CC0, made with
     libtiff's tools from CMU-1-Small-Region). Its tiles and thumbnail now
     decode with the generic TIFF reader's colors.

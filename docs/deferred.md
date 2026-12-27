@@ -95,7 +95,8 @@ README.md and per-format docs link here.
     117, 151 for the same bytes read as generic TIFF). libtiff, and so
     OpenSlide, follow the tag.
   - wsitools can now copy such tiles into SVS abbreviated: on Philips-4
-    the alternative adds 13.5 MB.
+    the alternative adds 8.5 MB (299.3 MB against 290.8 MB, measured by
+    wsitools).
 - **Parity:** unchanged for Aperio and ImageScope files, which are tagged
   RGB, and for Grundium's, which carry no JPEGTables, so nothing is
   spliced. Converted files tagged YCbCr with JPEGTables lose the marker
