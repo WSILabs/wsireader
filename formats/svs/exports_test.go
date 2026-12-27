@@ -175,8 +175,21 @@ func TestScannerFromChain(t *testing.T) {
 		{"wsitools#220 crop", "Aperio Image, wsitools/0.48.0 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85;" +
 			"wsitools export; with a semicolon;Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20",
 			"Aperio", "", "wsitools/0.48.0", "aperio.AppMag"},
-		{"wsitools conversion", "Aperio Image, wsitools/0.26.10 (from Aperio)\r\n78000x30462 (256x256) JPEG/RGB Q=85|AppMag = 20|MPP = 0.499",
-			"wsitools/0.26.10", "(from Aperio)", "wsitools/0.26.10 (from Aperio)", "wsitools.AppMag"},
+		// wsitools conversions: the scanner is the source named in "(from X)"
+		// (openscope samples CMU-2.from-cog.svs, Ventana-1.from-bif.svs; the
+		// BIF reader reports Ventana-1.bif as Roche / VENTANA DP 200).
+		{"wsitools conversion of an Aperio scan", "Aperio Image, wsitools/0.26.10 (from Aperio)\r\n78000x30462 (256x256) JPEG/RGB Q=85|AppMag = 20|MPP = 0.499",
+			"Aperio", "", "wsitools/0.26.10", "aperio.AppMag"},
+		{"wsitools conversion of a BIF", "Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)\r\n8192x8192 (1024x1024) JPEG/RGB Q=94|AppMag = 40|MPP = 0.25",
+			"Roche", "VENTANA DP 200", "wsitools/0.26.10", "roche.AppMag"},
+		// A source with no maker: wsitools writes no "(from" (cervix_4x_jpeg_001_crop_and_50percent_from_iris.svs).
+		{"wsitools conversion without a source", "Aperio Image, wsitools/0.39.0\r\n26001x21262 (256x256) JPEG/RGB Q=85|AppMag = 80|MPP = 0.1315",
+			"wsitools/0.39.0", "", "wsitools/0.39.0", "wsitools.AppMag"},
+		// Constructed: an ImageScope export of a wsitools conversion takes the
+		// conversion's source as the scanner.
+		{"export of a wsitools conversion", "Aperio Image Library v12.4.7 \r\n8192x8192 [0,0 1000x1000] (1024x1024) JPEG/RGB Q=70;" +
+			"Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)\r\n8192x8192 (1024x1024) JPEG/RGB Q=94|AppMag = 40|MPP = 0.25",
+			"Roche", "VENTANA DP 200", "Aperio Image Library v12.4.7", "roche.AppMag"},
 		// An oldest banner with no maker DetectWriter knows keeps the first
 		// line's writer. The GT450 line is from cervix_2x_jpeg.iris, made
 		// from a GT450 SVS; no local SVS export has it.

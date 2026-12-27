@@ -170,18 +170,23 @@ func parseDescription(desc string) (Metadata, error) {
 	} else if len(w.Softwares) == 1 {
 		md.Writer = w.Softwares[0]
 	}
+	if writer, _, ok := wsitoolsConversion(md.SoftwareLine); ok {
+		md.Writer = writer
+	}
 
-	// The scanner is the first line's writer, except in an ImageScope or
-	// wsitools export, whose first line names the exporting software: there
-	// it is the oldest banner in the chain, normally the scanner's own line
-	// (#177). When DetectWriter recognizes no maker in that banner (a GT450
-	// scan's "Aperio Leica Biosystems GT450 v1.0.1", or a source with no
-	// description), the first line's writer is kept, as before #177.
+	// The scanner is the first line's writer, except where the first line
+	// names software that copied a scan (#177):
+	//   - in an ImageScope or wsitools export, the oldest banner in the
+	//     chain, normally the scanner's own line;
+	//   - in a wsitools conversion, the source it names in "(from X)".
+	// When DetectWriter recognizes no maker in an export's oldest banner (a
+	// GT450 scan's "Aperio Leica Biosystems GT450 v1.0.1", or a source with
+	// no description), the first line's writer is kept, as before #177.
 	var source string
 	md.Exports, source = parseExports(desc)
-	scanner := w
+	scanner := scannerOf(md.SoftwareLine)
 	if len(md.Exports) > 0 {
-		if s := DetectWriter(sourceSoftware(source)); s.Manufacturer != "" {
+		if s := scannerOf(sourceSoftware(source)); s.Manufacturer != "" {
 			scanner = s
 		}
 	}
@@ -332,6 +337,41 @@ func sourceSoftware(source string) string {
 		}
 	}
 	return strings.TrimSpace(source)
+}
+
+// wsitoolsConversion splits the first line wsitools writes when it converts
+// a slide of another format, or a crop of one, to SVS:
+// "Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)". writer is
+// "wsitools/0.26.10" and from the source's maker and model as wsitools read
+// them, which are what wsireader reports for that source (Ventana-1.bif:
+// Roche, VENTANA DP 200; CMU-2.svs: Aperio). ok is false for any other
+// line, including a conversion without "(from", which wsitools writes when
+// the source names no maker.
+func wsitoolsConversion(line string) (writer, from string, ok bool) {
+	rest, isWsitools := strings.CutPrefix(strings.TrimSpace(line), "Aperio Image, ")
+	if !isWsitools || !strings.HasPrefix(rest, "wsitools/") || !strings.HasSuffix(rest, ")") {
+		return "", "", false
+	}
+	i := strings.Index(rest, " (from ")
+	if i < 0 {
+		return "", "", false
+	}
+	from = strings.TrimSpace(rest[i+len(" (from ") : len(rest)-1])
+	if from == "" {
+		return "", "", false
+	}
+	return strings.TrimSpace(rest[:i]), from, true
+}
+
+// scannerOf is the scanner a software line names: the source in a wsitools
+// conversion's "(from X)" (maker the first word, model the rest, as
+// DetectWriter splits a writer), else the line's writer.
+func scannerOf(line string) WriterVendor {
+	if _, from, ok := wsitoolsConversion(line); ok {
+		f := strings.Fields(from)
+		return WriterVendor{Manufacturer: f[0], Model: strings.Join(f[1:], " ")}
+	}
+	return DetectWriter(line)
 }
 
 // propertyNamespace is the prefix of the "key = value" properties: the

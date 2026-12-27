@@ -75,13 +75,15 @@ is archived.
   - **Who sees it:** builds on Ubuntu's libjxl 0.11.1, our Linux CI among
     them. The release libraries, the wheels and wsitools link 0.13.
 - **SVS property keys are named after the scanner's maker, without a
-  version** (#177).
+  version** (#177). **Breaking** for code that reads these keys by name.
   - **Before:** keys were named after the first line's writer, version
     included: wsitools conversions gave `wsitools/0.26.10.MPP`, so the
     names changed with each wsitools release.
   - **Now:** the namespace is the scanner's maker (see Fixed), in lower
     case, with any `/<version>` dropped.
-    - wsitools conversions give `wsitools.MPP`.
+    - wsitools conversions give the source's maker: `aperio.*` for a
+      conversion of an Aperio scan, `roche.*` for one of a Ventana BIF.
+      Without `(from …)`, they give `wsitools.*`.
     - ImageScope exports of Grundium scans give `grundium.*`, which was
       `aperio.*`.
     - wsitools crops of Aperio scans keep `aperio.*` after
@@ -112,6 +114,12 @@ is archived.
   - **wsitools#220:** it changes wsitools crops to start
     `Aperio Image, wsitools/<v>`. Its crops of CMU-1 now report Aperio as
     the scanner and wsitools as the writer.
+  - **wsitools conversions:** these start `Aperio Image, wsitools/<v> (from
+    <maker> <model>)` and have no chain. They reported `wsitools/<v>` as the
+    scanner and `(from …)` as the model. They now report the source they
+    name as the scanner, which is what wsireader reports for that source
+    (Roche / VENTANA DP 200 for Ventana-1.bif), with `Writer` "wsitools/<v>".
+    Measured on four local conversions.
   - **Thumbnail color:** a crop's thumbnail keeps the slide's color
     profile (`ColorSourceSlide`), since wsitools rebuilds it from the
     cropped pyramid. Measured on four wsitools crops: the thumbnail

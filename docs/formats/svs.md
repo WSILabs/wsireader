@@ -44,6 +44,7 @@ ImageDescription tag's first line and adjusts `ScannerManufacturer`,
 |---|---|---|---|---|
 | `Aperio Image Library v...` | `Aperio` | empty | `aperio.<key>` | ✅ canonical; verified on `CMU-1-Small-Region.svs`, `CMU-1.svs`, `JP2K-33003-1.svs` |
 | `Aperio Image, Grundium Ocus` | `Grundium` | `Ocus` | `grundium.<key>` | ✅ verified on `scan_620_.svs`, `svs_40x_bigtiff.svs` |
+| `Aperio Image, wsitools/<v> (from <maker> <model>)` (a wsitools conversion, #177) | `<maker>` (first word of the source wsitools names) | `<model>` (the rest) | `<maker>.<key>` (lowercased) | ✅ `Writer` is `wsitools/<v>`; matches what wsireader reports for the source (Ventana-1.bif: `Roche`, `VENTANA DP 200`); without `(from`, the next row |
 | `Aperio Image, <vendor> [<model>]` | `<vendor>` (first whitespace-separated word) | `<model>` (remainder) | `<vendor>.<key>` (lowercased, any `/<version>` dropped: wsitools writes `wsitools/0.48.0`) | best-effort; pattern extension when fixtures surface |
 | Any other first-line pattern | empty | empty | `svs.<key>` (format-default fallback) | best-effort; standardized SVS keys (MPP, AppMag) still populate cross-format Metadata |
 
@@ -57,14 +58,15 @@ of a Grundium scan reports `Grundium`/`Ocus` and `grundium.<key>`, with
 `Writer` "Aperio Image Library v12.4.7", and a wsitools crop of CMU-1
 reports `Aperio` and `aperio.<key>`, with `Writer` "wsitools/0.48.0".
 
-Two cases keep the first line's writer or name wsitools:
+Two more cases:
 - **No recognized maker:** when the oldest banner names no maker the table
   above recognizes, the first line's writer is kept, as before #177. Two
   examples are a GT450 scan's `Aperio Leica Biosystems GT450 v1.0.1` and a
   source with no description.
-- **A wsitools conversion at the root:** when the oldest banner is a
-  wsitools conversion's (`Aperio Image, wsitools/<v> ...`), wsitools is
-  reported as the scanner, as it is for the conversion itself.
+- **A wsitools conversion:** a wsitools conversion to SVS, which has no
+  chain, names its source in `(from <maker> <model>)` (table above). That
+  source is the scanner, whether the conversion is the file itself or the
+  oldest banner of an export of it.
 
 **Standardized vs. vendor-specific keys.** SVS-format-defined keys
 (`MPP`, `AppMag`, `ScanScope ID`, `Filename`, `User`, `Date`, `Time`)
