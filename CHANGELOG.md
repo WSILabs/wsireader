@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.97.0] — 2026-12-27
+
 ### Added
 
 - **SVS: the descriptions ImageScope writes** (#172).

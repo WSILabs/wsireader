@@ -735,6 +735,60 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       result, so use a fresh `GOCACHE`.
     - A file list passed through `$(cat …)` splits names with spaces.
       Three SVS files went unread in the first gate; use `mapfile`.
+- **v0.97.0 (2026-12-27):** **SVS descriptions and scanner attribution,
+  JPEG XL out-of-memory errors** (#172, #177, #161 in part, #166).
+  - **SVS descriptions (#172):** Aperio ImageScope's Extract Image Region
+    writes its Description box into level 0's ImageDescription, followed by
+    the source's description, so a crop of a crop records every export.
+    - **API:** `svs.Metadata.Exports` lists the exports, newest first
+      (`Software`, `Geometry`, `Description`). The newest non-empty
+      description is also `Properties["comments"]`, which reaches C and
+      Python through the metadata JSON.
+    - **Measured on real ImageScope 12.4.7 exports** that the user made:
+      - `;` is written as is (segments are joined back);
+      - `|` ends the description, and the rest becomes properties;
+      - the box takes no line break (Enter presses Export);
+      - text is in the Windows code page (`日本` was already `??` in the
+        dialog), read as UTF-8 when valid, else Windows-1252.
+    - **The rule:** a description ends at the first segment that starts
+      the source. That is a line break, or `Aperio Image` plus a geometry
+      for ImageScope 9.1.5's two-space copy of an FS90 scan, which the
+      review found in a 2011 file. At most 64 exports are read.
+    - **Test files:** wsi-fixtures v19 adds nine description exports
+      (CMU-1 ones CC0, one Grundium export CC BY 4.0), with the recipe and
+      a check script.
+  - **Scanner attribution (#177, for wsitools#220):** exports report the
+    scanner of the chain's oldest banner, and `Writer` is the first line.
+    - **Fallback:** a banner with no known maker (GT450, an empty source)
+      keeps the first line's writer.
+    - **wsitools conversions:** `(from X)` names the scanner.
+    - **Keys:** property names follow the scanner's maker without a
+      `/version`. This breaks code that reads `wsitools/<v>.*` keys.
+    - **Thumbnails:** wsitools crop and downsample thumbnails keep the
+      slide's color, measured against the pyramid.
+  - **JPEG XL out of memory (#175, part of #161):** a C++ wrapper catches
+    libjxl's `std::bad_alloc`, which now returns `ErrMemoryLimit`.
+    - **Leaks:** none on Windows. On Linux, about 24 MiB per failed spline
+      decode, because libjxl is built `-fno-exceptions` outside Windows.
+    - **Test:** `TestOutOfMemory` runs crafted files in child processes
+      under a memory cap (`testutil.LimitMemory`).
+    - **Still open:** bounding the allocations needs a Go JPEG XL entropy
+      decoder. #161 stays open with that analysis.
+  - **Also:**
+    - #174: `ReconstructJPEG` needs libjxl 0.13 at run time (#166).
+    - #173: JPEG XL archive fuzz targets, and an `UnspliceJPEGTile` fix.
+    - #180: libjxl's JPEG coefficients outside the budget are 6 B/px
+      (4:4:4) or 3 B/px (4:2:0).
+  - **Lessons:**
+    - Say what a number measured. "1,050 MiB of coefficients" was the
+      whole commit (853 MiB of it through the budget); the coefficients
+      were 192 MiB.
+    - A third-party writer's behavior needs a real file of each case.
+      ImageScope's handling of `;`, `|`, non-ASCII text and line breaks
+      each differed from a guess.
+    - Software that copies a file writes its own first line, so a field
+      read from the first line names the copier. The scanner is in the
+      chain's oldest banner.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
