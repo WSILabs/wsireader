@@ -41,7 +41,7 @@ is archived.
     and property is unchanged. `comments` appeared on the eight files with
     a description.
   - **Test files:** seven ImageScope exports of CMU-1 and a Grundium scan,
-    and two wsitools crops, for wsi-fixtures (local for now).
+    and two wsitools crops, in wsi-fixtures v19, so CI reads them.
     `docs/formats/svs.md` has the format.
 
 - **Fuzz targets for the JPEG XL archive calls** (`tests/fuzz`):
