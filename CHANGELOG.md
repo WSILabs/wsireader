@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.98.0] — 2026-12-28
+
 ### Changed
 
 - **JPEG XL: `Inspect` reports how the color is coded** (#181, for

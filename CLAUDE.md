@@ -789,6 +789,60 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     - Software that copies a file writes its own first line, so a field
       read from the first line names the copier. The scanner is in the
       chain's oldest banner.
+- **v0.98.0 (2026-12-28):** **JPEG XL `Inspect` reports how the color is
+  coded** (#181, for wsitools#230).
+  - **Now:** `CodestreamInfo.ColorEncoding` is `ColorXYB` (new),
+    `ColorYCbCr` or `ColorRGB`, with `ChromaSubsampling` from the YCbCr
+    frames' headers. It is `ColorUnknown` where the frame headers need an
+    entropy decoder (an embedded ICC profile, a permuted table of
+    contents), where frames differ, for CMYK, and for an XYB color space
+    without XYB coding. Gray XYB is `ColorXYB` (three channels stored).
+    `Lossless` is `LosslessNo` for XYB or a single VarDCT frame.
+  - **Why:** libjxl reports XYB (`uses_original_profile`) but not a
+    frame's transform, and it codes every JPEG it recompresses that isn't
+    RGB as YCbCr frames. So a stream that isn't XYB isn't necessarily RGB.
+    - **DICOM:** PS3.5 Table 8.2.15-1 allows only XYB, YBR_RCT or RGB for
+      3 samples under `.110` and `.112`; YBR_FULL_422 is allowed only
+      under `.111`.
+    - **WSM:** PS3.3 C.8.12.4.1.5 lists no XYB, and RGB "is not used when
+      the compressed components are actually YBR".
+    - **What a copier does:**
+      - RGB → `.112` (`.110` if lossless), labeled RGB;
+      - YCbCr with reconstruction data → `.111`, labeled YBR_FULL_422;
+      - otherwise, re-encode or refuse.
+  - **How:** `internal/codestream.ReadJXLHeader`, a Go port of how libjxl
+    0.12 reads the image header, each frame header and each table of
+    contents. It skips the frame data. libjxl is credited in `NOTICE`
+    (`third_party/libjxl/LICENSE`).
+  - **Gates:**
+    - 34 libjxl 0.13 test files (`decoder/jpegxl/testdata/color`,
+      reproducible with `mkvectors.go`);
+    - every rebuilt JPEG compared with libjpeg-turbo;
+    - the frame walk ends at the codestream's end in every committed file
+      and in 198 local frames;
+    - 20 mutations, all caught;
+    - about 15 M fuzz inputs, all clean.
+  - **Found:** in the wsitools#185 DICOM samples, the lossy `.112` frames
+    are XYB but labeled RGB:
+    - `jxl/`, written by dcmjs, which can't write lossy JPEG XL without
+      XYB;
+    - `jxl-wsitools/`, written by wsitools' fixture script, which bypassed
+      #228's RGB coding.
+
+    The dcmjs set is kept as a known mislabeled case; the wsitools set
+    will be remade.
+  - **Lessons:**
+    - Disagree with a consumer's issue when the standard and the source
+      say otherwise. #181 first asked for "not XYB means RGB", which
+      PS3.5, PS3.3 and libjxl's source contradict.
+    - **Reproducible ICC test files:**
+      - libjxl's encoder stores a plain sRGB ICC profile as an enumerated
+        encoding, so an embedded profile needs a tabulated TRC;
+      - lcms2 stamps the current date in a profile's header, so fix the
+        date.
+    - A surviving mutation can mean a missing test file rather than a
+      missing assertion. A blend source was read only for partial frames;
+      `layers-replace.jxl` now covers it.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
