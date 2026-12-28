@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.99.0] — 2026-12-28
+
 ### Added
 
 - **DICOM: `Validate` warns on a Whole Slide Microscopy frame labeled XYB**

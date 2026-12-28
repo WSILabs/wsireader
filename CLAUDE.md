@@ -843,6 +843,48 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     - A surviving mutation can mean a missing test file rather than a
       missing assertion. A blend source was read only for partial frames;
       `layers-replace.jxl` now covers it.
+- **v0.99.0 (2026-12-28):** **GT450 scanner and time zone, an XYB warning in
+  DICOM `Validate`** (#182, #186, #189).
+  - **#182 (from OpenScope):** GT450 SVS scans (banner `Aperio Leica
+    Biosystems GT450 DX v1.2.4`) report `Leica Biosystems` / `GT450 DX`, the
+    maker as Leica's own GT450 DICOM names it. Their properties are
+    `aperio.*`: the header is Aperio's, so this is an exception to #177's
+    rule that keys follow the maker. The two-word maker is split whole in
+    `(from …)` and `Aperio Image, …` banners, in any case. Gate: of 28 local
+    SVS files, only the three GT450 scans changed.
+  - **#186:** an SVS `Time Zone` (`GMT-05:00`, `GMT+0200`) gives
+    `AcquisitionDateTime` its fixed offset, with the wall clock unchanged;
+    absent or unreadable, the wall clock is still labeled UTC. Only the four
+    local files that record a zone changed.
+  - **#189 (for wsitools#230):** `Validate` warns, with the new
+    `CheckProvisionalValue` (`provisional-value`), on a WSM instance labeled
+    XYB. PS3.3 C.8.12.4.1.5 doesn't list XYB yet, and CP 2693 (in Work)
+    would add it. XYB only; checking the label against the coded color stays
+    on hold while that question is unsettled. Gate: identical findings on
+    the 124 local DICOM series.
+  - **Tests and docs:**
+    - wsi-fixtures v20 adds the five wsitools 0.49.0 #220 samples, so they
+      now run in CI.
+    - The dcmjs JPEG XL sample is renamed `jxl-dcmjs-xyb/`: XYB-coded and
+      labeled RGB, validity unsettled.
+    - IFE `TILE_TABLE` extents are the coarsest layer's size in pixels, not
+      tile counts.
+  - **Found on the way:**
+    - libjxl's lossy VarDCT without XYB, at effort ≥ 7, ruins the first
+      channel (libjxl#4552). jxl-oxide agrees with djxl, so the fault is in
+      the encoder. wsitools now codes such frames as Modular.
+    - DICOM CP 2693 would add XYB to the WSM list.
+    - Issue drafts for other projects now live in wsilabs-meta's
+      `external-issues/`.
+  - **Lessons:**
+    - Commit before mutation tests. `git stash` then `stash apply` leaves the
+      index at HEAD, so `git checkout -- file` restored the old file. The
+      edits came back from the dropped stash, found with `git fsck`.
+    - Measure before optimizing CI. The 2 GB corpus downloads in 10–18 s per
+      job, so caching it would save nothing.
+    - A record built on a coincidence can be wrong for years. IFE's 496
+      matched the tile count only because max_scale equals the tile side;
+      the other axis (345 vs 346 tiles) showed it.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
