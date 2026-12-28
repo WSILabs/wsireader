@@ -35,7 +35,12 @@ import (
 //     one, the matching Pyramid field (EDFFocalPlanes or
 //     EDFFocalPlaneSpacingMicrons) is 0 (#96). Instances at one pyramid and
 //     level, or several associated ones, roll up into one finding naming
-//     the first.
+//     the first;
+//   - an instance whose Photometric Interpretation (0028,0004) is XYB, which
+//     the Whole Slide Microscopy list (PS3.3 C.8.12.4.1.5) doesn't have yet
+//     and CP 2693, in progress, would add (CheckProvisionalValue, a Warning,
+//     located and rolled up as above). JPEG XL decoders ignore the label
+//     (PS3.5 8.2.15), so the slide reads the same (#189).
 //
 // Sparse DICOM (TILED_SPARSE): absent tile positions have no tileMap entry
 // and no frame, so the frames walked are exactly the ones on disk.
@@ -58,9 +63,15 @@ func (t *Tiler) Validate(p *wsireader.ValidationProbe) {
 		if ai.edfMissing != "" {
 			p.Flag(wsireader.CheckMissingMetadata, -1, -1, ai.edfMissing)
 		}
+		if ai.provisional != "" {
+			p.Flag(wsireader.CheckProvisionalValue, -1, -1, ai.provisional)
+		}
 	}
 	for _, f := range t.edfFindings() {
 		p.Flag(wsireader.CheckMissingMetadata, f.pyr, f.level, f.msg)
+	}
+	for _, f := range t.instanceFindings(provisionalPhotometric) {
+		p.Flag(wsireader.CheckProvisionalValue, f.pyr, f.level, f.msg)
 	}
 	// A Z-stack's focal planes share their levels' frames: check each
 	// level's frames once.
@@ -135,7 +146,12 @@ type edfFinding struct {
 
 // edfFindings lists the series' level instances, concatenation parts
 // included and each once, for which missingEDF reports something.
-func (t *Tiler) edfFindings() []edfFinding {
+func (t *Tiler) edfFindings() []edfFinding { return t.instanceFindings(missingEDF) }
+
+// instanceFindings applies check to each level instance once, concatenation
+// parts included, and locates what it reports at the instance's pyramid and
+// level (levelWhere names them in the message).
+func (t *Tiler) instanceFindings(check func(idicom.Instance) string) []edfFinding {
 	var out []edfFinding
 	seen := map[string]bool{}
 	for plane, engines := range t.planes {
@@ -149,7 +165,7 @@ func (t *Tiler) edfFindings() []edfFinding {
 					continue
 				}
 				seen[in.Path] = true
-				m := missingEDF(in)
+				m := check(in)
 				if m == "" {
 					continue
 				}
@@ -159,6 +175,20 @@ func (t *Tiler) edfFindings() []edfFinding {
 		}
 	}
 	return out
+}
+
+// provisionalPhotometric describes an instance whose Photometric
+// Interpretation is a value the Whole Slide Microscopy list (PS3.3
+// C.8.12.4.1.5: MONOCHROME2, RGB, YBR_FULL_422, YBR_ICT, YBR_RCT) doesn't
+// have yet but a change in progress would add; "" otherwise. Today that is
+// XYB, which PS3.5 Table 8.2.15-1 allows for JPEG XL and CP 2693 (in Work,
+// December 2026) would add to the list. Other values outside the list aren't
+// checked (#189).
+func provisionalPhotometric(in idicom.Instance) string {
+	if strings.TrimSpace(in.Photometric) != "XYB" {
+		return ""
+	}
+	return "Photometric Interpretation XYB isn't in the Whole Slide Microscopy list yet (PS3.3 C.8.12.4.1.5); CP 2693, in progress, would add it. JPEG XL decoders ignore the label, so the frames read the same."
 }
 
 // missingEDF describes what an instance whose Extended Depth of Field
