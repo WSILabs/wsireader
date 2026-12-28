@@ -184,7 +184,7 @@ func TestReadJXLHeaderBuilt(t *testing.T) {
 	}
 }
 
-// builtWithPreview is an 8×8 image whose 128×128 preview is a regular
+// builtWithPreview is an 8×8 image whose 264×264 preview is a regular
 // frame, or a reference-only one.
 func builtWithPreview(referenceOnly bool) []byte {
 	var w jxlBits
@@ -199,7 +199,8 @@ func builtWithPreview(referenceOnly bool) []byte {
 	w.put(0, 1)  // no intrinsic size
 	w.put(1, 1)  // have_preview
 	w.put(1, 1)  // preview div8
-	w.put(0, 2)  // ysize_div8 Val(16): 128 high
+	w.put(3, 2)  // ysize_div8 BitsOffset(9, 33)
+	w.put(0, 9)  //   = 33: 264 high
 	w.put(1, 3)  // ratio 1
 	w.put(0, 1)  // no animation
 	w.put(0, 1)  // integer samples
@@ -216,15 +217,19 @@ func builtWithPreview(referenceOnly bool) []byte {
 	w.put(0x1ABC, 13)
 	w.put(1, 1) // CustomTransformData all_default
 	w.align()
-	frame := func(sectionBytes int) {
+	frame := func(sections ...int) {
 		w.put(1, 1) // FrameHeader all_default: regular, VarDCT, last
 		w.put(0, 1) // TOC not permuted
 		w.align()
-		w.put(0, 2) // one entry: Bits(10)
-		w.put(uint64(sectionBytes), 10)
+		for _, n := range sections {
+			w.put(0, 2) // Bits(10)
+			w.put(uint64(n), 10)
+		}
 		w.align()
-		for range sectionBytes {
-			w.put(0x5A, 8)
+		for _, n := range sections {
+			for range n {
+				w.put(0x5A, 8)
+			}
 		}
 	}
 	if referenceOnly {
@@ -233,8 +238,10 @@ func builtWithPreview(referenceOnly bool) []byte {
 		w.put(0, 64)
 		w.align()
 	}
-	frame(3) // the 128×128 preview: one group
-	frame(5) // the 8×8 frame
+	// The preview has 2×2 groups of 256 and one DC group: the DC global,
+	// DC group, AC global and four AC group sections.
+	frame(1, 2, 3, 1, 2, 3, 4)
+	frame(5) // the 8×8 frame: one section
 	return append([]byte{0xFF, 0x0A}, w.b...)
 }
 

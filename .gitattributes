@@ -13,3 +13,5 @@ decoder/jpegxl/testdata/jbrd/*.prefix binary
 decoder/jpegxl/testdata/jbrd/*.jpg binary
 decoder/jpegxl/testdata/jbrd/*.jxl binary
 formats/svs/testdata/*.svs binary
+# JPEG XL color-coding test files (#181).
+decoder/jpegxl/testdata/color/*.jxl binary
