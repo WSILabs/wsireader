@@ -116,6 +116,13 @@ is archived.
 
 ### Tests
 
+- **wsitools#220 samples run in CI** (wsi-fixtures v20). The five SVS
+  crops and downsamples that wsitools writes in wsitools#220's form
+  (`*_wsitools220.svs`) were local-only. They are now in the public corpus,
+  remade with the released wsitools 0.49.0, so the #177 scanner, export and
+  thumbnail-color tests run on them in CI. `TestPublicFixturesPresent`
+  lists them, and their expected writer is `wsitools/0.49.0`.
+
 - **The dcmjs DICOM JPEG XL sample is renamed `jxl-dcmjs-xyb/`**
   (it was `formats/dicom/testdata/jxl/jxl/`) and kept as dcmjs wrote it.
   Its lossy `.112` frames are coded in XYB (#181) and labeled RGB. Whether

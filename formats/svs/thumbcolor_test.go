@@ -15,15 +15,15 @@ func TestThumbnailFromPyramid(t *testing.T) {
 		"Aperio Image, wsitools/0.26.10 (from Aperio)\r\n78000x30462 (256x256) JPEG/RGB Q=85|AppMag = 20|MPP = 0.499":              false,
 		"Aperio Image, wsitools/0.26.10 (from Roche VENTANA DP 200)\r\n8192x8192 (1024x1024) JPEG/RGB Q=94|AppMag = 40|MPP = 0.25": false,
 		// wsitools#220 crops (cmu1_description_wsitools220.svs and a crop with no description).
-		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85;wsitools export; with a semicolon;" +
+		"Aperio Image, wsitools/0.49.0 \r\n46000x32914 [42673,5576 2000x2000] (256x256) JPEG/RGB Q=85;wsitools export; with a semicolon;" +
 			"Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20": true,
-		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 [0,0 1000x1000] (256x256) JPEG/RGB Q=85;" +
+		"Aperio Image, wsitools/0.49.0 \r\n46000x32914 [0,0 1000x1000] (256x256) JPEG/RGB Q=85;" +
 			"Aperio Image Library v10.0.51\n46920x33014 [0,100 46000x32914] (256x256) JPEG/RGB Q=30|AppMag = 20": true,
 		// A wsitools#220 downsample keeps the crop's thumbnail, rebuilt from
 		// the same pixels (cmu1_crop_downsample_description_wsitools220.svs).
 		descDownsample: true,
 		// The banner without a crop chain is not a crop.
-		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 (256x256) JPEG/RGB Q=85|AppMag = 20": false,
+		"Aperio Image, wsitools/0.49.0 \r\n46000x32914 (256x256) JPEG/RGB Q=85|AppMag = 20": false,
 		"Aperio Image": false,
 		// GT450 thumbnails are unmeasured (#182 leaves them as they were); an
 		// ImageScope export of a GT450 scan rebuilds its thumbnail like any
