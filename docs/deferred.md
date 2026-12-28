@@ -334,16 +334,26 @@ README.md and per-format docs link here.
   / `y_extent` carry "image width/height in pixels at top resolution
   layer."
 - **opentile-go:** ignores those fields for level dimensions. The
-  `cervix_2x_jpeg.iris` fixture (the only public IFE we have)
-  stores `x_extent=496, y_extent=345` — exact matches for the
-  native layer's `LAYER_EXTENTS.x_tiles=496, y_tiles≈346`, i.e.
-  **tile counts, not pixels** as the spec doc claims. The reader
-  derives image pixel dims from `native_layer.x_tiles ×
-  TileSidePixels` instead.
-- **Reason:** spec ambiguity. Either the doc's "pixels" wording is
-  wrong or the cervix file is non-conforming; without a second
-  fixture we can't tell. Driving size from `LAYER_EXTENTS` is
-  unambiguous and matches what the reader needs anyway.
+  `cervix_2x_jpeg.iris` fixture stores `x_extent=496, y_extent=345`.
+  These were first recorded as tile counts. In fact they are the
+  **coarsest (scale 1) layer's size in pixels**, not the finest
+  layer's (corrected 2026-12-28).
+  - The finest layer (scale 256) is 496 × 346 tiles. Every layer's
+    grid fits 496 × 345 × its scale, for example 248 × 173 tiles at
+    scale 128.
+  - 496 matches the finest layer's 496 columns only because max_scale
+    equals the 256-px tile side; the rows (345 vs 346) don't match.
+
+  The reader derives image pixel dims from `native_layer.x_tiles ×
+  TileSidePixels` unless the extents are a valid finest-layer pixel
+  size.
+- **Reason:** spec ambiguity. Either the doc's "top resolution layer"
+  wording is wrong, or the cervix file is non-conforming. The
+  coarsest layer's size scaled up is only accurate to ±256 px at the
+  finest layer: 345 × 256 = 88,320 rows, against 346 tiles from an
+  88,416-row source. Driving size from `LAYER_EXTENTS` is unambiguous
+  and matches what the reader needs anyway. An issue draft asks Iris
+  which is intended.
 - **Tracking:** T3 gate (commit `d597755`) recorded the surprise.
 
 ### IFE: truncated ICC_PROFILE length recovered (unreleased, #121)

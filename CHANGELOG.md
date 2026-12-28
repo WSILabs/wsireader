@@ -76,6 +76,16 @@ is archived.
     the instant moves by the offset. wsitools can copy the offset into its
     outputs.
 
+### Documentation
+
+- **IFE: what `TILE_TABLE` `x_extent`/`y_extent` hold.** The cervix
+  samples' values (496 × 345) were recorded as the finest layer's tile
+  counts. They are the coarsest (scale 1) layer's size in pixels: the
+  finest layer is 496 × 346 tiles, and every layer's grid fits 496 × 345 ×
+  its scale. Corrected in `docs/formats/ife.md`, `docs/deferred.md` and the
+  reader's comments. Reading is unchanged: the reader still sizes levels
+  from `LAYER_EXTENTS` for these files.
+
 ### Tests
 
 - **The dcmjs DICOM JPEG XL sample is renamed `jxl-dcmjs-xyb/`**

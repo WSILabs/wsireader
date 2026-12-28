@@ -60,7 +60,7 @@ type TileTable struct {
 	CipherOffset       uint64
 	TileOffsetsOffset  uint64
 	LayerExtentsOffset uint64
-	XExtent            uint32 // see note in Open: cervix carries tile counts here, not pixels
+	XExtent            uint32 // spec: the finest layer's width in pixels; cervix stores the coarsest (scale 1) layer's (ifeGeometry)
 	YExtent            uint32
 }
 

@@ -105,8 +105,10 @@ func (sb *synthBuilder) build() (data []byte, totalTiles uint32) {
 	binary.LittleEndian.PutUint64(tt[12:20], NullOffset)
 	binary.LittleEndian.PutUint64(tt[20:28], toOff)
 	binary.LittleEndian.PutUint64(tt[28:36], leOff)
-	// TILE_TABLE.{x,y}_extent are tile counts in cervix; mirror that
-	// (synth tests don't read these fields).
+	// TILE_TABLE.{x,y}_extent: any value outside the finest layer's pixel
+	// range makes the reader use the padded grid, as it does for cervix
+	// (which stores the coarsest layer's size there). Synth tests don't
+	// otherwise read these fields.
 	if n := len(sb.layers); n > 0 {
 		binary.LittleEndian.PutUint32(tt[36:40], sb.layers[n-1].xTiles)
 		binary.LittleEndian.PutUint32(tt[40:44], sb.layers[n-1].yTiles)
