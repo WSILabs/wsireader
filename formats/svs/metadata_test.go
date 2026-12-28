@@ -62,6 +62,14 @@ func TestDetectWriter(t *testing.T) {
 			wantSoftwares:    []string{"Aperio Leica BiosystemsX v1.0"},
 		},
 		{
+			// A two-word maker in the comma suffix is split whole too.
+			name:             "Comma suffix with Leica Biosystems",
+			input:            "Aperio Image, Leica Biosystems GT450",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "GT450",
+			wantSoftwares:    []string{"Aperio Image", "Leica Biosystems GT450"},
+		},
+		{
 			name:             "Grundium Ocus (observed)",
 			input:            "Aperio Image, Grundium Ocus",
 			wantManufacturer: "Grundium",

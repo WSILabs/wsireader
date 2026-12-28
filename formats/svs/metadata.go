@@ -110,20 +110,12 @@ func DetectWriter(firstLine string) WriterVendor {
 	// "Aperio Image, <name>" → writer is in the comma-suffix
 	if after, found := strings.CutPrefix(line, "Aperio Image,"); found {
 		writerID := strings.TrimSpace(after)
-		// First word = manufacturer; rest = model.
+		// First word = manufacturer; rest = model (splitMaker), except
+		// for a known maker with a space in its name.
 		// e.g., "Grundium Ocus" → manufacturer="Grundium", model="Ocus"
 		// e.g., "Some Vendor Pro 5" → manufacturer="Some", model="Vendor Pro 5"
-		// (Conservative: treat the first whitespace-separated word as
-		// manufacturer; remainder as model. Vendors with multi-word
-		// names will need extension when fixtures surface.)
-		fields := strings.Fields(writerID)
-		var mfr, mod string
-		if len(fields) > 0 {
-			mfr = fields[0]
-		}
-		if len(fields) > 1 {
-			mod = strings.Join(fields[1:], " ")
-		}
+		// e.g., "Leica Biosystems GT450" → "Leica Biosystems", "GT450"
+		mfr, mod := splitMaker(writerID)
 		return WriterVendor{
 			Manufacturer: mfr,
 			Model:        mod,
@@ -154,10 +146,11 @@ func bannerModel(rest string) string {
 
 // splitMaker splits a scanner named as "<maker> <model>" into the two: the
 // maker is the first word, or the whole of a known maker with a space in its
-// name ("Leica Biosystems GT450 DX" → "Leica Biosystems", "GT450 DX").
+// name ("Leica Biosystems GT450 DX" → "Leica Biosystems", "GT450 DX"), in
+// any case (DICOM Manufacturer strings vary).
 func splitMaker(name string) (maker, model string) {
-	if rest, ok := strings.CutPrefix(name, makerLeica); ok && (rest == "" || rest[0] == ' ') {
-		return makerLeica, strings.TrimSpace(rest)
+	if n := len(makerLeica); len(name) >= n && strings.EqualFold(name[:n], makerLeica) && (len(name) == n || name[n] == ' ') {
+		return name[:n], strings.TrimSpace(name[n:])
 	}
 	f := strings.Fields(name)
 	if len(f) == 0 {
@@ -421,7 +414,7 @@ func scannerOf(line string) WriterVendor {
 // writes Aperio's header, with the keys of Aperio Image Library files
 // (AppMag, MPP, ScanScope ID), so its namespace is "aperio" (#182).
 func propertyNamespace(maker string) string {
-	if maker == makerLeica {
+	if strings.EqualFold(maker, makerLeica) {
 		return "aperio"
 	}
 	if i := strings.IndexByte(maker, '/'); i >= 0 {

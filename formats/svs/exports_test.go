@@ -216,6 +216,17 @@ func TestScannerFromChain(t *testing.T) {
 		// is "(from Leica Biosystems GT450 DX)": a two-word maker.
 		{"wsitools conversion of a GT450 scan", "Aperio Image, wsitools/0.49.0 (from Leica Biosystems GT450 DX)\r\n34000x30000 (256x256) JPEG/RGB Q=85|AppMag = 40|MPP = 0.2635",
 			"Leica Biosystems", "GT450 DX", "wsitools/0.49.0", "aperio.AppMag"},
+		// The DICOM reader reports Leica-4 as Leica Biosystems / GT450.
+		{"wsitools conversion of a GT450 DICOM", "Aperio Image, wsitools/0.49.0 (from Leica Biosystems GT450)\r\n34000x30000 (256x256) JPEG/RGB Q=85|AppMag = 40",
+			"Leica Biosystems", "GT450", "wsitools/0.49.0", "aperio.AppMag"},
+		{"wsitools conversion naming the maker in upper case", "Aperio Image, wsitools/0.49.0 (from LEICA BIOSYSTEMS GT450)\r\n34000x30000 (256x256) JPEG/RGB Q=85|AppMag = 40",
+			"LEICA BIOSYSTEMS", "GT450", "wsitools/0.49.0", "aperio.AppMag"},
+		// A wsitools#220 crop of a GT450 scan: the oldest banner is the scanner.
+		{"wsitools#220 crop of a GT450 scan", "Aperio Image, wsitools/0.49.0 \r\n34000x30000 [0,0 1000x1000] (256x256) JPEG/RGB Q=85;" +
+			"Aperio Leica Biosystems GT450 DX v1.2.4 \n34000x30000 [0,0,34000x30000] (256x256) JPEG/YCC Q=91|AppMag = 40",
+			"Leica Biosystems", "GT450 DX", "wsitools/0.49.0", "aperio.AppMag"},
+		{"GT450 scan with CRLF", "Aperio Leica Biosystems GT450 DX v1.2.4 \r\n34000x30000 [0,0,34000x30000] (256x256) JPEG/YCC Q=91|AppMag = 40",
+			"Leica Biosystems", "GT450 DX", "Aperio Leica Biosystems GT450 DX v1.2.4", "aperio.AppMag"},
 		{"wsitools conversion of a Leica source without a model", "Aperio Image, wsitools/0.49.0 (from Leica Biosystems)\r\n34000x30000 (256x256) JPEG/RGB Q=85|AppMag = 40",
 			"Leica Biosystems", "", "wsitools/0.49.0", "aperio.AppMag"},
 		{"export of a source with no description", "Aperio Image Library v12.4.7 \r\n100x100 [0,0 10x10] (256x256) JPEG/RGB Q=70;just text|AppMag = 20",
@@ -234,13 +245,27 @@ func TestScannerFromChain(t *testing.T) {
 			}
 			// Every header key is in the expected namespace: none falls back
 			// to "svs" or takes a namespace from a two-word maker's name.
+			// (The canonical keys, "comments" and "user-name", have no dot.)
 			ns := c.key[:strings.IndexByte(c.key, '.')+1]
 			for k := range md.Properties {
-				if (strings.HasPrefix(k, "svs.") || strings.HasPrefix(k, "leica")) && !strings.HasPrefix(k, ns) {
+				if strings.Contains(k, ".") && !strings.HasPrefix(k, ns) {
 					t.Errorf("property %q, want the %q namespace", k, ns)
 				}
 			}
 		})
+	}
+}
+
+// TestGT450Software: a GT450 scan's banner is its writer and its software,
+// as before #182; only the scanner it reports changed.
+func TestGT450Software(t *testing.T) {
+	const banner = "Aperio Leica Biosystems GT450 DX v1.2.4"
+	md, err := parseDescription(banner + " \r\n34000x30000 [0,0,34000x30000] (256x256) JPEG/YCC Q=91|AppMag = 40|ScanScope ID = SS0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.Writer != banner || len(md.ScannerSoftware) != 1 || md.ScannerSoftware[0] != banner || md.ScannerSerial != "SS0001" {
+		t.Errorf("writer %q, software %q, serial %q; want %q, [%q], SS0001", md.Writer, md.ScannerSoftware, md.ScannerSerial, banner, banner)
 	}
 }
 

@@ -25,6 +25,12 @@ func TestThumbnailFromPyramid(t *testing.T) {
 		// The banner without a crop chain is not a crop.
 		"Aperio Image, wsitools/0.48.0 \r\n46000x32914 (256x256) JPEG/RGB Q=85|AppMag = 20": false,
 		"Aperio Image": false,
+		// GT450 thumbnails are unmeasured (#182 leaves them as they were); an
+		// ImageScope export of a GT450 scan rebuilds its thumbnail like any
+		// ImageScope export.
+		"Aperio Leica Biosystems GT450 DX v1.2.4 \n34000x30000 [0,0,34000x30000] (256x256) JPEG/YCC Q=91|AppMag = 40": false,
+		"Aperio Image Library v12.4.7 \r\n126940x88416 [100,100 1000x1000] (256x256) JPEG/RGB Q=70;" +
+			"Aperio Leica Biosystems GT450 v1.0.1 \n126940x88416 [0,0,126940x88416] (256x256) JPEG/YCC Q=91|AppMag = 40": true,
 	} {
 		md, err := parseDescription(desc)
 		if err != nil {

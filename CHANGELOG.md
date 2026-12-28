@@ -30,12 +30,22 @@ is archived.
     follows the maker.
     - An ImageScope export of a GT450 scan now reports the GT450 too: it
       was the first line's writer, Aperio.
+    - A wsitools#220 crop of a GT450 scan reports the GT450 too. It reported
+      `wsitools/<version>` and `wsitools.*` keys.
     - A wsitools conversion naming its source `(from Leica Biosystems
-      GT450 DX)` reads the two-word maker whole. Other makers are still the
-      first word.
-    - A COG-WSI whose `Software` tag keeps a GT450 banner reports the same
-      manufacturer and model, since the COG-WSI reader uses the same
-      detection. No local sample has one.
+      GT450 DX)` reads the two-word maker whole, in any case. Other makers
+      are still the first word. That includes conversions of GT450 DICOM
+      (`(from Leica Biosystems GT450)`, as the DICOM reader reports
+      Leica-4). Those reported maker `Leica`, model `Biosystems GT450` and
+      `leica.*` keys; they now report `Leica Biosystems`, `GT450` and
+      `aperio.*`. The same split applies to an `Aperio Image, <maker>
+      <model>` banner.
+    - A COG-WSI converted from SVS whose `Software` tag keeps a GT450
+      banner reports the same manufacturer and model, since the COG-WSI
+      reader uses the same detection. No local sample has one.
+  - **Leica sources split by reader:** Leica SCN conversions keep
+    `leica.*`. GT450 scans, and conversions of GT450 scans or GT450 DICOM,
+    get `aperio.*`.
   - **Measured:** metadata of the 28 local SVS files, before and after.
     Only the three GT450 DX scans changed. Each gained a manufacturer and a
     model, and its 22 properties moved from `svs.*` to `aperio.*` with the

@@ -111,7 +111,7 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 | `AppMag` | `Magnification` |
 | ImageDescription verbatim | `ImageDescription` |
 | `User` | `Properties[PropertyUserName]` (canonical) AND `Properties["aperio.User"]` (vendor passthrough) |
-| every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
+| every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker, except `aperio` for Leica Biosystems' GT450 (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
 | SoftwareLine (canonical Aperio) / comma-suffix writer (Grundium et al., from v0.18 detection) | `Metadata.Writer` (v0.20) |
 | the newest ImageScope export's Description text, when it has one | `Properties[PropertyComments]` (#172) |
 
