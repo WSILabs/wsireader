@@ -42,10 +42,13 @@ var jxlSeries = []struct {
 	// .112, lossy (distance 1), written by dcmjs: frames coded in XYB and
 	// labeled RGB (see TestJPEGXLCodedColor). Measured up to 22, mean 1.32.
 	{"jxl-dcmjs-xyb", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 32, 2},
-	// .112 levels from wsitools' own encoder (measured up to 22, mean 1.58
-	// with the JPEG thumbnail); its DICOM writer copies only JPEG or JPEG
-	// 2000 associated images, so the thumbnail stays JPEG.
-	{"jxl-wsitools", wsireader.CompressionJPEGXL, wsireader.CompressionJPEG, jxlCodestream, 32, 2},
+	// .112 levels from wsitools 0.50.0's encoder, lossy and coded in RGB in
+	// libjxl's modular mode: measured up to 20, mean 1.97 with the JPEG
+	// thumbnail (libjxl 0.13, vcpkg). The mean bound leaves room for other
+	// libjxl versions; a color mix-up would be off by tens. Its DICOM writer
+	// copies only JPEG or JPEG 2000 associated images, so the thumbnail stays
+	// JPEG.
+	{"jxl-wsitools", wsireader.CompressionJPEGXL, wsireader.CompressionJPEG, jxlCodestream, 32, 3},
 }
 
 var (
@@ -437,10 +440,10 @@ func TestJPEGXLCodedColor(t *testing.T) {
 		{"jxl-lossless", decoder.ColorRGB, decoder.Subsampling444},
 		// .112 coded in XYB and labeled RGB. Whether that is valid DICOM is
 		// unsettled: a Whole Slide Microscopy image lists no XYB (PS3.3
-		// C.8.12.4.1.5). dcmjs can't encode lossy JPEG XL without XYB, and
-		// wsitools' fixture script turned XYB on.
+		// C.8.12.4.1.5). dcmjs can't encode lossy JPEG XL without XYB.
 		{"jxl-dcmjs-xyb", decoder.ColorXYB, decoder.Subsampling444},
-		{"jxl-wsitools", decoder.ColorXYB, decoder.Subsampling444},
+		// .112 coded in RGB (wsitools 0.50.0, xyb=false) and labeled RGB.
+		{"jxl-wsitools", decoder.ColorRGB, decoder.Subsampling444},
 	} {
 		s := openJXLSeries(t, c.dir)
 		n := 0
