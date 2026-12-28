@@ -15,6 +15,17 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **The dcmjs DICOM JPEG XL sample is renamed `jxl-dcmjs-xyb/`**
+  (it was `formats/dicom/testdata/jxl/jxl/`) and kept as dcmjs wrote it.
+  Its lossy `.112` frames are coded in XYB (#181) and labeled RGB. Whether
+  that is valid DICOM is not settled: a Whole Slide Microscopy image lists
+  no XYB label. dcmjs-commands 1.2.0 can't encode lossy JPEG XL without
+  XYB, so the set can't be remade. `jxl-wsitools/` has the same labeling
+  and is to be remade without XYB. `TestJPEGXLCodedColor` now checks each
+  JPEG XL thumbnail too.
+
 ## [0.98.0] — 2026-12-28
 
 ### Changed
