@@ -22,7 +22,7 @@ typedef struct {
   int xyb;         // lossy only: XYB, else uses_original_profile
   int modular;     // JXL_ENC_FRAME_SETTING_MODULAR, -1 for the default
   int frames;      // animation frames, when more than 1
-  int layers;      // 2: a second frame, cropped, blended and named
+  int layers;      // 2: a second frame, cropped, blended and named; 3: replacing
   int alpha, spot, black;
   int icc;
   int progressive_dc, progressive_ac, group_order, resampling, group_size;
@@ -140,6 +140,10 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
     void *icc = malloc(n);
     cmsSaveProfileToMem(p, icc, &n);
     cmsCloseProfile(p);
+    // lcms2 writes the current date (header bytes 24–35); a fixed one keeps
+    // the files reproducible: 2026-12-28 00:00:00.
+    static const uint8_t date[12] = {0x07, 0xEA, 0, 12, 0, 28, 0, 0, 0, 0, 0, 0};
+    memcpy((uint8_t *)icc + 24, date, sizeof date);
     JxlEncoderStatus st = JxlEncoderSetICCProfile(e, icc, n);
     free(icc);
     if (st != JXL_ENC_SUCCESS) goto done;
@@ -170,13 +174,13 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
       if (JxlEncoderSetFrameHeader(fs, &fh) != JXL_ENC_SUCCESS) goto done;
       if ((rc = addframe(fs, s, s->w, s->h, i)) != 0) goto done;
     }
-  } else if (s->layers == 2) {
+  } else if (s->layers >= 2) {
     if ((rc = addframe(fs, s, s->w, s->h, 0)) != 0) goto done;
     JxlEncoderInitFrameHeader(&fh);
     fh.layer_info.have_crop = JXL_TRUE;
     fh.layer_info.crop_x0 = 10; fh.layer_info.crop_y0 = 12;
     fh.layer_info.xsize = 40; fh.layer_info.ysize = 30;
-    fh.layer_info.blend_info.blendmode = s->alpha ? JXL_BLEND_BLEND : JXL_BLEND_ADD;
+    fh.layer_info.blend_info.blendmode = s->layers == 3 ? JXL_BLEND_REPLACE : s->alpha ? JXL_BLEND_BLEND : JXL_BLEND_ADD;
     fh.layer_info.blend_info.source = 0;
     fh.layer_info.blend_info.alpha = 0;
     rc = -2;
@@ -283,6 +287,7 @@ func main() {
 		{"gray-vardct.jxl", func(s *C.spec) { s.gray, s.distance = 1, 1 }},
 		{"animation.jxl", func(s *C.spec) { s.w, s.h, s.frames = 64, 48, 3 }},
 		{"layers-alpha.jxl", func(s *C.spec) { s.w, s.h, s.layers, s.alpha = 64, 48, 2, 1 }},
+		{"layers-replace.jxl", func(s *C.spec) { s.w, s.h, s.layers = 64, 48, 3 }},
 		{"extra-channels.jxl", func(s *C.spec) { s.w, s.h, s.alpha, s.spot = 64, 48, 1, 1 }},
 		{"cmyk.jxl", func(s *C.spec) { s.w, s.h, s.black = 64, 48, 1 }},
 	} {

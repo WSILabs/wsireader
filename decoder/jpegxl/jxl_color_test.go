@@ -60,6 +60,7 @@ func TestInspectCodedColor(t *testing.T) {
 		{"gray-vardct.jxl", gray, none, lossy},
 		{"animation.jxl", rgb, s444, lunk},
 		{"layers-alpha.jxl", rgb, s444, lunk},
+		{"layers-replace.jxl", rgb, s444, lunk},
 		{"extra-channels.jxl", rgb, s444, lunk},
 		{"cmyk.jxl", unk, sunk, lunk},
 		{"jpeg-420.jxl", ycbcr, decoder.Subsampling420, lossy},

@@ -67,8 +67,9 @@ func TestReadJXLHeaderVectors(t *testing.T) {
 		{"gray-lossless.jxl", JXLHeader{Gray: true, Frames: 1}, false},
 		{"gray-vardct.jxl", JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}, false},
 		{"animation.jxl", JXLHeader{Frames: 3}, false},
-		{"layers-alpha.jxl", JXLHeader{Frames: 2}, false}, // cropped, blended, named
-		{"extra-channels.jxl", one, false},                // alpha, a named spot color and depth
+		{"layers-alpha.jxl", JXLHeader{Frames: 2}, false},   // cropped, blended, named
+		{"layers-replace.jxl", JXLHeader{Frames: 2}, false}, // cropped, replacing
+		{"extra-channels.jxl", one, false},                  // alpha, a named spot color and depth
 		{"cmyk.jxl", JXLHeader{Black: true, Frames: 1}, false},
 		{"jpeg-420.jxl", recompressed(shift420), false},
 		{"jpeg-422.jxl", recompressed(shift422), false},

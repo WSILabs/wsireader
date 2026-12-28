@@ -40,7 +40,7 @@ is archived.
     them, and skips each frame's data. libjxl is credited in `NOTICE`
     (BSD 3-Clause, `third_party/libjxl/LICENSE`).
   - **Gates:**
-    - **Test files:** 27 written with libjxl 0.13's encoder
+    - **Test files:** 28 written with libjxl 0.13's encoder
       (`decoder/jpegxl/testdata/color`) cover each layout the reader
       handles. Among them are JPEGs of each subsampling, gray and RGB,
       recompressed.

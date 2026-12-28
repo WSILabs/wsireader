@@ -34,6 +34,7 @@ chroma subsampling. `Inspect` reports them as `ColorEncoding`,
 | `gray-vardct.jxl` | distance 1, gray, `uses_original_profile` | grayscale | none | lossy |
 | `animation.jxl` | 64×48, three animation frames, lossless | RGB | 4:4:4 | unknown |
 | `layers-alpha.jxl` | 64×48 with alpha, a second frame cropped, blended and named | RGB | 4:4:4 | unknown |
+| `layers-replace.jxl` | 64×48, a second frame cropped and replacing | RGB | 4:4:4 | unknown |
 | `extra-channels.jxl` | 64×48 with alpha, a named spot color and a named depth channel | RGB | 4:4:4 | unknown |
 | `cmyk.jxl` | 64×48 with a black extra channel | unknown | unknown | unknown |
 | `jpeg-420.jxl` | a 4:2:0 JPEG, recompressed with reconstruction data | YCbCr | 4:2:0 | lossy |
