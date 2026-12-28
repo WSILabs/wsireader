@@ -39,8 +39,8 @@ var jxlSeries = []struct {
 	{"jxl-jpeg", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlContainer, 6, 1},
 	// .110: the decoded JPEG pixels, lossless, as a bare codestream: exact.
 	{"jxl-lossless", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 0, 0},
-	// .112, lossy (distance 1), written by dcmjs: XYB frames labeled RGB
-	// (see TestJPEGXLCodedColor). Measured up to 22, mean 1.32.
+	// .112, lossy (distance 1), written by dcmjs: frames coded in XYB and
+	// labeled RGB (see TestJPEGXLCodedColor). Measured up to 22, mean 1.32.
 	{"jxl-dcmjs-xyb", wsireader.CompressionJPEGXL, wsireader.CompressionJPEGXL, jxlCodestream, 32, 2},
 	// .112 levels from wsitools' own encoder (measured up to 22, mean 1.58
 	// with the JPEG thumbnail); its DICOM writer copies only JPEG or JPEG
@@ -435,10 +435,10 @@ func TestJPEGXLCodedColor(t *testing.T) {
 	}{
 		{"jxl-jpeg", decoder.ColorYCbCr, decoder.Subsampling420}, // .111, labeled YBR_FULL_422
 		{"jxl-lossless", decoder.ColorRGB, decoder.Subsampling444},
-		// .112 labeled RGB, though XYB isn't RGB and a Whole Slide
-		// Microscopy image can't label XYB (PS3.3 C.8.12.4.1.5): dcmjs
-		// can't encode lossy JPEG XL without XYB, and wsitools' fixture
-		// script turned XYB on.
+		// .112 coded in XYB and labeled RGB. Whether that is valid DICOM is
+		// unsettled: a Whole Slide Microscopy image lists no XYB (PS3.3
+		// C.8.12.4.1.5). dcmjs can't encode lossy JPEG XL without XYB, and
+		// wsitools' fixture script turned XYB on.
 		{"jxl-dcmjs-xyb", decoder.ColorXYB, decoder.Subsampling444},
 		{"jxl-wsitools", decoder.ColorXYB, decoder.Subsampling444},
 	} {
