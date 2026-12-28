@@ -15,6 +15,17 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **The wsitools JPEG XL DICOM sample is coded in RGB** (#181, for
+  WSILabs/wsitools#228). `formats/dicom/testdata/jxl/jxl-wsitools/` is
+  remade from wsitools 0.50.0: lossy `.112` levels coded in RGB in libjxl's
+  modular mode, and labeled RGB, so the label now matches the stream. The
+  old copy was coded in XYB, because wsitools' fixture script had turned
+  XYB on. `TestJPEGXLCodedColor` expects RGB for it. `TestJPEGXLDecode`
+  measured it up to 20 and a mean of 1.97 from the JPEG series. The mean
+  bound goes from 2 to 3 to allow for other libjxl versions.
+
 ## [0.99.0] — 2026-12-28
 
 ### Added
