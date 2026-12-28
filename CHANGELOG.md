@@ -25,6 +25,16 @@ is archived.
   XYB on. `TestJPEGXLCodedColor` expects RGB for it. `TestJPEGXLDecode`
   measured it up to 20 and a mean of 1.97 from the JPEG series. The mean
   bound goes from 2 to 3 to allow for other libjxl versions.
+- **Fuzz targets for SVS descriptions and time zones** (#182, #186, #189).
+  `FuzzParseDescription` checks that the scanner's maker and model are
+  words of the description, that every key other than the cross-format
+  ones is under the maker's namespace, and that an acquisition time has a
+  whole-minute offset within ±14:00. `FuzzParseAperioTimeZone` checks that
+  a zone that parses starts with `GMT`, has such an offset and reads back
+  the same in both forms seen (`GMT-05:00`, `GMT+0200`). New `FuzzOpen`
+  seed `svs-gt450.svs` (a GT450 banner and a time zone) and `FuzzOpenDICOM`
+  seed series `jxl-xyb` (labeled XYB, which `Validate` warns about). About
+  7.4 M, 2.5 M, 1.9 M and 58 K inputs found nothing.
 
 ## [0.99.0] — 2026-12-28
 
