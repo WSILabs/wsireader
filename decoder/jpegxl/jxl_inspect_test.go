@@ -19,7 +19,8 @@ func TestJPEGXLInspect(t *testing.T) {
 		t.Fatal("jpegxl factory does not implement decoder.CodestreamInspector")
 	}
 
-	// A raw 3-channel 8-bit JXL tile (transcoded from CMU-1-Small-Region).
+	// A raw 3-channel 8-bit JXL tile (transcoded from CMU-1-Small-Region),
+	// lossy in XYB, which libjxl decodes to RGB.
 	b, err := os.ReadFile("testdata/sample_tile.jxl")
 	if err != nil {
 		t.Fatal(err)
@@ -28,12 +29,10 @@ func TestJPEGXLInspect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// libjxl exposes no header-only lossless flag → LosslessUnknown is expected.
-	// It decodes to RGB, so DecodedColorSpace == RGB for this 3-channel tile.
-	if ci.Components != 3 || ci.BitDepth != 8 || ci.Lossless != decoder.LosslessUnknown ||
-		ci.ColorEncoding != decoder.ColorRGB || ci.DecodedColorSpace != decoder.ColorRGB ||
-		ci.ChromaSubsampling != decoder.SubsamplingUnknown || ci.Boxed {
-		t.Errorf("jxl inspect = %+v, want comps=3 depth=8 lossless=unknown RGB decoded=RGB raw", ci)
+	if ci.Components != 3 || ci.BitDepth != 8 || ci.Lossless != decoder.LosslessNo ||
+		ci.ColorEncoding != decoder.ColorXYB || ci.DecodedColorSpace != decoder.ColorRGB ||
+		ci.ChromaSubsampling != decoder.Subsampling444 || ci.Boxed {
+		t.Errorf("jxl inspect = %+v, want comps=3 depth=8 lossy XYB 4:4:4 decoded=RGB raw", ci)
 	}
 
 	if _, err := p.Inspect([]byte{0x00, 0x01, 0x02}); err == nil {

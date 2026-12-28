@@ -408,17 +408,19 @@ done:
 }
 
 // wsi_jxl_inspect reads ONLY the basic info (header) of a JPEG-XL codestream and
-// reports the color-channel count, extra-channel count, and bit depth. It stops
-// at JXL_DEC_BASIC_INFO and never decodes the image (opentile-go#41 header-only inspect).
+// reports the color-channel count, extra-channel count, bit depth, and whether
+// it is coded in XYB (uses_original_profile false). It stops at
+// JXL_DEC_BASIC_INFO and never decodes the image (opentile-go#41 header-only inspect).
 // The header is read within the budget before the basic info.
 // Returns 0 on success, -2 when an allocation failed, -1 on another error.
 static int wsi_jxl_inspect(
     const uint8_t *src, size_t src_len,
-    int *out_channels, int *out_extra, int *out_bits)
+    int *out_channels, int *out_extra, int *out_bits, int *out_xyb)
 {
     *out_channels = 0;
     *out_extra    = 0;
     *out_bits     = 0;
+    *out_xyb      = 0;
 
     wsi_jxl_budget b;
     memset(&b, 0, sizeof b);
@@ -448,6 +450,7 @@ static int wsi_jxl_inspect(
             *out_channels = (int)info.num_color_channels;
             *out_extra    = (int)info.num_extra_channels;
             *out_bits     = (int)info.bits_per_sample;
+            *out_xyb      = info.uses_original_profile ? 0 : 1;
             JxlDecoderDestroy(dec);
             return 0;
         } else if (st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT || st == JXL_DEC_SUCCESS) {
@@ -480,15 +483,16 @@ func (f *factory) TIFFCompressionTags() []uint16 { return []uint16{50002} }
 func (f *factory) New() decoder.Decoder          { return &cgoDecoder{} }
 
 // Inspect reads the JPEG-XL header (JxlBasicInfo) without decoding the frame
-// (opentile-go#41). Components is color + extra (alpha) channels; ColorEncoding is
-// derived from the color-channel count. Lossless is LosslessUnknown: libjxl's
-// JxlBasicInfo exposes no header-only reversibility flag.
+// (opentile-go#41). Components is color + extra (alpha) channels. ColorEncoding,
+// ChromaSubsampling and Lossless are how the color is coded (#181): XYB from
+// the basic info, YCbCr or RGB and the subsampling from the frame headers,
+// which libjxl's API doesn't report (codedColor).
 func (f *factory) Inspect(src []byte) (decoder.CodestreamInfo, error) {
 	if len(src) == 0 {
 		return decoder.CodestreamInfo{}, fmt.Errorf("decoder/jpegxl: empty input: %w", decoder.ErrCorruptInput)
 	}
-	var ch, extra, bits C.int
-	rc := C.wsi_jxl_inspect((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)), &ch, &extra, &bits)
+	var ch, extra, bits, xyb C.int
+	rc := C.wsi_jxl_inspect((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)), &ch, &extra, &bits, &xyb)
 	runtime.KeepAlive(src)
 	if rc == -2 {
 		return decoder.CodestreamInfo{}, fmt.Errorf("decoder/jpegxl: inspect: out of memory (an allocation failed): %w", decoder.ErrMemoryLimit)
@@ -499,20 +503,18 @@ func (f *factory) Inspect(src []byte) (decoder.CodestreamInfo, error) {
 	ci := decoder.CodestreamInfo{
 		Components: int(ch) + int(extra),
 		BitDepth:   int(bits),
-		Lossless:   decoder.LosslessUnknown, // libjxl's JxlBasicInfo carries no lossless flag
 		Boxed:      isJXLContainer(src),
 
 		JPEGReconstruction: HasJPEGReconstruction(src),
 	}
+	h, err := codestream.ReadJXLHeader(src)
+	ci.ColorEncoding, ci.ChromaSubsampling, ci.Lossless = codedColor(int(ch), xyb != 0, h, err)
 	switch ch {
 	case 1:
-		ci.ColorEncoding = decoder.ColorGrayscale
 		ci.DecodedColorSpace = decoder.ColorGrayscale
 	case 3:
-		ci.ColorEncoding = decoder.ColorRGB
-		ci.DecodedColorSpace = decoder.ColorRGB
+		ci.DecodedColorSpace = decoder.ColorRGB // libjxl converts XYB and YCbCr
 	default:
-		ci.ColorEncoding = decoder.ColorUnknown
 		ci.DecodedColorSpace = decoder.ColorUnknown
 	}
 	return ci, nil

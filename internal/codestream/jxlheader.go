@@ -1,0 +1,776 @@
+package codestream
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math"
+)
+
+// JXLHeader is what a JPEG XL codestream's headers say about how its color
+// channels are coded (#181). ReadJXLHeader reads it.
+//
+// The image header says whether the image is coded in XYB (xyb_encoded,
+// which libjxl reports negated as JxlBasicInfo.uses_original_profile).
+// Without XYB, each frame's header says whether that frame is coded in
+// YCbCr (do_YCbCr) or as the color space's own channels, and how its chroma
+// is subsampled. libjxl's encoder uses YCbCr when it recompresses a JPEG that
+// isn't RGB, and otherwise no transform; its API reports neither.
+type JXLHeader struct {
+	// XYB reports the image header's xyb_encoded: every frame is in XYB.
+	XYB bool
+	// Gray reports a grayscale color space: one color channel.
+	Gray bool
+	// Black reports an extra channel of type Black: the K of CMYK.
+	Black bool
+
+	// Frames counts the frames, a preview included, and YCbCrFrames the
+	// ones coded in YCbCr. Both are 0 when ReadJXLHeader returns
+	// ErrJXLFramesUnread.
+	Frames, YCbCrFrames int
+	// ChromaShift is how the YCbCr frames subsample each channel, in JPEG
+	// XL's channel order (Cb, Y, Cr): the horizontal and vertical shift
+	// against the full-resolution channel, so 4:2:0 is {{1, 1}, {0, 0},
+	// {1, 1}}. ChromaMixed reports YCbCr frames that differ.
+	ChromaShift [3][2]uint8
+	ChromaMixed bool
+	// SingleVarDCT reports one frame besides any preview, coded with
+	// VarDCT (always lossy: lossless JPEG XL is Modular).
+	SingleVarDCT bool
+
+	// End is where the last frame ends in the codestream (after the
+	// container's boxes are joined): its length, for an encoder's output.
+	End int
+}
+
+// ErrJXLFramesUnread matches ReadJXLHeader's error for a codestream whose
+// image header was read but whose frames can't be reached without an
+// entropy decoder: an embedded ICC profile, or a table of contents in a
+// permuted order. The JXLHeader's image fields (XYB, Gray, Black) are set.
+var ErrJXLFramesUnread = errors.New("JPEG XL frames not read")
+
+// ReadJXLHeader reads a JPEG XL codestream's headers, bare or in a
+// container, without decoding anything: the image header, then each
+// frame's header and table of contents, skipping its data, through the
+// last frame.
+//
+// The fields are read as libjxl 0.12 reads them (lib/jxl/headers.cc,
+// image_metadata.cc, color_encoding_internal.cc, frame_header.cc,
+// loop_filter.cc, toc.cc, fields.cc), and refused where libjxl refuses
+// them; libjxl is BSD 3-Clause (third_party/libjxl/LICENSE).
+func ReadJXLHeader(data []byte) (JXLHeader, error) {
+	var h JXLHeader
+	cs, err := jxlCodestream(data, -1)
+	if err != nil {
+		return h, err
+	}
+	if !bytes.HasPrefix(cs, jxlSignature) {
+		return h, fmt.Errorf("no JPEG XL signature")
+	}
+	r := &jxlFields{bitReader: bitReader{data: cs, pos: 8 * len(jxlSignature)}}
+	var m jxlMeta
+	m.xsize, m.ysize = readSizeHeader(&r.bitReader)
+	readImageMetadata(r, &m)
+	readTransformData(r, m.xyb)
+	if err := r.check("image header"); err != nil {
+		return h, err
+	}
+	h.XYB, h.Gray, h.Black = m.xyb, m.gray, m.black
+	if m.wantICC {
+		return h, fmt.Errorf("%w: an embedded ICC profile is entropy-coded", ErrJXLFramesUnread)
+	}
+	r.align()
+
+	mainFrames, varDCT := 0, 0
+	for preview := m.havePreview; ; preview = false {
+		f := readFrameHeader(r, &m, preview)
+		if err := r.check("frame header"); err != nil {
+			return JXLHeader{XYB: h.XYB, Gray: h.Gray, Black: h.Black}, err
+		}
+		if err := r.skipFrame(&m, &f, preview); err != nil {
+			return JXLHeader{XYB: h.XYB, Gray: h.Gray, Black: h.Black}, err
+		}
+		h.Frames++
+		if f.ycbcr {
+			shift := f.chromaShift()
+			if h.YCbCrFrames > 0 && shift != h.ChromaShift {
+				h.ChromaMixed = true
+			}
+			h.ChromaShift = shift
+			h.YCbCrFrames++
+		}
+		if preview {
+			continue
+		}
+		mainFrames++
+		if !f.modular {
+			varDCT++
+		}
+		if f.isLast {
+			break
+		}
+	}
+	h.SingleVarDCT = mainFrames == 1 && varDCT == 1
+	h.End = r.pos / 8
+	return h, nil
+}
+
+// jxlMeta is what the frames' headers depend on in the image header.
+type jxlMeta struct {
+	xsize, ysize       uint64
+	havePreview        bool
+	previewX, previewY uint64
+	haveAnimation      bool
+	haveTimecodes      bool
+	ecDimShift         []uint64 // per extra channel
+	xyb, gray, black   bool
+	wantICC            bool
+}
+
+// readImageMetadata reads ImageMetadata (image_metadata.cc).
+func readImageMetadata(r *jxlFields, m *jxlMeta) {
+	if r.bool() { // all_default: 8-bit sRGB in XYB, nothing else
+		m.xyb = true
+		return
+	}
+	extraFields := r.bool()
+	if extraFields {
+		r.read(3) // orientation
+		if r.bool() {
+			readSizeHeader(&r.bitReader) // intrinsic size
+		}
+		if r.bool() {
+			m.havePreview = true
+			m.previewX, m.previewY = readPreviewHeader(r)
+		}
+		if r.bool() {
+			m.haveAnimation = true
+			r.u32(val(100), val(1000), bitsOffset(10, 1), bitsOffset(30, 1)) // tps_numerator
+			r.u32(val(1), val(1001), bitsOffset(8, 1), bitsOffset(10, 1))    // tps_denominator
+			r.u32(val(0), bits(3), bits(16), bits(32))                       // num_loops
+			m.haveTimecodes = r.bool()
+		}
+	}
+	readBitDepth(r)
+	r.bool() // modular_16_bit_buffer_sufficient
+	n := r.u32(val(0), val(1), bitsOffset(4, 2), bitsOffset(12, 1))
+	for i := uint64(0); i < n && r.ok(); i++ {
+		readExtraChannel(r, m)
+	}
+	m.xyb = r.bool()
+	readColorEncoding(r, m)
+	if extraFields {
+		readToneMapping(r)
+	}
+	r.extensions()
+}
+
+// readPreviewHeader reads PreviewHeader (headers.cc).
+func readPreviewHeader(r *jxlFields) (xsize, ysize uint64) {
+	div8 := r.bool()
+	dim := func() uint64 {
+		if div8 {
+			return 8 * r.u32(val(16), val(32), bitsOffset(5, 1), bitsOffset(9, 33))
+		}
+		return r.u32(bitsOffset(6, 1), bitsOffset(8, 65), bitsOffset(10, 321), bitsOffset(12, 1345))
+	}
+	ysize = dim()
+	if ratio := r.read(3); ratio != 0 {
+		return aspectWidth(ratio, ysize), ysize
+	}
+	return dim(), ysize
+}
+
+// readBitDepth reads BitDepth (image_metadata.cc).
+func readBitDepth(r *jxlFields) {
+	if !r.bool() { // integer samples
+		if bps := r.u32(val(8), val(10), val(12), bitsOffset(6, 1)); bps > 31 {
+			r.fail("%d bits per sample", bps)
+		}
+		return
+	}
+	bps := r.u32(val(32), val(16), val(24), bitsOffset(6, 1))
+	exp := r.read(4) + 1
+	if mant := int64(bps) - int64(exp) - 1; exp < 2 || exp > 8 || mant < 2 || mant > 23 {
+		r.fail("floating-point samples of %d bits with %d exponent bits", bps, exp)
+	}
+}
+
+// Extra channel types (ExtraChannel in image_metadata.h).
+const (
+	ecAlpha     = 0
+	ecSpotColor = 2
+	ecBlack     = 4
+	ecCFA       = 5
+	ecUnknown   = 15
+)
+
+// readExtraChannel reads ExtraChannelInfo (image_metadata.cc).
+func readExtraChannel(r *jxlFields, m *jxlMeta) {
+	if r.bool() { // all_default: 8-bit alpha
+		m.ecDimShift = append(m.ecDimShift, 0)
+		return
+	}
+	// Alpha, depth, spot color, selection mask, black, CFA, thermal
+	// (0–6), unknown (15) and optional (16).
+	t := r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<4 | 1<<5 | 1<<6 | 1<<15 | 1<<16)
+	readBitDepth(r)
+	dimShift := r.u32(val(0), val(3), val(4), bitsOffset(3, 1))
+	if dimShift > 3 {
+		r.fail("extra channel dim_shift %d", dimShift)
+	}
+	m.ecDimShift = append(m.ecDimShift, dimShift)
+	r.skipName()
+	switch t {
+	case ecAlpha:
+		r.bool() // alpha_associated
+	case ecSpotColor:
+		for range 4 {
+			r.f16()
+		}
+	case ecCFA:
+		r.u32(val(1), bits(2), bitsOffset(4, 3), bitsOffset(8, 19))
+	case ecBlack:
+		m.black = true
+	case ecUnknown:
+		r.fail("extra channel of unknown type")
+	}
+}
+
+// Color spaces (ColorSpace in cms/color_encoding_cms.h).
+const (
+	csGray    = 1
+	csXYB     = 2
+	csUnknown = 3
+)
+
+// readColorEncoding reads ColorEncoding (color_encoding_internal.cc).
+func readColorEncoding(r *jxlFields, m *jxlMeta) {
+	if r.bool() { // all_default: sRGB
+		return
+	}
+	m.wantICC = r.bool()
+	cs := r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3) // RGB, gray, XYB, unknown
+	m.gray = cs == csGray
+	if m.wantICC {
+		return
+	}
+	customxy := func() {
+		for range 2 {
+			r.u32(bits(19), bitsOffset(19, 524288), bitsOffset(20, 1048576), bitsOffset(21, 2097152))
+		}
+	}
+	if cs != csXYB {
+		if wp := r.enum(1<<1 | 1<<2 | 1<<10 | 1<<11); wp == 2 { // D65, custom, E, DCI
+			customxy()
+		}
+	}
+	if cs != csGray && cs != csXYB {
+		if pr := r.enum(1<<1 | 1<<2 | 1<<9 | 1<<11); pr == 2 { // sRGB, custom, 2100, P3
+			for range 3 {
+				customxy()
+			}
+		}
+	}
+	tfUnknown := false
+	if cs != csXYB {
+		if r.bool() { // have_gamma
+			const gammaMul, maxGamma = 10000000, 8192
+			if g := r.read(24); g > gammaMul || g*maxGamma < gammaMul {
+				r.fail("gamma %d", g)
+			}
+		} else {
+			// 709, unknown, linear, sRGB, PQ, DCI, HLG
+			tfUnknown = r.enum(1<<1|1<<2|1<<8|1<<13|1<<16|1<<17|1<<18) == 2
+		}
+	}
+	r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3) // rendering intent
+	if cs == csUnknown || tfUnknown {
+		r.fail("no ICC profile for an unknown color space or transfer function")
+	}
+}
+
+// readToneMapping reads ToneMapping (image_metadata.cc).
+func readToneMapping(r *jxlFields) {
+	if r.bool() { // all_default
+		return
+	}
+	target := r.f16()
+	minNits := r.f16()
+	relative := r.bool()
+	linearBelow := r.f16()
+	if target <= 0 || minNits < 0 || minNits > target || linearBelow < 0 || (relative && linearBelow > 1) {
+		r.fail("tone mapping out of range")
+	}
+}
+
+// readTransformData reads CustomTransformData (image_metadata.cc), which
+// follows ImageMetadata.
+func readTransformData(r *jxlFields, xyb bool) {
+	if r.bool() { // all_default
+		return
+	}
+	if xyb && !r.bool() { // OpsinInverseMatrix, unless all_default
+		for range 9 + 3 + 4 {
+			r.f16()
+		}
+	}
+	mask := r.read(3)
+	for i, n := range [3]int{15, 55, 210} { // upsampling weights for 2×, 4×, 8×
+		if mask&(1<<i) != 0 {
+			for range n {
+				r.f16()
+			}
+		}
+	}
+}
+
+// Frame types (FrameType in frame_header.h).
+const (
+	frameRegular         = 0
+	frameDC              = 1
+	frameReferenceOnly   = 2
+	frameSkipProgressive = 3
+)
+
+// flagUseDCFrame is FrameHeader::kUseDcFrame (frame_header.h).
+const flagUseDCFrame = 32
+
+// jxlFrame is what a frame's header says about its color and its size.
+type jxlFrame struct {
+	typ, flags     uint64
+	modular, ycbcr bool
+	channelMode    [3]uint64 // Cb, Y, Cr
+	upsampling     uint64
+	groupShift     uint64
+	passes         uint64
+	dcLevel        uint64
+	custom         bool
+	xsize, ysize   uint64
+	isLast         bool
+}
+
+// Chroma channel modes' shifts (YCbCrChromaSubsampling in frame_header.h).
+var (
+	chromaH = [4]uint8{0, 1, 1, 0}
+	chromaV = [4]uint8{0, 1, 0, 1}
+)
+
+func (f *jxlFrame) maxShift() (h, v uint8) {
+	for _, m := range f.channelMode {
+		h, v = max(h, chromaH[m]), max(v, chromaV[m])
+	}
+	return h, v
+}
+
+// chromaShift is each channel's shift against the full-resolution one.
+func (f *jxlFrame) chromaShift() (s [3][2]uint8) {
+	mh, mv := f.maxShift()
+	for c, m := range f.channelMode {
+		s[c] = [2]uint8{mh - chromaH[m], mv - chromaV[m]}
+	}
+	return s
+}
+
+// readFrameHeader reads FrameHeader (frame_header.cc), with its
+// BlendingInfo, AnimationFrame, Passes and LoopFilter.
+func readFrameHeader(r *jxlFields, m *jxlMeta, preview bool) jxlFrame {
+	f := jxlFrame{upsampling: 1, groupShift: 1, passes: 1, isLast: true}
+	if r.bool() { // all_default: one regular VarDCT frame
+		return f
+	}
+	f.typ = r.u32(val(frameRegular), val(frameDC), val(frameReferenceOnly), val(frameSkipProgressive))
+	if preview && f.typ != frameRegular {
+		r.fail("a preview frame of type %d", f.typ)
+	}
+	f.modular = r.bool()
+	f.flags = r.u64()
+	if !m.xyb {
+		f.ycbcr = r.bool()
+	}
+	if f.ycbcr && f.flags&flagUseDCFrame == 0 {
+		for c := range f.channelMode {
+			f.channelMode[c] = r.read(2)
+		}
+	}
+	if f.flags&flagUseDCFrame == 0 {
+		f.upsampling = r.u32(val(1), val(2), val(4), val(8))
+		for _, dimShift := range m.ecDimShift {
+			if up := r.u32(val(1), val(2), val(4), val(8)) << dimShift; up < f.upsampling || up > 8 {
+				r.fail("extra channel upsampling %d with color upsampling %d", up, f.upsampling)
+			}
+		}
+	}
+	if f.modular {
+		f.groupShift = r.read(2)
+	}
+	if !f.modular && m.xyb {
+		r.read(3) // x_qm_scale
+		r.read(3) // b_qm_scale
+	}
+	if f.typ != frameReferenceOnly {
+		f.passes = readPasses(r)
+	}
+	if f.typ == frameDC {
+		f.dcLevel = r.u32(val(1), val(2), val(3), val(4))
+	}
+	defX, defY := m.xsize, m.ysize
+	if preview {
+		defX, defY = m.previewX, m.previewY
+	}
+	regular := f.typ == frameRegular || f.typ == frameSkipProgressive
+	var x0, y0 int64
+	partial := false
+	if f.typ != frameDC {
+		f.custom = r.bool()
+		if f.custom {
+			enc := [4]dist{bits(8), bitsOffset(11, 256), bitsOffset(14, 2304), bitsOffset(30, 18688)}
+			if regular {
+				x0, y0 = unpackSigned(r.u32d(enc)), unpackSigned(r.u32d(enc))
+			}
+			f.xsize, f.ysize = r.u32d(enc), r.u32d(enc)
+			if f.xsize == 0 || f.ysize == 0 {
+				r.fail("a frame of %d×%d", f.xsize, f.ysize)
+			}
+			if regular {
+				partial = x0 > 0 || y0 > 0 ||
+					int64(f.xsize)+x0 < int64(defX) || int64(f.ysize)+y0 < int64(defY)
+			}
+		}
+	}
+	mode, duration := uint64(0), uint64(0) // replace
+	if regular {
+		nec := uint64(len(m.ecDimShift))
+		mode = readBlending(r, nec, partial)
+		replaceAll := mode == 0
+		for range nec {
+			replaceAll = readBlending(r, nec, partial) == 0 && replaceAll
+		}
+		if preview && (!replaceAll || f.custom) {
+			r.fail("a preview frame that blends or is cropped")
+		}
+		if m.haveAnimation {
+			duration = r.u32(val(0), val(1), bits(8), bits(32))
+			if m.haveTimecodes {
+				r.read(32)
+			}
+		}
+		f.isLast = r.bool()
+	} else {
+		f.isLast = false
+	}
+	saveAsReference := uint64(0)
+	if f.typ != frameDC && !f.isLast {
+		saveAsReference = r.u32(val(0), val(1), val(2), val(3))
+	}
+	if f.typ != frameDC {
+		canBeReferenced := !f.isLast && (duration == 0 || saveAsReference != 0)
+		if canBeReferenced && mode == 0 && !partial && regular {
+			r.bool() // save_before_color_transform
+		} else if f.typ == frameReferenceOnly {
+			saveBefore := r.bool()
+			x, y := m.xsize, m.ysize
+			if f.custom {
+				x, y = f.xsize, f.ysize
+			}
+			if !saveBefore && (x < m.xsize || y < m.ysize) {
+				r.fail("a reference frame of %d×%d that isn't for patches", x, y)
+			}
+		}
+	}
+	r.skipName()
+	readLoopFilter(r, f.modular)
+	r.extensions()
+	return f
+}
+
+// readPasses reads Passes (frame_header.cc) and returns num_passes.
+func readPasses(r *jxlFields) uint64 {
+	n := r.u32(val(1), val(2), val(3), bitsOffset(3, 4))
+	if n == 1 {
+		return n
+	}
+	down := r.u32(val(0), val(1), val(2), bitsOffset(1, 3))
+	if down > n {
+		r.fail("%d downsampled passes of %d", down, n)
+		return n
+	}
+	for range n - 1 {
+		r.read(2) // shift
+	}
+	var prev uint64
+	for i := range down {
+		d := r.u32(val(1), val(2), val(4), val(8))
+		if i > 0 && d >= prev {
+			r.fail("pass downsampling not decreasing")
+		}
+		prev = d
+	}
+	for i := range down {
+		last := r.u32(val(0), val(1), val(2), bits(3))
+		if (i > 0 && last <= prev) || last >= n {
+			r.fail("pass last_pass %d of %d", last, n)
+		}
+		prev = last
+	}
+	return n
+}
+
+// readBlending reads BlendingInfo (frame_header.cc) and returns its mode.
+func readBlending(r *jxlFields, extraChannels uint64, partial bool) uint64 {
+	const blend, alphaWeightedAdd, mul = 2, 3, 4
+	mode := r.u32(val(0), val(1), val(2), bitsOffset(2, 3))
+	if mode > mul {
+		r.fail("blend mode %d", mode)
+	}
+	withAlpha := extraChannels > 0 && (mode == blend || mode == alphaWeightedAdd)
+	if withAlpha {
+		if a := r.u32(val(0), val(1), val(2), bitsOffset(3, 3)); a >= extraChannels {
+			r.fail("blending alpha channel %d of %d", a, extraChannels)
+		}
+	}
+	if withAlpha || mode == mul {
+		r.bool() // clamp
+	}
+	if mode != 0 || partial {
+		r.u32(val(0), val(1), val(2), val(3)) // source
+	}
+	return mode
+}
+
+// readLoopFilter reads LoopFilter (loop_filter.cc).
+func readLoopFilter(r *jxlFields, modular bool) {
+	if r.bool() { // all_default
+		return
+	}
+	if r.bool() && r.bool() { // gab, gab_custom
+		for range 3 {
+			if w1, w2 := r.f16(), r.f16(); math.Abs(1+float64(w1+w2)*4) < 1e-8 {
+				r.fail("Gaborish weights near 0")
+			}
+		}
+	}
+	if r.read(2) > 0 { // epf_iters
+		if !modular && r.bool() { // epf_sharp_custom
+			for range 8 {
+				r.f16()
+			}
+		}
+		if r.bool() { // epf_weight_custom
+			for range 5 {
+				r.f16()
+			}
+		}
+		if r.bool() { // epf_sigma_custom
+			if !modular {
+				r.f16()
+			}
+			for range 3 {
+				r.f16()
+			}
+		}
+		if modular && r.f16() < 1e-8 { // epf_sigma_for_modular
+			r.fail("EPF sigma for modular near 0")
+		}
+	}
+	r.extensions()
+}
+
+// skipFrame reads a frame's table of contents (toc.cc) and skips its
+// sections, as libjxl's FrameDecoder::InitFrame sizes them.
+func (r *jxlFields) skipFrame(m *jxlMeta, f *jxlFrame, preview bool) error {
+	x, y := m.xsize, m.ysize
+	if preview {
+		x, y = m.previewX, m.previewY
+	}
+	if f.custom {
+		x, y = f.xsize, f.ysize
+	}
+	if f.dcLevel != 0 {
+		x, y = divCeil(x, 1<<(3*f.dcLevel)), divCeil(y, 1<<(3*f.dcLevel))
+	}
+	// FrameDimensions::Set (frame_dimensions.h).
+	mh, mv := f.maxShift()
+	xs, ys := divCeil(x, f.upsampling), divCeil(y, f.upsampling)
+	xBlocks := divCeil(xs, 8<<mh) << mh
+	yBlocks := divCeil(ys, 8<<mv) << mv
+	groupDim := uint64(128) << f.groupShift
+	groups := divCeil(xs, groupDim) * divCeil(ys, groupDim)
+	dcGroups := divCeil(xBlocks, groupDim) * divCeil(yBlocks, groupDim)
+	// libjxl 0.12 also refuses chroma subsampling with adaptive DC
+	// smoothing here; 0.13 reconstructs such a JPEG, so it isn't refused.
+	const maxEntries = 65536
+	entries := uint64(1)
+	if groups != 1 || f.passes != 1 {
+		if groups > maxEntries || dcGroups > maxEntries {
+			return fmt.Errorf("JPEG XL frame of %d groups: too many TOC entries", groups)
+		}
+		entries = 2 + dcGroups + groups*f.passes
+	}
+	if entries > maxEntries {
+		return fmt.Errorf("JPEG XL frame: %d TOC entries", entries)
+	}
+	if r.bool() {
+		return fmt.Errorf("%w: a permuted table of contents is entropy-coded", ErrJXLFramesUnread)
+	}
+	r.align()
+	if r.remaining() < entries*12 {
+		return fmt.Errorf("JPEG XL table of contents truncated")
+	}
+	var size uint64
+	for range entries {
+		size += r.u32(bits(10), bitsOffset(14, 1024), bitsOffset(22, 17408), bitsOffset(30, 4211712))
+	}
+	r.align()
+	if r.short || r.remaining()/8 < size {
+		return fmt.Errorf("JPEG XL frame truncated: %d bytes of sections, %d left", size, r.remaining()/8)
+	}
+	r.pos += int(size) * 8
+	return nil
+}
+
+func divCeil(a, b uint64) uint64 { return (a + b - 1) / b }
+
+// unpackSigned undoes PackSigned (pack_signed.h).
+func unpackSigned(u uint64) int64 {
+	return int64(u>>1) ^ -int64(u&1)
+}
+
+// jxlFields reads JPEG XL header fields (fields.cc) and keeps the first
+// value libjxl would refuse.
+type jxlFields struct {
+	bitReader
+	err error
+}
+
+func (r *jxlFields) fail(format string, args ...any) {
+	if r.err == nil {
+		r.err = fmt.Errorf("JPEG XL header: "+format, args...)
+	}
+}
+
+func (r *jxlFields) ok() bool { return r.err == nil && !r.short }
+
+// check returns the first refused value, or an error when the reads ran
+// past the end.
+func (r *jxlFields) check(what string) error {
+	if r.err != nil {
+		return r.err
+	}
+	if r.short {
+		return fmt.Errorf("JPEG XL %s truncated", what)
+	}
+	return nil
+}
+
+func (r *jxlFields) remaining() uint64 {
+	if r.pos >= 8*len(r.data) {
+		return 0
+	}
+	return uint64(8*len(r.data) - r.pos)
+}
+
+func (r *jxlFields) align() {
+	r.pos = (r.pos + 7) &^ 7
+	if r.pos > 8*len(r.data) {
+		r.short = true
+	}
+}
+
+func (r *jxlFields) skip(n uint64) {
+	if n > r.remaining() {
+		r.pos, r.short = 8*len(r.data), true
+		return
+	}
+	r.pos += int(n)
+}
+
+func (r *jxlFields) bool() bool { return r.read(1) == 1 }
+
+// dist is one of a U32's four distributions: Val(offset) when bits is 0,
+// else Bits(bits) or BitsOffset(bits, offset).
+type dist struct {
+	bits   int
+	offset uint64
+}
+
+func val(v uint64) dist                             { return dist{0, v} }
+func bits(n int) dist                               { return dist{n, 0} }
+func bitsOffset(n int, off uint64) dist             { return dist{n, off} }
+func (r *jxlFields) u32(d0, d1, d2, d3 dist) uint64 { return r.u32d([4]dist{d0, d1, d2, d3}) }
+
+func (r *jxlFields) u32d(d [4]dist) uint64 {
+	s := d[r.read(2)]
+	return r.read(s.bits) + s.offset
+}
+
+// u64 reads a U64 (U64Coder::Read).
+func (r *jxlFields) u64() uint64 {
+	switch r.read(2) {
+	case 0:
+		return 0
+	case 1:
+		return 1 + r.read(4)
+	case 2:
+		return 17 + r.read(8)
+	}
+	v := r.read(12)
+	for shift := 12; r.read(1) == 1; shift += 8 {
+		if shift == 60 {
+			v |= r.read(4) << 60
+			break
+		}
+		v |= r.read(8) << shift
+	}
+	return v
+}
+
+// f16 reads an F16 (F16Coder::Read): infinity and NaN are refused.
+func (r *jxlFields) f16() float32 {
+	b := uint32(r.read(16))
+	sign, exp, mant := b>>15, b>>10&0x1F, b&0x3FF
+	if exp == 31 {
+		r.fail("F16 infinity or NaN")
+		return 0
+	}
+	var v float32
+	if exp == 0 {
+		v = float32(mant) / 1024 / 16384
+	} else {
+		v = math.Float32frombits((exp+127-15)<<23 | mant<<13)
+	}
+	if sign != 0 {
+		v = -v
+	}
+	return v
+}
+
+// enum reads an Enum and refuses a value outside valid, a bit per value.
+func (r *jxlFields) enum(valid uint64) uint64 {
+	v := r.u32(val(0), val(1), bitsOffset(4, 2), bitsOffset(6, 18))
+	if v >= 64 || valid&(1<<v) == 0 {
+		r.fail("enum value %d", v)
+	}
+	return v
+}
+
+// extensions reads a bundle's extensions field and skips the extensions
+// (ReadVisitor::BeginExtensions, EndExtensions).
+func (r *jxlFields) extensions() {
+	ext := r.u64()
+	var total uint64
+	for e := ext; e != 0; e &= e - 1 {
+		n := r.u64()
+		if total+n < total {
+			r.fail("extension sizes overflow")
+			return
+		}
+		total += n
+	}
+	r.skip(total)
+}
+
+// skipName skips a name string (VisitNameString in frame_header.h).
+func (r *jxlFields) skipName() {
+	r.skip(8 * r.u32(val(0), bits(4), bitsOffset(5, 16), bitsOffset(10, 48)))
+}
