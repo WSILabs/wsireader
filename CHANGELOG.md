@@ -55,8 +55,26 @@ is archived.
     outputs (DICOM Manufacturer, its `(from …)` banner).
   - **Unchanged:** GT450 thumbnails still don't report the slide's color.
     That needs measuring, as #53 did for Aperio Image Library files.
-  - **Not in this fix:** the `Time Zone` these scans record is still
-    ignored (#186).
+  - **Time zone:** the `Time Zone` these scans record is now read too
+    (#186, below).
+
+- **SVS: `AcquisitionDateTime` takes the recorded time zone** (#186).
+  - **Before:** some Aperio files record a `Time Zone` next to `Date` and
+    `Time`. The reader ignored it and labeled the wall clock UTC, so the
+    instant was off by the zone's offset. Its doc comment said Aperio
+    records no time zone.
+  - **Now:** a `Time Zone` of `GMT`, a sign and `HH:MM` or `HHMM` gives the
+    time that fixed offset; the wall clock is unchanged. These are the two
+    forms seen: `GMT-05:00` (Aperio Image Library v10.2.41) and `GMT+0200`
+    (GT450 DX v1.2.4). Without a `Time Zone`, or with an unreadable one or
+    one past ±14:00, the wall clock is still labeled UTC.
+  - **Measured:** of the 28 local SVS files, only the four that record a
+    zone changed: `239551.svs` (12:40:53Z → 12:40:53-05:00) and three GT450
+    scans (+02:00).
+  - **Who sees it:** for those files, the C API's metadata JSON writes
+    `acquisition_datetime` with the offset (`…-05:00`) instead of `…Z`, and
+    the instant moves by the offset. wsitools can copy the offset into its
+    outputs.
 
 ### Tests
 

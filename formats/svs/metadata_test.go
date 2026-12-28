@@ -181,6 +181,70 @@ func TestParseDescriptionRejectsGarbageMPP(t *testing.T) {
 	}
 }
 
+// TestParseDescriptionTimeZone: a recorded "Time Zone" gives the wall clock
+// its offset (#186); without one the wall clock is UTC, as before.
+func TestParseDescriptionTimeZone(t *testing.T) {
+	for _, c := range []struct {
+		name, tz string
+		want     time.Time
+	}{
+		// 239551.svs (Aperio Image Library v10.2.41).
+		{"colon", "|Time Zone = GMT-05:00", time.Date(2012, 1, 3, 12, 40, 53, 0, time.FixedZone("", -5*3600))},
+		// GT450 DX v1.2.4 scans.
+		{"no colon", "|Time Zone = GMT+0200", time.Date(2012, 1, 3, 12, 40, 53, 0, time.FixedZone("", 2*3600))},
+		{"none", "", time.Date(2012, 1, 3, 12, 40, 53, 0, time.UTC)},
+		{"unparseable", "|Time Zone = Eastern", time.Date(2012, 1, 3, 12, 40, 53, 0, time.UTC)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			md, err := parseDescription("Aperio Image Library v10.2.41\r\n24480x8115 [0,100 23999x8015] (240x240) JPEG/RGB Q=70|AppMag = 20|Date = 01/03/12|Time = 12:40:53" + c.tz + "|MPP = 0.4967")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := md.AcquisitionDateTime
+			_, gotOff := got.Zone()
+			_, wantOff := c.want.Zone()
+			if !got.Equal(c.want) || gotOff != wantOff {
+				t.Errorf("AcquisitionDateTime %v, want %v", got, c.want)
+			}
+			if h, m, s := got.Clock(); h != 12 || m != 40 || s != 53 {
+				t.Errorf("wall clock %02d:%02d:%02d, want 12:40:53", h, m, s)
+			}
+		})
+	}
+}
+
+func TestParseAperioTimeZone(t *testing.T) {
+	for _, c := range []struct {
+		s   string
+		off int
+		ok  bool
+	}{
+		{"GMT-05:00", -5 * 3600, true},
+		{"GMT+0200", 2 * 3600, true},
+		{"GMT+00:00", 0, true},
+		{" GMT+0530 ", 5*3600 + 30*60, true},
+		{"GMT+14:00", 14 * 3600, true},
+		{"GMT-12:00", -12 * 3600, true},
+		{"GMT", 0, false},
+		{"GMT+2", 0, false},
+		{"GMT+02", 0, false},
+		{"GMT+14:30", 0, false},
+		{"GMT+15:00", 0, false},
+		{"GMT+02:60", 0, false},
+		{"GMT+0a00", 0, false},
+		{"GMT++200", 0, false},
+		{"GMT+02:00:00", 0, false},
+		{"UTC+02:00", 0, false},
+		{"gmt+0200", 0, false},
+		{"", 0, false},
+	} {
+		off, ok := parseAperioTimeZone(c.s)
+		if ok != c.ok || (ok && off != c.off) {
+			t.Errorf("parseAperioTimeZone(%q) = %d, %v; want %d, %v", c.s, off, ok, c.off, c.ok)
+		}
+	}
+}
+
 func TestParseDescriptionTwoDigitYear(t *testing.T) {
 	// Real-world Aperio slides (CMU-1-Small-Region.svs, CMU-1.svs, JP2K-33003-1.svs)
 	// use two-digit years in Date field.
