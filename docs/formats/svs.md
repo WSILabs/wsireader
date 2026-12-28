@@ -43,8 +43,9 @@ ImageDescription tag's first line and adjusts `ScannerManufacturer`,
 | Writer first-line marker | Detected `ScannerManufacturer` | Detected `ScannerModel` | Properties namespace | Status |
 |---|---|---|---|---|
 | `Aperio Image Library v...` | `Aperio` | empty | `aperio.<key>` | ✅ canonical; verified on `CMU-1-Small-Region.svs`, `CMU-1.svs`, `JP2K-33003-1.svs` |
+| `Aperio Leica Biosystems <model> v<version>` (an Aperio GT450 scanner's own banner, #182) | `Leica Biosystems` | `<model>` (`GT450 DX`, `GT450`) | `aperio.<key>` | ✅ verified on three GT450 DX v1.2.4 scans (local, not shareable); the maker is named as Leica's GT450 DICOM export names it (openslide-testdata Leica-4). The keys are Aperio's, so the namespace is `aperio`, not the maker's |
 | `Aperio Image, Grundium Ocus` | `Grundium` | `Ocus` | `grundium.<key>` | ✅ verified on `scan_620_.svs`, `svs_40x_bigtiff.svs` |
-| `Aperio Image, wsitools/<v> (from <maker> <model>)` (a wsitools conversion, #177) | `<maker>` (first word of the source wsitools names) | `<model>` (the rest) | `<maker>.<key>` (lowercased) | ✅ `Writer` is `wsitools/<v>`; matches what wsireader reports for the source (Ventana-1.bif: `Roche`, `VENTANA DP 200`); without `(from`, the next row |
+| `Aperio Image, wsitools/<v> (from <maker> <model>)` (a wsitools conversion, #177) | `<maker>` (first word of the source wsitools names, or `Leica Biosystems`) | `<model>` (the rest) | `<maker>.<key>` (lowercased; `aperio` for Leica Biosystems) | ✅ `Writer` is `wsitools/<v>`; matches what wsireader reports for the source (Ventana-1.bif: `Roche`, `VENTANA DP 200`); without `(from`, the next row |
 | `Aperio Image, <vendor> [<model>]` | `<vendor>` (first whitespace-separated word) | `<model>` (remainder) | `<vendor>.<key>` (lowercased, any `/<version>` dropped: wsitools writes `wsitools/0.48.0`) | best-effort; pattern extension when fixtures surface |
 | Any other first-line pattern | empty | empty | `svs.<key>` (format-default fallback) | best-effort; standardized SVS keys (MPP, AppMag) still populate cross-format Metadata |
 
@@ -60,9 +61,8 @@ reports `Aperio` and `aperio.<key>`, with `Writer` "wsitools/0.48.0".
 
 Two more cases:
 - **No recognized maker:** when the oldest banner names no maker the table
-  above recognizes, the first line's writer is kept, as before #177. Two
-  examples are a GT450 scan's `Aperio Leica Biosystems GT450 v1.0.1` and a
-  source with no description.
+  above recognizes, the first line's writer is kept, as before #177. An
+  example is a source with no description.
 - **A wsitools conversion:** a wsitools conversion to SVS, which has no
   chain, names its source in `(from <maker> <model>)` (table above). That
   source is the scanner, whether the conversion is the file itself or the
@@ -111,7 +111,7 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 | `AppMag` | `Magnification` |
 | ImageDescription verbatim | `ImageDescription` |
 | `User` | `Properties[PropertyUserName]` (canonical) AND `Properties["aperio.User"]` (vendor passthrough) |
-| every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
+| every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker, except `aperio` for Leica Biosystems' GT450 (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
 | SoftwareLine (canonical Aperio) / comma-suffix writer (Grundium et al., from v0.18 detection) | `Metadata.Writer` (v0.20) |
 | the newest ImageScope export's Description text, when it has one | `Properties[PropertyComments]` (#172) |
 

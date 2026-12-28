@@ -15,6 +15,49 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SVS: GT450 scans report their scanner** (#182, from OpenScope).
+  - **Before:** an Aperio GT450 scan's banner, `Aperio Leica Biosystems
+    GT450 DX v1.2.4`, matched no known writer. Such scans reported no
+    `ScannerManufacturer` or `ScannerModel`, and their properties came out
+    as `svs.*`.
+  - **Now:** they report manufacturer `Leica Biosystems`, as Leica's own
+    GT450 DICOM export names it (openslide-testdata Leica-4), and the model
+    from the banner (`GT450 DX`, `GT450`). Their properties are
+    `aperio.*`: the header is Aperio's, with the same keys as Aperio Image
+    Library files. That's an exception to #177's rule that the namespace
+    follows the maker.
+    - An ImageScope export of a GT450 scan now reports the GT450 too: it
+      was the first line's writer, Aperio.
+    - A wsitools#220 crop of a GT450 scan reports the GT450 too. It reported
+      `wsitools/<version>` and `wsitools.*` keys.
+    - A wsitools conversion naming its source `(from Leica Biosystems
+      GT450 DX)` reads the two-word maker whole, in any case. Other makers
+      are still the first word. That includes conversions of GT450 DICOM
+      (`(from Leica Biosystems GT450)`, as the DICOM reader reports
+      Leica-4). Those reported maker `Leica`, model `Biosystems GT450` and
+      `leica.*` keys; they now report `Leica Biosystems`, `GT450` and
+      `aperio.*`. The same split applies to an `Aperio Image, <maker>
+      <model>` banner.
+    - A COG-WSI converted from SVS whose `Software` tag keeps a GT450
+      banner reports the same manufacturer and model, since the COG-WSI
+      reader uses the same detection. No local sample has one.
+  - **Leica sources split by reader:** Leica SCN conversions keep
+    `leica.*`. GT450 scans, and conversions of GT450 scans or GT450 DICOM,
+    get `aperio.*`.
+  - **Measured:** metadata of the 28 local SVS files, before and after.
+    Only the three GT450 DX scans changed. Each gained a manufacturer and a
+    model, and its 22 properties moved from `svs.*` to `aperio.*` with the
+    same values. `Writer` and `ScannerSoftware` are unchanged.
+  - **Who sees it:** code that read `svs.<key>` for GT450 scans now finds
+    `aperio.<key>`. wsitools copies the new manufacturer and model into its
+    outputs (DICOM Manufacturer, its `(from …)` banner).
+  - **Unchanged:** GT450 thumbnails still don't report the slide's color.
+    That needs measuring, as #53 did for Aperio Image Library files.
+  - **Not in this fix:** the `Time Zone` these scans record is still
+    ignored (#186).
+
 ### Tests
 
 - **The dcmjs DICOM JPEG XL sample is renamed `jxl-dcmjs-xyb/`**
