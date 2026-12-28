@@ -36,7 +36,7 @@ func TestIFEGeometryInvalidExtentFallsBack(t *testing.T) {
 		{XTiles: 8, YTiles: 6, Scale: 2},
 		{XTiles: 4, YTiles: 3, Scale: 1},
 	}
-	// x_extent carries TILE COUNTS (cervix non-conformance): 8 is not in (1792,2048].
+	// x_extent isn't the finest layer's width in pixels: 8 is not in (1792,2048].
 	tt := TileTable{XExtent: 8, YExtent: 6}
 	sizes, downs := ifeGeometry(api, tt)
 	// Falls back to padded L0 (8*256 x 6*256); ratios still exact.
@@ -52,8 +52,8 @@ func TestValidPixelExtent(t *testing.T) {
 	if !validPixelExtent(1900, 8) { // (1792,2048]
 		t.Error("1900 with 8 tiles should be valid pixels")
 	}
-	if validPixelExtent(8, 8) { // tile-count, not pixels
-		t.Error("8 with 8 tiles should be invalid (tile count)")
+	if validPixelExtent(8, 8) { // too small for 8 columns of 256 px
+		t.Error("8 with 8 tiles should be invalid")
 	}
 	if !validPixelExtent(2048, 8) { // exact multiple is valid
 		t.Error("2048 with 8 tiles should be valid")

@@ -10,8 +10,11 @@ import (
 // scales and the L0 content extent. api is native-first (api[0] = finest =
 // max scale). The spec's downsample is max_scale/scale; the content extent at
 // each level is L0_content / downsample, rounded. L0 content comes from
-// TileTable.x_extent/y_extent when those are valid pixel dimensions, else the
-// padded XTiles*256 grid (the cervix fixture stores tile counts there).
+// TileTable.x_extent/y_extent when those are valid pixel dimensions of the
+// finest layer, as the spec describes them, else the padded XTiles*256 grid.
+// The cervix samples store the coarsest (scale 1) layer's size in pixels
+// there instead (496 x 345 for a 496 x 346-tile finest layer), which can't
+// give the finest layer's exact size, so they get the grid.
 func ifeGeometry(api []LayerExtent, tt TileTable) (sizes []wsireader.Size, downs []float64) {
 	n := len(api)
 	sizes = make([]wsireader.Size, n)
@@ -43,8 +46,8 @@ func ifeGeometry(api []LayerExtent, tt TileTable) (sizes []wsireader.Size, downs
 
 // validPixelExtent reports whether ext is a plausible pixel dimension for a
 // tile grid of `tiles` columns/rows: it must lie in ((tiles-1)*256, tiles*256].
-// Tile COUNTS (e.g. cervix's x_extent) fail this test, so the caller falls back
-// to the padded grid base.
+// Anything else fails, such as the cervix samples' coarsest-layer size (496
+// for a 496-column grid), so the caller falls back to the padded grid base.
 func validPixelExtent(ext, tiles int) bool {
 	if tiles <= 0 {
 		return false
