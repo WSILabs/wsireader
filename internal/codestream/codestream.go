@@ -124,7 +124,7 @@ var (
 // orientation is applied, so a transposing orientation swaps the decoded
 // width and height.
 func jxlSize(data []byte) (w, h int, ok bool, err error) {
-	cs, err := jxlCodestream(data)
+	cs, err := jxlCodestream(data, 64)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -132,6 +132,16 @@ func jxlSize(data []byte) (w, h int, ok bool, err error) {
 		return 0, 0, false, fmt.Errorf("no JPEG XL signature")
 	}
 	r := bitReader{data: cs[len(jxlSignature):]}
+	xsize, ysize := readSizeHeader(&r)
+	if r.short {
+		return 0, 0, false, fmt.Errorf("JPEG XL SizeHeader truncated")
+	}
+	// At most 2^31 (2 × 2^30, ratio 2:1), which fits an int on 64-bit builds.
+	return int(xsize), int(ysize), true, nil
+}
+
+// readSizeHeader reads a SizeHeader (also the intrinsic size's form).
+func readSizeHeader(r *bitReader) (xsize, ysize uint64) {
 	small := r.read(1) == 1
 	dim := func() uint64 {
 		if small {
@@ -141,37 +151,25 @@ func jxlSize(data []byte) (w, h int, ok bool, err error) {
 		// BitsOffset(30, 1)): a 2-bit selector, then that many bits plus 1.
 		return r.read([4]int{9, 13, 18, 30}[r.read(2)]) + 1
 	}
-	ysize := dim()
-	var xsize uint64
-	switch ratio := r.read(3); ratio {
-	case 0:
-		xsize = dim()
-	case 1:
-		xsize = ysize
-	case 2:
-		xsize = ysize * 12 / 10
-	case 3:
-		xsize = ysize * 4 / 3
-	case 4:
-		xsize = ysize * 3 / 2
-	case 5:
-		xsize = ysize * 16 / 9
-	case 6:
-		xsize = ysize * 5 / 4
-	case 7:
-		xsize = ysize * 2
+	ysize = dim()
+	if ratio := r.read(3); ratio != 0 {
+		return aspectWidth(ratio, ysize), ysize
 	}
-	if r.short {
-		return 0, 0, false, fmt.Errorf("JPEG XL SizeHeader truncated")
-	}
-	// At most 2^31 (2 × 2^30, ratio 2:1), which fits an int on 64-bit builds.
-	return int(xsize), int(ysize), true, nil
+	return dim(), ysize
 }
 
-// jxlCodestream returns the start of the codestream data holds: data
-// itself when it isn't a container, else the payload of its jxlc box, or
-// of its jxlp boxes joined (each after its 4-byte index) up to 64 bytes,
-// which covers any SizeHeader.
+// aspectWidth is the width a SizeHeader or PreviewHeader's aspect ratio
+// (1 to 7) gives a height.
+func aspectWidth(ratio, ysize uint64) uint64 {
+	num := [8]uint64{0, 1, 12, 4, 3, 16, 5, 2}
+	den := [8]uint64{1, 1, 10, 3, 2, 9, 4, 1}
+	return ysize * num[ratio] / den[ratio]
+}
+
+// jxlCodestream returns the codestream data holds: data itself when it
+// isn't a container, else the payload of its jxlc box, or of its jxlp
+// boxes joined (each after its 4-byte index). With limit ≥ 0, jxlp
+// payloads are joined only up to limit bytes: 64 covers any SizeHeader.
 //
 // The jxlp boxes must come in index order (0, 1, 2, ..., the last with the
 // top bit set), and a jxlc box can't follow them. libjxl 0.12 joins jxlp
@@ -180,11 +178,14 @@ func jxlSize(data []byte) (w, h int, ok bool, err error) {
 // container in file order would check a different SizeHeader from the one
 // libjxl decodes (#155 review: a 64×40 decoy before a 4096×4096
 // codestream). No writer is known to produce either, so both are refused.
-func jxlCodestream(data []byte) ([]byte, error) {
+func jxlCodestream(data []byte, limit int) ([]byte, error) {
 	if !bytes.HasPrefix(data, jxlContainer) {
 		return data, nil
 	}
-	const enough = 64
+	enough := limit
+	if limit < 0 {
+		enough = len(data)
+	}
 	var parts []byte
 	next, done := uint32(0), false // the next jxlp index; a last jxlp was seen
 	for p := data; len(p) >= 8; {

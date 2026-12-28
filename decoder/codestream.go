@@ -17,6 +17,9 @@ type CodestreamInspector interface {
 	// Inspect parses src's codestream header and returns codec-domain metadata
 	// without decoding the pixels. Returns ErrCorruptInput if the header can't
 	// be parsed. Header-only is the contract: it must not decode the full frame.
+	// JPEG XL needs the complete codestream all the same: its frame headers
+	// are found by skipping each frame's data, so from a prefix a stream that
+	// isn't XYB reports ColorUnknown (CodestreamInfo.ColorEncoding).
 	Inspect(src []byte) (CodestreamInfo, error)
 }
 
@@ -39,11 +42,22 @@ type CodestreamInfo struct {
 	// Lossless reports whether the codestream is reversible/lossless. It is a
 	// tri-state because not every codec exposes a header-only reversibility
 	// signal: JPEG 2000 / HTJ2K report it from the COD transform and JPEG
-	// baseline is always lossy, but JPEG XL's JxlBasicInfo carries no lossless
-	// flag, so JXL reports LosslessUnknown.
+	// baseline is always lossy. JPEG XL reports LosslessNo for an XYB
+	// codestream or a single VarDCT frame (lossless JPEG XL is Modular
+	// without XYB), and otherwise LosslessUnknown: a Modular frame's header
+	// doesn't say whether it was quantized (#181).
 	Lossless Lossless
 
-	// ColorEncoding is the codec-domain color encoding of the samples.
+	// ColorEncoding is the codec-domain color encoding of the samples: how
+	// the stored components are coded, which a frame-copy preserves. JPEG XL
+	// reports ColorXYB for an XYB codestream, grayscale included (it stores
+	// three channels and decodes to one); else ColorGrayscale, or ColorYCbCr
+	// or ColorRGB from its frame headers (do_YCbCr: libjxl recompresses a
+	// JPEG that isn't RGB as YCbCr). It reports ColorUnknown where the frame
+	// headers can't be read without an entropy decoder (an embedded ICC
+	// profile, a permuted table of contents) or without the whole
+	// codestream, where frames differ, for CMYK, and for a color space of XYB
+	// without XYB coding (#181).
 	ColorEncoding ColorEncoding
 
 	// DecodedColorSpace is the colorspace of the component planes the codec's
@@ -58,15 +72,18 @@ type CodestreamInfo struct {
 	//
 	// It only ever takes the decoded-pixel subset — ColorGrayscale, ColorRGB,
 	// ColorYCbCr, ColorUnknown — never the ColorYBRICT / ColorYBRRCT stored
-	// transforms.
+	// transforms or ColorXYB.
 	DecodedColorSpace ColorEncoding
 
 	// ChromaSubsampling is the chroma subsampling of the samples. It matters to
 	// frame-copy consumers that must distinguish, e.g., DICOM YBR_FULL_422
 	// (4:2:2) from YBR_FULL (4:4:4) — a conformance distinction. JPEG reports it
 	// from the SOF component sampling factors; JPEG 2000 / HTJ2K from the SIZ
-	// per-component XRsiz/YRsiz. Grayscale codestreams report SubsamplingNone;
-	// codecs that don't expose it (e.g. JPEG XL) report SubsamplingUnknown.
+	// per-component XRsiz/YRsiz; JPEG XL from its YCbCr frames' headers (RGB
+	// and XYB frames are never subsampled, so XYB reports 4:4:4, grayscale
+	// included). Grayscale codestreams report SubsamplingNone; codecs that
+	// don't expose it report SubsamplingUnknown, as does JPEG XL wherever its
+	// ColorEncoding is ColorUnknown.
 	ChromaSubsampling ChromaSubsampling
 
 	// Boxed reports whether src is a boxed container (JP2 / JPH / JXL container)
@@ -118,9 +135,10 @@ const (
 	ColorUnknown   ColorEncoding = iota
 	ColorGrayscale               // single luminance channel
 	ColorRGB                     // RGB components, no decorrelating transform
-	ColorYCbCr                   // JPEG (JFIF) luma/chroma
+	ColorYCbCr                   // JPEG (JFIF) luma/chroma; also JPEG XL's do_YCbCr
 	ColorYBRICT                  // JPEG 2000 irreversible MCT (lossy)
 	ColorYBRRCT                  // JPEG 2000 reversible MCT (lossless)
+	ColorXYB                     // JPEG XL's XYB (lossy); DICOM PS3.5 calls it XYB
 )
 
 func (c ColorEncoding) String() string {
@@ -135,6 +153,8 @@ func (c ColorEncoding) String() string {
 		return "YBR_ICT"
 	case ColorYBRRCT:
 		return "YBR_RCT"
+	case ColorXYB:
+		return "XYB"
 	default:
 		return "unknown"
 	}

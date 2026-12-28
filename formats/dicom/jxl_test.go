@@ -417,3 +417,45 @@ func TestJPEGXLReconstruct(t *testing.T) {
 		}
 	}
 }
+
+// TestJPEGXLCodedColor: how the samples' JPEG XL frames are coded (#181).
+// The lossy .112 frames are XYB, although both writers label them RGB
+// (PROVENANCE.md): libjxl's defaults code lossy images in XYB.
+func TestJPEGXLCodedColor(t *testing.T) {
+	f, _ := decoder.GetByCompressionTag(50002)
+	inspect, ok := f.(decoder.CodestreamInspector)
+	if !ok {
+		t.Skip("no JPEG XL codec in this build")
+	}
+	for _, c := range []struct {
+		dir string
+		ce  decoder.ColorEncoding
+		ss  decoder.ChromaSubsampling
+	}{
+		{"jxl-jpeg", decoder.ColorYCbCr, decoder.Subsampling420}, // .111, labeled YBR_FULL_422
+		{"jxl-lossless", decoder.ColorRGB, decoder.Subsampling444},
+		{"jxl", decoder.ColorXYB, decoder.Subsampling444},
+		{"jxl-wsitools", decoder.ColorXYB, decoder.Subsampling444},
+	} {
+		s := openJXLSeries(t, c.dir)
+		n := 0
+		for i, lv := range s.Default().Levels {
+			for ty := 0; ty < lv.Grid.H; ty++ {
+				for tx := 0; tx < lv.Grid.W; tx++ {
+					frame, err := lv.Tile(tx, ty)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ci, err := inspect.Inspect(frame)
+					if err != nil || ci.ColorEncoding != c.ce || ci.ChromaSubsampling != c.ss {
+						t.Errorf("%s level %d (%d,%d): %v %v (%v), want %v %v", c.dir, i, tx, ty, ci.ColorEncoding, ci.ChromaSubsampling, err, c.ce, c.ss)
+					}
+					n++
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no frames", c.dir)
+		}
+	}
+}
