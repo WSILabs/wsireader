@@ -22,9 +22,10 @@ import (
 // to read the Aperio-specific fields, pass the Tiler to svs.MetadataOf.
 //
 // AcquisitionDateTime on the embedded wsireader.Metadata carries the Aperio
-// Date+Time fields parsed verbatim, with no timezone conversion; Aperio does
-// not record a timezone and callers should treat the value as local wall-clock
-// time from the scanner.
+// Date+Time fields as recorded, the scanner's wall clock. When the file also
+// records a "Time Zone" (GMT-05:00, GMT+0200), the time carries that fixed
+// offset (#186). Most Aperio files record none; then the wall clock is labeled
+// UTC, and callers should treat it as the scanner's local time.
 type Metadata struct {
 	wsireader.Metadata
 	MPP          float64 // microns per pixel
@@ -249,6 +250,11 @@ func parseDescription(desc string) (Metadata, error) {
 		if err != nil {
 			return md, fmt.Errorf("svs: parse Date/Time %q %q: %w", date, tm, err)
 		}
+		if off, ok := parseAperioTimeZone(kv["Time Zone"]); ok {
+			y, mo, d := parsed.Date()
+			h, mi, sec := parsed.Clock()
+			parsed = time.Date(y, mo, d, h, mi, sec, 0, time.FixedZone("", off))
+		}
 		md.AcquisitionDateTime = parsed
 	}
 	return md, nil
@@ -446,6 +452,44 @@ func descriptionText(s string) string {
 // parseAperioDateTime accepts the Aperio MM/DD/YY or MM/DD/YYYY + HH:MM:SS
 // formats. Two-digit years are what real-world slides emit as of v11.2.1;
 // four-digit years are supported for forward compatibility.
+// parseAperioTimeZone reads an Aperio "Time Zone" field as an offset from UTC
+// in seconds: "GMT", a sign, and hours and minutes as HH:MM or HHMM. Those are
+// the two forms seen, "GMT-05:00" (Aperio Image Library v10.2.41, 239551.svs)
+// and "GMT+0200" (GT450 DX v1.2.4). Anything else, or an offset past ±14:00,
+// reads as no zone (ok false), and the wall clock is kept as UTC.
+func parseAperioTimeZone(s string) (offset int, ok bool) {
+	rest, found := strings.CutPrefix(strings.TrimSpace(s), "GMT")
+	if !found || rest == "" {
+		return 0, false
+	}
+	sign := 1
+	switch rest[0] {
+	case '+':
+	case '-':
+		sign = -1
+	default:
+		return 0, false
+	}
+	rest = rest[1:]
+	if len(rest) == 5 && rest[2] == ':' {
+		rest = rest[:2] + rest[3:]
+	}
+	if len(rest) != 4 {
+		return 0, false
+	}
+	for i := 0; i < 4; i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return 0, false
+		}
+	}
+	h := int(rest[0]-'0')*10 + int(rest[1]-'0')
+	m := int(rest[2]-'0')*10 + int(rest[3]-'0')
+	if m > 59 || h*60+m > 14*60 {
+		return 0, false
+	}
+	return sign * (h*3600 + m*60), true
+}
+
 func parseAperioDateTime(date, tm string) (time.Time, error) {
 	layouts := []string{
 		"01/02/06 15:04:05",   // two-digit year (the observed real-world form)

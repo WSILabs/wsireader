@@ -109,6 +109,7 @@ Aperio's `ImageDescription` carries `key = value` pairs (`MPP`, `AppMag`, `User`
 |---|---|
 | `MPP` | `MPP.X`/`MPP.Y` (set both; `MPP.Symmetric()` returns the value since X == Y by construction) |
 | `AppMag` | `Magnification` |
+| `Date` + `Time`, and `Time Zone` when present | `AcquisitionDateTime`: the scanner's wall clock, with the recorded offset (`GMT-05:00`, `GMT+0200`; #186), else labeled UTC |
 | ImageDescription verbatim | `ImageDescription` |
 | `User` | `Properties[PropertyUserName]` (canonical) AND `Properties["aperio.User"]` (vendor passthrough) |
 | every other Aperio kv | `Properties["<namespace>.<key>"]`: `aperio`, `grundium`, ... after the scanner's maker (see "Recognized SVS writers"), `svs` when unrecognized (vendor passthrough — all keys passing the SVS reader's `isAperioKey` filter) |
