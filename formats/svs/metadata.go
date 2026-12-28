@@ -66,6 +66,8 @@ type Export struct {
 // ImageDescription names the writer:
 //
 //	"Aperio Image Library v11.2.1"     → Aperio canonical
+//	"Aperio Leica Biosystems GT450 DX v1.2.4"
+//	                                    → Leica Biosystems; "GT450 DX" model
 //	"Aperio Image, Grundium Ocus"      → Grundium-written; "Ocus" model
 //	"Aperio Image, <other>"            → other writer named in suffix
 //	anything else                       → undetected; format-default fallback
@@ -74,7 +76,7 @@ type Export struct {
 // for Properties keys; standardized SVS-format keys (MPP, AppMag,
 // ScanScope ID) still populate cross-format Metadata regardless.
 type WriterVendor struct {
-	Manufacturer string   // e.g., "Aperio", "Grundium", "" if undetected
+	Manufacturer string   // e.g., "Aperio", "Leica Biosystems", "Grundium", "" if undetected
 	Model        string   // e.g., "Ocus", "" if not declared
 	Softwares    []string // sensibly-split software components
 }
@@ -91,6 +93,17 @@ func DetectWriter(firstLine string) WriterVendor {
 		return WriterVendor{
 			Manufacturer: "Aperio",
 			Model:        "",
+			Softwares:    []string{line},
+		}
+	}
+	// "Aperio Leica Biosystems <model> v<version>" → an Aperio GT450 scanner's
+	// own banner (#182): "Aperio Leica Biosystems GT450 DX v1.2.4", "...
+	// GT450 v1.0.1". The maker is named as Leica's GT450 DICOM export names
+	// it (Manufacturer "Leica Biosystems", openslide-testdata Leica-4).
+	if after, found := strings.CutPrefix(line, "Aperio "+makerLeica); found && (after == "" || after[0] == ' ') {
+		return WriterVendor{
+			Manufacturer: makerLeica,
+			Model:        bannerModel(after),
 			Softwares:    []string{line},
 		}
 	}
@@ -123,6 +136,34 @@ func DetectWriter(firstLine string) WriterVendor {
 		Model:        "",
 		Softwares:    []string{line},
 	}
+}
+
+// makerLeica is the maker of Aperio GT450 scanners. Its name has two words,
+// so it is matched whole where a maker is otherwise the first word.
+const makerLeica = "Leica Biosystems"
+
+// bannerModel is the model in the rest of a scanner banner after its maker:
+// the words before a trailing version ("GT450 DX v1.2.4" → "GT450 DX").
+func bannerModel(rest string) string {
+	f := strings.Fields(rest)
+	if n := len(f); n > 0 && len(f[n-1]) > 1 && f[n-1][0] == 'v' && f[n-1][1] >= '0' && f[n-1][1] <= '9' {
+		f = f[:n-1]
+	}
+	return strings.Join(f, " ")
+}
+
+// splitMaker splits a scanner named as "<maker> <model>" into the two: the
+// maker is the first word, or the whole of a known maker with a space in its
+// name ("Leica Biosystems GT450 DX" → "Leica Biosystems", "GT450 DX").
+func splitMaker(name string) (maker, model string) {
+	if rest, ok := strings.CutPrefix(name, makerLeica); ok && (rest == "" || rest[0] == ' ') {
+		return makerLeica, strings.TrimSpace(rest)
+	}
+	f := strings.Fields(name)
+	if len(f) == 0 {
+		return "", ""
+	}
+	return f[0], strings.Join(f[1:], " ")
 }
 
 // parseDescription decodes the ImageDescription tag stored by Aperio scanners.
@@ -180,8 +221,8 @@ func parseDescription(desc string) (Metadata, error) {
 	//     chain, normally the scanner's own line;
 	//   - in a wsitools conversion, the source it names in "(from X)".
 	// When DetectWriter recognizes no maker in an export's oldest banner (a
-	// GT450 scan's "Aperio Leica Biosystems GT450 v1.0.1", or a source with
-	// no description), the first line's writer is kept, as before #177.
+	// source with no description), the first line's writer is kept, as
+	// before #177.
 	var source string
 	md.Exports, source = parseExports(desc)
 	scanner := scannerOf(md.SoftwareLine)
@@ -364,12 +405,11 @@ func wsitoolsConversion(line string) (writer, from string, ok bool) {
 }
 
 // scannerOf is the scanner a software line names: the source in a wsitools
-// conversion's "(from X)" (maker the first word, model the rest, as
-// DetectWriter splits a writer), else the line's writer.
+// conversion's "(from X)" (split by splitMaker), else the line's writer.
 func scannerOf(line string) WriterVendor {
 	if _, from, ok := wsitoolsConversion(line); ok {
-		f := strings.Fields(from)
-		return WriterVendor{Manufacturer: f[0], Model: strings.Join(f[1:], " ")}
+		maker, model := splitMaker(from)
+		return WriterVendor{Manufacturer: maker, Model: model}
 	}
 	return DetectWriter(line)
 }
@@ -377,8 +417,13 @@ func scannerOf(line string) WriterVendor {
 // propertyNamespace is the prefix of the "key = value" properties: the
 // scanner's maker in lower case, without a version after "/" (wsitools
 // writes "wsitools/0.48.0"), so the keys don't change with the writer's
-// version; "svs" when the maker isn't recognized.
+// version; "svs" when the maker isn't recognized. Leica Biosystems' GT450
+// writes Aperio's header, with the keys of Aperio Image Library files
+// (AppMag, MPP, ScanScope ID), so its namespace is "aperio" (#182).
 func propertyNamespace(maker string) string {
+	if maker == makerLeica {
+		return "aperio"
+	}
 	if i := strings.IndexByte(maker, '/'); i >= 0 {
 		maker = maker[:i]
 	}

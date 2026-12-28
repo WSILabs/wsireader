@@ -15,6 +15,39 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SVS: GT450 scans report their scanner** (#182, from OpenScope).
+  - **Before:** an Aperio GT450 scan's banner, `Aperio Leica Biosystems
+    GT450 DX v1.2.4`, matched no known writer. Such scans reported no
+    `ScannerManufacturer` or `ScannerModel`, and their properties came out
+    as `svs.*`.
+  - **Now:** they report manufacturer `Leica Biosystems`, as Leica's own
+    GT450 DICOM export names it (openslide-testdata Leica-4), and the model
+    from the banner (`GT450 DX`, `GT450`). Their properties are
+    `aperio.*`: the header is Aperio's, with the same keys as Aperio Image
+    Library files. That's an exception to #177's rule that the namespace
+    follows the maker.
+    - An ImageScope export of a GT450 scan now reports the GT450 too: it
+      was the first line's writer, Aperio.
+    - A wsitools conversion naming its source `(from Leica Biosystems
+      GT450 DX)` reads the two-word maker whole. Other makers are still the
+      first word.
+    - A COG-WSI whose `Software` tag keeps a GT450 banner reports the same
+      manufacturer and model, since the COG-WSI reader uses the same
+      detection. No local sample has one.
+  - **Measured:** metadata of the 28 local SVS files, before and after.
+    Only the three GT450 DX scans changed. Each gained a manufacturer and a
+    model, and its 22 properties moved from `svs.*` to `aperio.*` with the
+    same values. `Writer` and `ScannerSoftware` are unchanged.
+  - **Who sees it:** code that read `svs.<key>` for GT450 scans now finds
+    `aperio.<key>`. wsitools copies the new manufacturer and model into its
+    outputs (DICOM Manufacturer, its `(from …)` banner).
+  - **Unchanged:** GT450 thumbnails still don't report the slide's color.
+    That needs measuring, as #53 did for Aperio Image Library files.
+  - **Not in this fix:** the `Time Zone` these scans record is still
+    ignored (#186).
+
 ### Tests
 
 - **The dcmjs DICOM JPEG XL sample is renamed `jxl-dcmjs-xyb/`**
