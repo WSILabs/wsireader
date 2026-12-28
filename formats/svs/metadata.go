@@ -487,9 +487,6 @@ func descriptionText(s string) string {
 	return t
 }
 
-// parseAperioDateTime accepts the Aperio MM/DD/YY or MM/DD/YYYY + HH:MM:SS
-// formats. Two-digit years are what real-world slides emit as of v11.2.1;
-// four-digit years are supported for forward compatibility.
 // parseAperioTimeZone reads an Aperio "Time Zone" field as an offset from UTC
 // in seconds: "GMT", a sign, and hours and minutes as HH:MM or HHMM. Those are
 // the two forms seen, "GMT-05:00" (Aperio Image Library v10.2.41, 239551.svs)
@@ -528,6 +525,9 @@ func parseAperioTimeZone(s string) (offset int, ok bool) {
 	return sign * (h*3600 + m*60), true
 }
 
+// parseAperioDateTime accepts the Aperio MM/DD/YY or MM/DD/YYYY + HH:MM:SS
+// formats. Two-digit years are what real-world slides emit as of v11.2.1;
+// four-digit years are supported for forward compatibility.
 func parseAperioDateTime(date, tm string) (time.Time, error) {
 	layouts := []string{
 		"01/02/06 15:04:05",   // two-digit year (the observed real-world form)

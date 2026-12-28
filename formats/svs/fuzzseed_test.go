@@ -9,12 +9,13 @@ import (
 
 // TestFuzzSeeds writes seeds for tests/fuzz (see testutil.FuzzSeedEnv): a
 // small SVS with JPEG tiles sharing JPEGTables over two levels, a JPEG
-// thumbnail, an LZW label, a JPEG macro and an ICC profile; and the same
-// layout without Aperio's description, which opens as generic TIFF.
+// thumbnail, an LZW label, a JPEG macro and an ICC profile; the same
+// layout without Aperio's description, which opens as generic TIFF; and the
+// same with a GT450 banner and a time zone (#182, #186).
 func TestFuzzSeeds(t *testing.T) {
 	const aperio = "Aperio Image Library v12.0.15\r\n"
-	desc := func(s string) tg { return tg{num: 270, typ: 2, str: aperio + s} }
-	build := func(svs bool) []byte {
+	build := func(svs bool, banner, l0Extra string) []byte {
+		desc := func(s string) tg { return tg{num: 270, typ: 2, str: banner + s} }
 		tables, _ := splitJPEG(t, testutil.JPEG(t, 8, 8, 0))
 		level := func(w, h, seed int, d string) ifd {
 			var tiles [][]byte
@@ -42,7 +43,7 @@ func TestFuzzSeeds(t *testing.T) {
 			}
 			return ifd{tags: tags, data: [][]byte{testutil.JPEG(t, w, h, seed)}}
 		}
-		l0 := level(64, 48, 0, "64x48 [0,0 64x48] (32x32) JPEG/RGB Q=70|AppMag = 20|MPP = 0.4990")
+		l0 := level(64, 48, 0, "64x48 [0,0 64x48] (32x32) JPEG/RGB Q=70|AppMag = 20|MPP = 0.4990"+l0Extra)
 		l0.tags = append(l0.tags, tg{num: 34675, typ: 7, str: string(testutil.ICCProfile())})
 		const w, h = 8, 6
 		raw := make([]byte, w*h*3)
@@ -70,8 +71,10 @@ func TestFuzzSeeds(t *testing.T) {
 			strip(24, 8, 3, "macro 24x8", 9),
 		})
 	}
-	testutil.WriteFuzzSeed(t, "svs-jpeg.svs", build(true))
-	testutil.WriteFuzzSeed(t, "generic-jpeg.tif", build(false))
+	testutil.WriteFuzzSeed(t, "svs-jpeg.svs", build(true, aperio, ""))
+	testutil.WriteFuzzSeed(t, "generic-jpeg.tif", build(false, aperio, ""))
+	testutil.WriteFuzzSeed(t, "svs-gt450.svs", build(true, "Aperio Leica Biosystems GT450 DX v1.2.4 \n",
+		"|Date = 12/28/26|Time = 10:11:12|Time Zone = GMT+0200"))
 }
 
 // ycbcr is the tags of a w×h 8-bit YCbCr JPEG image, 4:2:0 as Go's
