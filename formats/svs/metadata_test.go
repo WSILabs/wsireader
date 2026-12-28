@@ -25,6 +25,51 @@ func TestDetectWriter(t *testing.T) {
 			wantSoftwares:    []string{"Aperio Image Library v11.2.1"},
 		},
 		{
+			// GT450 DX scans (#182); the banner ends in a space.
+			name:             "Aperio GT450 DX (observed)",
+			input:            "Aperio Leica Biosystems GT450 DX v1.2.4 ",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "GT450 DX",
+			wantSoftwares:    []string{"Aperio Leica Biosystems GT450 DX v1.2.4"},
+		},
+		{
+			// The source of cervix_2x_jpeg.iris.
+			name:             "Aperio GT450 (observed)",
+			input:            "Aperio Leica Biosystems GT450 v1.0.1",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "GT450",
+			wantSoftwares:    []string{"Aperio Leica Biosystems GT450 v1.0.1"},
+		},
+		{
+			name:             "Leica banner without a version",
+			input:            "Aperio Leica Biosystems GT450",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "GT450",
+			wantSoftwares:    []string{"Aperio Leica Biosystems GT450"},
+		},
+		{
+			name:             "Leica banner with the maker only",
+			input:            "Aperio Leica Biosystems",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "",
+			wantSoftwares:    []string{"Aperio Leica Biosystems"},
+		},
+		{
+			name:             "Not the Leica banner",
+			input:            "Aperio Leica BiosystemsX v1.0",
+			wantManufacturer: "",
+			wantModel:        "",
+			wantSoftwares:    []string{"Aperio Leica BiosystemsX v1.0"},
+		},
+		{
+			// A two-word maker in the comma suffix is split whole too.
+			name:             "Comma suffix with Leica Biosystems",
+			input:            "Aperio Image, Leica Biosystems GT450",
+			wantManufacturer: "Leica Biosystems",
+			wantModel:        "GT450",
+			wantSoftwares:    []string{"Aperio Image", "Leica Biosystems GT450"},
+		},
+		{
 			name:             "Grundium Ocus (observed)",
 			input:            "Aperio Image, Grundium Ocus",
 			wantManufacturer: "Grundium",
