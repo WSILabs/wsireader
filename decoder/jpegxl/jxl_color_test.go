@@ -48,17 +48,23 @@ func TestInspectCodedColor(t *testing.T) {
 		{"rgb-vardct-2100x24.jxl", rgb, s444, lossy},
 		{"rgb-vardct-progressive-ac.jxl", rgb, s444, lossy},
 		{"rgb-vardct-progressive-dc.jxl", rgb, s444, lunk}, // two frames
+		{"rgb-vardct-progressive-dc2.jxl", rgb, s444, lunk},
+		{"rgb-vardct-filters.jxl", rgb, s444, lossy},
 		{"rgb-vardct-group-order.jxl", unk, sunk, lunk},
 		{"rgb-vardct-resampling2.jxl", rgb, s444, lossy},
 		{"rgb-modular-lossy.jxl", rgb, s444, lunk},
+		{"rgb-modular-epf.jxl", rgb, s444, lunk},
 		{"rgb-lossless.jxl", rgb, s444, lunk},
+		{"rgb-lossless-custom-color.jxl", rgb, s444, lunk},
 		{"rgb-lossless-group128.jxl", rgb, s444, lunk},
 		{"rgb-lossless-group1024.jxl", rgb, s444, lunk},
 		{"rgb16-lossless.jxl", rgb, s444, lunk},
 		{"rgb-lossless-icc.jxl", unk, sunk, lunk},
 		{"gray-lossless.jxl", gray, none, lunk},
 		{"gray-vardct.jxl", gray, none, lossy},
+		{"gray-xyb.jxl", xyb, s444, lossy}, // three channels stored
 		{"animation.jxl", rgb, s444, lunk},
+		{"animation-timecodes.jxl", rgb, s444, lunk},
 		{"layers-alpha.jxl", rgb, s444, lunk},
 		{"layers-replace.jxl", rgb, s444, lunk},
 		{"extra-channels.jxl", rgb, s444, lunk},
@@ -80,7 +86,7 @@ func TestInspectCodedColor(t *testing.T) {
 			t.Errorf("%s: %v %v %v, want %v %v %v", c.name, ci.ColorEncoding, ci.ChromaSubsampling, ci.Lossless, c.c, c.s, c.l)
 		}
 		wantDecoded := rgb
-		if c.c == gray {
+		if c.c == gray || c.name == "gray-xyb.jxl" {
 			wantDecoded = gray
 		}
 		if ci.DecodedColorSpace != wantDecoded {

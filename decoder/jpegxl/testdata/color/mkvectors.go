@@ -28,6 +28,9 @@ typedef struct {
   int progressive_dc, progressive_ac, group_order, resampling, group_size;
   int intrinsic;
   float intensity;
+  int custom_color;  // custom white point and primaries, a gamma, perceptual intent
+  int timecodes;     // animation timecodes
+  int gaborish, epf;  // frame settings, -1 for the default
 } spec;
 
 static void fill(uint8_t *p, uint32_t w, uint32_t h, int nc, int bits, int seed) {
@@ -96,6 +99,7 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
   if (s->frames > 1) {
     bi.have_animation = JXL_TRUE;
     bi.animation.tps_numerator = 10; bi.animation.tps_denominator = 1;
+    bi.animation.have_timecodes = s->timecodes ? JXL_TRUE : JXL_FALSE;
   }
   if (s->intrinsic) { bi.intrinsic_xsize = s->w * 2; bi.intrinsic_ysize = s->h * 2; }
   if (s->intensity > 0) bi.intensity_target = s->intensity;
@@ -150,6 +154,17 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
   } else {
     JxlColorEncoding ce;
     JxlColorEncodingSetToSRGB(&ce, s->gray ? JXL_TRUE : JXL_FALSE);
+    if (s->custom_color) {
+      ce.white_point = JXL_WHITE_POINT_CUSTOM;
+      ce.white_point_xy[0] = 0.32; ce.white_point_xy[1] = 0.335;
+      ce.primaries = JXL_PRIMARIES_CUSTOM;
+      ce.primaries_red_xy[0] = 0.68; ce.primaries_red_xy[1] = 0.32;
+      ce.primaries_green_xy[0] = 0.265; ce.primaries_green_xy[1] = 0.69;
+      ce.primaries_blue_xy[0] = 0.15; ce.primaries_blue_xy[1] = 0.06;
+      ce.transfer_function = JXL_TRANSFER_FUNCTION_GAMMA;
+      ce.gamma = 1 / 2.2;
+      ce.rendering_intent = JXL_RENDERING_INTENT_PERCEPTUAL;
+    }
     if (JxlEncoderSetColorEncoding(e, &ce) != JXL_ENC_SUCCESS) goto done;
   }
   JxlEncoderFrameSettings *fs = JxlEncoderFrameSettingsCreate(e, NULL);
@@ -163,6 +178,8 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
     {s->group_order, JXL_ENC_FRAME_SETTING_GROUP_ORDER},
     {s->resampling, JXL_ENC_FRAME_SETTING_RESAMPLING},
     {s->group_size, JXL_ENC_FRAME_SETTING_MODULAR_GROUP_SIZE},
+    {s->gaborish, JXL_ENC_FRAME_SETTING_GABORISH},
+    {s->epf, JXL_ENC_FRAME_SETTING_EPF},
   };
   for (size_t i = 0; i < sizeof opts / sizeof opts[0]; i++)
     if (opts[i].v >= 0 && JxlEncoderFrameSettingsSetOption(fs, opts[i].id, opts[i].v) != JXL_ENC_SUCCESS) goto done;
@@ -171,6 +188,7 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
     for (int i = 0; i < s->frames; i++) {
       JxlEncoderInitFrameHeader(&fh);
       fh.duration = 1;
+      fh.timecode = 0x01020304u * (uint32_t)(i + 1);
       if (JxlEncoderSetFrameHeader(fs, &fh) != JXL_ENC_SUCCESS) goto done;
       if ((rc = addframe(fs, s, s->w, s->h, i)) != 0) goto done;
     }
@@ -262,7 +280,7 @@ func main() {
 	dir := os.Args[1]
 	base := func() C.spec {
 		return C.spec{w: 300, h: 264, bits: 8, modular: -1, progressive_dc: -1, progressive_ac: -1,
-			group_order: -1, resampling: -1, group_size: -1}
+			group_order: -1, resampling: -1, group_size: -1, gaborish: -1, epf: -1}
 	}
 	type vec struct {
 		name string
@@ -279,6 +297,12 @@ func main() {
 		{"rgb-vardct-resampling2.jxl", func(s *C.spec) { s.distance, s.resampling = 1, 2 }},
 		{"rgb-modular-lossy.jxl", func(s *C.spec) { s.distance, s.modular = 1, 1 }},
 		{"rgb-lossless.jxl", func(s *C.spec) { s.intrinsic, s.intensity = 1, 1000 }},
+		{"rgb-lossless-custom-color.jxl", func(s *C.spec) { s.custom_color = 1 }},
+		{"rgb-vardct-progressive-dc2.jxl", func(s *C.spec) { s.distance, s.progressive_dc = 1, 2 }},
+		{"rgb-vardct-filters.jxl", func(s *C.spec) { s.distance, s.gaborish, s.epf = 1, 0, 3 }},
+		{"rgb-modular-epf.jxl", func(s *C.spec) { s.distance, s.modular, s.epf = 1, 1, 2 }},
+		{"gray-xyb.jxl", func(s *C.spec) { s.gray, s.distance, s.xyb = 1, 1, 1 }},
+		{"animation-timecodes.jxl", func(s *C.spec) { s.w, s.h, s.frames, s.timecodes = 64, 48, 3, 1 }},
 		{"rgb-lossless-group128.jxl", func(s *C.spec) { s.group_size = 0 }},
 		{"rgb-lossless-group1024.jxl", func(s *C.spec) { s.group_size = 3 }},
 		{"rgb16-lossless.jxl", func(s *C.spec) { s.bits = 16 }},

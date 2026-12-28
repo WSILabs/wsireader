@@ -17,6 +17,9 @@ type CodestreamInspector interface {
 	// Inspect parses src's codestream header and returns codec-domain metadata
 	// without decoding the pixels. Returns ErrCorruptInput if the header can't
 	// be parsed. Header-only is the contract: it must not decode the full frame.
+	// JPEG XL needs the complete codestream all the same: its frame headers
+	// are found by skipping each frame's data, so from a prefix a stream that
+	// isn't XYB reports ColorUnknown (CodestreamInfo.ColorEncoding).
 	Inspect(src []byte) (CodestreamInfo, error)
 }
 
@@ -47,11 +50,14 @@ type CodestreamInfo struct {
 
 	// ColorEncoding is the codec-domain color encoding of the samples: how
 	// the stored components are coded, which a frame-copy preserves. JPEG XL
-	// reports ColorXYB for an XYB codestream, else ColorYCbCr or ColorRGB
-	// from its frame headers (do_YCbCr: libjxl recompresses a JPEG that
-	// isn't RGB as YCbCr), and ColorUnknown where the headers can't be
-	// read without an entropy decoder (an embedded ICC profile, a permuted
-	// table of contents), where frames differ, or for CMYK (#181).
+	// reports ColorXYB for an XYB codestream, grayscale included (it stores
+	// three channels and decodes to one); else ColorGrayscale, or ColorYCbCr
+	// or ColorRGB from its frame headers (do_YCbCr: libjxl recompresses a
+	// JPEG that isn't RGB as YCbCr). It reports ColorUnknown where the frame
+	// headers can't be read without an entropy decoder (an embedded ICC
+	// profile, a permuted table of contents) or without the whole
+	// codestream, where frames differ, for CMYK, and for a color space of XYB
+	// without XYB coding (#181).
 	ColorEncoding ColorEncoding
 
 	// DecodedColorSpace is the colorspace of the component planes the codec's
@@ -74,9 +80,10 @@ type CodestreamInfo struct {
 	// (4:2:2) from YBR_FULL (4:4:4) — a conformance distinction. JPEG reports it
 	// from the SOF component sampling factors; JPEG 2000 / HTJ2K from the SIZ
 	// per-component XRsiz/YRsiz; JPEG XL from its YCbCr frames' headers (RGB
-	// and XYB frames are never subsampled). Grayscale codestreams report
-	// SubsamplingNone; codecs that don't expose it report SubsamplingUnknown,
-	// as does JPEG XL wherever its ColorEncoding is ColorUnknown.
+	// and XYB frames are never subsampled, so XYB reports 4:4:4, grayscale
+	// included). Grayscale codestreams report SubsamplingNone; codecs that
+	// don't expose it report SubsamplingUnknown, as does JPEG XL wherever its
+	// ColorEncoding is ColorUnknown.
 	ChromaSubsampling ChromaSubsampling
 
 	// Boxed reports whether src is a boxed container (JP2 / JPH / JXL container)

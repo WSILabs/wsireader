@@ -19,10 +19,9 @@ import (
 func codedColor(colorChannels int, xyb bool, h codestream.JXLHeader, err error) (decoder.ColorEncoding, decoder.ChromaSubsampling, decoder.Lossless) {
 	gray := colorChannels == 1
 	if xyb {
-		// XYB is never lossless, and only YCbCr frames are subsampled.
-		if gray {
-			return decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessNo
-		}
+		// XYB is never lossless, and only YCbCr frames are subsampled. A
+		// grayscale image in XYB stores three channels too (it decodes
+		// to one).
 		return decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo
 	}
 	lossless := decoder.LosslessUnknown
@@ -35,7 +34,9 @@ func codedColor(colorChannels int, xyb bool, h codestream.JXLHeader, err error) 
 		// grayscale whatever the transform.
 		return decoder.ColorGrayscale, decoder.SubsamplingNone, lossless
 	}
-	if !read || colorChannels != 3 || h.Black {
+	// A color space of XYB without xyb_encoded stores XYB values as they
+	// are, which no known writer does: unknown rather than RGB.
+	if !read || colorChannels != 3 || h.Black || h.XYBColorSpace {
 		return decoder.ColorUnknown, decoder.SubsamplingUnknown, lossless
 	}
 	switch h.YCbCrFrames {

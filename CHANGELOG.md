@@ -25,22 +25,26 @@ is archived.
     recompresses a JPEG that isn't RGB. libjxl's API reports XYB
     (`uses_original_profile`) but not a frame's transform.
   - **Now:** `CodestreamInfo.ColorEncoding` is `ColorXYB` (new) for an
-    XYB stream, `ColorYCbCr` or `ColorRGB` from the frame headers, and
-    `ColorUnknown` where they can't be read without an entropy decoder (an
-    embedded ICC profile, a permuted table of contents), where frames
-    differ, or for CMYK. It was `ColorRGB` for every 3-channel stream.
+    XYB stream, and `ColorYCbCr` or `ColorRGB` from the frame headers. It
+    was `ColorRGB` for every 3-channel stream.
+    - **Gray in XYB** is `ColorXYB` too: it stores three channels and
+      decodes to one. It was `ColorGrayscale`.
+    - **Unknown:** `ColorUnknown` where the frame headers can't be read
+      without an entropy decoder (an embedded ICC profile, a permuted table
+      of contents) or without the whole codestream, where frames differ,
+      for CMYK, and for a color space of XYB without XYB coding.
     - `ChromaSubsampling` comes from the YCbCr frames' headers (4:4:4 for
       RGB and XYB). It was always unknown.
     - `Lossless` is `LosslessNo` for XYB or a single VarDCT frame, and
       otherwise still unknown: a Modular frame's header doesn't say
       whether it was quantized.
-    - `DecodedColorSpace` stays RGB: libjxl converts.
+    - `DecodedColorSpace` is unchanged: libjxl converts to RGB or gray.
   - **How:** `internal/codestream.ReadJXLHeader` reads the image header,
     each frame header and each table of contents in Go, as libjxl reads
     them, and skips each frame's data. libjxl is credited in `NOTICE`
     (BSD 3-Clause, `third_party/libjxl/LICENSE`).
   - **Gates:**
-    - **Test files:** 28 written with libjxl 0.13's encoder
+    - **Test files:** 34 written with libjxl 0.13's encoder
       (`decoder/jpegxl/testdata/color`) cover each layout the reader
       handles. Among them are JPEGs of each subsampling, gray and RGB,
       recompressed.

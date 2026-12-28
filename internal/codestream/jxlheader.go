@@ -21,6 +21,10 @@ type JXLHeader struct {
 	XYB bool
 	// Gray reports a grayscale color space: one color channel.
 	Gray bool
+	// XYBColorSpace reports a color encoding whose color space is XYB.
+	// Without xyb_encoded the channels are then stored as XYB values as
+	// they are (image_metadata.h), a layout no known writer makes.
+	XYBColorSpace bool
 	// Black reports an extra channel of type Black: the K of CMYK.
 	Black bool
 
@@ -46,7 +50,8 @@ type JXLHeader struct {
 // ErrJXLFramesUnread matches ReadJXLHeader's error for a codestream whose
 // image header was read but whose frames can't be reached without an
 // entropy decoder: an embedded ICC profile, or a table of contents in a
-// permuted order. The JXLHeader's image fields (XYB, Gray, Black) are set.
+// permuted order. The JXLHeader's image fields (XYB, Gray, XYBColorSpace,
+// Black) are set.
 var ErrJXLFramesUnread = errors.New("JPEG XL frames not read")
 
 // ReadJXLHeader reads a JPEG XL codestream's headers, bare or in a
@@ -75,20 +80,21 @@ func ReadJXLHeader(data []byte) (JXLHeader, error) {
 	if err := r.check("image header"); err != nil {
 		return h, err
 	}
-	h.XYB, h.Gray, h.Black = m.xyb, m.gray, m.black
+	h.XYB, h.Gray, h.XYBColorSpace, h.Black = m.xyb, m.gray, m.xybColorSpace, m.black
 	if m.wantICC {
 		return h, fmt.Errorf("%w: an embedded ICC profile is entropy-coded", ErrJXLFramesUnread)
 	}
 	r.align()
 
+	image := h // what an error returns: the image fields only
 	mainFrames, varDCT := 0, 0
 	for preview := m.havePreview; ; preview = false {
 		f := readFrameHeader(r, &m, preview)
 		if err := r.check("frame header"); err != nil {
-			return JXLHeader{XYB: h.XYB, Gray: h.Gray, Black: h.Black}, err
+			return image, err
 		}
 		if err := r.skipFrame(&m, &f, preview); err != nil {
-			return JXLHeader{XYB: h.XYB, Gray: h.Gray, Black: h.Black}, err
+			return image, err
 		}
 		h.Frames++
 		if f.ycbcr {
@@ -124,6 +130,7 @@ type jxlMeta struct {
 	haveTimecodes      bool
 	ecDimShift         []uint64 // per extra channel
 	xyb, gray, black   bool
+	xybColorSpace      bool
 	wantICC            bool
 }
 
@@ -251,7 +258,7 @@ func readColorEncoding(r *jxlFields, m *jxlMeta) {
 	}
 	m.wantICC = r.bool()
 	cs := r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3) // RGB, gray, XYB, unknown
-	m.gray = cs == csGray
+	m.gray, m.xybColorSpace = cs == csGray, cs == csXYB
 	if m.wantICC {
 		return
 	}
@@ -419,22 +426,25 @@ func readFrameHeader(r *jxlFields, m *jxlMeta, preview bool) jxlFrame {
 		defX, defY = m.previewX, m.previewY
 	}
 	regular := f.typ == frameRegular || f.typ == frameSkipProgressive
-	var x0, y0 int64
+	var x0, y0 int32
 	partial := false
 	if f.typ != frameDC {
 		f.custom = r.bool()
 		if f.custom {
 			enc := [4]dist{bits(8), bitsOffset(11, 256), bitsOffset(14, 2304), bitsOffset(30, 18688)}
 			if regular {
-				x0, y0 = unpackSigned(r.u32d(enc)), unpackSigned(r.u32d(enc))
+				x0, y0 = int32(unpackSigned(r.u32d(enc))), int32(unpackSigned(r.u32d(enc)))
 			}
 			f.xsize, f.ysize = r.u32d(enc), r.u32d(enc)
 			if f.xsize == 0 || f.ysize == 0 {
 				r.fail("a frame of %d×%d", f.xsize, f.ysize)
 			}
 			if regular {
+				// In int32, as libjxl compares them: an image 2^31 wide
+				// (2^30 high at 2:1) wraps negative there.
+				imgX, imgY := int32(uint32(defX)), int32(uint32(defY))
 				partial = x0 > 0 || y0 > 0 ||
-					int64(f.xsize)+x0 < int64(defX) || int64(f.ysize)+y0 < int64(defY)
+					int32(f.xsize)+x0 < imgX || int32(f.ysize)+y0 < imgY
 			}
 		}
 	}

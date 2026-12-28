@@ -56,17 +56,25 @@ func TestReadJXLHeaderVectors(t *testing.T) {
 		{"rgb-vardct-progressive-ac.jxl", oneVarDCT, false},
 		// A DC frame (Modular) before the VarDCT frame.
 		{"rgb-vardct-progressive-dc.jxl", JXLHeader{Frames: 2}, false},
+		// DC frames of levels 2 and 1.
+		{"rgb-vardct-progressive-dc2.jxl", JXLHeader{Frames: 3}, false},
+		{"rgb-vardct-filters.jxl", oneVarDCT, false}, // no Gaborish, 3 EPF iterations
 		{"rgb-vardct-group-order.jxl", JXLHeader{}, true},
 		{"rgb-vardct-resampling2.jxl", oneVarDCT, false},
 		{"rgb-modular-lossy.jxl", one, false},
+		{"rgb-modular-epf.jxl", one, false},
 		{"rgb-lossless.jxl", one, false}, // intrinsic size, tone mapping
+		// A custom white point and primaries, a gamma, the perceptual intent.
+		{"rgb-lossless-custom-color.jxl", one, false},
 		{"rgb-lossless-group128.jxl", one, false},
 		{"rgb-lossless-group1024.jxl", one, false},
 		{"rgb16-lossless.jxl", one, false},
 		{"rgb-lossless-icc.jxl", JXLHeader{}, true},
 		{"gray-lossless.jxl", JXLHeader{Gray: true, Frames: 1}, false},
 		{"gray-vardct.jxl", JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}, false},
+		{"gray-xyb.jxl", JXLHeader{XYB: true, Gray: true, Frames: 1, SingleVarDCT: true}, false},
 		{"animation.jxl", JXLHeader{Frames: 3}, false},
+		{"animation-timecodes.jxl", JXLHeader{Frames: 3}, false},
 		{"layers-alpha.jxl", JXLHeader{Frames: 2}, false},   // cropped, blended, named
 		{"layers-replace.jxl", JXLHeader{Frames: 2}, false}, // cropped, replacing
 		{"extra-channels.jxl", one, false},                  // alpha, a named spot color and depth
@@ -249,6 +257,44 @@ func builtWithPreview(referenceOnly bool) []byte {
 func (w *jxlBits) align() {
 	for w.n%8 != 0 {
 		w.put(0, 1)
+	}
+}
+
+// TestReadJXLHeaderXYBColorSpace: a color encoding whose color space is
+// XYB, without xyb_encoded (the review of #181), is reported as such: the
+// channels are XYB values, not RGB.
+func TestReadJXLHeaderXYBColorSpace(t *testing.T) {
+	var w jxlBits
+	w.put(1, 1) // SizeHeader small
+	w.put(0, 5) // 8 high
+	w.put(1, 3) // ratio 1
+	w.put(0, 1) // ImageMetadata not all_default
+	w.put(0, 1) // no extra_fields
+	w.put(0, 1) // integer samples
+	w.put(0, 2) // 8 bits
+	w.put(1, 1) // modular_16_bit_buffer_sufficient
+	w.put(0, 2) // no extra channels
+	w.put(0, 1) // not xyb_encoded
+	w.put(0, 1) // ColorEncoding not all_default
+	w.put(0, 1) // no ICC profile
+	w.put(2, 2) // color space: enum selector 2, BitsOffset(4, 2)
+	w.put(0, 4) //   = 2: XYB (no white point, primaries or transfer function)
+	w.put(0, 2) // rendering intent 0: perceptual
+	w.put(0, 2) // no extensions
+	w.put(1, 1) // CustomTransformData all_default
+	w.align()
+	w.put(1, 1) // FrameHeader all_default
+	w.put(0, 1) // TOC not permuted
+	w.align()
+	w.put(0, 2) // one entry: Bits(10)
+	w.put(3, 10)
+	w.align()
+	w.put(0x5A5A5A, 24)
+	data := append([]byte{0xFF, 0x0A}, w.b...)
+	h, err := ReadJXLHeader(data)
+	want := JXLHeader{XYBColorSpace: true, Frames: 1, SingleVarDCT: true, End: len(data)}
+	if err != nil || h != want {
+		t.Errorf("got %+v, %v; want %+v", h, err, want)
 	}
 }
 
