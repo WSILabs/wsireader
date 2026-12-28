@@ -15,6 +15,15 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **The dcmjs DICOM JPEG XL sample is kept as a known mislabeled file.**
+  `formats/dicom/testdata/jxl/jxl/` is renamed `jxl-dcmjs-xyb/`. Its lossy
+  `.112` frames are coded in XYB (#181) but labeled RGB. dcmjs-commands
+  1.2.0 can't encode lossy JPEG XL without XYB, so the set can't be remade.
+  `TestJPEGXLCodedColor` now checks each JPEG XL thumbnail too.
+  `jxl-wsitools/` has the same wrong label and is to be remade.
+
 ## [0.98.0] — 2026-12-28
 
 ### Changed

@@ -28,16 +28,30 @@ frames), and a 150 × 100 thumbnail.
 | `jpeg/` | `.50` JPEG Baseline, 4:2:0 | YBR_FULL_422 | JPEG | wsitools (`jxl-dicom series`) |
 | `jxl-jpeg/` | `.111` JPEG XL JPEG Recompression | YBR_FULL_422 | container with `jbrd` | `dcmjs transcode jpeg --to jxl-jpeg` |
 | `jxl-lossless/` | `.110` JPEG XL Lossless (of the decoded JPEG pixels) | RGB | bare codestream | `dcmjs transcode jpeg --to jxl-lossless` |
-| `jxl/` | `.112` JPEG XL, lossy (distance 1) | RGB | bare codestream | `dcmjs transcode jpeg --to jxl --lossy` |
-| `jxl-wsitools/` | `.112` levels, `.50` thumbnail | RGB | bare codestream | wsitools: its JPEG XL encoder (default quality) and DICOM writer |
+| `jxl-dcmjs-xyb/` | `.112` JPEG XL, lossy (distance 1) | RGB, though the frames are XYB | bare codestream | `dcmjs transcode jpeg --to jxl --lossy` (`make.sh`'s `jxl/`, renamed) |
+| `jxl-wsitools/` | `.112` levels, `.50` thumbnail | RGB, though the frames are XYB | bare codestream | wsitools: its JPEG XL encoder (default quality) and DICOM writer |
 
 The thumbnail is in the series' transfer syntax, except in `jxl-wsitools/`:
 wsitools' DICOM writer copies only JPEG or JPEG 2000 associated images.
 
 The Photometric Interpretation of each series is what its writer chose.
-dcmjs labels `.110` and lossy `.112` RGB, not XYB. wsireader doesn't use it
-to decode JPEG XL (PS3.5 8.2.15: the stream's own characteristics control
-decoding).
+Two of the labels are wrong: the lossy `.112` frames of `jxl-dcmjs-xyb/` and
+`jxl-wsitools/` are coded in XYB (#181) but labeled RGB. A Whole Slide
+Microscopy image has no label for XYB (PS3.3 C.8.12.4.1.5 lists none), so
+such frames have to be re-encoded without XYB, not relabeled.
+
+- `jxl-dcmjs-xyb/` is kept as a known mislabeled file from a third-party
+  writer. dcmjs-commands 1.2.0 can't encode lossy JPEG XL without XYB:
+  `transcode` takes only `--lossy`, `--quality`, `--distance` and
+  `--effort`, and codec-libjxl 1.2.1 has no setting for it.
+- `jxl-wsitools/` is to be remade without XYB. `make.sh` built its own
+  JPEG XL encoder with XYB on, instead of `convert --to dicom`'s RGB coding
+  (WSILabs/wsitools#228).
+
+The other labels are right: `.111` frames are YCbCr 4:2:0, labeled
+YBR_FULL_422, and `.110` frames are RGB, labeled RGB. wsireader doesn't use
+the label to decode JPEG XL (PS3.5 8.2.15: the stream's own characteristics
+control decoding), so every series reads correctly.
 
 Checks made by `make.sh`:
 
