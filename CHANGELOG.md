@@ -15,6 +15,34 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM: `Validate` warns on a Whole Slide Microscopy frame labeled XYB**
+  (#189, for WSILabs/wsitools#230).
+  - **Why a warning:** PS3.3 C.8.12.4.1.5 doesn't list XYB as a Photometric
+    Interpretation for Whole Slide Microscopy images yet. CP 2693 ("Add XYB
+    to PhotometricInterpretation Enumeration of WholeSlideMicroscopyImage
+    Module") is in Work and would add it. The label doesn't affect decoding,
+    since a JPEG XL decoder ignores it, but readers that check the list may
+    refuse the file.
+  - **New check code:** `CheckProvisionalValue` (`provisional-value`), a
+    Warning for a value the file's specification doesn't list yet that a
+    change in progress would add.
+  - **Where it's reported:** levels at their pyramid and level; labels,
+    overviews and thumbnails at −1/−1. Instances roll up as the EDF check's
+    do.
+  - **Scope:** XYB only. Other values outside the list aren't checked.
+    Comparing the label with the coded color (an XYB-coded frame labeled
+    RGB) stays on hold while that question is unsettled.
+  - **Gates:**
+    - `ValidateFile` gives identical findings before and after on the 124
+      local DICOM series, none labeled XYB.
+    - A copy of the dcmjs sample relabeled XYB gets three warnings: both
+      levels and the thumbnail.
+    - Three mutations of the check were caught by the test.
+  - **Who sees it:** `wsitools validate`, on the XYB-coded DICOM that
+    wsitools will write with `--quality xyb=true`.
+
 ### Fixed
 
 - **SVS: GT450 scans report their scanner** (#182, from OpenScope).

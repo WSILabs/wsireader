@@ -75,6 +75,13 @@ const (
 	// one that leaves out every tile is more likely damage (#148). A
 	// Warning: the level reads as background.
 	CheckEmptyLevel CheckCode = "empty-level"
+	// CheckProvisionalValue flags a value the file's specification doesn't
+	// list yet, which a change to the specification in progress would add:
+	// e.g. a DICOM Whole Slide Microscopy image whose Photometric
+	// Interpretation is XYB. PS3.3 C.8.12.4.1.5 doesn't list XYB, and CP 2693
+	// would add it (#189). The slide reads the same; readers that check the
+	// list may refuse it. A Warning.
+	CheckProvisionalValue CheckCode = "provisional-value"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -134,6 +141,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckUnverifiedVersion:   Warning,
 	CheckCorruptData:         Error,
 	CheckEmptyLevel:          Warning,
+	CheckProvisionalValue:    Warning,
 	CheckOrphanIFD:           Info,
 }
 

@@ -25,6 +25,7 @@ type associatedImage struct {
 	icc         []byte // the instance's own ICC Profile (0028,2000); nil if none
 	mismatch    string // the Total Pixel Matrix, when it doesn't fit in the frame; reported by Validate
 	edfMissing  string // what an EDF instance lacks that says how it was made (missingEDF); reported by Validate
+	provisional string // a Photometric Interpretation not in the WSM list yet (provisionalPhotometric); reported by Validate
 }
 
 func (a *associatedImage) Type() wsireader.AssociatedType     { return a.typ }
@@ -163,6 +164,10 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		if edf != "" {
 			edf = fmt.Sprintf("%s (%s): %s", typ, a.inst.Path, edf)
 		}
+		prov := provisionalPhotometric(a.inst)
+		if prov != "" {
+			prov = fmt.Sprintf("%s (%s): %s", typ, a.inst.Path, prov)
+		}
 		out = append(out, &associatedImage{
 			typ:         typ,
 			size:        size,
@@ -174,6 +179,7 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 			icc:         a.inst.ICCProfile,
 			mismatch:    mismatch,
 			edfMissing:  edf,
+			provisional: prov,
 		})
 	}
 	return out
