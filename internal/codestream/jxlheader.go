@@ -44,13 +44,90 @@ type JXLHeader struct {
 	// End is where the last frame ends in the codestream (after the
 	// container's boxes are joined): its length, for an encoder's output.
 	End int
+
+	// XSize and YSize are the image's size, as its SizeHeader declares it
+	// (before any orientation is applied).
+	XSize, YSize uint64
+	// FrameInfo describes the first MaxJXLFrameInfo frames, in codestream
+	// order, the preview first; Frames counts them all. A caller that must
+	// see every frame checks that len(FrameInfo) == Frames.
+	FrameInfo []JXLFrame
+}
+
+// MaxJXLFrameInfo is how many frames JXLHeader.FrameInfo describes at
+// most. A frame can take as little as 2 bytes, so a list of every frame
+// would grow with the input; 256 frames take 14 KiB.
+const MaxJXLFrameInfo = 256
+
+// JXLFrameType is a frame's type (FrameType in frame_header.h).
+type JXLFrameType uint8
+
+const (
+	// JXLFrameRegular is a frame that is shown, alone or blended onto the
+	// frames before it.
+	JXLFrameRegular JXLFrameType = 0
+	// JXLFrameLF is an LF frame (kDCFrame in libjxl): the image downsampled
+	// 8^level times on each side, which the frames after it take their LF
+	// coefficients from (JXLFlagUseLFFrame).
+	JXLFrameLF JXLFrameType = 1
+	// JXLFrameReferenceOnly is a frame kept for later frames, as their
+	// patches or to blend onto, and never shown.
+	JXLFrameReferenceOnly JXLFrameType = 2
+	// JXLFrameSkipProgressive is a regular frame that a progressive
+	// decoder doesn't show before it is complete.
+	JXLFrameSkipProgressive JXLFrameType = 3
+)
+
+// Frame header flags (FrameHeader::Flags in frame_header.h).
+const (
+	JXLFlagNoise   = 1  // photon noise is added
+	JXLFlagPatches = 2  // patches are drawn from reference frames
+	JXLFlagSplines = 16 // splines are drawn
+	// JXLFlagUseLFFrame (kUseDcFrame): the LF coefficients come from an LF
+	// frame. It implies JXLFlagSkipAdaptiveLFSmoothing.
+	JXLFlagUseLFFrame = 32
+	// JXLFlagSkipAdaptiveLFSmoothing (kSkipAdaptiveDCSmoothing).
+	JXLFlagSkipAdaptiveLFSmoothing = 128
+)
+
+// JXLFrame is what one frame's header says about its type and size
+// (FrameHeader in frame_header.h, sized by FrameHeader::ToFrameDimensions
+// and FrameDimensions::Set).
+type JXLFrame struct {
+	Type JXLFrameType
+	// LFLevel is an LF frame's level, 1 to 4, and 0 for other frames.
+	LFLevel uint8
+	// Upsampling is how many image pixels a coded pixel covers on each
+	// side: 1, 2, 4 or 8.
+	Upsampling uint8
+	// Preview reports the preview frame, which comes before the others.
+	Preview bool
+	// Cropped reports a frame with its own size, or a regular or
+	// skip-progressive frame with its own origin (custom_size_or_origin).
+	Cropped bool
+	// IsLast reports the frame the header marks as the codestream's last.
+	IsLast bool
+	// X0 and Y0 are a cropped regular or skip-progressive frame's origin
+	// on the image, which may be negative; 0 for other frames.
+	X0, Y0 int32
+	// XSize and YSize are the frame's size in image pixels: its own size
+	// when cropped, the preview's for the preview, the image's divided by
+	// 8^LFLevel (rounded up) for an LF frame, otherwise the image's.
+	XSize, YSize uint64
+	// CodedXSize and CodedYSize are the size the frame is coded at, in
+	// coded pixels: XSize and YSize divided by Upsampling, rounded up.
+	CodedXSize, CodedYSize uint64
+	// Flags are the frame's flags (JXLFlagNoise, JXLFlagPatches,
+	// JXLFlagSplines, ...) as stored, unknown bits included.
+	Flags uint64
 }
 
 // ReadJXLHeader reads a JPEG XL codestream's headers, bare or in a
 // container, without decoding anything: the image header and any embedded
 // ICC profile, then each frame's header and table of contents, skipping
 // its data, through the last frame. An error after the image header
-// returns the JXLHeader's image fields (XYB, Gray, XYBColorSpace, Black).
+// returns the JXLHeader's image fields (XYB, Gray, XYBColorSpace, Black,
+// XSize, YSize).
 //
 // The fields are read as libjxl 0.12 reads them (lib/jxl/headers.cc,
 // image_metadata.cc, color_encoding_internal.cc, icc_codec.cc,
@@ -84,6 +161,7 @@ func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader,
 		return h, err
 	}
 	h.XYB, h.Gray, h.XYBColorSpace, h.Black = m.xyb, m.gray, m.xybColorSpace, m.black
+	h.XSize, h.YSize = m.xsize, m.ysize
 	if m.wantICC {
 		r.skipICC(&m, iccCheck)
 		if err := r.check("ICC profile"); err != nil {
@@ -99,10 +177,19 @@ func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader,
 		if err := r.check("frame header"); err != nil {
 			return image, err
 		}
-		if err := r.skipFrame(&m, &f, preview); err != nil {
+		x, y, xs, ys := f.size(&m, preview)
+		if err := r.skipFrame(&f, xs, ys); err != nil {
 			return image, err
 		}
 		h.Frames++
+		if len(h.FrameInfo) < MaxJXLFrameInfo {
+			h.FrameInfo = append(h.FrameInfo, JXLFrame{
+				Type: JXLFrameType(f.typ), LFLevel: uint8(f.dcLevel), Upsampling: uint8(f.upsampling),
+				Preview: preview, Cropped: f.custom, IsLast: f.isLast,
+				X0: f.x0, Y0: f.y0, XSize: x, YSize: y, CodedXSize: xs, CodedYSize: ys,
+				Flags: f.flags,
+			})
+		}
 		if f.ycbcr {
 			shift := f.chromaShift()
 			if h.YCbCrFrames > 0 && shift != h.ChromaShift {
@@ -523,9 +610,6 @@ const (
 	frameSkipProgressive = 3
 )
 
-// flagUseDCFrame is FrameHeader::kUseDcFrame (frame_header.h).
-const flagUseDCFrame = 32
-
 // jxlFrame is what a frame's header says about its color and its size.
 type jxlFrame struct {
 	typ, flags     uint64
@@ -536,8 +620,25 @@ type jxlFrame struct {
 	passes         uint64
 	dcLevel        uint64
 	custom         bool
-	xsize, ysize   uint64
+	x0, y0         int32  // a regular or skip-progressive frame's origin
+	xsize, ysize   uint64 // the custom size
 	isLast         bool
+}
+
+// size is the frame's size in image pixels and in coded pixels, as
+// FrameHeader::ToFrameDimensions and FrameDimensions::Set compute them.
+func (f *jxlFrame) size(m *jxlMeta, preview bool) (x, y, xs, ys uint64) {
+	x, y = m.xsize, m.ysize
+	if preview {
+		x, y = m.previewX, m.previewY
+	}
+	if f.custom {
+		x, y = f.xsize, f.ysize
+	}
+	if f.dcLevel != 0 {
+		x, y = divCeil(x, 1<<(3*f.dcLevel)), divCeil(y, 1<<(3*f.dcLevel))
+	}
+	return x, y, divCeil(x, f.upsampling), divCeil(y, f.upsampling)
 }
 
 // Chroma channel modes' shifts (YCbCrChromaSubsampling in frame_header.h).
@@ -578,12 +679,12 @@ func readFrameHeader(r *jxlFields, m *jxlMeta, preview bool) jxlFrame {
 	if !m.xyb {
 		f.ycbcr = r.bool()
 	}
-	if f.ycbcr && f.flags&flagUseDCFrame == 0 {
+	if f.ycbcr && f.flags&JXLFlagUseLFFrame == 0 {
 		for c := range f.channelMode {
 			f.channelMode[c] = r.read(2)
 		}
 	}
-	if f.flags&flagUseDCFrame == 0 {
+	if f.flags&JXLFlagUseLFFrame == 0 {
 		f.upsampling = r.u32(val(1), val(2), val(4), val(8))
 		for _, dimShift := range m.ecDimShift {
 			if up := r.u32(val(1), val(2), val(4), val(8)) << dimShift; up < f.upsampling || up > 8 {
@@ -617,6 +718,7 @@ func readFrameHeader(r *jxlFields, m *jxlMeta, preview bool) jxlFrame {
 			enc := [4]dist{bits(8), bitsOffset(11, 256), bitsOffset(14, 2304), bitsOffset(30, 18688)}
 			if regular {
 				x0, y0 = int32(unpackSigned(r.u32d(enc))), int32(unpackSigned(r.u32d(enc)))
+				f.x0, f.y0 = x0, y0
 			}
 			f.xsize, f.ysize = r.u32d(enc), r.u32d(enc)
 			if f.xsize == 0 || f.ysize == 0 {
@@ -770,21 +872,11 @@ func readLoopFilter(r *jxlFields, modular bool) {
 }
 
 // skipFrame reads a frame's table of contents (toc.cc) and skips its
-// sections, as libjxl's FrameDecoder::InitFrame sizes them.
-func (r *jxlFields) skipFrame(m *jxlMeta, f *jxlFrame, preview bool) error {
-	x, y := m.xsize, m.ysize
-	if preview {
-		x, y = m.previewX, m.previewY
-	}
-	if f.custom {
-		x, y = f.xsize, f.ysize
-	}
-	if f.dcLevel != 0 {
-		x, y = divCeil(x, 1<<(3*f.dcLevel)), divCeil(y, 1<<(3*f.dcLevel))
-	}
+// sections, as libjxl's FrameDecoder::InitFrame sizes them for a frame
+// coded at xs × ys (jxlFrame.size).
+func (r *jxlFields) skipFrame(f *jxlFrame, xs, ys uint64) error {
 	// FrameDimensions::Set (frame_dimensions.h).
 	mh, mv := f.maxShift()
-	xs, ys := divCeil(x, f.upsampling), divCeil(y, f.upsampling)
 	xBlocks := divCeil(xs, 8<<mh) << mh
 	yBlocks := divCeil(ys, 8<<mv) << mv
 	groupDim := uint64(128) << f.groupShift
