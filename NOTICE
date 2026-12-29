@@ -45,6 +45,8 @@ color_encoding_internal.cc, frame_header.cc, loop_filter.cc, fields.cc,
 dec_ans.cc and dec_ans.h, ans_common.cc and ans_common.h, ans_params.h,
 dec_huffman.cc, huffman_table.cc, dec_context_map.cc, inverse_mtf-inl.h,
 icc_codec.cc, icc_codec_common.cc, toc.cc, coeff_order.cc and lehmer_code.h.
+The tests of decoder/jpegxl port libjxl's UnpredictICC (icc_codec.cc and
+icc_codec_common.cc) to check the decoded ICC profile against libjxl's.
 libjxl is Copyright (c) the JPEG XL Project Authors, used under the BSD
 3-Clause License; the text is in third_party/libjxl/LICENSE (in binary
 packages, licenses/libjxl/LICENSE).

@@ -13,4 +13,5 @@ type (
 var (
 	LibjxlFrames = libjxlFrames
 	CheckHeaders = checkHeaders
+	LibjxlICC    = libjxlICC
 )

@@ -167,6 +167,24 @@ func ReadJXLHeader(data []byte) (JXLHeader, error) {
 // from check ends the walk there and is returned as it is, with the image
 // fields.
 func ReadJXLHeaderCheckICC(data []byte, check func(image JXLHeader, encSize uint64) error) (JXLHeader, error) {
+	return readJXLHeader(data, check, nil)
+}
+
+// ReadJXLHeaderICC is ReadJXLHeaderCheckICC that also appends an embedded
+// ICC profile's decoded stream to *stream: each symbol as the entropy
+// decoder reads it, enc_size bytes once the stream is read, before libjxl's
+// UnpredictICC turns them into the profile. It is for tests, which check
+// the entropy decoder against the profile libjxl decodes (#161): a
+// prefix-coded stream has no final state to check, so a wrong decoder could
+// still end where the stream does. The walk itself keeps only the bytes it
+// needs.
+func ReadJXLHeaderICC(data []byte, check func(image JXLHeader, encSize uint64) error, stream *[]byte) (JXLHeader, error) {
+	return readJXLHeader(data, check, stream)
+}
+
+// readJXLHeader is ReadJXLHeaderCheckICC, appending the ICC stream to
+// *stream when stream is not nil (ReadJXLHeaderICC).
+func readJXLHeader(data []byte, check func(image JXLHeader, encSize uint64) error, stream *[]byte) (JXLHeader, error) {
 	var h JXLHeader
 	cs, err := jxlCodestream(data, -1)
 	if err != nil {
@@ -191,7 +209,7 @@ func ReadJXLHeaderCheckICC(data []byte, check func(image JXLHeader, encSize uint
 		if check != nil {
 			iccCheck = func(encSize uint64) error { return check(image, encSize) }
 		}
-		r.skipICC(&m, iccCheck)
+		r.skipICC(&m, iccCheck, stream)
 		if err := r.check("ICC profile"); err != nil {
 			return image, err
 		}
@@ -476,8 +494,10 @@ const (
 // its entropy code, then that many byte symbols. It doesn't undo the ICC
 // prediction (UnpredictICC), so it keeps only what reading the symbols
 // needs: the two previous bytes, which pick each symbol's context, and the
-// first 20, whose sizes are checked as libjxl's CheckPreamble does.
-func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error) {
+// first 20, whose sizes are checked as libjxl's CheckPreamble does. Only
+// when tests pass stream (ReadJXLHeaderICC) is each byte also appended to
+// *stream.
+func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error, stream *[]byte) {
 	base := r.pos
 	m.iccEncSize = r.u64()
 	if r.short {
@@ -507,6 +527,9 @@ func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error) {
 		b := uint8(s.readHybridUint(r, iccContext(i, b1, b2), contextMap))
 		if i < iccPreambleSize {
 			preamble[i] = b
+		}
+		if stream != nil {
+			*stream = append(*stream, b)
 		}
 		b1, b2 = b, b1
 	}

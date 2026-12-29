@@ -95,6 +95,55 @@ done:
     JxlDecoderDestroy(dec);
     return rc;
 }
+
+typedef struct {
+    int32_t embedded; // the codestream embeds an ICC profile
+    int32_t given;    // and libjxl hands it out
+    int threw;        // what wsi_jxl_process_input caught
+} wsi_jxl_icc_info;
+
+// wsi_jxl_icc_profile reads src's headers up to the color encoding and,
+// when the codestream embeds an ICC profile, copies libjxl's decoded
+// profile (JxlDecoderGetColorAsICCProfile, the original's) into a buffer
+// it allocates, *out, which the caller frees. libjxl reports no encoded
+// profile exactly when the codestream embeds one, and hands out none for a
+// profile of an unknown or XYB color space. Returns 0 when it read the
+// headers, -1 on an error.
+static int wsi_jxl_icc_profile(const uint8_t *src, size_t len,
+                               uint8_t **out, size_t *out_len,
+                               wsi_jxl_icc_info *info) {
+    memset(info, 0, sizeof *info);
+    *out = NULL;
+    *out_len = 0;
+    JxlDecoder *dec = JxlDecoderCreate(NULL);
+    if (!dec) return -1;
+    int rc = -1;
+    if (JxlDecoderSubscribeEvents(dec, JXL_DEC_COLOR_ENCODING) != JXL_DEC_SUCCESS) goto done;
+    if (JxlDecoderSetInput(dec, src, len) != JXL_DEC_SUCCESS) goto done;
+    JxlDecoderCloseInput(dec);
+    for (;;) {
+        JxlDecoderStatus st = wsi_jxl_process_input(dec, &info->threw);
+        if (st == JXL_DEC_COLOR_ENCODING) break;
+        if (st == JXL_DEC_SUCCESS || st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT) goto done;
+    }
+    info->embedded = JxlDecoderGetColorAsEncodedProfile(dec, JXL_COLOR_PROFILE_TARGET_ORIGINAL, NULL) != JXL_DEC_SUCCESS;
+    size_t n = 0;
+    if (info->embedded && JxlDecoderGetICCProfileSize(dec, JXL_COLOR_PROFILE_TARGET_ORIGINAL, &n) == JXL_DEC_SUCCESS) {
+        *out = (uint8_t *)malloc(n ? n : 1);
+        if (!*out) goto done;
+        if (JxlDecoderGetColorAsICCProfile(dec, JXL_COLOR_PROFILE_TARGET_ORIGINAL, *out, n) != JXL_DEC_SUCCESS) {
+            free(*out);
+            *out = NULL;
+            goto done;
+        }
+        *out_len = n;
+        info->given = 1;
+    }
+    rc = 0;
+done:
+    JxlDecoderDestroy(dec);
+    return rc;
+}
 */
 import "C"
 
@@ -167,4 +216,33 @@ func libjxlFrames(src []byte) (libjxlFrameList, error) {
 		return l, errors.New("decoder/jpegxl: libjxl refused the codestream while listing frames")
 	}
 	return l, nil
+}
+
+// libjxlICC returns the ICC profile libjxl's decoder reads from src
+// (#161): embedded reports that the codestream embeds one, and icc is
+// libjxl's copy of it, the original profile (JxlDecoderGetColorAsICCProfile),
+// or nil where libjxl hands out none: for a profile of an unknown or XYB
+// color space. The ICC profile oracle compares it with what the walk in
+// internal/codestream decodes. It allocates through libjxl's default
+// allocator. Tests use it; nothing else does.
+func libjxlICC(src []byte) (icc []byte, embedded bool, err error) {
+	if len(src) == 0 {
+		return nil, false, errors.New("decoder/jpegxl: empty input")
+	}
+	var out *C.uint8_t
+	var n C.size_t
+	var info C.wsi_jxl_icc_info
+	rc := C.wsi_jxl_icc_profile((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)), &out, &n, &info)
+	runtime.KeepAlive(src)
+	if out != nil {
+		icc = C.GoBytes(unsafe.Pointer(out), C.int(n))
+		C.free(unsafe.Pointer(out))
+	}
+	if info.threw != C.WSI_JXL_THREW_NONE {
+		return nil, false, errors.New("decoder/jpegxl: libjxl threw a C++ exception while reading the ICC profile")
+	}
+	if rc != 0 {
+		return nil, false, errors.New("decoder/jpegxl: libjxl refused the codestream's headers")
+	}
+	return icc, info.embedded != 0, nil
 }
