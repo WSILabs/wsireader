@@ -83,6 +83,16 @@ One patch atlas is wider than its image (57 vs 40 px), so a rule per side is out
    returns an animation's first frame without reading the rest (found by
    FuzzJXLWalk, T9). A cut file is damaged; the user kept the refusal
    (2026-12-28). FuzzJXLWalk logs the case instead of failing it.
+7. **The independent review's two findings**, fixed here (user,
+   2026-12-28):
+   - `jxlp` boxes out of order under ftyp minor version 1 (libjxl 0.12+
+     `JXL_ENC_FRAME_SETTING_OUTPUT_MODE` 2) were refused. They are now
+     joined as libjxl's `decode.cc` joins them, for `Size`, the walk and
+     the reconstruction data.
+   - Lab and XYZ ICC profiles (color space unknown) were reported as RGB.
+     They are now `ColorUnknown`. `Decode` still returns their samples as
+     stored. Whether it should refuse them is open; no known file needs
+     it.
 
 ## Port (libjxl 0.12.0, BSD 3-Clause, as #181)
 
