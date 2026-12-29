@@ -32,6 +32,48 @@ is archived.
     wsitools HTJ2K OME-TIFF archive of CMU-2 decodes on all four levels.
   - **Nothing else changes:** of 66 local SVS files and 21 OME-TIFF
     files, only that HTJ2K archive uses a newly mapped code.
+- **libjxl's allocations outside its memory budget are bounded** (#161).
+  libjxl allocates splines, MA trees, patches and context maps outside the
+  memory manager that `Decode`'s budget (#158) goes through, and sizes them
+  by what the frame headers declare: an 8×8 file of about 100 bytes could
+  commit 546 MiB. `jpegxl.Decode` and `ReconstructJPEG` now read every
+  frame header before libjxl runs, and refuse with `ErrMemoryLimit`:
+  - a frame that draws splines. libjxl's encoder API can't write them, and
+    no local file has any;
+  - a frame of any type, the preview included, whose area is more than 4
+    times the image's. The largest measured is 1.0 on 5,377 frames of local
+    files and tiles, and 2.5 on a libjxl-made layer placed past the canvas.
+    At the limit, crafted MA trees took 21–23 bytes per image pixel and
+    channel outside the budget;
+  - an embedded ICC profile whose encoded size is more than the budget.
+    libjxl stores it through the manager, so such a file couldn't decode
+    anyway; refusing it first spares the walk up to 2^28 symbol reads.
+
+  Headers the walk can't read fail as `ErrCorruptInput`. That includes an
+  animation cut short in a later frame, whose first frame libjxl alone
+  would return. `Inspect` refuses nothing.
+  - **How:** a Go port of libjxl 0.12's entropy decoder (prefix codes, ANS,
+    context maps, LZ77) in `internal/codestream` lets the header walk
+    (#181) read past embedded ICC profiles and permuted tables of contents.
+    The walk stops at the last codestream box, as libjxl does. `NOTICE`
+    lists the ported files.
+  - **`Inspect`:** `ColorEncoding` is now known for files with an embedded
+    ICC profile or a permuted table of contents, which were `ColorUnknown`.
+  - **Cost:** under 40 µs per tile, 0.01–0.26% of a decode. Decoding time
+    stays unbounded: a crafted ICC stream on a large declared image still
+    takes the walk about 7 s.
+  - **Gates:**
+    - no false positive on 5,377 local frames, a 46-file libjxl 0.13 corpus
+      (`decoder/jpegxl/testdata/frames`, rebuilt by `mkvectors.go`), the
+      repository's other JPEG XL files and 55 DICOM frames; the walk's
+      frames match libjxl's frame events;
+    - every embedded ICC profile rebuilt from the walk's decoded stream
+      equals libjxl's, byte for byte (6 committed, 71 more made locally);
+    - each crafted file is refused for its reason, and mutations of each
+      refusal and of the entropy decoder are caught;
+    - fuzzing found nothing else: `FuzzJXLWalk` (new, the walk against
+      libjxl and libjxl's commit against the budget) 6.3 M inputs,
+      `FuzzReadJXLHeader` 9.4 M.
 
 ### Tests
 
