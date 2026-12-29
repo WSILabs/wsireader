@@ -346,11 +346,12 @@ func scaleMPP(baseMPP wsireader.MPP, baseSize, lvlSize wsireader.Size) wsireader
 }
 
 // tiffCompressionToWSIReader maps TIFF tag 259 numeric values to the
-// wsireader.Compression enum. OME pyramid levels we've seen carry only JPEG
-// (7), but associated images (label / thumbnail / overview) written by
-// wsitools' faithful path can be LZW or Deflate — so the full TIFF-family
-// codec set is mapped here, mirroring formats/generictiff (opentile-go#23). Unknown
-// codes still degrade to CompressionUnknown.
+// wsireader.Compression enum, the same set as formats/generictiff
+// (opentile-go#23). OME pyramid levels from scanners and Bio-Formats carry
+// JPEG (7); associated images written by wsitools' faithful path can be LZW
+// or Deflate, and wsitools' archives written with --allow-nonconformant
+// carry WebP (50001), JPEG XL (50002), AVIF (60001) or HTJ2K (60003) levels.
+// Unknown codes still degrade to CompressionUnknown.
 func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 	switch tiffCode {
 	case 1:
@@ -363,6 +364,14 @@ func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 		return wsireader.CompressionDeflate
 	case 33003, 33005, 34712:
 		return wsireader.CompressionJP2K
+	case 50001:
+		return wsireader.CompressionWebP
+	case 50002:
+		return wsireader.CompressionJPEGXL
+	case 60001:
+		return wsireader.CompressionAVIF
+	case 60003:
+		return wsireader.CompressionHTJ2K
 	}
 	return wsireader.CompressionUnknown
 }

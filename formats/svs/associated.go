@@ -478,9 +478,15 @@ func newStrippedAssociated(imageType wsireader.AssociatedType, p *tiff.Page, r i
 }
 
 // tiffCompressionToWSIReader maps TIFF tag 259 numeric values to the
-// wsireader.Compression enum. Unknown codes (including vendor-specific ones)
-// become CompressionUnknown so consumers can still get the raw bytes but
-// know the codec is not advertised.
+// wsireader.Compression enum, the same set as formats/generictiff. Unknown
+// codes (including vendor-specific ones) become CompressionUnknown so
+// consumers can still get the raw bytes but know the codec is not
+// advertised.
+//
+// Aperio's SVS uses JPEG, JPEG 2000 (33003, 33005), LZW and uncompressed
+// data. The other codes are wsitools' archives written with
+// --allow-nonconformant (WebP 50001, JPEG XL 50002, AVIF 60001, HTJ2K
+// 60003), which decode as they do in a generic TIFF.
 //
 // Shared by both the tiled level path (tiled.go) and the associated-image
 // path (this file) — kept in one place so adding a new code (e.g. LZW) is a
@@ -493,8 +499,18 @@ func tiffCompressionToWSIReader(tiffCode uint32) wsireader.Compression {
 		return wsireader.CompressionLZW
 	case 7:
 		return wsireader.CompressionJPEG
-	case 33003, 33005: // APERIO_JP2000_YCBC / APERIO_JP2000_RGB
+	case 8, 32946:
+		return wsireader.CompressionDeflate
+	case 33003, 33005, 34712: // APERIO_JP2000_YCBC / APERIO_JP2000_RGB / JPEG 2000
 		return wsireader.CompressionJP2K
+	case 50001:
+		return wsireader.CompressionWebP
+	case 50002:
+		return wsireader.CompressionJPEGXL
+	case 60001:
+		return wsireader.CompressionAVIF
+	case 60003:
+		return wsireader.CompressionHTJ2K
 	}
 	return wsireader.CompressionUnknown
 }

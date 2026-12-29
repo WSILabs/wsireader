@@ -538,7 +538,7 @@ func TestMetadataOfHandlesCyclicUnwrap(t *testing.T) {
 }
 
 // TestTiffCompressionToWSIReaderKnown locks in the documented mapping for
-// every TIFF compression code SVS slides actually produce. v0.1 had no
+// every TIFF compression code SVS slides and wsitools' SVS archives use. v0.1 had no
 // direct test for this — failures would only surface as wrong Compression()
 // strings on real fixtures.
 func TestTiffCompressionToWSIReaderKnown(t *testing.T) {
@@ -551,6 +551,15 @@ func TestTiffCompressionToWSIReaderKnown(t *testing.T) {
 		{7, wsireader.CompressionJPEG},
 		{33003, wsireader.CompressionJP2K}, // APERIO_JP2000_YCBC
 		{33005, wsireader.CompressionJP2K}, // APERIO_JP2000_RGB
+		// The rest of formats/generictiff's set, which wsitools writes into
+		// SVS archives with --allow-nonconformant.
+		{8, wsireader.CompressionDeflate},
+		{32946, wsireader.CompressionDeflate},
+		{34712, wsireader.CompressionJP2K},
+		{50001, wsireader.CompressionWebP},
+		{50002, wsireader.CompressionJPEGXL},
+		{60001, wsireader.CompressionAVIF},
+		{60003, wsireader.CompressionHTJ2K},
 	}
 	for _, c := range cases {
 		if got := tiffCompressionToWSIReader(c.code); got != c.want {
@@ -564,7 +573,7 @@ func TestTiffCompressionToWSIReaderKnown(t *testing.T) {
 // or silently mapping to a wrong codec. Required by the L3 limitation
 // (CompressionUnknown was previously untested).
 func TestTiffCompressionToWSIReaderUnknown(t *testing.T) {
-	for _, code := range []uint32{0, 2, 3, 4, 6, 8, 32773, 999, 65535} {
+	for _, code := range []uint32{0, 2, 3, 4, 6, 32773, 50000, 60002, 999, 65535} {
 		if got := tiffCompressionToWSIReader(code); got != wsireader.CompressionUnknown {
 			t.Errorf("code %d: got %v, want CompressionUnknown", code, got)
 		}
