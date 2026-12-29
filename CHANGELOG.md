@@ -17,7 +17,7 @@ is archived.
 
 ### Tests
 
-- **`TestOutOfMemory` no longer fails at random on Linux** (after #161).
+- **`TestOutOfMemory` no longer fails at random on Linux** (#197, after #161).
   On Linux, libjxl is built without C++ exceptions and leaks what a failed
   decode held. After the three failed spline decodes, the child's 256 MiB
   cap could be almost reached (170, 218, then 254 MiB on CI's libjxl
