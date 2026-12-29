@@ -419,6 +419,49 @@ func TestReadJXLHeaderICC(t *testing.T) {
 	}
 }
 
+// putFlatANS writes the rest of a stream's histograms after its context
+// map, for one cluster: ANS of 32 slots with literal tokens, the flat
+// histogram of 4 symbols. It returns the histogram's alias table.
+func putFlatANS(t *testing.T, w *jxlBits) []aliasEntry {
+	w.put(0, 1) // ANS
+	w.put(0, 2) // log alpha size 5
+	w.put(5, 3) // hybrid uint split at the alphabet
+	w.put(0, 1) // not simple
+	w.put(1, 1) // flat
+	putVarLen8(w, 3)
+	return aliasTable(t, flatHistogram(4, ansTabSize), 5)
+}
+
+// iccANS writes an ICC stream of the bytes given, ANS-coded, with its
+// state flipped in one bit when corrupt.
+func iccANS(t *testing.T, bytes []uint32, corrupt bool) func(*jxlBits) {
+	return func(w *jxlBits) {
+		putU64(w, uint64(len(bytes)))
+		w.put(0, 1) // no LZ77
+		w.put(1, 1) // a simple context map, 0 bits per context
+		w.put(0, 2)
+		table := putFlatANS(t, w)
+		state, chunks := ansEncode(table, 5, bytes)
+		if corrupt {
+			state ^= 1 << 19
+		}
+		putANSStream(w, state, chunks)
+	}
+}
+
+// TestReadJXLHeaderICCANS: an ANS-coded ICC stream must end in its
+// initial state.
+func TestReadJXLHeaderICCANS(t *testing.T) {
+	bytes := []uint32{3, 1, 0, 2, 2, 3, 0, 1, 1}
+	data := iccCodestream(iccANS(t, bytes, false))
+	if h, err := ReadJXLHeader(data); err != nil || h.End != len(data) {
+		t.Errorf("%+v, %v", h, err)
+	}
+	if h, err := ReadJXLHeader(iccCodestream(iccANS(t, bytes, true))); err == nil || !strings.Contains(err.Error(), "ANS state") {
+		t.Errorf("a corrupt stream: %+v, %v", h, err)
+	}
+}
+
 // TestReadJXLHeaderICCCheck: readJXLHeader's check sees an embedded ICC
 // profile's encoded size before its stream is read, and its error ends the
 // walk.
@@ -496,6 +539,46 @@ func permutedCodestream(end int, lehmer []int, symbols ...int) []byte {
 	return append([]byte{0xFF, 0x0A}, w.b...)
 }
 
+// permutedCodestreamANS is permutedCodestream with the permutation
+// ANS-coded over symbols 0 to 3, its state flipped in one bit when
+// corrupt. Whatever it decodes to passes the Lehmer checks, so only the
+// final state can refuse it.
+func permutedCodestreamANS(t *testing.T, symbols []uint32, corrupt bool) []byte {
+	var w jxlBits
+	w.put(0, 1) // SizeHeader not small: 300×264
+	w.put(0, 2)
+	w.put(263, 9)
+	w.put(0, 3)
+	w.put(0, 2)
+	w.put(299, 9)
+	w.put(1, 1) // ImageMetadata all_default: XYB
+	w.put(1, 1) // CustomTransformData all_default
+	w.align()
+	w.put(1, 1) // FrameHeader all_default
+	w.put(1, 1) // TOC permuted
+	w.put(0, 1) // no LZ77
+	w.put(1, 1) // a simple context map of 8 contexts, 0 bits each
+	w.put(0, 2)
+	table := putFlatANS(t, &w)
+	state, chunks := ansEncode(table, 5, symbols)
+	if corrupt {
+		state ^= 1 << 19
+	}
+	putANSStream(&w, state, chunks)
+	w.align()
+	for n := 1; n <= 7; n++ {
+		w.put(0, 2)
+		w.put(uint64(n), 10)
+	}
+	w.align()
+	for n := 1; n <= 7; n++ {
+		for range n {
+			w.put(0xA5, 8)
+		}
+	}
+	return append([]byte{0xFF, 0x0A}, w.b...)
+}
+
 // TestReadJXLHeaderPermutedTOC: a permuted table of contents is read past
 // its permutation, whose Lehmer codes are checked as libjxl checks them.
 func TestReadJXLHeaderPermutedTOC(t *testing.T) {
@@ -512,6 +595,8 @@ func TestReadJXLHeaderPermutedTOC(t *testing.T) {
 		{"8 of 7 moved", permutedCodestream(8, nil, 8), true},
 		{"Lehmer code 7 of 7", permutedCodestream(1, []int{7}, 1, 7), true},
 		{"Lehmer code 5 for entry 2", permutedCodestream(3, []int{0, 0, 5}, 3, 0, 5), true},
+		{"ANS-coded", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, false), false},
+		{"ANS-coded, ending in another state", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, true), true},
 	} {
 		h, err := ReadJXLHeader(x.data)
 		if x.refused {
