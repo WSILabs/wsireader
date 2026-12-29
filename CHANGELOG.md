@@ -15,6 +15,24 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **SVS and OME-TIFF read wsitools' archive codecs** (#195, for
+  WSILabs/wsitools#215). wsitools writes WebP (TIFF code 50001), JPEG XL
+  (50002), AVIF (60001) and HTJ2K (60003) levels into an SVS or OME-TIFF
+  only with `--allow-nonconformant`, as an archive to restore later. The
+  generic TIFF and COG-WSI readers decoded those levels, but the SVS and
+  OME-TIFF readers reported them as `CompressionUnknown` and couldn't
+  decode them. Both readers now map the same codes as generic TIFF: SVS
+  also gains Deflate (8, 32946) and JPEG 2000 under its registered code
+  (34712).
+  - **Measured:** every tile of wsitools' JPEG XL archives of
+    CMU-1-Small-Region (SVS and OME-TIFF) and of 239551 (SVS, three
+    levels) decodes, with the same pixels as the COG-WSI archive. A
+    wsitools HTJ2K OME-TIFF archive of CMU-2 decodes on all four levels.
+  - **Nothing else changes:** of 66 local SVS files and 21 OME-TIFF
+    files, only that HTJ2K archive uses a newly mapped code.
+
 ### Tests
 
 - **The wsitools JPEG XL DICOM sample is coded in RGB** (#181, for

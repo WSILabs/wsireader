@@ -8,6 +8,11 @@ Aperio's scanned-slide format, produced by Leica Aperio scanners (most common di
 - **Detection**: page 0 `ImageDescription` (tag 270) starts with `Aperio`.
 - **Pyramid layout**: top-level IFDs. Page 0 is the base level; subsequent tiled pages are reduced levels until a non-tiled or `NewSubfileType`-flagged page begins the associated-image trailer.
 - **Compression**: tiles can be JPEG (`Compression=7`) or JPEG 2000 (`Compression=33003` / `33005`, Aperio-specific values).
+  wsitools' archives written with `--allow-nonconformant` store levels in
+  codecs SVS doesn't define: WebP (50001), JPEG XL (50002), AVIF (60001),
+  HTJ2K (60003), or Deflate (8). The reader reads them as generic TIFF
+  does (since #195): `Level.Compression` names the codec and the tiles
+  decode where the codec is built.
 - **Metadata**: `ImageDescription` carries an Aperio software banner on line 1 followed by `|`-separated `key = value` pairs (`MPP`, `AppMag`, `Filename`, etc.).
 
 ## What's supported
