@@ -61,7 +61,7 @@ func needReconstruction(t *testing.T) {
 	}
 }
 
-// withLinkedVersion makes ReconstructJPEG see libjxl version v (in
+// withLinkedVersion makes ReconstructJPEG and Decode see libjxl version v (in
 // JxlDecoderVersion's encoding) until the test ends.
 func withLinkedVersion(t *testing.T, v uint32) {
 	saved := linkedVersion

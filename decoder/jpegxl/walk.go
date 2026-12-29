@@ -25,6 +25,12 @@ import (
 // its image, so the rule is on the area, not each side.
 const maxFrameAreaRatio = 4
 
+// minReorderVersion is the oldest libjxl that joins a container's jxlp
+// boxes by their counters, 0.12.0 (JxlDecoderVersion's encoding). Older
+// versions read them in file order, whatever the counters say (decode.cc's
+// kPartialCodestream stage in 0.11.2).
+const minReorderVersion = 12000
+
 // checkHeaders reads src's headers, every frame's included
 // (codestream.ReadJXLHeaderCheckICC), and refuses, before libjxl runs:
 //   - more extra channels than maxExtraChannels, as wsi_jxl_decode refuses
@@ -40,6 +46,11 @@ const maxFrameAreaRatio = 4
 //     (ErrMemoryLimit);
 //   - headers the walk can't read (ErrCorruptInput): libjxl reads the same
 //     headers, and would refuse them too.
+//
+// A file that passes all of them is still refused when its jxlp boxes join
+// out of file order and the linked libjxl is older than minReorderVersion
+// (ErrCodecUnavailable): that libjxl reads the boxes in file order, a
+// different codestream from the one the walk checked.
 func checkHeaders(src []byte) error {
 	h, err := codestream.ReadJXLHeaderCheckICC(src, func(image codestream.JXLHeader, encSize uint64) error {
 		if err := checkExtraChannels(image.ExtraChannels); err != nil {
@@ -72,6 +83,10 @@ func checkHeaders(src []byte) error {
 	if f := h.LargestFrame; image <= math.MaxUint64/maxFrameAreaRatio && h.LargestFrameArea > maxFrameAreaRatio*image {
 		return fmt.Errorf("decoder/jpegxl: frame %d, %s, is %d×%d, more than %d times the area of the %d×%d image; libjxl sizes some of what it allocates outside its memory budget by a frame's area (#161): %w",
 			h.LargestFrameIndex, frameName(f), f.XSize, f.YSize, maxFrameAreaRatio, h.XSize, h.YSize, decoder.ErrMemoryLimit)
+	}
+	if v := linkedVersion(); v < minReorderVersion && codestream.JXLOutOfOrder(src) {
+		return fmt.Errorf("decoder/jpegxl: the container's jxlp boxes come out of order, which libjxl 0.12 and later reorder; this build links libjxl %s, which reads them in file order: %w",
+			versionString(v), decoder.ErrCodecUnavailable)
 	}
 	return nil
 }

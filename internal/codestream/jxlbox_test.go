@@ -329,6 +329,33 @@ func TestJXLCodestreamJoin(t *testing.T) {
 	}
 }
 
+// TestJXLOutOfOrder: JXLOutOfOrder reports a container whose jxlp boxes
+// join in another order than the file's, refused or not, and nothing else.
+func TestJXLOutOfOrder(t *testing.T) {
+	v0 := box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))
+	v1 := box("ftyp", []byte("jxl \x00\x00\x00\x01jxl "))
+	p := func(counter uint32, data string) []byte { return jxlpBox(counter, false, data) }
+	last := func(counter uint32, data string) []byte { return jxlpBox(counter, true, data) }
+	for name, tc := range map[string]struct {
+		src  []byte
+		want bool
+	}{
+		"a bare codestream":   {[]byte{0xFF, 0x0A, 0, 0}, false},
+		"jxlc":                {boxesOf(v1, box("jxlc", []byte("abc"))), false},
+		"in order":            {boxesOf(v1, p(0, "a"), p(1, "b"), last(2, "c")), false},
+		"reordered":           {boxesOf(v1, p(0, "a"), last(2, "c"), p(1, "b")), true},
+		"the last box first":  {boxesOf(v1, last(1, "b"), p(0, "a")), true},
+		"reordered, v0":       {boxesOf(v0, p(0, "a"), last(2, "c"), p(1, "b")), false}, // refused, nothing held
+		"held, then refused":  {boxesOf(v1, p(0, "a"), p(2, "c"), last(1, "b")), true},
+		"a box missing":       {boxesOf(v1, p(0, "a"), last(2, "c")), true},
+		"in order, then more": {boxesOf(v1, p(0, "a"), last(1, "b"), p(5, "f")), false},
+	} {
+		if got := JXLOutOfOrder(tc.src); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 // TestJXLCodestreamHeldLimit: libjxl holds at most 2^20 boxes for their
 // turn (kNumBuffersLimit), and so does the join: 2^20 held boxes before
 // box 0 join, one more is refused.

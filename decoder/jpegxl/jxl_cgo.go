@@ -581,6 +581,11 @@ func decodeBudget(srcLen int, xsize, ysize uint64, extra int) uint64 {
 //     stream is read: libjxl stores it through the manager. Headers Decode
 //     can't read fail with ErrCorruptInput.
 //
+// A container whose jxlp boxes come out of order (ftyp minor version 1)
+// fails with ErrCodecUnavailable when the linked libjxl is older than
+// 0.12: it reads them in file order, not the order the headers were read
+// in.
+//
 // When an allocation fails, inside the budget or outside it, Decode fails
 // with ErrMemoryLimit; libjxl's std::bad_alloc doesn't reach the caller.
 // Where libjxl is built without C++ exceptions (Linux and macOS, by its

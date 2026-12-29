@@ -48,6 +48,22 @@ type jxlFile struct {
 // extra channels, and layers of 4096² and 2048² on an 8×8 image.
 var overBudget = map[string]bool{"ec5.jxl": true, "layer4096.jxl": true, "layer2048-ec4.jxl": true}
 
+// needsLibjxl are committed files an older libjxl than the one named
+// (JxlDecoderVersion's encoding) can't list or decode. On such a build the
+// gate checks the walk alone:
+//   - jxlp boxes out of order, which libjxl joins by counter from 0.12;
+//   - a 4:2:0 JPEG recompressed with adaptive LF smoothing on, which libjxl
+//     refuses before 0.13 (#167).
+var needsLibjxl = map[string]uint32{
+	"jxlp-out-of-order.jxl":     12000,
+	"jxlp-out-of-order-icc.jxl": 12000,
+	"philips-cjxl013-lfs1.jxl":  13000,
+}
+
+// errOlderLibjxl stands for libjxl's frame list on a file in needsLibjxl
+// that this build's libjxl is too old for: not compared.
+var errOlderLibjxl = errors.New("this build's libjxl is too old")
+
 // frameKind names a frame's kind in the measurement.
 func frameKind(f codestream.JXLFrame) string {
 	switch {
@@ -228,11 +244,16 @@ func checkJXL(t *testing.T, f jxlFile, stats *frameStats) (codestream.JXLHeader,
 		t.Errorf("%s: "+format, append([]any{name}, args...)...)
 		ok = false
 	}
-	if libErr != nil {
-		fail("the walk reads it, libjxl doesn't list its frames: %v", libErr)
-	}
-	if decErr != nil {
-		fail("the walk reads it, libjxl doesn't decode it: %v", decErr)
+	if need := needsLibjxl[filepath.Base(f.name)]; need > jpegxl.LinkedVersion() {
+		t.Logf("%s: needs libjxl %d.%d, newer than this build's; libjxl: list %v, decode %v", name, need/1000000, need/1000%1000, libErr, decErr)
+		libErr, decErr = errOlderLibjxl, nil
+	} else {
+		if libErr != nil {
+			fail("the walk reads it, libjxl doesn't list its frames: %v", libErr)
+		}
+		if decErr != nil {
+			fail("the walk reads it, libjxl doesn't decode it: %v", decErr)
+		}
 	}
 	if ends := codestreamEnds(f.data); !slices.Contains(ends, h.End) {
 		fail("the walk ends at %d, the codestream at %v", h.End, ends)

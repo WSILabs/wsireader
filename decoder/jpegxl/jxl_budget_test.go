@@ -168,7 +168,10 @@ func TestSizeCheckedAtBasicInfo(t *testing.T) {
 // as libjxl 0.12 and later join them, and the two boxes of the codestream
 // decode in either order; but a box held past the last one is refused,
 // where libjxl decodes the codestream without it (the log shows what this
-// build's libjxl does on its own).
+// build's libjxl does on its own). Under a libjxl older than 0.12, which
+// reads jxlp boxes in file order, the reordered container is refused
+// before libjxl runs; it is checked on this build's libjxl and as if 0.11.2
+// were linked.
 func TestHeaderRefused(t *testing.T) {
 	cs := readVector(t, filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "64x40.jxl"))
 	box := func(typ string, payload []byte) []byte {
@@ -191,22 +194,36 @@ func TestHeaderRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, b := range map[string][]byte{
-		"in order":  container(jxlp(0, cs[:half]), jxlp(1|1<<31, cs[half:])),
-		"reordered": container(jxlp(1|1<<31, cs[half:]), jxlp(0, cs[:half])),
-	} {
-		img, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
-		if err != nil || !bytes.Equal(img.Pix, want.Pix) {
-			t.Errorf("%s: %v; want the bare codestream's pixels", name, err)
+	b := container(jxlp(0, cs[:half]), jxlp(2, []byte("past the end")), jxlp(1|1<<31, cs[half:]))
+	check := func(t *testing.T) {
+		reorders := linkedVersion() >= minReorderVersion
+		for name, b := range map[string][]byte{
+			"in order":  container(jxlp(0, cs[:half]), jxlp(1|1<<31, cs[half:])),
+			"reordered": container(jxlp(1|1<<31, cs[half:]), jxlp(0, cs[:half])),
+		} {
+			img, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+			if name == "reordered" && !reorders {
+				if !errors.Is(err, decoder.ErrCodecUnavailable) || !strings.Contains(err.Error(), "file order") {
+					t.Errorf("%s, libjxl %s: err = %v, want ErrCodecUnavailable: it reads the boxes in file order", name, libjxlVersion(), err)
+				}
+				continue
+			}
+			if err != nil || !bytes.Equal(img.Pix, want.Pix) {
+				t.Errorf("%s: %v; want the bare codestream's pixels", name, err)
+			}
+		}
+		_, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+		if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "after the last") {
+			t.Errorf("a box held past the last: err = %v, want ErrCorruptInput from the headers", err)
 		}
 	}
-	b := container(jxlp(0, cs[:half]), jxlp(2, []byte("past the end")), jxlp(1|1<<31, cs[half:]))
-	_, err = (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
-	if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "after the last") {
-		t.Errorf("a box held past the last: err = %v, want ErrCorruptInput from the headers", err)
-	}
+	t.Run("linked", check)
+	t.Run("as libjxl 0.11.2", func(t *testing.T) {
+		withLinkedVersion(t, 11002)
+		check(t)
+	})
 	_, _, err = decode(b, decoder.RGB8, nil, 64, 40, 0)
-	t.Logf("a box held past the last, libjxl alone: %v", err)
+	t.Logf("a box held past the last, libjxl %s alone: %v", libjxlVersion(), err)
 }
 
 // TestOutOfOrderBoxes: the two files libjxl 0.13's encoder wrote with
@@ -216,7 +233,9 @@ func TestHeaderRefused(t *testing.T) {
 // libjxl alone decodes them. Their boxes in any order decode the same, as
 // libjxl joins them by counter. The walk refuses them as libjxl alone
 // does under ftyp minor version 0, with a box repeated and with one
-// missing.
+// missing. A libjxl older than 0.12 reads the boxes in file order, so
+// there, and as if 0.11.2 were linked, Decode refuses the files before
+// libjxl runs, and the rest isn't checked.
 func TestOutOfOrderBoxes(t *testing.T) {
 	rng := rand.New(rand.NewPCG(161, 2))
 	for _, c := range []struct {
@@ -230,6 +249,20 @@ func TestOutOfOrderBoxes(t *testing.T) {
 		ci, err := (&factory{}).Inspect(src)
 		if err != nil || ci.ColorEncoding != decoder.ColorRGB || ci.ChromaSubsampling != decoder.Subsampling444 || !ci.Boxed {
 			t.Errorf("%s: Inspect %+v, %v; want RGB 4:4:4, boxed", c.name, ci, err)
+		}
+		refused := func(t *testing.T) {
+			_, err := (&cgoDecoder{}).Decode(src, decoder.DecodeOptions{})
+			if !errors.Is(err, decoder.ErrCodecUnavailable) || !strings.Contains(err.Error(), "file order") {
+				t.Errorf("%s, libjxl %s: Decode: %v; want ErrCodecUnavailable: it reads the boxes in file order", c.name, libjxlVersion(), err)
+			}
+		}
+		t.Run(c.name+" as libjxl 0.11.2", func(t *testing.T) {
+			withLinkedVersion(t, 11002)
+			refused(t)
+		})
+		if linkedVersion() < minReorderVersion {
+			refused(t)
+			continue
 		}
 		img, err := (&cgoDecoder{}).Decode(src, decoder.DecodeOptions{})
 		if err != nil {

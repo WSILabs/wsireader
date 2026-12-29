@@ -247,6 +247,7 @@ type jxlpJoin struct {
 	next    uint32   // the counter whose turn it is
 	held    []uint64 // boxes held for their turn: a min-heap of counter<<33 | the box's offset
 	done    bool     // the box flagged last has joined
+	early   bool     // a box was held: the join isn't in file order
 }
 
 // ftyp reads the ftyp box's payload, when it is the second box: the major
@@ -341,6 +342,7 @@ func (j *jxlpJoin) hold(n uint32, off int, whole bool) error {
 	if j.held == nil {
 		j.held = make([]uint64, 0, min(j.countJXLP(off), maxHeldJXLP))
 	}
+	j.early = true
 	h := append(j.held, uint64(n)<<33|uint64(off))
 	for i := len(h) - 1; i > 0; {
 		p := (i - 1) / 2
@@ -405,6 +407,27 @@ func (j *jxlpJoin) countJXLP(off int) int {
 func jxlParts(data []byte, held *[]uint64, part func([]byte) bool) error {
 	j := jxlpJoin{data: data, held: (*held)[:0]}
 	defer func() { *held = j.held[:0] }()
+	return j.parts(part)
+}
+
+// JXLOutOfOrder reports whether data is a container whose jxlp boxes join
+// in another order than the file's: a box came before its turn and was
+// held (jxlpJoin). libjxl 0.11 and older read jxlp boxes in file order
+// whatever their counters, so they would decode another codestream than
+// the one read here. For a container the join refuses, it reports whether
+// a box was held before the refusal.
+func JXLOutOfOrder(data []byte) bool {
+	if !bytes.HasPrefix(data, jxlContainer) {
+		return false
+	}
+	j := jxlpJoin{data: data}
+	_ = j.parts(func([]byte) bool { return true })
+	return j.early
+}
+
+// parts is jxlParts on the join's data.
+func (j *jxlpJoin) parts(part func([]byte) bool) error {
+	data := j.data
 	for off, box := 0, 0; len(data)-off >= 8; box++ {
 		typ, start, end, whole, err := jxlBoxAt(data, off)
 		if err != nil {

@@ -16,6 +16,9 @@ var (
 	LibjxlICC    = libjxlICC
 )
 
+// LinkedVersion is the linked libjxl's JxlDecoderVersion.
+func LinkedVersion() uint32 { return linkedVersion() }
+
 // UnwalkedUse is what libjxl alone committed decoding a codestream, or
 // rebuilding its JPEG, for TestJXLCommitOutsideBudget (runLibjxl).
 type UnwalkedUse struct {

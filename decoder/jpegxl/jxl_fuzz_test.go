@@ -309,6 +309,12 @@ func checkWalk(t *testing.T, data []byte, measure bool) {
 		if fuzzTrace {
 			t.Logf("refused before libjxl: %v", walkErr)
 		}
+	case errors.Is(walkErr, decoder.ErrCodecUnavailable):
+		// jxlp boxes out of file order, which a libjxl older than 0.12
+		// reads in file order.
+		if linkedVersion() >= minReorderVersion || !codestream.JXLOutOfOrder(data) {
+			t.Fatalf("refused as beyond libjxl %s, boxes out of order %v: %v", libjxlVersion(), codestream.JXLOutOfOrder(data), walkErr)
+		}
 	default:
 		t.Fatalf("the walk fails with an error of no known kind: %v", walkErr)
 	}
