@@ -55,8 +55,8 @@ type JXLHeader struct {
 }
 
 // MaxJXLFrameInfo is how many frames JXLHeader.FrameInfo describes at
-// most. A frame can take as little as 2 bytes, so a list of every frame
-// would grow with the input; 256 frames take 14 KiB.
+// most. A frame can take a few bytes, so a list of every frame would grow
+// with the input; 256 frames take 14 KiB.
 const MaxJXLFrameInfo = 256
 
 // JXLFrameType is a frame's type (FrameType in frame_header.h).

@@ -34,8 +34,8 @@ typedef struct {
   int opt_id[16], opt_val[16];
 } spec;
 
-// glyph is bit (x, y) of a 5 × 7 glyph g, from a fixed hash: dense enough
-// to read as a letter, different for each g.
+// glyph is bit (x, y) of a 5 × 7 glyph g, from a fixed hash: about half
+// the bits set, different for each g.
 static int glyph(int g, int x, int y) {
   uint32_t v = (uint32_t)(g * 7 + y) * 2654435761u;
   v ^= v >> 13;

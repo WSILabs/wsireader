@@ -415,9 +415,10 @@ func slideJXL(path string, perLevel int, visit func(name string, data []byte)) (
 
 // tiffJXL reads every tile and strip of every TIFF directory, SubIFDs
 // included, whose compression is JPEG XL (50002), at most perPage evenly
-// spaced of each when perPage > 0: the wsitools archives' SVS and OME-TIFF
-// levels, which this branch's SVS and OME-TIFF readers don't map. It
-// returns how many it read and how many the directories store.
+// spaced of each when perPage > 0: for TIFF files whose JPEG XL levels
+// wsireader doesn't report, such as wsitools' SVS and OME-TIFF archives
+// before #195. It returns how many it read and how many the directories
+// store.
 func tiffJXL(path string, perPage int, visit func(name string, data []byte)) (read, stored int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -564,11 +565,11 @@ func TestJXLFrameGate(t *testing.T) {
 // TestJXLFrameGateLocal runs the gate on local files as well, when
 // WSIREADER_JXL_LOCAL lists folders to search (separated as PATH is): each
 // *.jxl file, the JPEG XL tiles and associated images of each slide
-// wsireader opens with a JPEG XL level (generic TIFF, COG-WSI, DICOM; no
-// other reader maps JPEG XL), and the JPEG XL directories of TIFF files
-// wsireader doesn't read as JPEG XL (SVS and OME-TIFF archives). A level or
-// directory of more than WSIREADER_JXL_LOCAL_MAX tiles (default 4000) is
-// sampled. Nothing found is copied anywhere.
+// wsireader opens with a JPEG XL level (generic TIFF and COG-WSI, DICOM;
+// SVS and OME-TIFF since #195; other readers have no JPEG XL), and the
+// JPEG XL directories of TIFF files wsireader doesn't read as JPEG XL. A
+// level or directory of more than WSIREADER_JXL_LOCAL_MAX tiles (default
+// 4000) is sampled. Nothing found is copied anywhere.
 func TestJXLFrameGateLocal(t *testing.T) {
 	env := os.Getenv("WSIREADER_JXL_LOCAL")
 	if env == "" {
@@ -614,8 +615,8 @@ func walkLocal(t *testing.T, root string, perLevel int, visit func(string, []byt
 			return nil // unreadable: skipped
 		}
 		if d.IsDir() {
-			if strings.HasSuffix(d.Name(), "_files") || d.Name() == ".git" {
-				return filepath.SkipDir // DZI tiles
+			if path != root && (isDZITiles(path) || d.Name() == ".git") {
+				return filepath.SkipDir
 			}
 			if isDICOMDir(path) {
 				if r, err := slideJXL(path, perLevel, visit); err == nil && r.levels+r.associated > 0 {
@@ -650,6 +651,17 @@ func walkLocal(t *testing.T, root string, perLevel int, visit func(string, []byt
 		return nil
 	})
 	t.Logf("%s: %d .jxl files, %d slides with JPEG XL levels, %d TIFF files read by directory", root, jxls, slides, tiffs)
+}
+
+// isDZITiles reports a Deep Zoom image's tile folder, name_files beside
+// name.dzi: JPEG or PNG tiles.
+func isDZITiles(dir string) bool {
+	base, ok := strings.CutSuffix(dir, "_files")
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(base + ".dzi")
+	return err == nil
 }
 
 // isDICOMDir reports a folder holding DICOM files: a *.dcm file, or a file
