@@ -19,7 +19,9 @@ import (
 //     by Plane Position (Slide), a 32×16 level and an uncompressed overview;
 //   - jxl: a 128×80 level in 64×40 JPEG XL frames (.112), a 64×40 level and
 //     a JPEG XL thumbnail, every frame internal/codestream's flat 64×40
-//     test file (#155).
+//     test file (#155);
+//   - jxl-xyb: the jxl series labeled XYB, which Validate warns about
+//     (#189).
 //
 // All values are invented.
 func TestFuzzSeeds(t *testing.T) {
@@ -80,6 +82,14 @@ func TestFuzzSeeds(t *testing.T) {
 				photometric: "RGB", dimOrg: "TILED_FULL", frames: jxlFrames(1)}),
 			seedInstance(seedSpec{ts: jxlTS, kind: "THUMBNAIL", sop: "1.7.3", total: [2]int{64, 40}, tile: [2]int{64, 40},
 				photometric: "RGB", frames: jxlFrames(1)}),
+		}},
+		{"jxl-xyb", [3][]byte{
+			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.6.1", total: [2]int{128, 80}, tile: [2]int{64, 40},
+				photometric: "XYB", dimOrg: "TILED_FULL", frames: jxlFrames(4)}),
+			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.6.2", total: [2]int{64, 40}, tile: [2]int{64, 40},
+				photometric: "XYB", dimOrg: "TILED_FULL", frames: jxlFrames(1)}),
+			seedInstance(seedSpec{ts: jxlTS, kind: "THUMBNAIL", sop: "1.6.3", total: [2]int{64, 40}, tile: [2]int{64, 40},
+				photometric: "XYB", frames: jxlFrames(1)}),
 		}},
 	} {
 		for i, b := range s.files {
