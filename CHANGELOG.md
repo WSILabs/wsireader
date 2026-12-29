@@ -70,6 +70,10 @@ is archived.
     - Two layouts that no writer is known to make are refused although
       libjxl can decode them: a box numbered after the one flagged last, and
       a box missing after the codestream's last frame.
+    - **libjxl 0.11** reads the boxes in file order whatever their counters,
+      a different codestream from the one the walk checks. With it linked
+      (Ubuntu 26.04's), `Decode` refuses a file whose boxes come out of
+      order with `ErrCodecUnavailable`, as it refused them before.
   - **`Inspect`:** `ColorEncoding` is now known for files with an embedded
     ICC profile or a permuted table of contents, which were `ColorUnknown`.
     - **Lab and XYZ profiles:** JPEG XL records these as an unknown color
