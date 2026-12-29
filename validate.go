@@ -82,6 +82,12 @@ const (
 	// would add it (#189). The slide reads the same; readers that check the
 	// list may refuse it. A Warning.
 	CheckProvisionalValue CheckCode = "provisional-value"
+	// CheckNonstandardCompression flags a level stored in a codec its
+	// format doesn't define: e.g. an SVS level in JPEG XL (TIFF compression
+	// 50002), which wsitools writes into archives only with
+	// --allow-nonconformant (#198). The slide reads correctly in wsireader;
+	// OpenSlide and Bio-Formats refuse it. A Warning.
+	CheckNonstandardCompression CheckCode = "nonstandard-compression"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -131,18 +137,19 @@ func (r *Report) Worst() Severity {
 // codeSeverity is the canonical severity for each CheckCode. Defining it once
 // keeps severity assignment in a single place; readers/engine never pass it.
 var codeSeverity = map[CheckCode]Severity{
-	CheckUnopenable:          Error,
-	CheckOffsetsOutOfBounds:  Error,
-	CheckTileGridMismatch:    Error,
-	CheckNonConformantFormat: Error,
-	CheckInconsistentPyramid: Warning,
-	CheckMissingMetadata:     Warning,
-	CheckUnverifiedIndex:     Warning,
-	CheckUnverifiedVersion:   Warning,
-	CheckCorruptData:         Error,
-	CheckEmptyLevel:          Warning,
-	CheckProvisionalValue:    Warning,
-	CheckOrphanIFD:           Info,
+	CheckUnopenable:             Error,
+	CheckOffsetsOutOfBounds:     Error,
+	CheckTileGridMismatch:       Error,
+	CheckNonConformantFormat:    Error,
+	CheckInconsistentPyramid:    Warning,
+	CheckMissingMetadata:        Warning,
+	CheckUnverifiedIndex:        Warning,
+	CheckUnverifiedVersion:      Warning,
+	CheckCorruptData:            Error,
+	CheckEmptyLevel:             Warning,
+	CheckProvisionalValue:       Warning,
+	CheckNonstandardCompression: Warning,
+	CheckOrphanIFD:              Info,
 }
 
 // ValidationProbe is the collector handed to a reader's Validate hook. Readers

@@ -13,6 +13,9 @@ Aperio's scanned-slide format, produced by Leica Aperio scanners (most common di
   HTJ2K (60003), or Deflate (8). The reader reads them as generic TIFF
   does (since #195): `Level.Compression` names the codec and the tiles
   decode where the codec is built.
+  `Validate` warns (`nonstandard-compression`) on each level in WebP,
+  JPEG XL, AVIF or HTJ2K, which OpenSlide and Bio-Formats refuse; Deflate,
+  which both read, isn't flagged (#198).
 - **Metadata**: `ImageDescription` carries an Aperio software banner on line 1 followed by `|`-separated `key = value` pairs (`MPP`, `AppMag`, `Filename`, etc.).
 
 ## What's supported

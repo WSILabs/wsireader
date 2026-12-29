@@ -29,18 +29,37 @@ func JXLTile(t *testing.T) []byte {
 // Tags is a 512×256 RGB level of 256×256 tiles compressed with
 // TIFF code comp, with desc as its ImageDescription.
 func Tags(comp uint32, desc string) []testutil.TIFFTag {
-	return []testutil.TIFFTag{
-		{Num: 256, Type: 3, Vals: []uint32{512}},
-		{Num: 257, Type: 3, Vals: []uint32{256}},
+	return LevelTags(512, 256, comp, desc)
+}
+
+// LevelTags is a w×h RGB level of 256×256 tiles compressed with TIFF code
+// comp, with desc as its ImageDescription (none when desc is empty).
+func LevelTags(w, h int, comp uint32, desc string) []testutil.TIFFTag {
+	tags := []testutil.TIFFTag{
+		{Num: 256, Type: 3, Vals: []uint32{uint32(w)}},
+		{Num: 257, Type: 3, Vals: []uint32{uint32(h)}},
 		{Num: 258, Type: 3, Vals: []uint32{8, 8, 8}},
 		{Num: 259, Type: 3, Vals: []uint32{comp}},
 		{Num: 262, Type: 3, Vals: []uint32{2}},
-		{Num: 270, Type: 2, Str: desc},
 		{Num: 277, Type: 3, Vals: []uint32{3}},
 		{Num: 284, Type: 3, Vals: []uint32{1}},
 		{Num: 322, Type: 3, Vals: []uint32{256}},
 		{Num: 323, Type: 3, Vals: []uint32{256}},
 	}
+	if desc != "" {
+		tags = append(tags, testutil.TIFFTag{Num: 270, Type: 2, Str: desc})
+	}
+	return tags
+}
+
+// Level is a directory for testutil.BuildTIFF: a level as LevelTags
+// describes it, each of its 256×256 tiles a copy of tile.
+func Level(w, h int, comp uint32, desc string, tile []byte) testutil.TIFFDir {
+	tiles := make([][]byte, ((w+255)/256)*((h+255)/256))
+	for i := range tiles {
+		tiles[i] = tile
+	}
+	return testutil.TIFFDir{Tags: LevelTags(w, h, comp, desc), Data: tiles}
 }
 
 // CheckJXLLevel checks level 0 of a slide built from Tags

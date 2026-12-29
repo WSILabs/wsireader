@@ -35,7 +35,11 @@ func TestFuzzSeeds(t *testing.T) {
 	testutil.WriteFuzzSeed(t, "cogwsi-bigtiff.tiff", buildCOGWSISeed(t, true))
 }
 
-func buildCOGWSISeed(t *testing.T, big bool) []byte {
+func buildCOGWSISeed(t *testing.T, big bool) []byte { return buildCOGWSI(t, big, 7) }
+
+// buildCOGWSI is buildCOGWSISeed's file with its levels' TIFF Compression
+// set to comp; their tiles stay JPEG.
+func buildCOGWSI(t *testing.T, big bool, comp uint64) []byte {
 	order := "ROW_MAJOR"
 	if big {
 		order = "COLUMN_MAJOR"
@@ -94,6 +98,11 @@ func buildCOGWSISeed(t *testing.T, big bool) []byte {
 				cogTag{num: 65085, typ: 12, f64: []float64{0.4990}},
 				cogTag{num: 65086, typ: 12, f64: []float64{0.4991}},
 				cogTag{num: 65087, typ: 12, f64: []float64{20}})
+		}
+		for k := range tags {
+			if tags[k].num == 259 {
+				tags[k].vals = []uint64{comp}
+			}
 		}
 		ifds = append(ifds, cogIFD{tags: tags, tiled: true, data: tiles, stored: stored})
 	}

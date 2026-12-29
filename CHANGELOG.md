@@ -15,6 +15,42 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **`Validate` warns on SVS and OME-TIFF levels in codecs those formats
+  don't define** (#198, for WSILabs/wsitools).
+  - **Why:** since #195 the SVS and OME-TIFF readers decode levels stored
+    as WebP (TIFF compression 50001), JPEG XL (50002), AVIF (60001) or
+    HTJ2K (60003), which wsitools writes into archives only with
+    `--allow-nonconformant`. Other readers refuse such files, but
+    `Validate` reported nothing.
+  - **New check code:** `CheckNonstandardCompression`
+    (`nonstandard-compression`), always a Warning, since wsireader reads
+    the slide. One finding per level, at its pyramid and level; a
+    pyramid's planes share it, its `Count` the number of planes.
+  - **Measured** (black-box, on files made from CMU-1-Small-Region):
+
+    | Level 0 compression | OpenSlide 4.0.1 | Bio-Formats 9.0.0 |
+    |---|---|---|
+    | JPEG (control) | reads | reads |
+    | Deflate (8), SVS | reads | reads |
+    | JPEG 2000 under 34712, SVS | refuses | reads |
+    | 50001, 50002, 60001, 60003 (SVS; 50002 also OME-TIFF) | refuses at open ("Unsupported TIFF compression: N") | refuses ("Unable to find TiffCompression with code: N") |
+
+  - **Not flagged:** Deflate (8, 32946), which both read (measured with 8);
+    JPEG 2000 under 34712 in SVS, which Bio-Formats reads and no known
+    writer uses. Generic TIFF and COG-WSI define no codec list, and these
+    archives keep their associated images in the original codecs, so neither
+    is checked.
+  - **Gate:** `ValidateFile` over the 91 local SVS and OME-TIFF files (73
+    and 18) gives the same findings before and after, plus 13 new
+    warnings, all on the 8 files that use one of the four codes: wsitools'
+    JPEG XL archives of CMU-1-Small-Region (SVS and OME-TIFF) and 239551,
+    its HTJ2K OME-TIFF archive of CMU-2, and four test conversions
+    (WebP, AVIF and HTJ2K SVS, JPEG XL OME-TIFF). The Deflate and 34712
+    conversions get none. Over every local TIFF (130 files, COG-WSI and
+    generic TIFF archives included) nothing else changed.
+
 ### Tests
 
 - **`TestOutOfMemory` no longer fails at random on Linux** (#197, after #161).
