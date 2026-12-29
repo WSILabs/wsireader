@@ -167,20 +167,24 @@ func aspectWidth(ratio, ysize uint64) uint64 {
 }
 
 // jxlCodestream returns the codestream data holds: data itself when it
-// isn't a container, else the payload of its jxlc box, or of its jxlp
-// boxes joined (each after its 4-byte index). With limit ≥ 0, jxlp
-// payloads are joined only up to limit bytes: 64 covers any SizeHeader.
+// isn't a container, else the payload of its jxlc box, or of its jxlp boxes
+// joined as libjxl joins them (jxlParts, jxlpJoin): in counter order,
+// those that come early held for their turn when the ftyp box's minor
+// version is 1, as libjxl 0.12 and later read them. Read in file order,
+// such a container would check another SizeHeader than the one libjxl
+// decodes (#155 review: a 64×40 decoy before a 4096×4096 codestream).
+// With limit ≥ 0, jxlp payloads are joined only up to limit bytes: 64
+// covers any SizeHeader.
 //
-// The jxlp boxes must come in index order (0, 1, 2, ..., the last with the
-// top bit set), and a jxlc box can't follow them. libjxl 0.12 joins jxlp
-// boxes by index when the ftyp minor version is 1, and takes a jxlc after
-// an unfinished jxlp as the rest of the codestream, so reading such a
-// container in file order would check a different SizeHeader from the one
-// libjxl decodes (#155 review: a 64×40 decoy before a 4096×4096
-// codestream). No writer is known to produce either, so both are refused.
-// The boxes after the last jxlp box aren't read: the codestream is
-// complete, and libjxl decodes it without them (TestJPEGDigest in
-// decoder/jpegxl: a damaged box after it).
+// The boxes after the codestream's last jxlp box aren't read: the
+// codestream is complete, and libjxl decodes it without them
+// (TestJPEGDigest in decoder/jpegxl: a damaged box after it).
+//
+// A codestream in one box is returned in place; one in several is copied
+// once, at its size, after a first pass measures it. The join holds 8
+// bytes for each jxlp box left in the data when one comes early, so the
+// two take at most the input's size (each box has 12 bytes of header and
+// index), before the allocator rounds them up.
 func jxlCodestream(data []byte, limit int) ([]byte, error) {
 	if !bytes.HasPrefix(data, jxlContainer) {
 		return data, nil
@@ -189,53 +193,31 @@ func jxlCodestream(data []byte, limit int) ([]byte, error) {
 	if limit < 0 {
 		enough = len(data)
 	}
-	var parts []byte
-	next := uint32(0) // the next jxlp index
-	for p := data; len(p) >= 8; {
-		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
-		switch size {
-		case 0: // the box runs to the end
-			size = uint64(len(p))
-		case 1: // a 64-bit size follows the type
-			if len(p) < 16 {
-				return nil, fmt.Errorf("JPEG XL box header truncated")
-			}
-			size, hdr = binary.BigEndian.Uint64(p[8:]), 16
+	var held []uint64
+	var first []byte
+	n, parts := 0, 0
+	err := jxlParts(data, &held, func(p []byte) bool {
+		if parts == 0 {
+			first = p
 		}
-		if size < hdr {
-			return nil, fmt.Errorf("JPEG XL box of %d bytes", size)
-		}
-		// A box past the end of data is read as far as it goes: the
-		// decoder fails on the rest anyway.
-		size = min(size, uint64(len(p)))
-		payload := p[hdr:size]
-		switch string(p[4:8]) {
-		case "jxlc":
-			if next > 0 {
-				return nil, fmt.Errorf("JPEG XL jxlc box after jxlp boxes")
-			}
-			return payload, nil
-		case "jxlp":
-			if len(payload) < 4 {
-				return nil, fmt.Errorf("JPEG XL jxlp box without its index")
-			}
-			index := binary.BigEndian.Uint32(payload)
-			if index&0x7FFFFFFF != next {
-				return nil, fmt.Errorf("JPEG XL jxlp box %d out of order (want %d)", index&0x7FFFFFFF, next)
-			}
-			next++
-			payload = payload[4:]
-			parts = append(parts, payload[:min(len(payload), enough-len(parts))]...)
-			if len(parts) >= enough || index>>31 == 1 {
-				return parts, nil
-			}
-		}
-		p = p[size:]
-	}
-	if len(parts) == 0 {
+		parts++
+		n += len(p)
+		return n < enough
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case parts == 0:
 		return nil, fmt.Errorf("JPEG XL container without a codestream box")
+	case parts == 1:
+		return first[:min(len(first), enough)], nil
 	}
-	return parts, nil
+	cs := make([]byte, 0, min(n, enough))
+	err = jxlParts(data, &held, func(p []byte) bool {
+		cs = append(cs, p[:min(len(p), enough-len(cs))]...)
+		return len(cs) < enough
+	})
+	return cs, err
 }
 
 // bitReader reads a JPEG XL bit stream: each byte's bits from the least

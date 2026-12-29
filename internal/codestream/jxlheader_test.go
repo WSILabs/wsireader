@@ -210,6 +210,16 @@ func TestReadJXLHeaderTruncated(t *testing.T) {
 			}
 		}
 	}
+	// Nor of a container whose jxlp boxes are out of order.
+	for _, name := range []string{"jxlp-out-of-order.jxl", "jxlp-out-of-order-icc.jxl"} {
+		data := frameVector(t, name)
+		for n := 0; n < len(data); n++ {
+			if h, err := ReadJXLHeader(data[:n]); err == nil {
+				t.Errorf("%s cut to %d of %d bytes: read %+v", name, n, len(data), h)
+				break
+			}
+		}
+	}
 }
 
 // TestReadJXLHeaderBuilt: a codestream written field by field, with a
@@ -1009,13 +1019,13 @@ func imageFields(h JXLHeader) JXLHeader {
 
 // FuzzReadJXLHeader: on any bytes, the walk neither panics nor reads past
 // its input, allocates at most fuzzWalkAlloc besides joining jxlp boxes,
-// and returns what ReadJXLHeader does when ReadJXLHeaderCheckICC's check
+// which allocates at most the input's size (plus joinSlack), and returns what ReadJXLHeader does when ReadJXLHeaderCheckICC's check
 // passes, and the check's error as it is, with the image fields, when it
 // doesn't. An embedded ICC stream longer than fuzzICCEncSize is refused
 // by the check, and then not read by ReadJXLHeader. Seeds: the #181 files
 // of decoder/jpegxl/testdata/color, the frame corpus's files with an
-// embedded ICC profile or a permuted table of contents, and the costliest
-// and ANS-coded streams the tests build.
+// embedded ICC profile, a permuted table of contents or jxlp boxes out of
+// order, and the costliest and ANS-coded streams the tests build.
 func FuzzReadJXLHeader(f *testing.F) {
 	for _, name := range []string{"xyb.jxl", "rgb-vardct-progressive-dc.jxl", "layers-alpha.jxl", "extra-channels.jxl",
 		"animation.jxl", "jpeg-420.jxl", "rgb-lossless.jxl", "cmyk.jxl",
@@ -1024,7 +1034,7 @@ func FuzzReadJXLHeader(f *testing.F) {
 	}
 	for _, name := range []string{"icc-gray-lossless.jxl", "icc-large-vardct.jxl", "icc-noisy-lossless.jxl",
 		"icc-progressive-center.jxl", "progressive-ac-center.jxl", "qprogressive-ac-corner.jxl",
-		"responsive-lossless-center.jxl"} {
+		"responsive-lossless-center.jxl", "jxlp-out-of-order.jxl", "jxlp-out-of-order-icc.jxl"} {
 		f.Add(frameVector(f, name))
 	}
 	f.Add(worstCodestream(1, true))
@@ -1035,6 +1045,9 @@ func FuzzReadJXLHeader(f *testing.F) {
 		var join uint64
 		if bytes.HasPrefix(data, jxlContainer) {
 			join = testutil.AllocatedBytes(func() { jxlCodestream(data, -1) })
+		}
+		if join > uint64(len(data))+joinSlack {
+			t.Errorf("joining jxlp boxes allocated %d bytes for %d bytes in", join, len(data))
 		}
 		var image JXLHeader
 		checked := false

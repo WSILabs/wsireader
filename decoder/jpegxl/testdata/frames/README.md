@@ -13,7 +13,8 @@ The pixels are synthetic: a smooth gradient, or black-on-white "text" of
 the gradient above the text. The files exercise what `codestream.ReadJXLHeader`
 walks before libjxl decodes a file: embedded ICC profiles, permuted tables
 of contents, LF frames, extra channels, patches and their reference frames,
-upsampling, noise, crops, a preview. `TestJXLFrameGate` checks that the
+upsampling, noise, crops, a preview, jxlp boxes out of order.
+`TestJXLFrameGate` checks that the
 walk ends where each codestream ends, finds the frames libjxl reports, and
 that libjxl decodes each file, and that each file has what it was made
 with (`corpusFeatures`). `TestJXLICCOracle` checks that the ICC profile the
@@ -55,12 +56,22 @@ origin, `up`*n* the upsampling.
 | `jpeg-progressive-420.jxl` | a 96×64 progressive 4:2:0 JPEG (quality 90), recompressed with reconstruction data | R |
 | `jpeg-odd-420.jxl` | a 75×53 baseline 4:2:0 JPEG, the same | R |
 | `preview.jxl` | 300×264 XYB with a 64×48 preview, joined from two of libjxl's codestreams | P 64×48, R |
+| `jxlp-out-of-order.jxl` | 384×384 lossless, `MODULAR_GROUP_SIZE` 0 (9 groups of 128), `OUTPUT_MODE` 2: 15 jxlp boxes, in file order 0, 1, 3, 4, 6–13, 14 (the last), 5, 2 | R |
+| `jxlp-out-of-order-icc.jxl` | 128×1152, the same, with the 16-entry ICC profile of `../color`: 16 jxlp boxes, 0, 1, 3, 4, 7–14, 5, 15 (the last), 6, 2 | R |
 
 libjxl's encoder can't write a preview (`have_preview` isn't supported), so
 `preview.jxl` is two codestreams joined: a new image header declaring the
 preview, then the frames of a 64×48 and a 300×264 codestream made with the
 same settings, whose image headers libjxl wrote all_default. libjxl decodes
 the preview and the image.
+
+With `JXL_ENC_FRAME_SETTING_OUTPUT_MODE` 2, libjxl 0.12 and later write a
+frame of more than 8 groups as it encodes it, in jxlp boxes whose counters
+aren't in file order, under ftyp minor version 1; its decoder joins them by
+counter, and so does the walk. Fewer groups, and libjxl writes the frame in
+order (two boxes); 9 groups of 128 pixels is its smallest out-of-order
+layout. Both files are lossless, so they decode to the gradient they were
+made from.
 
 `layers-past-canvas.jxl` has a frame larger than the image, which libjxl's
 API allows: a layer need not lie inside the canvas. libjxl writes no LF

@@ -403,6 +403,8 @@ func main() {
 		qprogAC      = C.JXL_ENC_FRAME_SETTING_QPROGRESSIVE_AC
 		progDC       = C.JXL_ENC_FRAME_SETTING_PROGRESSIVE_DC
 		modular      = C.JXL_ENC_FRAME_SETTING_MODULAR
+		groupSize    = C.JXL_ENC_FRAME_SETTING_MODULAR_GROUP_SIZE
+		outputMode   = C.JXL_ENC_FRAME_SETTING_OUTPUT_MODE
 	)
 	with := func(s C.spec, edit func(*C.spec)) C.spec { edit(&s); return s }
 	vecs := []vec{
@@ -443,6 +445,11 @@ func main() {
 		{"animation-crops.jxl", with(base(64, 48), func(s *C.spec) { s.layout = C.LAYOUT_ANIMATION_CROPS }), nil},
 		{"layers-past-canvas.jxl", with(base(64, 48), func(s *C.spec) { s.layout = C.LAYOUT_PAST_CANVAS }), nil},
 		{"layers-reference.jxl", with(base(64, 48), func(s *C.spec) { s.alpha, s.layout = 1, C.LAYOUT_REFERENCE }), nil},
+		// Output mode 2: jxlp boxes in the order libjxl writes them, out of
+		// counter order (ftyp minor version 1). libjxl streams a frame only
+		// past 8 groups, so 9 Modular groups of 128 pixels.
+		{"jxlp-out-of-order.jxl", base(384, 384), [][2]int{{groupSize, 0}, {outputMode, 2}}},
+		{"jxlp-out-of-order-icc.jxl", with(base(128, 1152), func(s *C.spec) { s.icc = C.ICC_RGB_SMALL }), [][2]int{{groupSize, 0}, {outputMode, 2}}},
 	}
 	for e := 1; e <= 9; e++ {
 		vecs = append(vecs,

@@ -296,8 +296,9 @@ func TestJPEGXLOversizedFrame(t *testing.T) {
 	// Tile (0,1) gets the same frame in a container whose jxlp boxes are
 	// out of order: index 1 (the last) first, holding a 64×40 decoy, then
 	// index 0 with the 4096×4096 codestream. libjxl 0.12 joins them by
-	// index (ftyp minor version 1) and decodes 4096×4096; read in file
-	// order, the header would say 64×40 (#155 review).
+	// index (ftyp minor version 1) and decodes 4096×4096, and so does the
+	// header check, which refuses it; read in file order, the header would
+	// say 64×40 (#155 review).
 	box := func(typ string, payload []byte) []byte {
 		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(payload))), append([]byte(typ), payload...)...)
 	}
