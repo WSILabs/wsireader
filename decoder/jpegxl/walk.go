@@ -15,7 +15,10 @@ import (
 // frame may cover (#161). libjxl limits a frame's MA trees, and the patches
 // and context maps it reads, by the frame's own pixels, and allocates them
 // outside its memory manager; a frame no larger than this ties them to the
-// image size the caller accepts, at about 10 bytes per pixel and channel.
+// image size the caller accepts. Crafted trees at libjxl's limit on frames
+// of 4 times the image's area took 21 to 23 bytes per image pixel and
+// channel outside the budget (63 MiB at 1024 x 1024; FuzzJXLWalk allows 48
+// for libjxl's per-channel copy of the tree, which those files didn't reach).
 // Measured on every local JPEG XL file and tile (5,377 frames) and libjxl
 // 0.13's output in testdata/frames, the largest frame was 2.5 times its
 // image: a layer placed past the canvas. One patch atlas was wider than

@@ -56,7 +56,7 @@ oracle as recommended.
 | the preview | 0.039 |
 | crafted `oom/` files | 524,288 |
 
-One patch atlas is wider than its image (57 vs 40 px), so a rule per side is out. The user chose to **refuse any frame whose area is more than 4× the image's**, for every frame type. That keeps libjxl's tree memory outside the budget to about 10 B per pixel per channel.
+One patch atlas is wider than its image (57 vs 40 px), so a rule per side is out. The user chose to **refuse any frame whose area is more than 4× the image's**, for every frame type. That ties libjxl's tree memory outside the budget to the image size: measured on crafted trees at libjxl's limit (T9), 21–23 B per pixel per channel, not the ~10 B first estimated (the vector can double). The user kept 4× after that measurement (2026-12-28).
 
 1. **Error:** refusals wrap `decoder.ErrMemoryLimit`. The reason is memory
    the budget can't see, callers already handle that error (#158, #175),
@@ -79,6 +79,10 @@ One patch atlas is wider than its image (57 vs 40 px), so a rule per side is out
    Their sizes follow the frame's, which decision 2 bounds.
 5. **Decoding time** stays unbounded (2–8 s for the crafted files today,
    less once they're refused). Out of scope; noted in the issue.
+6. **A file cut short in a later frame** fails as corrupt, though libjxl
+   returns an animation's first frame without reading the rest (found by
+   FuzzJXLWalk, T9). A cut file is damaged; the user kept the refusal
+   (2026-12-28). FuzzJXLWalk logs the case instead of failing it.
 
 ## Port (libjxl 0.12.0, BSD 3-Clause, as #181)
 
