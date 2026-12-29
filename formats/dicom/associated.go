@@ -16,8 +16,10 @@ import (
 // thumbnail) as raw compressed bytes.
 type associatedImage struct {
 	typ         wsireader.AssociatedType
+	path        string // the instance's file, named by Validate's messages
 	size        wsireader.Size
 	compression wsireader.Compression
+	syntax      string // Transfer Syntax UID (0002,0010)
 	data        []byte // the single frame's bytes (already extracted at open time)
 	samples     int    // SamplesPerPixel (0028,0002); authoritative for native decode
 	photometric string // PhotometricInterpretation (0028,0004)
@@ -170,8 +172,10 @@ func buildAssociated(s series, open instanceOpener) []wsireader.AssociatedImage 
 		}
 		out = append(out, &associatedImage{
 			typ:         typ,
+			path:        a.inst.Path,
 			size:        size,
 			compression: compressionForSyntax(a.inst.TransferSyntax),
+			syntax:      a.inst.TransferSyntax,
 			data:        frame,
 			samples:     a.inst.SamplesPerPixel,
 			photometric: a.inst.Photometric,

@@ -88,6 +88,14 @@ const (
 	// --allow-nonconformant (#198). The slide reads correctly in wsireader;
 	// OpenSlide and Bio-Formats refuse it. A Warning.
 	CheckNonstandardCompression CheckCode = "nonstandard-compression"
+	// CheckPhotometricMismatch flags a label that contradicts how the image
+	// data is coded: e.g. a DICOM JPEG XL instance whose Photometric
+	// Interpretation is RGB while its frames are coded in XYB or YCbCr, or
+	// YBR_FULL_422 under a JPEG XL transfer syntax other than JPEG
+	// Recompression, which PS3.5 Table 8.2.15-1 doesn't allow. JPEG XL
+	// decoders ignore the label (PS3.5 8.2.15), so the slide reads the same;
+	// a copier or validator that trusts the label is misled. A Warning.
+	CheckPhotometricMismatch CheckCode = "photometric-mismatch"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability
 	// map is added.
@@ -149,6 +157,7 @@ var codeSeverity = map[CheckCode]Severity{
 	CheckEmptyLevel:             Warning,
 	CheckProvisionalValue:       Warning,
 	CheckNonstandardCompression: Warning,
+	CheckPhotometricMismatch:    Warning,
 	CheckOrphanIFD:              Info,
 }
 
