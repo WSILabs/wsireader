@@ -45,6 +45,19 @@ the entropy decoder, both gaps closed, then the refusals.
 Decided by the user, 2026-12-28: 1, 2 (measure first), 3 and the T7
 oracle as recommended.
 
+**Decision 2, measured (2026-12-28).** Largest frame area ÷ image area:
+
+| Frames | Largest |
+|---|---|
+| 5,377 frames of local files and tiles | 1.0 |
+| regular frames of libjxl-made corpus files | 2.5 (a layer placed past the canvas) |
+| reference-only (patch atlases) | 0.225 |
+| LF frames | 0.016 |
+| the preview | 0.039 |
+| crafted `oom/` files | 524,288 |
+
+One patch atlas is wider than its image (57 vs 40 px), so a rule per side is out. The user chose to **refuse any frame whose area is more than 4× the image's**, for every frame type. That keeps libjxl's tree memory outside the budget to about 10 B per pixel per channel.
+
 1. **Error:** refusals wrap `decoder.ErrMemoryLimit`. The reason is memory
    the budget can't see, callers already handle that error (#158, #175),
    and no new public name is needed. The message names the frame and the
