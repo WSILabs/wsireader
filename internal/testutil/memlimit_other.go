@@ -10,6 +10,11 @@ func LimitMemory(uint64) error {
 	return errors.ErrUnsupported
 }
 
+// RaiseMemoryLimit is implemented for Linux only.
+func RaiseMemoryLimit(uint64) error {
+	return errors.ErrUnsupported
+}
+
 // CommittedMemory is implemented for Windows and Linux only.
 func CommittedMemory() (uint64, error) {
 	return 0, errors.ErrUnsupported

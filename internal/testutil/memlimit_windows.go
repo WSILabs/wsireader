@@ -3,6 +3,7 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 	"unsafe"
@@ -59,6 +60,12 @@ func LimitMemory(n uint64) error {
 		return fmt.Errorf("AssignProcessToJobObject: %w", err)
 	}
 	return nil
+}
+
+// RaiseMemoryLimit is implemented for Linux only: another job object
+// would only narrow the limit LimitMemory set.
+func RaiseMemoryLimit(uint64) error {
+	return errors.ErrUnsupported
 }
 
 // processMemoryCounters is PROCESS_MEMORY_COUNTERS (psapi.h).
