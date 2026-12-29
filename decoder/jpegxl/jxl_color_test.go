@@ -10,6 +10,7 @@ import (
 
 	"github.com/wsilabs/wsireader/decoder"
 	_ "github.com/wsilabs/wsireader/decoder/jpeg"
+	"github.com/wsilabs/wsireader/internal/codestream"
 )
 
 func colorFile(t *testing.T, name string) []byte {
@@ -146,4 +147,43 @@ func TestInspectCodedColorReconstructed(t *testing.T) {
 	if n < 12 {
 		t.Errorf("checked %d files with reconstruction data", n)
 	}
+}
+
+// TestInspectCodedColorFromHeader: on every JPEG XL file in the repository,
+// the coded color the headers alone give (codestream.ReadJXLCodedColor,
+// which DICOM's Validate uses without libjxl) is what Inspect reports from
+// libjxl's basic info and the same headers.
+func TestInspectCodedColorFromHeader(t *testing.T) {
+	var files []string
+	for _, pattern := range []string{
+		filepath.Join("testdata", "*.jxl"),
+		filepath.Join("testdata", "*", "*.jxl"),
+		filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "*.jxl"),
+	} {
+		m, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	n := 0
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ci, err := (&factory{}).Inspect(data)
+		if err != nil {
+			continue
+		}
+		c, s, l := codestream.ReadJXLCodedColor(data)
+		if c != ci.ColorEncoding || s != ci.ChromaSubsampling || l != ci.Lossless {
+			t.Errorf("%s: from the headers %v %v %v, Inspect %v %v %v", f, c, s, l, ci.ColorEncoding, ci.ChromaSubsampling, ci.Lossless)
+		}
+		n++
+	}
+	if n < 90 {
+		t.Errorf("compared %d files", n)
+	}
+	t.Logf("compared %d of %d files", n, len(files))
 }
