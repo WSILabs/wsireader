@@ -15,6 +15,44 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM: `Validate` warns when a JPEG XL instance's Photometric
+  Interpretation contradicts how its frames are coded** (for
+  WSILabs/wsitools#230, after #181 and #189).
+  - **Why a warning:** JPEG XL decoders ignore the label (PS3.5 8.2.15), so
+    such a slide reads the same in wsireader. A copier that keeps the label
+    passes it on, and other validators may trust it.
+  - **New check code:** `CheckPhotometricMismatch` (`photometric-mismatch`),
+    always a Warning. One finding per instance: levels at their pyramid and
+    level, labels, overviews and thumbnails at −1/−1, rolled up as #189's
+    are.
+  - **Flagged,** for a three-sample instance under `.110`, `.111` or `.112`
+    labeled:
+    - RGB, its first frame coded in XYB. Whether that is valid is unsettled,
+      so the message states the facts only. The dcmjs sample
+      (`formats/dicom/testdata/jxl/jxl-dcmjs-xyb/`) is one;
+    - RGB, coded in YCbCr. PS3.3 C.8.12.4.1.5 says RGB "is not used when the
+      compressed components are actually YBR";
+    - XYB, coded in RGB or YCbCr;
+    - YBR_FULL_422, coded in RGB or XYB;
+    - YBR_FULL_422 under `.110` or `.112`. PS3.5 Table 8.2.15-1 allows it
+      for three samples only under `.111`. This needs no frame.
+  - **Not flagged:** a coding the header walk can't tell (a color space only
+    an ICC profile names, CMYK, frames coded differently, headers it can't
+    read), other labels (YBR_FULL, YBR_ICT, YBR_RCT, MONOCHROME2, ...),
+    one-sample images, other transfer syntaxes, and chroma subsampling
+    (4:2:0 under YBR_FULL_422 is common practice).
+  - **How:** only each instance's first frame is read, and its headers
+    walked without decoding. The decision `Inspect` makes moved to
+    `internal/codestream` (`JXLCodedColor`), so `Validate` makes it the same
+    way from the headers alone: on all 120 JPEG XL files in the repository,
+    both give the same answer. `Inspect`'s output is unchanged.
+  - **Checked:** of the committed JPEG XL samples, only the dcmjs series is
+    flagged, on both levels and the thumbnail. Copies relabeled, or with
+    their transfer syntax changed, give each case once; 20 mutations of the
+    check were caught by the tests.
+
 ## [0.101.0] — 2026-12-29
 
 ### Added

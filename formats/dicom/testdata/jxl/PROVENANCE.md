@@ -43,6 +43,8 @@ Table 8.2.15-1 allows XYB as a `.112` label, but a Whole Slide Microscopy
 image lists no XYB (PS3.3 C.8.12.4.1.5), so no WSM label names an XYB
 coding. wsitools sidesteps the question by coding lossy frames in RGB
 (WSILabs/wsitools#228).
+`Validate` reports the label and the coding as a `photometric-mismatch`
+Warning, without calling the file invalid.
 
 - `jxl-dcmjs-xyb/` is kept as dcmjs wrote it, as a third-party writer's
   output. dcmjs-commands 1.2.0 can't encode lossy JPEG XL without XYB:
