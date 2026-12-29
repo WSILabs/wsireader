@@ -72,3 +72,31 @@ func Check(f *tiff.File, s Sink, levelOf func(ifdOffset int64) int, reachable fu
 		}
 	}
 }
+
+// nonstandardCodecs names the TIFF Compression codes wsireader reads in SVS
+// and OME-TIFF levels although neither format defines them: the codecs
+// wsitools writes into archives only with --allow-nonconformant (#195,
+// #198). OpenSlide 4.0.1 and Bio-Formats 9.0.0 refuse a file with such a
+// level (measured on SVS for all four, and on OME-TIFF for JPEG XL).
+// Deflate (8, 32946) isn't listed, as both read it; nor is JPEG 2000 under
+// 34712, which Bio-Formats reads in SVS and no known writer uses there.
+var nonstandardCodecs = map[uint32]string{
+	50001: "WebP",
+	50002: "JPEG XL",
+	60001: "AVIF",
+	60003: "HTJ2K",
+}
+
+// NonstandardCompression returns the message for level of a format
+// (named as "SVS" or "OME-TIFF") stored under TIFF Compression code, and
+// true, when the code is one of the codecs neither format defines; the
+// reader flags it as wsireader.CheckNonstandardCompression. Otherwise it
+// returns "" and false.
+func NonstandardCompression(format string, level int, code uint32) (string, bool) {
+	name, ok := nonstandardCodecs[code]
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("level %d is stored as %s (TIFF compression %d), which %s doesn't define; other %s readers, OpenSlide and Bio-Formats among them, can't read it",
+		level, name, code, format, format), true
+}
