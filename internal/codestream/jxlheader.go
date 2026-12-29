@@ -170,20 +170,20 @@ func ReadJXLHeaderCheckICC(data []byte, check func(image JXLHeader, encSize uint
 	return readJXLHeader(data, check, nil)
 }
 
-// ReadJXLHeaderICC is ReadJXLHeaderCheckICC that also appends an embedded
-// ICC profile's decoded stream to *stream: each symbol as the entropy
-// decoder reads it, enc_size bytes once the stream is read, before libjxl's
-// UnpredictICC turns them into the profile. It is for tests, which check
-// the entropy decoder against the profile libjxl decodes (#161): a
-// prefix-coded stream has no final state to check, so a wrong decoder could
-// still end where the stream does. The walk itself keeps only the bytes it
-// needs.
+// ReadJXLHeaderICC is ReadJXLHeaderCheckICC that also sets *stream to an
+// embedded ICC profile's decoded stream, when the walk reads all of it
+// without an error: its enc_size bytes, each symbol as the entropy decoder
+// reads it, before libjxl's UnpredictICC turns them into the profile. It
+// is for tests, which check the entropy decoder against the profile libjxl
+// decodes (#161): a prefix-coded stream has no final state to check, so a
+// wrong decoder could still end where the stream does. The walk itself
+// keeps only the bytes it needs.
 func ReadJXLHeaderICC(data []byte, check func(image JXLHeader, encSize uint64) error, stream *[]byte) (JXLHeader, error) {
 	return readJXLHeader(data, check, stream)
 }
 
-// readJXLHeader is ReadJXLHeaderCheckICC, appending the ICC stream to
-// *stream when stream is not nil (ReadJXLHeaderICC).
+// readJXLHeader is ReadJXLHeaderCheckICC, setting *stream to the ICC
+// stream when stream is not nil (ReadJXLHeaderICC).
 func readJXLHeader(data []byte, check func(image JXLHeader, encSize uint64) error, stream *[]byte) (JXLHeader, error) {
 	var h JXLHeader
 	cs, err := jxlCodestream(data, -1)
@@ -495,8 +495,8 @@ const (
 // prediction (UnpredictICC), so it keeps only what reading the symbols
 // needs: the two previous bytes, which pick each symbol's context, and the
 // first 20, whose sizes are checked as libjxl's CheckPreamble does. Only
-// when tests pass stream (ReadJXLHeaderICC) is each byte also appended to
-// *stream.
+// when tests pass stream (ReadJXLHeaderICC) does it keep every byte, and
+// set *stream to them once the stream is read without an error.
 func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error, stream *[]byte) {
 	base := r.pos
 	m.iccEncSize = r.u64()
@@ -528,9 +528,6 @@ func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error, str
 		if i < iccPreambleSize {
 			preamble[i] = b
 		}
-		if stream != nil {
-			*stream = append(*stream, b)
-		}
 		b1, b2 = b, b1
 	}
 	for ; i < min(2, size); i++ {
@@ -550,21 +547,44 @@ func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error, str
 		// files libjxl reads.
 		checkICCPreamble(r, preamble[:], min(1024, size), m.iccEncSize)
 	}
-	// A truncated stream stops here at once; libjxl stops at its next
-	// checkpoint, every 512 symbols, with the same refusal.
-	for ; i < size && r.ok(); i++ {
-		// Every 2^16 symbols libjxl takes more than 256 symbols a byte for
-		// a corrupt stream (comparing in float, as here). Symbols that take
-		// no bits make it: LZ77 copies, but also a prefix code of one
-		// symbol or an ANS histogram of one.
-		if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
-			r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
-			return
+	// The rest of the stream, from symbol 2 or 20 on. A truncated stream
+	// stops here at once; libjxl stops at its next checkpoint, every 512
+	// symbols, with the same refusal. Tests that keep every byte
+	// (ReadJXLHeaderICC) take a copy of the loop, so the walk's does no
+	// more for them: after next, b1 is the byte it read, and the preamble
+	// holds the first 20.
+	var all []byte
+	if stream != nil {
+		all = make([]byte, size)
+		copy(all, preamble[:])
+	}
+	if all == nil {
+		for ; i < size && r.ok(); i++ {
+			// Every 2^16 symbols libjxl takes more than 256 symbols a byte
+			// for a corrupt stream (comparing in float, as here). Symbols
+			// that take no bits make it: LZ77 copies, but also a prefix
+			// code of one symbol or an ANS histogram of one.
+			if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
+				r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
+				return
+			}
+			next()
 		}
-		next()
+	} else {
+		for ; i < size && r.ok(); i++ { // the same, keeping each byte
+			if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
+				r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
+				return
+			}
+			next()
+			all[i] = b1
+		}
 	}
 	if r.ok() && !s.finalState() {
 		r.fail("ICC stream ends in ANS state %#x", s.state)
+	}
+	if all != nil && r.ok() {
+		*stream = all
 	}
 }
 

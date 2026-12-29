@@ -545,7 +545,7 @@ func (s *iccStats) log(t *testing.T, title string) {
 
 // checkICC compares the walk's decoded ICC stream of one file, unpredicted,
 // with libjxl's profile. Where the walk refuses the file, the frame gate
-// reports it; here the stream is compared if the walk read it whole.
+// reports it; here the stream is compared whenever the walk read all of it.
 func checkICC(t *testing.T, f jxlFile, s *iccStats) {
 	t.Helper()
 	name := f.source + ": " + f.name
@@ -563,7 +563,12 @@ func checkICC(t *testing.T, f jxlFile, s *iccStats) {
 		s.skipped[f.source]++
 		return
 	}
-	whole := embedded && uint64(len(stream)) == encSize
+	// The walk sets stream only once it has read the whole stream.
+	whole := stream != nil
+	if whole && (!embedded || uint64(len(stream)) != encSize) {
+		t.Errorf("%s: the walk returns an ICC stream of %d bytes, declared %d (embedded %v)", name, len(stream), encSize, embedded)
+		return
+	}
 	lib, libEmbedded, libErr := jpegxl.LibjxlICC(f.data)
 	switch {
 	case libErr != nil:
@@ -582,7 +587,7 @@ func checkICC(t *testing.T, f jxlFile, s *iccStats) {
 	case !embedded:
 		s.none[f.source]++
 	case !whole:
-		t.Errorf("%s: libjxl reads the ICC profile, the walk read %d of its %d bytes: %v", name, len(stream), encSize, walkErr)
+		t.Errorf("%s: libjxl reads the ICC profile, the walk doesn't read its %d-byte stream: %v", name, encSize, walkErr)
 	default:
 		icc, err := unpredictICC(stream)
 		if err != nil {

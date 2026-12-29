@@ -733,9 +733,17 @@ func TestReadJXLHeaderICCANS(t *testing.T) {
 // after 0 then 97, context 3, cluster 0. The bytes alternate, 0 first, so
 // reading any byte with the other cluster's code loses the stream.
 func TestReadJXLHeaderICCContexts(t *testing.T) {
-	const n = 200
-	data := iccCodestream(func(w *jxlBits) {
-		putU64(w, n)
+	data := iccCodestream(iccAlternating(200))
+	if h, err := ReadJXLHeader(data); err != nil || h.End != len(data) || h.Frames != 1 {
+		t.Errorf("%+v, %v", h, err)
+	}
+}
+
+// iccAlternating writes TestReadJXLHeaderICCContexts's stream of n bytes,
+// 0 and 97 in turn.
+func iccAlternating(n int) func(*jxlBits) {
+	return func(w *jxlBits) {
+		putU64(w, uint64(n))
 		w.put(0, 1) // no LZ77
 		w.put(1, 1) // a simple context map, 1 bit per context
 		w.put(1, 2)
@@ -760,9 +768,6 @@ func TestReadJXLHeaderICCContexts(t *testing.T) {
 			}
 			codes[cluster].put(w, b)
 		}
-	})
-	if h, err := ReadJXLHeader(data); err != nil || h.End != len(data) || h.Frames != 1 {
-		t.Errorf("%+v, %v", h, err)
 	}
 }
 
@@ -804,6 +809,45 @@ func TestReadJXLHeaderICCCheck(t *testing.T) {
 	sizes = nil
 	if h, err := ReadJXLHeaderCheckICC(data, check); !errors.Is(err, stop) || !h.XYB || h.Frames != 0 {
 		t.Errorf("xyb-icc.jxl, stopped: %+v, %v", h, err)
+	}
+}
+
+// TestReadJXLHeaderICCStream: ReadJXLHeaderICC returns the ICC stream's
+// bytes as they were coded, short (the preamble only) or long, prefix- or
+// ANS-coded, and the header ReadJXLHeader returns; nothing for a stream it
+// refuses, or for no embedded profile.
+func TestReadJXLHeaderICCStream(t *testing.T) {
+	repeat := func(b byte, n int) []byte { return slices.Repeat([]byte{b}, n) }
+	lo, hi := byte(1000&0x7F|0x80), byte(1000>>7)
+	alternating := make([]byte, 200)
+	for i := range alternating {
+		alternating[i] = []byte{0, 97}[i%2]
+	}
+	ans := []uint32{3, 1, 0, 2, 2, 3, 0, 1, 1}
+	for _, x := range []struct {
+		name string
+		data []byte
+		want []byte // nil: no stream
+	}{
+		{"5 zeros", iccCodestream(iccZeros(5)), repeat(0, 5)},
+		{"64 KiB copied", iccCodestream(iccCopies(65536)), append([]byte{1, 0}, repeat(0, 65534)...)},
+		{"commands of 1000 bytes", iccCodestream(iccCommands(1000)), append([]byte{1, lo, hi}, repeat(0, 1997)...)},
+		{"two clusters", iccCodestream(iccAlternating(200)), alternating},
+		{"ANS", iccCodestream(iccANS(t, ans, false)), []byte{3, 1, 0, 2, 2, 3, 0, 1, 1}},
+		{"ANS, corrupt", iccCodestream(iccANS(t, ans, true)), nil},
+		{"64 KiB and 1 of zeros", iccCodestream(iccZeros(65537)), nil},
+		{"64 KiB and 1 copied", iccCodestream(iccCopies(65537)), nil},
+		{"no profile", colorVector(t, "xyb.jxl"), nil},
+	} {
+		var stream []byte
+		h, err := ReadJXLHeaderICC(x.data, nil, &stream)
+		wantH, wantErr := ReadJXLHeader(x.data)
+		if !reflect.DeepEqual(h, wantH) || (err == nil) != (wantErr == nil) {
+			t.Errorf("%s: %+v, %v; ReadJXLHeader %+v, %v", x.name, h, err, wantH, wantErr)
+		}
+		if (stream == nil) != (x.want == nil) || !slices.Equal(stream, x.want) {
+			t.Errorf("%s: a stream of %d bytes, want %d", x.name, len(stream), len(x.want))
+		}
 	}
 }
 
