@@ -19,12 +19,10 @@ import (
 type JXLHeader struct {
 	// XYB reports the image header's xyb_encoded: every frame is in XYB.
 	XYB bool
-	// Gray reports a grayscale color space: one color channel.
-	Gray bool
-	// XYBColorSpace reports a color encoding whose color space is XYB.
-	// Without xyb_encoded the channels are then stored as XYB values as
-	// they are (image_metadata.h), a layout no known writer makes.
-	XYBColorSpace bool
+	// ColorSpace is the color encoding's color space, recorded with or
+	// without an embedded ICC profile: gray has one color channel, the
+	// others three. Without xyb_encoded the channels are stored in it.
+	ColorSpace JXLColorSpace
 	// Black reports an extra channel of type Black: the K of CMYK.
 	Black bool
 
@@ -72,6 +70,44 @@ type JXLHeader struct {
 	LargestFrame      JXLFrame
 	LargestFrameIndex int
 	LargestFrameArea  uint64
+}
+
+// JXLColorSpace is a color encoding's color space (ColorSpace in
+// lib/jxl/cms/color_encoding_cms.h).
+type JXLColorSpace uint8
+
+const (
+	// JXLColorSpaceRGB is RGB, and CMYK's CMY: libjxl's encoder records a
+	// CMYK ICC profile as RGB, with a Black extra channel (jxl_cms.cc's
+	// ColorSpaceFromProfile).
+	JXLColorSpaceRGB JXLColorSpace = 0
+	// JXLColorSpaceGray is grayscale.
+	JXLColorSpaceGray JXLColorSpace = 1
+	// JXLColorSpaceXYB is XYB. Without xyb_encoded the channels are then
+	// XYB values stored as they are (image_metadata.h), a layout no known
+	// writer makes.
+	JXLColorSpaceXYB JXLColorSpace = 2
+	// JXLColorSpaceUnknown is a color space the embedded ICC profile
+	// describes and JPEG XL has no name for: libjxl's encoder records every
+	// profile whose data color space isn't RGB, CMYK or gray this way (Lab
+	// and XYZ among them), and libjxl's decoder hands out no ICC profile
+	// for it (JxlDecoderGetICCProfileSize).
+	JXLColorSpaceUnknown JXLColorSpace = 3
+)
+
+// String names the color space.
+func (c JXLColorSpace) String() string {
+	switch c {
+	case JXLColorSpaceRGB:
+		return "RGB"
+	case JXLColorSpaceGray:
+		return "gray"
+	case JXLColorSpaceXYB:
+		return "XYB"
+	case JXLColorSpaceUnknown:
+		return "unknown"
+	}
+	return fmt.Sprintf("JXLColorSpace(%d)", uint8(c))
 }
 
 // MaxJXLFrameInfo is how many frames JXLHeader.FrameInfo describes at
@@ -146,8 +182,8 @@ type JXLFrame struct {
 // container, without decoding anything: the image header and any embedded
 // ICC profile, then each frame's header and table of contents, skipping
 // its data, through the last frame. An error after the image header
-// returns the JXLHeader's image fields (XYB, Gray, XYBColorSpace, Black,
-// XSize, YSize, ExtraChannels).
+// returns the JXLHeader's image fields (XYB, ColorSpace, Black, XSize,
+// YSize, ExtraChannels).
 //
 // The fields are read as libjxl 0.12 reads them (lib/jxl/headers.cc,
 // image_metadata.cc, color_encoding_internal.cc, icc_codec.cc,
@@ -201,7 +237,7 @@ func readJXLHeader(data []byte, check func(image JXLHeader, encSize uint64) erro
 	if err := r.check("image header"); err != nil {
 		return h, err
 	}
-	h.XYB, h.Gray, h.XYBColorSpace, h.Black = m.xyb, m.gray, m.xybColorSpace, m.black
+	h.XYB, h.ColorSpace, h.Black = m.xyb, m.colorSpace, m.black
 	h.XSize, h.YSize, h.ExtraChannels = m.xsize, m.ysize, len(m.ecDimShift)
 	image := h // what an error returns: the image fields only
 	if m.wantICC {
@@ -277,8 +313,8 @@ type jxlMeta struct {
 	haveAnimation      bool
 	haveTimecodes      bool
 	ecDimShift         []uint64 // per extra channel
-	xyb, gray, black   bool
-	xybColorSpace      bool
+	xyb, black         bool
+	colorSpace         JXLColorSpace
 	wantICC            bool
 	iccEncSize         uint64 // an embedded ICC profile's enc_size
 }
@@ -393,21 +429,16 @@ func readExtraChannel(r *jxlFields, m *jxlMeta) {
 	}
 }
 
-// Color spaces (ColorSpace in cms/color_encoding_cms.h).
-const (
-	csGray    = 1
-	csXYB     = 2
-	csUnknown = 3
-)
-
 // readColorEncoding reads ColorEncoding (color_encoding_internal.cc).
 func readColorEncoding(r *jxlFields, m *jxlMeta) {
 	if r.bool() { // all_default: sRGB
 		return
 	}
 	m.wantICC = r.bool()
-	cs := r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3) // RGB, gray, XYB, unknown
-	m.gray, m.xybColorSpace = cs == csGray, cs == csXYB
+	// RGB, gray, XYB, unknown: read with an embedded ICC profile too, which
+	// then gives the rest.
+	cs := JXLColorSpace(r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3))
+	m.colorSpace = cs
 	if m.wantICC {
 		return
 	}
@@ -416,12 +447,12 @@ func readColorEncoding(r *jxlFields, m *jxlMeta) {
 			r.u32(bits(19), bitsOffset(19, 524288), bitsOffset(20, 1048576), bitsOffset(21, 2097152))
 		}
 	}
-	if cs != csXYB {
+	if cs != JXLColorSpaceXYB {
 		if wp := r.enum(1<<1 | 1<<2 | 1<<10 | 1<<11); wp == 2 { // D65, custom, E, DCI
 			customxy()
 		}
 	}
-	if cs != csGray && cs != csXYB {
+	if cs != JXLColorSpaceGray && cs != JXLColorSpaceXYB {
 		if pr := r.enum(1<<1 | 1<<2 | 1<<9 | 1<<11); pr == 2 { // sRGB, custom, 2100, P3
 			for range 3 {
 				customxy()
@@ -429,7 +460,7 @@ func readColorEncoding(r *jxlFields, m *jxlMeta) {
 		}
 	}
 	tfUnknown := false
-	if cs != csXYB {
+	if cs != JXLColorSpaceXYB {
 		if r.bool() { // have_gamma
 			const gammaMul, maxGamma = 10000000, 8192
 			if g := r.read(24); g > gammaMul || g*maxGamma < gammaMul {
@@ -441,7 +472,7 @@ func readColorEncoding(r *jxlFields, m *jxlMeta) {
 		}
 	}
 	r.enum(1<<0 | 1<<1 | 1<<2 | 1<<3) // rendering intent
-	if cs == csUnknown || tfUnknown {
+	if cs == JXLColorSpaceUnknown || tfUnknown {
 		r.fail("no ICC profile for an unknown color space or transfer function")
 	}
 }

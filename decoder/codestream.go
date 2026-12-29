@@ -55,8 +55,9 @@ type CodestreamInfo struct {
 	// or ColorRGB from its frame headers (do_YCbCr: libjxl recompresses a
 	// JPEG that isn't RGB as YCbCr). It reports ColorUnknown where the frame
 	// headers can't be read (a truncated or invalid codestream), where frames
-	// differ, for CMYK, and for a color space of XYB without XYB coding
-	// (#181).
+	// differ, for CMYK, and, without XYB coding, for a color space of XYB
+	// and for one only an embedded ICC profile names, such as Lab or XYZ
+	// (JPEG XL's unknown color space) (#181, #161).
 	ColorEncoding ColorEncoding
 
 	// DecodedColorSpace is the colorspace of the component planes the codec's
@@ -67,7 +68,10 @@ type CodestreamInfo struct {
 	// the MCT); an sYCC or unsignaled Aperio-33003 raw codestream reports
 	// YCbCr (wsireader converts it); JPEG and JPEG XL color tiles, and htj2k,
 	// report RGB (their libraries convert / wsireader applies no chroma
-	// conversion); single-component tiles report Grayscale.
+	// conversion); single-component tiles report Grayscale. A JPEG XL image
+	// without XYB coding whose color space only an embedded ICC profile
+	// names (Lab or XYZ, say) reports ColorUnknown: libjxl hands back its
+	// samples as stored.
 	//
 	// It only ever takes the decoded-pixel subset — ColorGrayscale, ColorRGB,
 	// ColorYCbCr, ColorUnknown — never the ColorYBRICT / ColorYBRRCT stored

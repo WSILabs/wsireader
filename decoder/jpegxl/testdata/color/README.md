@@ -1,7 +1,7 @@
 # JPEG XL color-coding test files (#181)
 
 Written by `mkvectors.go` with libjxl 0.13.0's encoder; the JPEGs it
-recompresses come from libjpeg-turbo 3.2.0, and the ICC profile from lcms2
+recompresses come from libjpeg-turbo 3.2.0, and the ICC profiles from lcms2
 2.19. From the repository root:
 
 ```sh
@@ -43,6 +43,9 @@ chroma subsampling. `Inspect` reports them as `ColorEncoding`,
 | `layers-replace.jxl` | 64×48, a second frame cropped and replacing | RGB | 4:4:4 | unknown |
 | `extra-channels.jxl` | 64×48 with alpha, a named spot color and a named depth channel | RGB | 4:4:4 | unknown |
 | `cmyk.jxl` | 64×48 with a black extra channel | unknown | unknown | unknown |
+| `lab-lossless-icc.jxl` | 64×48 lossless, with lcms2's version 4 Lab ICC profile | unknown | unknown | unknown |
+| `xyz-lossless-icc.jxl` | 64×48 lossless, with lcms2's XYZ ICC profile | unknown | unknown | unknown |
+| `lab-vardct-icc.jxl` | 64×48, distance 1, `uses_original_profile`, the Lab profile | unknown | unknown | lossy |
 | `jpeg-420.jxl` | a 4:2:0 JPEG, recompressed with reconstruction data | YCbCr | 4:2:0 | lossy |
 | `jpeg-422.jxl` | a 4:2:2 JPEG, the same | YCbCr | 4:2:2 | lossy |
 | `jpeg-440.jxl` | a 4:4:0 JPEG, the same | YCbCr | 4:4:0 | lossy |
@@ -51,13 +54,24 @@ chroma subsampling. `Inspect` reports them as `ColorEncoding`,
 | `jpeg-rgb.jxl` | an RGB JPEG (Adobe marker, transform 0), the same | RGB | 4:4:4 | lossy |
 | `jpeg-420-nojbrd.jxl` | a 4:2:0 JPEG, recompressed without reconstruction data | YCbCr | 4:2:0 | lossy |
 
-Unknown is what `Inspect` reports for CMYK. The embedded ICC profile and the
-permuted table of contents are entropy-coded, and `ReadJXLHeader` reads past
-them with its own entropy decoder (#161). The profile is sRGB's primaries
-with a tabulated tone curve, which libjxl can't name as an enumerated color
-encoding, so it embeds the profile. A Modular frame's header doesn't say
-whether it was quantized, so only a single VarDCT frame (or XYB) reports
-lossy.
+Unknown is what `Inspect` reports for CMYK, and for a color space only an
+ICC profile names. The embedded ICC profiles and the permuted table of
+contents are entropy-coded, and `ReadJXLHeader` reads past them with its own
+entropy decoder (#161). The RGB profile is sRGB's primaries with a tabulated
+tone curve, which libjxl can't name as an enumerated color encoding, so it
+embeds the profile. A Modular frame's header doesn't say whether it was
+quantized, so only a single VarDCT frame (or XYB) reports lossy.
+
+libjxl's encoder records the color space of a Lab or XYZ profile, or of any
+whose data color space isn't RGB, CMYK or gray, as unknown, and stores the
+samples in it. Its decoder hands them back as stored (measured on a Lab
+file: every sample equal to the encoder's input), and hands out no ICC
+profile for them. So `Inspect` reports these files as unknown both as
+stored (`ColorEncoding`) and as decoded (`DecodedColorSpace`). The ICC
+profile oracle (`TestJXLICCOracle`) checks the walk's profile against the
+one `mkvectors.go` embedded, whose size and SHA-256 it prints. libjxl's
+encoder can't code these profiles in XYB (its color conversion fails), so
+no file here has both.
 
 Every JPEG was recompressed with LF smoothing off
 (`JXL_ENC_FRAME_SETTING_JPEG_RECON_LFS` 0, #167). libjxl recompresses a JPEG

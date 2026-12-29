@@ -100,22 +100,27 @@ func TestReadJXLHeaderVectors(t *testing.T) {
 		{"rgb-lossless-group1024.jxl", one},
 		{"rgb16-lossless.jxl", one},
 		{"rgb-lossless-icc.jxl", one},
-		{"gray-lossless.jxl", JXLHeader{Gray: true, Frames: 1}},
-		{"gray-vardct.jxl", JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}},
-		{"gray-xyb.jxl", JXLHeader{XYB: true, Gray: true, Frames: 1, SingleVarDCT: true}},
+		{"gray-lossless.jxl", JXLHeader{ColorSpace: JXLColorSpaceGray, Frames: 1}},
+		{"gray-vardct.jxl", JXLHeader{ColorSpace: JXLColorSpaceGray, Frames: 1, SingleVarDCT: true}},
+		{"gray-xyb.jxl", JXLHeader{XYB: true, ColorSpace: JXLColorSpaceGray, Frames: 1, SingleVarDCT: true}},
 		{"animation.jxl", JXLHeader{Frames: 3}},
 		{"animation-timecodes.jxl", JXLHeader{Frames: 3}},
 		{"layers-alpha.jxl", JXLHeader{ExtraChannels: 1, Frames: 2}},   // cropped, blended, named
 		{"layers-replace.jxl", JXLHeader{Frames: 2}},                   // cropped, replacing
 		{"extra-channels.jxl", JXLHeader{ExtraChannels: 3, Frames: 1}}, // alpha, a named spot color and depth
 		{"cmyk.jxl", JXLHeader{Black: true, ExtraChannels: 1, Frames: 1}},
+		// ICC profiles of Lab and XYZ: libjxl records the color space as
+		// unknown.
+		{"lab-lossless-icc.jxl", JXLHeader{ColorSpace: JXLColorSpaceUnknown, Frames: 1}},
+		{"xyz-lossless-icc.jxl", JXLHeader{ColorSpace: JXLColorSpaceUnknown, Frames: 1}},
+		{"lab-vardct-icc.jxl", JXLHeader{ColorSpace: JXLColorSpaceUnknown, Frames: 1, SingleVarDCT: true}},
 		{"jpeg-420.jxl", recompressed(shift420)},
 		{"jpeg-422.jxl", recompressed(shift422)},
 		{"jpeg-440.jxl", recompressed(shift440)},
 		{"jpeg-444.jxl", recompressed([3][2]uint8{})},
 		{"jpeg-420-nojbrd.jxl", recompressed(shift420)},
 		// libjxl recompresses a grayscale JPEG with do_YCbCr set.
-		{"jpeg-gray.jxl", JXLHeader{Gray: true, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}},
+		{"jpeg-gray.jxl", JXLHeader{ColorSpace: JXLColorSpaceGray, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}},
 		{"jpeg-rgb.jxl", oneVarDCT}, // an Adobe marker with transform 0
 	} {
 		data := colorVector(t, c.name)
@@ -579,7 +584,7 @@ func TestReadJXLHeaderXYBColorSpace(t *testing.T) {
 	w.put(0x5A5A5A, 24)
 	data := append([]byte{0xFF, 0x0A}, w.b...)
 	h, err := ReadJXLHeader(data)
-	want := JXLHeader{XYBColorSpace: true, Frames: 1, SingleVarDCT: true, End: len(data)}
+	want := JXLHeader{ColorSpace: JXLColorSpaceXYB, Frames: 1, SingleVarDCT: true, End: len(data)}
 	if err != nil || !reflect.DeepEqual(withoutFrames(h), want) {
 		t.Errorf("got %+v, %v; want %+v", h, err, want)
 	}
@@ -1013,7 +1018,7 @@ var errFuzzICC = errors.New("an ICC stream longer than the fuzz target reads")
 
 // imageFields is h's image fields, what ReadJXLHeaderCheckICC's check sees.
 func imageFields(h JXLHeader) JXLHeader {
-	return JXLHeader{XYB: h.XYB, Gray: h.Gray, XYBColorSpace: h.XYBColorSpace, Black: h.Black,
+	return JXLHeader{XYB: h.XYB, ColorSpace: h.ColorSpace, Black: h.Black,
 		XSize: h.XSize, YSize: h.YSize, ExtraChannels: h.ExtraChannels}
 }
 
@@ -1029,7 +1034,7 @@ func imageFields(h JXLHeader) JXLHeader {
 func FuzzReadJXLHeader(f *testing.F) {
 	for _, name := range []string{"xyb.jxl", "rgb-vardct-progressive-dc.jxl", "layers-alpha.jxl", "extra-channels.jxl",
 		"animation.jxl", "jpeg-420.jxl", "rgb-lossless.jxl", "cmyk.jxl",
-		"xyb-icc.jxl", "rgb-lossless-icc.jxl", "rgb-vardct-group-order.jxl"} {
+		"xyb-icc.jxl", "rgb-lossless-icc.jxl", "rgb-vardct-group-order.jxl", "lab-lossless-icc.jxl"} {
 		f.Add(colorVector(f, name))
 	}
 	for _, name := range []string{"icc-gray-lossless.jxl", "icc-large-vardct.jxl", "icc-noisy-lossless.jxl",

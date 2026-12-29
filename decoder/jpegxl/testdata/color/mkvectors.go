@@ -1,8 +1,8 @@
 //go:build ignore
 
 // mkvectors writes the JPEG XL files in this directory (#181) with libjxl's
-// encoder, the JPEGs it recompresses with libjpeg-turbo, and an sRGB ICC
-// profile with lcms2 (see README.md). From the repository root:
+// encoder, the JPEGs it recompresses with libjpeg-turbo, and the ICC
+// profiles with lcms2 (see README.md). From the repository root:
 //
 //	go run ./decoder/jpegxl/testdata/color/mkvectors.go decoder/jpegxl/testdata/color
 package main
@@ -24,7 +24,7 @@ typedef struct {
   int frames;      // animation frames, when more than 1
   int layers;      // 2: a second frame, cropped, blended and named; 3: replacing
   int alpha, spot, black;
-  int icc;
+  int icc;           // an ICC_* profile; ICC_NONE for an enumerated color encoding
   int progressive_dc, progressive_ac, group_order, resampling, group_size;
   int intrinsic;
   float intensity;
@@ -32,6 +32,42 @@ typedef struct {
   int timecodes;     // animation timecodes
   int gaborish, epf;  // frame settings, -1 for the default
 } spec;
+
+enum { ICC_NONE = 0, ICC_RGB = 1, ICC_LAB = 2, ICC_XYZ = 3 };
+
+// icc makes an ICC profile with lcms2. ICC_RGB is sRGB's primaries with a
+// tabulated tone curve, which libjxl can't name as an enumerated color
+// encoding, so it keeps the profile. ICC_LAB (a version 4 Lab profile) and
+// ICC_XYZ have data color spaces JPEG XL has no name for: libjxl's encoder
+// records the color space as unknown. lcms2 writes the current date
+// (header bytes 24–35); a fixed one keeps the files reproducible:
+// 2026-12-28 00:00:00.
+static int icc(int kind, void **out, cmsUInt32Number *n) {
+  cmsHPROFILE p = NULL;
+  if (kind == ICC_RGB) {
+    cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
+    cmsCIExyYTRIPLE prim = {{0.64, 0.33, 1.0}, {0.30, 0.60, 1.0}, {0.15, 0.06, 1.0}};
+    cmsUInt16Number tab[16];
+    for (int i = 0; i < 16; i++) tab[i] = (cmsUInt16Number)((uint32_t)i * i * 65535 / 225);
+    cmsToneCurve *tc = cmsBuildTabulatedToneCurve16(NULL, 16, tab);
+    cmsToneCurve *curves[3] = {tc, tc, tc};
+    p = cmsCreateRGBProfile(&d65, &prim, curves);
+    cmsFreeToneCurve(tc);
+  } else if (kind == ICC_LAB) {
+    p = cmsCreateLab4Profile(NULL);
+  } else if (kind == ICC_XYZ) {
+    p = cmsCreateXYZProfile();
+  }
+  if (!p) return -1;
+  *n = 0;
+  cmsSaveProfileToMem(p, NULL, n);
+  *out = malloc(*n);
+  cmsSaveProfileToMem(p, *out, n);
+  cmsCloseProfile(p);
+  static const uint8_t date[12] = {0x07, 0xEA, 0, 12, 0, 28, 0, 0, 0, 0, 0, 0};
+  memcpy((uint8_t *)*out + 24, date, sizeof date);
+  return 0;
+}
 
 static void fill(uint8_t *p, uint32_t w, uint32_t h, int nc, int bits, int seed) {
   for (uint32_t y = 0; y < h; y++)
@@ -128,28 +164,12 @@ static int enc(const spec *s, uint8_t **out, size_t *outsz) {
     ei.bits_per_sample = s->bits;
     if (JxlEncoderSetExtraChannelInfo(e, idx++, &ei) != JXL_ENC_SUCCESS) goto done;
   }
-  if (s->icc) {
-    // sRGB primaries with a tabulated tone curve, which libjxl can't
-    // name as an enumerated color encoding, so it keeps the profile.
-    cmsCIExyY d65 = {0.3127, 0.3290, 1.0};
-    cmsCIExyYTRIPLE prim = {{0.64, 0.33, 1.0}, {0.30, 0.60, 1.0}, {0.15, 0.06, 1.0}};
-    cmsUInt16Number tab[16];
-    for (int i = 0; i < 16; i++) tab[i] = (cmsUInt16Number)((uint32_t)i * i * 65535 / 225);
-    cmsToneCurve *tc = cmsBuildTabulatedToneCurve16(NULL, 16, tab);
-    cmsToneCurve *curves[3] = {tc, tc, tc};
-    cmsHPROFILE p = cmsCreateRGBProfile(&d65, &prim, curves);
-    cmsFreeToneCurve(tc);
+  if (s->icc != ICC_NONE) {
+    void *p = NULL;
     cmsUInt32Number n = 0;
-    cmsSaveProfileToMem(p, NULL, &n);
-    void *icc = malloc(n);
-    cmsSaveProfileToMem(p, icc, &n);
-    cmsCloseProfile(p);
-    // lcms2 writes the current date (header bytes 24–35); a fixed one keeps
-    // the files reproducible: 2026-12-28 00:00:00.
-    static const uint8_t date[12] = {0x07, 0xEA, 0, 12, 0, 28, 0, 0, 0, 0, 0, 0};
-    memcpy((uint8_t *)icc + 24, date, sizeof date);
-    JxlEncoderStatus st = JxlEncoderSetICCProfile(e, icc, n);
-    free(icc);
+    if (icc(s->icc, &p, &n) != 0) goto done;
+    JxlEncoderStatus st = JxlEncoderSetICCProfile(e, p, n);
+    free(p);
     if (st != JXL_ENC_SUCCESS) goto done;
   } else {
     JxlColorEncoding ce;
@@ -260,6 +280,7 @@ done:
 import "C"
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -288,7 +309,7 @@ func main() {
 	}
 	for _, v := range []vec{
 		{"xyb.jxl", func(s *C.spec) { s.distance, s.xyb = 1, 1 }},
-		{"xyb-icc.jxl", func(s *C.spec) { s.distance, s.xyb, s.icc = 1, 1, 1 }},
+		{"xyb-icc.jxl", func(s *C.spec) { s.distance, s.xyb, s.icc = 1, 1, C.ICC_RGB }},
 		{"rgb-vardct.jxl", func(s *C.spec) { s.distance = 1 }},
 		{"rgb-vardct-2100x24.jxl", func(s *C.spec) { s.distance, s.w, s.h = 1, 2100, 24 }},
 		{"rgb-vardct-progressive-ac.jxl", func(s *C.spec) { s.distance, s.progressive_ac = 1, 1 }},
@@ -306,7 +327,7 @@ func main() {
 		{"rgb-lossless-group128.jxl", func(s *C.spec) { s.group_size = 0 }},
 		{"rgb-lossless-group1024.jxl", func(s *C.spec) { s.group_size = 3 }},
 		{"rgb16-lossless.jxl", func(s *C.spec) { s.bits = 16 }},
-		{"rgb-lossless-icc.jxl", func(s *C.spec) { s.icc = 1 }},
+		{"rgb-lossless-icc.jxl", func(s *C.spec) { s.icc = C.ICC_RGB }},
 		{"gray-lossless.jxl", func(s *C.spec) { s.gray = 1 }},
 		{"gray-vardct.jxl", func(s *C.spec) { s.gray, s.distance = 1, 1 }},
 		{"animation.jxl", func(s *C.spec) { s.w, s.h, s.frames = 64, 48, 3 }},
@@ -314,6 +335,10 @@ func main() {
 		{"layers-replace.jxl", func(s *C.spec) { s.w, s.h, s.layers = 64, 48, 3 }},
 		{"extra-channels.jxl", func(s *C.spec) { s.w, s.h, s.alpha, s.spot = 64, 48, 1, 1 }},
 		{"cmyk.jxl", func(s *C.spec) { s.w, s.h, s.black = 64, 48, 1 }},
+		// ICC profiles of color spaces JPEG XL has no name for.
+		{"lab-lossless-icc.jxl", func(s *C.spec) { s.w, s.h, s.icc = 64, 48, C.ICC_LAB }},
+		{"xyz-lossless-icc.jxl", func(s *C.spec) { s.w, s.h, s.icc = 64, 48, C.ICC_XYZ }},
+		{"lab-vardct-icc.jxl", func(s *C.spec) { s.w, s.h, s.distance, s.icc = 64, 48, 1, C.ICC_LAB }},
 	} {
 		s := base()
 		v.edit(&s)
@@ -324,6 +349,19 @@ func main() {
 			os.Exit(1)
 		}
 		write(dir, v.name, out, n)
+		if s.icc != C.ICC_NONE {
+			// The profile embedded: the ICC profile oracle checks the walk's
+			// against it where libjxl hands out none.
+			var p unsafe.Pointer
+			var pn C.cmsUInt32Number
+			if C.icc(s.icc, &p, &pn) != 0 {
+				fmt.Fprintf(os.Stderr, "%s: ICC profile failed\n", v.name)
+				os.Exit(1)
+			}
+			b := C.GoBytes(p, C.int(pn))
+			C.free(p)
+			fmt.Printf("  its ICC profile: %d bytes, SHA-256 %x\n", len(b), sha256.Sum256(b))
+		}
 	}
 	for _, j := range []struct {
 		name      string

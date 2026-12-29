@@ -4,7 +4,9 @@ package jpegxl_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -494,9 +496,23 @@ const maxOracleICC = 64 << 20
 
 var errOracleICCTooLarge = errors.New("an ICC stream too large for the oracle")
 
+// embeddedICC is the size and SHA-256 of the ICC profile mkvectors.go
+// embedded in each file of testdata/color whose color space is unknown, as
+// it prints them: libjxl hands out no profile for these, so the oracle
+// compares the walk's with the one the encoder was given.
+var embeddedICC = map[string]struct {
+	n   int
+	sum string
+}{
+	"testdata/color/lab-lossless-icc.jxl": {428, "05c481f18082bf36ae1ba2b953752b8854f70ef6488e8730015d06f574927f24"},
+	"testdata/color/lab-vardct-icc.jxl":   {428, "05c481f18082bf36ae1ba2b953752b8854f70ef6488e8730015d06f574927f24"},
+	"testdata/color/xyz-lossless-icc.jxl": {484, "9897f070168fbdc3e0fca01554c78076a2b84c7e585dd1ba589e5e877b00877f"},
+}
+
 // iccStats counts what the oracle checked, by source.
 type iccStats struct {
 	compared   map[string]int // profiles equal to libjxl's
+	embedded   map[string]int // profiles libjxl hands out none of, equal to the one embedded (embeddedICC)
 	unpredict  map[string]int // embedded profiles libjxl hands out none of, unpredicted only
 	refused    map[string]int // streams libjxl and the port both refuse
 	skipped    map[string]int // streams over maxOracleICC
@@ -508,7 +524,7 @@ type iccStats struct {
 
 func newICCStats() *iccStats {
 	return &iccStats{
-		compared: map[string]int{}, unpredict: map[string]int{}, refused: map[string]int{},
+		compared: map[string]int{}, embedded: map[string]int{}, unpredict: map[string]int{}, refused: map[string]int{},
 		skipped: map[string]int{}, none: map[string]int{},
 	}
 }
@@ -523,10 +539,10 @@ func (s *iccStats) total(m map[string]int) int {
 
 func (s *iccStats) log(t *testing.T, title string) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: %d ICC profiles equal to libjxl's (%d bytes; largest %d, %s), %d unpredicted only, %d refused by both, %d skipped, %d files without one\n",
-		title, s.total(s.compared), s.bytes, s.largest, s.largestSrc, s.total(s.unpredict), s.total(s.refused), s.total(s.skipped), s.total(s.none))
+	fmt.Fprintf(&b, "%s: %d ICC profiles equal to libjxl's (%d bytes; largest %d, %s), %d equal to the one embedded, %d unpredicted only, %d refused by both, %d skipped, %d files without one\n",
+		title, s.total(s.compared), s.bytes, s.largest, s.largestSrc, s.total(s.embedded), s.total(s.unpredict), s.total(s.refused), s.total(s.skipped), s.total(s.none))
 	sources := map[string]bool{}
-	for _, m := range []map[string]int{s.compared, s.unpredict, s.refused, s.skipped, s.none} {
+	for _, m := range []map[string]int{s.compared, s.embedded, s.unpredict, s.refused, s.skipped, s.none} {
 		for src := range m {
 			sources[src] = true
 		}
@@ -537,8 +553,8 @@ func (s *iccStats) log(t *testing.T, title string) {
 	}
 	sort.Strings(names)
 	for _, src := range names {
-		fmt.Fprintf(&b, "  %s: %d compared, %d unpredicted only, %d refused by both, %d skipped, %d without\n",
-			src, s.compared[src], s.unpredict[src], s.refused[src], s.skipped[src], s.none[src])
+		fmt.Fprintf(&b, "  %s: %d compared, %d equal to the one embedded, %d unpredicted only, %d refused by both, %d skipped, %d without\n",
+			src, s.compared[src], s.embedded[src], s.unpredict[src], s.refused[src], s.skipped[src], s.none[src])
 	}
 	t.Log(b.String())
 }
@@ -552,7 +568,7 @@ func checkICC(t *testing.T, f jxlFile, s *iccStats) {
 	embedded := false
 	var encSize uint64
 	var stream []byte
-	_, walkErr := codestream.ReadJXLHeaderICC(f.data, func(_ codestream.JXLHeader, n uint64) error {
+	h, walkErr := codestream.ReadJXLHeaderICC(f.data, func(_ codestream.JXLHeader, n uint64) error {
 		embedded, encSize = true, n
 		if n > maxOracleICC {
 			return errOracleICCTooLarge
@@ -594,8 +610,24 @@ func checkICC(t *testing.T, f jxlFile, s *iccStats) {
 			t.Errorf("%s: the walk's %d-byte ICC stream doesn't unpredict: %v", name, len(stream), err)
 			return
 		}
-		if lib == nil { // an unknown or XYB color space: libjxl hands out none
-			s.unpredict[f.source]++
+		if lib == nil {
+			// libjxl hands out no profile for an unknown or XYB color space
+			// (JxlDecoderGetICCProfileSize), so the walk must read one of
+			// them; a profile mkvectors.go embedded is compared with that.
+			if h.ColorSpace != codestream.JXLColorSpaceUnknown && h.ColorSpace != codestream.JXLColorSpaceXYB {
+				t.Errorf("%s: libjxl hands out no ICC profile, but the walk reads a color space of %v", name, h.ColorSpace)
+				return
+			}
+			want, ok := embeddedICC[f.name]
+			if !ok {
+				s.unpredict[f.source]++
+				return
+			}
+			if sum := sha256.Sum256(icc); len(icc) != want.n || hex.EncodeToString(sum[:]) != want.sum {
+				t.Errorf("%s: MISMATCH: the walk's ICC profile is %d bytes, SHA-256 %x; the one embedded %d bytes, %s", name, len(icc), sum, want.n, want.sum)
+				return
+			}
+			s.embedded[f.source]++
 			return
 		}
 		if !bytes.Equal(icc, lib) {
@@ -635,6 +667,9 @@ func TestJXLICCOracle(t *testing.T) {
 	// passes unseen.
 	if n := s.compared["corpus"] + s.compared["repo"]; n < minCommittedICC {
 		t.Errorf("compared %d committed ICC profiles, want at least %d", n, minCommittedICC)
+	}
+	if n := s.embedded["repo"]; n != len(embeddedICC) {
+		t.Errorf("compared %d committed ICC profiles of an unknown color space with the one embedded, want %d", n, len(embeddedICC))
 	}
 }
 

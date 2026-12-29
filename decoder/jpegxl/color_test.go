@@ -34,8 +34,8 @@ func TestCodedColor(t *testing.T) {
 		{"XYB", 3, true, codestream.JXLHeader{XYB: true, Frames: 1}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"XYB, frames unread", 3, true, codestream.JXLHeader{XYB: true}, unread, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"XYB, header unreadable", 3, true, codestream.JXLHeader{}, errors.New("truncated"), want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
-		{"gray XYB", 1, true, codestream.JXLHeader{XYB: true, Gray: true}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
-		{"XYB color space, not XYB-encoded", 3, false, codestream.JXLHeader{XYBColorSpace: true, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorUnknown, decoder.SubsamplingUnknown, decoder.LosslessNo}},
+		{"gray XYB", 1, true, codestream.JXLHeader{XYB: true, ColorSpace: codestream.JXLColorSpaceGray}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
+		{"XYB color space, not XYB-encoded", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceXYB, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorUnknown, decoder.SubsamplingUnknown, decoder.LosslessNo}},
 		{"RGB VarDCT", 3, false, rgb, nil, want{decoder.ColorRGB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"RGB Modular", 3, false, codestream.JXLHeader{Frames: 1}, nil, want{decoder.ColorRGB, decoder.Subsampling444, decoder.LosslessUnknown}},
 		{"YCbCr 4:2:0", 3, false, ycbcr, nil, want{decoder.ColorYCbCr, decoder.Subsampling420, decoder.LosslessNo}},
@@ -50,11 +50,17 @@ func TestCodedColor(t *testing.T) {
 		{"header unreadable", 3, false, codestream.JXLHeader{}, errors.New("truncated"), unknown},
 		{"libjxl says XYB, the header doesn't", 3, true, rgb, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"the header says XYB, libjxl doesn't", 3, false, codestream.JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true}, nil, unknown},
-		{"the header says gray, libjxl doesn't", 3, false, codestream.JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}, nil, unknown},
+		{"the header says gray, libjxl doesn't", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceGray, Frames: 1, SingleVarDCT: true}, nil, unknown},
+		{"unknown color space, Modular", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceUnknown, Frames: 1}, nil, unknown},
+		{"unknown color space, VarDCT", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceUnknown, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorUnknown, decoder.SubsamplingUnknown, decoder.LosslessNo}},
+		{"unknown color space, YCbCr frames", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceUnknown, Frames: 1, YCbCrFrames: 1, ChromaShift: s420}, nil, unknown},
+		{"unknown color space, frames unread", 3, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceUnknown}, unread, unknown},
+		// The frames store XYB, whatever the color space it converts to.
+		{"unknown color space, XYB", 3, true, codestream.JXLHeader{XYB: true, ColorSpace: codestream.JXLColorSpaceUnknown, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"CMYK", 3, false, codestream.JXLHeader{Black: true, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorUnknown, decoder.SubsamplingUnknown, decoder.LosslessNo}},
-		{"gray", 1, false, codestream.JXLHeader{Gray: true, Frames: 1}, nil, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessUnknown}},
-		{"gray, recompressed JPEG", 1, false, codestream.JXLHeader{Gray: true, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}, nil, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessNo}},
-		{"gray, frames unread", 1, false, codestream.JXLHeader{Gray: true}, unread, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessUnknown}},
+		{"gray", 1, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceGray, Frames: 1}, nil, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessUnknown}},
+		{"gray, recompressed JPEG", 1, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceGray, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}, nil, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessNo}},
+		{"gray, frames unread", 1, false, codestream.JXLHeader{ColorSpace: codestream.JXLColorSpaceGray}, unread, want{decoder.ColorGrayscale, decoder.SubsamplingNone, decoder.LosslessUnknown}},
 	} {
 		var got want
 		got.c, got.s, got.l = codedColor(c.channels, c.xyb, c.h, c.err)

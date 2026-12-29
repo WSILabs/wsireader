@@ -21,11 +21,13 @@ func codedColor(colorChannels int, xyb bool, h codestream.JXLHeader, err error) 
 	if xyb {
 		// XYB is never lossless, and only YCbCr frames are subsampled. A
 		// grayscale image in XYB stores three channels too (it decodes
-		// to one).
+		// to one). The frames store XYB whatever the color space, one an
+		// ICC profile describes included: the color space is what libjxl
+		// converts XYB to.
 		return decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo
 	}
 	lossless := decoder.LosslessUnknown
-	read := err == nil && !h.XYB && h.Gray == gray
+	read := err == nil && !h.XYB && (h.ColorSpace == codestream.JXLColorSpaceGray) == gray
 	if read && h.SingleVarDCT {
 		lossless = decoder.LosslessNo
 	}
@@ -34,9 +36,11 @@ func codedColor(colorChannels int, xyb bool, h codestream.JXLHeader, err error) 
 		// grayscale whatever the transform.
 		return decoder.ColorGrayscale, decoder.SubsamplingNone, lossless
 	}
-	// A color space of XYB without xyb_encoded stores XYB values as they
-	// are, which no known writer does: unknown rather than RGB.
-	if !read || colorChannels != 3 || h.Black || h.XYBColorSpace {
+	// Without xyb_encoded the channels are stored in the color space. One
+	// of XYB stores XYB values as they are, which no known writer does; an
+	// unknown one is what an embedded ICC profile describes, Lab or XYZ
+	// say, which JPEG XL has no name for. Neither is RGB.
+	if !read || colorChannels != 3 || h.Black || h.ColorSpace == codestream.JXLColorSpaceXYB || h.ColorSpace == codestream.JXLColorSpaceUnknown {
 		return decoder.ColorUnknown, decoder.SubsamplingUnknown, lossless
 	}
 	switch h.YCbCrFrames {

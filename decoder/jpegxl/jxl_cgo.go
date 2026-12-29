@@ -514,10 +514,14 @@ func (f *factory) Inspect(src []byte) (decoder.CodestreamInfo, error) {
 	}
 	h, err := codestream.ReadJXLHeader(src)
 	ci.ColorEncoding, ci.ChromaSubsampling, ci.Lossless = codedColor(int(ch), xyb != 0, h, err)
-	switch ch {
-	case 1:
+	switch {
+	case ch == 1:
 		ci.DecodedColorSpace = decoder.ColorGrayscale
-	case 3:
+	case ch == 3 && xyb == 0 && h.ColorSpace == codestream.JXLColorSpaceUnknown:
+		// A color space only the ICC profile names, Lab or XYZ say:
+		// libjxl hands back the samples as stored (measured on Lab).
+		ci.DecodedColorSpace = decoder.ColorUnknown
+	case ch == 3:
 		ci.DecodedColorSpace = decoder.ColorRGB // libjxl converts XYB and YCbCr
 	default:
 		ci.DecodedColorSpace = decoder.ColorUnknown

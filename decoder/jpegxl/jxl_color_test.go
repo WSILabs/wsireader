@@ -5,6 +5,7 @@ package jpegxl
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/wsilabs/wsireader/decoder"
@@ -69,6 +70,9 @@ func TestInspectCodedColor(t *testing.T) {
 		{"layers-replace.jxl", rgb, s444, lunk},
 		{"extra-channels.jxl", rgb, s444, lunk},
 		{"cmyk.jxl", unk, sunk, lunk},
+		{"lab-lossless-icc.jxl", unk, sunk, lunk}, // a color space only the ICC profile names
+		{"xyz-lossless-icc.jxl", unk, sunk, lunk},
+		{"lab-vardct-icc.jxl", unk, sunk, lossy},
 		{"jpeg-420.jxl", ycbcr, decoder.Subsampling420, lossy},
 		{"jpeg-422.jxl", ycbcr, decoder.Subsampling422, lossy},
 		{"jpeg-440.jxl", ycbcr, decoder.Subsampling440, lossy},
@@ -86,8 +90,12 @@ func TestInspectCodedColor(t *testing.T) {
 			t.Errorf("%s: %v %v %v, want %v %v %v", c.name, ci.ColorEncoding, ci.ChromaSubsampling, ci.Lossless, c.c, c.s, c.l)
 		}
 		wantDecoded := rgb
-		if c.c == gray || c.name == "gray-xyb.jxl" {
+		switch {
+		case c.c == gray || c.name == "gray-xyb.jxl":
 			wantDecoded = gray
+		case strings.HasPrefix(c.name, "lab-") || strings.HasPrefix(c.name, "xyz-"):
+			// libjxl hands back the Lab or XYZ samples as stored.
+			wantDecoded = unk
 		}
 		if ci.DecodedColorSpace != wantDecoded {
 			t.Errorf("%s: decoded color space %v, want %v", c.name, ci.DecodedColorSpace, wantDecoded)
