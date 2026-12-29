@@ -1,8 +1,10 @@
 // Package tiffvalidate provides structural validation helpers shared by the
-// TIFF-based format readers: byte-range bounds for tile/strip data and
-// orphan-IFD detection. It must NOT import the root wsireader package (the
-// readers do, so importing it here would create a cycle); results are reported
-// through the Sink interface, which the reader adapts to wsireader's probe.
+// TIFF-based format readers: byte-range bounds for tile/strip data,
+// orphan-IFD detection, and the compression codes SVS and OME-TIFF don't
+// define (NonstandardCompression). It must NOT import the root wsireader
+// package (the readers do, so importing it here would create a cycle); results
+// are reported through the Sink interface, which the reader adapts to
+// wsireader's probe, or returned for the reader to flag.
 package tiffvalidate
 
 import (
