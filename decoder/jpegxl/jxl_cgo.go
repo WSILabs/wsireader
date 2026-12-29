@@ -55,9 +55,13 @@ package jpegxl
 // error. It allocates some structures with std::vector instead, which the
 // budget doesn't see: splines and MA trees can take hundreds of MB from a
 // file of about 100 bytes, and so can JPEG coefficients and jbrd markers
-// (#161). When one of those allocations fails, libjxl throws
-// std::bad_alloc; wsi_jxl_process_input (guard.cpp) catches it, and the
-// decode fails with WSI_JXL_ERR_NOMEM instead of ending the process.
+// (#161). Before libjxl runs, Decode and ReconstructJPEG refuse splines,
+// and frames of more than 4 times the image's area, by which libjxl sizes
+// MA trees (walk.go); ReconstructJPEG bounds jbrd markers, and JPEG
+// coefficients follow the image size. When an allocation outside the
+// budget fails all the same, libjxl throws std::bad_alloc;
+// wsi_jxl_process_input (guard.cpp) catches it, and the decode fails with
+// WSI_JXL_ERR_NOMEM instead of ending the process.
 //
 // What libjxl held then is freed only where libjxl was built with C++
 // exceptions. Its CMake turns them off everywhere but Windows, so Linux and
@@ -465,6 +469,7 @@ import "C"
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"unsafe"
 
@@ -539,7 +544,20 @@ type cgoDecoder struct {
 	closed bool
 }
 
-// Decode limits what libjxl may allocate (#158):
+// maxExtraChannels is WSI_JXL_MAX_EXTRA_CHANNELS.
+const maxExtraChannels = int(C.WSI_JXL_MAX_EXTRA_CHANNELS)
+
+// decodeBudget is wsi_jxl_limit: what libjxl may allocate through its
+// memory manager decoding srcLen bytes that declare an xsize × ysize image
+// with extra extra channels, saturating at the largest size_t.
+func decodeBudget(srcLen int, xsize, ysize uint64, extra int) uint64 {
+	if xsize > math.MaxUint32 || ysize > math.MaxUint32 || extra < 0 || extra > math.MaxUint32 {
+		return math.MaxUint64
+	}
+	return uint64(C.wsi_jxl_limit(C.size_t(srcLen), C.uint32_t(xsize), C.uint32_t(ysize), C.uint32_t(extra)))
+}
+
+// Decode limits what libjxl may allocate (#158, #161):
 //   - libjxl must read the image size internal/codestream reads from the
 //     header, which the readers check against the tile or image size
 //     before decoding (#155);
@@ -548,8 +566,16 @@ type cgoDecoder struct {
 //   - what libjxl allocates through its memory manager may total at most
 //     32 MiB, plus 16 bytes per pixel and channel of that image (3 color
 //     channels and the extra ones), plus 16 bytes per byte of src, or
-//     Decode fails with ErrMemoryLimit. libjxl allocates some structures
-//     outside the manager, which this doesn't bound (#161).
+//     Decode fails with ErrMemoryLimit;
+//   - before libjxl runs, Decode reads every frame's header and refuses
+//     what libjxl would allocate outside its memory manager, with
+//     ErrMemoryLimit: a frame that draws splines, and a frame, of any type
+//     and the preview included, whose area in image pixels is more than 4
+//     times the image's (libjxl sizes its MA trees, patches and context
+//     maps by the frame's area). An embedded ICC profile whose encoded size
+//     is more than the budget above is refused the same way before its
+//     stream is read: libjxl stores it through the manager. Headers Decode
+//     can't read fail with ErrCorruptInput.
 //
 // When an allocation fails, inside the budget or outside it, Decode fails
 // with ErrMemoryLimit; libjxl's std::bad_alloc doesn't reach the caller.
@@ -582,6 +608,9 @@ func (d *cgoDecoder) Decode(src []byte, opts decoder.DecodeOptions) (*decoder.Im
 	w, h, _, err := codestream.Size(codestream.JXL, src)
 	if err != nil {
 		return nil, fmt.Errorf("decoder/jpegxl: header: %v: %w", err, decoder.ErrCorruptInput)
+	}
+	if err := checkHeaders(src); err != nil {
+		return nil, err
 	}
 	img, _, err := decode(src, format, opts.Dst, w, h, 0)
 	return img, err
@@ -693,8 +722,7 @@ func resultError(rc C.int, res *C.wsi_jxl_result, st decodeStats, wantW, wantH i
 		return fmt.Errorf("decoder/jpegxl: libjxl reads a %d×%d image, the header %d×%d: %w",
 			w, h, wantW, wantH, decoder.ErrCorruptInput)
 	case C.WSI_JXL_ERR_EXTRA:
-		return fmt.Errorf("decoder/jpegxl: the codestream declares %d extra channels, more than JPEG XL Level 5's %d: %w",
-			int(res.extra), int(C.WSI_JXL_MAX_EXTRA_CHANNELS), decoder.ErrUnsupportedPixelFormat)
+		return extraChannelsError(int(res.extra))
 	case C.WSI_JXL_ERR_NO_JPEG:
 		return fmt.Errorf("decoder/jpegxl: libjxl found no JPEG to reconstruct (its jbrd box unused: a libjxl built without JPEG transcoding, or the box inside the first frame): %w",
 			ErrNoJPEGReconstruction)
@@ -728,15 +756,19 @@ const maxJPEGSide = 65535
 // pixel, plus 16 per byte of src, plus 1 MiB (ErrMemoryLimit). On the
 // local samples, a JPEG was at most 35 times its JPEG XL, far below that;
 // metadata that compresses more than 16:1 (a 2 MB ICC profile of zeros on
-// a 64×64 image) is refused. libjxl then runs under Decode's memory
-// budget, with the allocations #161 describes outside it, and a failed
-// allocation returns ErrMemoryLimit as Decode's does.
+// a 64×64 image) is refused. The frame headers are then checked as Decode
+// checks them: splines, a frame of more than 4 times the image's area, or
+// an embedded ICC profile larger than the budget is refused
+// (ErrMemoryLimit), and headers it can't read fail (ErrCorruptInput).
+// libjxl then runs under Decode's memory budget, and a failed allocation
+// returns ErrMemoryLimit as Decode's does.
 //
-// One of those is the JPEG's DCT coefficients, which libjxl holds for the
-// whole image at 2 bytes each: 6 bytes per pixel of width × height for a
-// 4:4:4 JPEG, 3 for 4:2:0, besides the budget. Rebuilding a uniform
-// 8192 × 8192 4:2:0 JPEG with libjxl 0.12 committed 1,050 MiB, 853 MiB of
-// it through the budget and 192 MiB of coefficients outside it.
+// What libjxl still allocates outside the budget is the JPEG's DCT
+// coefficients, which it holds for the whole image at 2 bytes each: 6
+// bytes per pixel of width × height for a 4:4:4 JPEG, 3 for 4:2:0.
+// Rebuilding a uniform 8192 × 8192 4:2:0 JPEG with libjxl 0.12 committed
+// 1,050 MiB, 853 MiB of it through the budget and 192 MiB of coefficients
+// outside it.
 //
 // It needs libjxl 0.13 or later (#166). libjxl 0.11 and 0.12 apply
 // adaptive LF smoothing to the DC coefficients while rebuilding a JPEG
@@ -784,6 +816,9 @@ func ReconstructJPEG(src []byte, width, height int) ([]byte, error) {
 	if markers > maxOut {
 		return nil, fmt.Errorf("decoder/jpegxl: the reconstruction data declares %d bytes of markers, more than the %d bytes allowed for a %d×%d JPEG: %w",
 			markers, maxOut, w, h, decoder.ErrMemoryLimit)
+	}
+	if err := checkHeaders(src); err != nil {
+		return nil, err
 	}
 	if v := linkedVersion(); v < minReconstructVersion {
 		return nil, fmt.Errorf("decoder/jpegxl: JPEG reconstruction needs libjxl 0.13 or later; this build links %s, which can rebuild a JPEG wrongly with no error: %w",

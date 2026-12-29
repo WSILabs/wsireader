@@ -178,6 +178,9 @@ func aspectWidth(ratio, ysize uint64) uint64 {
 // container in file order would check a different SizeHeader from the one
 // libjxl decodes (#155 review: a 64×40 decoy before a 4096×4096
 // codestream). No writer is known to produce either, so both are refused.
+// The boxes after the last jxlp box aren't read: the codestream is
+// complete, and libjxl decodes it without them (TestJPEGDigest in
+// decoder/jpegxl: a damaged box after it).
 func jxlCodestream(data []byte, limit int) ([]byte, error) {
 	if !bytes.HasPrefix(data, jxlContainer) {
 		return data, nil
@@ -187,7 +190,7 @@ func jxlCodestream(data []byte, limit int) ([]byte, error) {
 		enough = len(data)
 	}
 	var parts []byte
-	next, done := uint32(0), false // the next jxlp index; a last jxlp was seen
+	next := uint32(0) // the next jxlp index
 	for p := data; len(p) >= 8; {
 		size, hdr := uint64(binary.BigEndian.Uint32(p)), uint64(8)
 		switch size {
@@ -217,13 +220,13 @@ func jxlCodestream(data []byte, limit int) ([]byte, error) {
 				return nil, fmt.Errorf("JPEG XL jxlp box without its index")
 			}
 			index := binary.BigEndian.Uint32(payload)
-			if done || index&0x7FFFFFFF != next {
+			if index&0x7FFFFFFF != next {
 				return nil, fmt.Errorf("JPEG XL jxlp box %d out of order (want %d)", index&0x7FFFFFFF, next)
 			}
-			next, done = next+1, index>>31 == 1
+			next++
 			payload = payload[4:]
 			parts = append(parts, payload[:min(len(payload), enough-len(parts))]...)
-			if len(parts) >= enough {
+			if len(parts) >= enough || index>>31 == 1 {
 				return parts, nil
 			}
 		}

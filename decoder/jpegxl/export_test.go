@@ -10,4 +10,7 @@ type (
 	LibjxlFrameList = libjxlFrameList
 )
 
-var LibjxlFrames = libjxlFrames
+var (
+	LibjxlFrames = libjxlFrames
+	CheckHeaders = checkHeaders
+)

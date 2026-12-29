@@ -36,11 +36,18 @@ part on the work of the Independent JPEG Group.
 ----
 
 internal/codestream reads JPEG XL headers (the size header, the markers of the
-JPEG reconstruction data, and the image header, frame headers and tables of
-contents) field by field as libjxl (https://github.com/libjxl/libjxl) reads
-them, Copyright (c) the JPEG XL Project Authors, used under the BSD 3-Clause
-License; the text is in third_party/libjxl/LICENSE (in binary packages,
-licenses/libjxl/LICENSE).
+JPEG reconstruction data, and the image header, embedded ICC profile, frame
+headers and tables of contents) field by field as libjxl
+(https://github.com/libjxl/libjxl) reads them, and ports libjxl's entropy
+decoder to read the ICC profile's stream and permuted tables of contents. The
+ported code follows libjxl 0.12's lib/jxl/: headers.cc, image_metadata.cc,
+color_encoding_internal.cc, frame_header.cc, loop_filter.cc, fields.cc,
+dec_ans.cc and dec_ans.h, ans_common.cc and ans_common.h, ans_params.h,
+dec_huffman.cc, huffman_table.cc, dec_context_map.cc, inverse_mtf-inl.h,
+icc_codec.cc, icc_codec_common.cc, toc.cc, coeff_order.cc and lehmer_code.h.
+libjxl is Copyright (c) the JPEG XL Project Authors, used under the BSD
+3-Clause License; the text is in third_party/libjxl/LICENSE (in binary
+packages, licenses/libjxl/LICENSE).
 
 ----
 

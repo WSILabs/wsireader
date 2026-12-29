@@ -28,8 +28,8 @@ import (
 // header of a JPEG XL codestream before libjxl decodes it. On every JPEG XL
 // file it can reach, it must end where the codestream ends and find the
 // frames libjxl reports, and libjxl must decode the file. The test also
-// measures each kind of frame's size against the image's, which the rule
-// "no frame larger than the image" is to be set from.
+// measures each kind of frame's size against the image's, which the frame
+// rule in walk.go was set from: at most 4 times the image's area.
 
 // A jxlFile is one JPEG XL codestream the gate checks.
 type jxlFile struct {
@@ -40,7 +40,7 @@ type jxlFile struct {
 	// libjxl, which reads only frame headers then, but not decoded.
 	oom bool
 	// overBudget: made to be refused by Decode's budget (testdata/budget's
-	// README), which it must be.
+	// README), which it must be, by the budget or before libjxl runs.
 	overBudget bool
 }
 
@@ -243,6 +243,9 @@ func checkJXL(t *testing.T, f jxlFile, stats *frameStats) (codestream.JXLHeader,
 	if libErr == nil {
 		if uint64(lib.XSize) != h.XSize || uint64(lib.YSize) != h.YSize {
 			fail("the walk reads a %d×%d image, libjxl %d×%d", h.XSize, h.YSize, lib.XSize, lib.YSize)
+		}
+		if uint32(h.ExtraChannels) != lib.ExtraChannels {
+			fail("the walk reads %d extra channels, libjxl %d", h.ExtraChannels, lib.ExtraChannels)
 		}
 		checkFrames(fail, h, lib)
 	}

@@ -50,7 +50,8 @@ func budgetFor(src []byte, w, h, extra int) uint64 {
 
 // TestBudgetRefusesLargeLayer: an 8×8 image whose frame is a far larger
 // layer. libjxl 0.12 took 199 MiB and 115 MiB for these; the budget for an
-// 8×8 image is 32 MiB and a bit.
+// 8×8 image is 32 MiB and a bit. Decode refuses the frame before libjxl
+// runs (#161); libjxl alone is stopped by the budget.
 func TestBudgetRefusesLargeLayer(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -60,8 +61,8 @@ func TestBudgetRefusesLargeLayer(t *testing.T) {
 		{"layer2048-ec4.jxl", 4},
 	} {
 		b := readVector(t, budgetFile(tc.name))
-		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrMemoryLimit) || !strings.Contains(err.Error(), "allowed for this 8×8 image") {
-			t.Errorf("%s: Decode err = %v, want ErrMemoryLimit for an 8×8 image", tc.name, err)
+		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrMemoryLimit) || !strings.Contains(err.Error(), "times the area of the 8×8 image") {
+			t.Errorf("%s: Decode err = %v, want ErrMemoryLimit for a frame larger than the 8×8 image", tc.name, err)
 		}
 		_, st, err := decodeChecked(t, b, nil, 0)
 		if err == nil || !st.refused {

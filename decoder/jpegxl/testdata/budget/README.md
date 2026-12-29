@@ -18,3 +18,7 @@ decode it before the budget.
 | `gray-lossy-64x40.jxl` | 169 | 64×40 | gray, lossy modular (XYB) | 0.4 MiB | decodes; the budget counts 3 color channels |
 | `layer4096.jxl` | 7,120 | 8×8 | its one frame is a 4096×4096 layer | 199 MiB | refused: over budget |
 | `layer2048-ec4.jxl` | 4,788 | 8×8 | a 2048×2048 layer, 4 extra channels | 115 MiB | refused: over budget |
+
+`Decode` refuses `layer4096.jxl` and `layer2048-ec4.jxl` before libjxl runs,
+since each frame is more than 4 times the 8×8 image's area (#161);
+`TestBudgetRefusesLargeLayer` checks the budget's refusal with libjxl alone.

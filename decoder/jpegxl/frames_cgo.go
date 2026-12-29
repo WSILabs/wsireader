@@ -19,7 +19,7 @@ typedef struct {
 } wsi_jxl_frame;
 
 typedef struct {
-    uint32_t xsize, ysize;
+    uint32_t xsize, ysize, extra;
     int32_t have_preview, preview_decoded;
     uint32_t preview_xsize, preview_ysize;
     size_t frames; // JXL_DEC_FRAME events, past the caller's capacity too
@@ -54,6 +54,7 @@ static int wsi_jxl_list_frames(const uint8_t *src, size_t len,
             if (JxlDecoderGetBasicInfo(dec, &bi) != JXL_DEC_SUCCESS) goto done;
             info->xsize = bi.xsize;
             info->ysize = bi.ysize;
+            info->extra = bi.num_extra_channels;
             info->have_preview = bi.have_preview ? 1 : 0;
             info->preview_xsize = bi.preview.xsize;
             info->preview_ysize = bi.preview.ysize;
@@ -116,6 +117,7 @@ type libjxlFrame struct {
 // libjxlFrameList is what libjxl's decoder reports of a codestream.
 type libjxlFrameList struct {
 	XSize, YSize   uint32 // the basic info's image size
+	ExtraChannels  uint32 // and its extra channels
 	Preview        bool   // the basic info declares a preview
 	PreviewDecoded bool   // and libjxl decoded it
 	PreviewX       uint32
@@ -146,7 +148,7 @@ func libjxlFrames(src []byte) (libjxlFrameList, error) {
 	rc := C.wsi_jxl_list_frames((*C.uint8_t)(unsafe.Pointer(&src[0])), C.size_t(len(src)),
 		&out[0], C.size_t(len(out)), &info)
 	runtime.KeepAlive(src)
-	l.XSize, l.YSize = uint32(info.xsize), uint32(info.ysize)
+	l.XSize, l.YSize, l.ExtraChannels = uint32(info.xsize), uint32(info.ysize), uint32(info.extra)
 	l.Preview, l.PreviewDecoded = info.have_preview != 0, info.preview_decoded != 0
 	l.PreviewX, l.PreviewY = uint32(info.preview_xsize), uint32(info.preview_ysize)
 	l.Events = int(info.frames)

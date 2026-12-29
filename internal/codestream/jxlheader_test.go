@@ -21,10 +21,13 @@ func colorVector(t testing.TB, name string) []byte {
 	return b
 }
 
-// withoutFrames is h without its image size and frame list, which
-// TestReadJXLHeaderFrames checks.
+// withoutFrames is h without its image size, its frame list and what is
+// over every frame, which TestReadJXLHeaderFrames and
+// TestReadJXLHeaderOverFrames check.
 func withoutFrames(h JXLHeader) JXLHeader {
 	h.XSize, h.YSize, h.FrameInfo = 0, 0, nil
+	h.FrameFlags, h.SplinesFrame, h.SplinesFrameIndex = 0, JXLFrame{}, 0
+	h.LargestFrame, h.LargestFrameIndex, h.LargestFrameArea = JXLFrame{}, 0, 0
 	return h
 }
 
@@ -87,10 +90,10 @@ func TestReadJXLHeaderVectors(t *testing.T) {
 		{"gray-xyb.jxl", JXLHeader{XYB: true, Gray: true, Frames: 1, SingleVarDCT: true}},
 		{"animation.jxl", JXLHeader{Frames: 3}},
 		{"animation-timecodes.jxl", JXLHeader{Frames: 3}},
-		{"layers-alpha.jxl", JXLHeader{Frames: 2}},   // cropped, blended, named
-		{"layers-replace.jxl", JXLHeader{Frames: 2}}, // cropped, replacing
-		{"extra-channels.jxl", one},                  // alpha, a named spot color and depth
-		{"cmyk.jxl", JXLHeader{Black: true, Frames: 1}},
+		{"layers-alpha.jxl", JXLHeader{ExtraChannels: 1, Frames: 2}},   // cropped, blended, named
+		{"layers-replace.jxl", JXLHeader{Frames: 2}},                   // cropped, replacing
+		{"extra-channels.jxl", JXLHeader{ExtraChannels: 3, Frames: 1}}, // alpha, a named spot color and depth
+		{"cmyk.jxl", JXLHeader{Black: true, ExtraChannels: 1, Frames: 1}},
 		{"jpeg-420.jxl", recompressed(shift420)},
 		{"jpeg-422.jxl", recompressed(shift422)},
 		{"jpeg-440.jxl", recompressed(shift440)},
@@ -166,6 +169,17 @@ func TestReadJXLHeaderContainer(t *testing.T) {
 	got, err := ReadJXLHeader(data)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("in jxlp boxes: %+v, %v; bare %+v", got, err, want)
+	}
+	// What follows the last jxlp box isn't read: a damaged box, or another
+	// jxlp box.
+	for name, after := range map[string][]byte{
+		"a damaged box": {0, 0, 0, 3, 'x', 'x', 'x', 'x'},
+		"a jxlp box":    box("jxlp", jxlp(3, true, bare)),
+	} {
+		got, err := ReadJXLHeader(append(slices.Clone(data), after...))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("then %s: %+v, %v; bare %+v", name, got, err, want)
+		}
 	}
 }
 
@@ -331,6 +345,134 @@ func TestReadJXLHeaderFrameInfoCap(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestReadJXLHeaderOverFrames: what JXLHeader reports over every frame
+// counts the frames past MaxJXLFrameInfo too, and names the first frame of
+// each kind.
+func TestReadJXLHeaderOverFrames(t *testing.T) {
+	frames := make([]builtFrame, 3*MaxJXLFrameInfo)
+	frames[MaxJXLFrameInfo+10].flags = JXLFlagSplines | JXLFlagNoise
+	frames[MaxJXLFrameInfo+20].flags = JXLFlagSplines // not the first
+	frames[MaxJXLFrameInfo+30] = builtFrame{x: 16, y: 17}
+	frames[MaxJXLFrameInfo+40] = builtFrame{refOnly: true, x: 16, y: 16}
+	frames[MaxJXLFrameInfo+50] = builtFrame{x: 17, y: 16} // as large: not the first
+	data := builtFrameList(frames)
+	h, err := ReadJXLHeader(data)
+	if err != nil || h.End != len(data) || h.Frames != len(frames) || len(h.FrameInfo) != MaxJXLFrameInfo {
+		t.Fatalf("%d frames, %d described, end %d of %d, %v", h.Frames, len(h.FrameInfo), h.End, len(data), err)
+	}
+	full := JXLFrame{Upsampling: 1, XSize: 8, YSize: 8, CodedXSize: 8, CodedYSize: 8}
+	splines := full
+	splines.Flags = JXLFlagSplines | JXLFlagNoise
+	largest := JXLFrame{Upsampling: 1, Cropped: true, XSize: 16, YSize: 17, CodedXSize: 16, CodedYSize: 17}
+	if h.FrameFlags != JXLFlagSplines|JXLFlagNoise ||
+		h.SplinesFrameIndex != MaxJXLFrameInfo+10 || h.SplinesFrame != splines ||
+		h.LargestFrameIndex != MaxJXLFrameInfo+30 || h.LargestFrame != largest || h.LargestFrameArea != 16*17 {
+		t.Errorf("flags %#x, splines frame %d %+v, largest frame %d %+v of %d px",
+			h.FrameFlags, h.SplinesFrameIndex, h.SplinesFrame, h.LargestFrameIndex, h.LargestFrame, h.LargestFrameArea)
+	}
+	if f := h.FrameInfo[MaxJXLFrameInfo-1]; f != full {
+		t.Errorf("frame %d: %+v", MaxJXLFrameInfo-1, f)
+	}
+
+	// One frame: it is the largest; no splines.
+	h, err = ReadJXLHeader(builtFrames(1))
+	full.IsLast = true
+	if err != nil || h.FrameFlags != 0 || h.SplinesFrameIndex != 0 || h.SplinesFrame != (JXLFrame{}) ||
+		h.LargestFrameIndex != 0 || h.LargestFrame != full || h.LargestFrameArea != 64 {
+		t.Errorf("one frame: %+v, %v", h, err)
+	}
+	// A preview larger than the image: the largest frame, index 0.
+	h, err = ReadJXLHeader(builtWithPreview(false))
+	if err != nil || h.LargestFrameIndex != 0 || !h.LargestFrame.Preview || h.LargestFrameArea != 264*264 {
+		t.Errorf("preview: largest frame %d %+v of %d px, %v", h.LargestFrameIndex, h.LargestFrame, h.LargestFrameArea, err)
+	}
+	// After an error, only the image fields.
+	if h, err := ReadJXLHeader(data[:len(data)-1]); err == nil || !reflect.DeepEqual(h, JXLHeader{XYB: true, XSize: 8, YSize: 8}) {
+		t.Errorf("truncated: %+v, %v", h, err)
+	}
+}
+
+// builtFrame is a frame of builtFrameList: regular unless refOnly, with its
+// flags, and its own size when x is not 0, at least the image's.
+type builtFrame struct {
+	refOnly bool
+	flags   uint64
+	x, y    uint64
+}
+
+// builtFrameList is an 8×8 XYB image of the frames given, each modular in
+// groups of 1024, so of one TOC entry, of one byte. The last must be
+// regular; it is marked last.
+func builtFrameList(frames []builtFrame) []byte {
+	var w jxlBits
+	w.put(1, 1) // SizeHeader small
+	w.put(0, 5) // 8 high
+	w.put(1, 3) // ratio 1
+	w.put(1, 1) // ImageMetadata all_default: XYB
+	w.put(1, 1) // CustomTransformData all_default
+	w.align()
+	bit := func(b bool) uint64 {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	dim := func(v uint64) { // U32(Bits(8), BitsOffset(11, 256), ...)
+		if v < 256 {
+			w.put(0, 2)
+			w.put(v, 8)
+		} else {
+			w.put(1, 2)
+			w.put(v-256, 11)
+		}
+	}
+	for i, f := range frames {
+		last := i == len(frames)-1
+		w.put(0, 1) // FrameHeader not all_default
+		if f.refOnly {
+			w.put(2, 2) // reference-only
+		} else {
+			w.put(0, 2) // regular
+		}
+		w.put(1, 1) // modular
+		putU64(&w, f.flags)
+		w.put(0, 2) // upsampling 1
+		w.put(3, 2) // group_size_shift 3: groups of 1024
+		if !f.refOnly {
+			w.put(0, 2) // one pass
+		}
+		w.put(bit(f.x != 0), 1) // custom_size_or_origin
+		if f.x != 0 {
+			if !f.refOnly {
+				dim(0) // x0
+				dim(0) // y0
+			}
+			dim(f.x)
+			dim(f.y)
+		}
+		if !f.refOnly {
+			w.put(0, 2) // blend mode replace, the whole image: no source
+			w.put(bit(last), 1)
+		}
+		if !last {
+			w.put(0, 2) // save_as_reference 0
+			// save_before_color_transform; a reference-only frame smaller
+			// than the image must set it.
+			w.put(bit(f.refOnly), 1)
+		}
+		w.put(0, 2) // no name
+		w.put(1, 1) // LoopFilter all_default
+		w.put(0, 2) // no extensions
+		w.put(0, 1) // TOC not permuted
+		w.align()
+		w.put(0, 2) // one entry of 1 byte
+		w.put(1, 10)
+		w.align()
+		w.put(0x5A, 8)
+	}
+	return append([]byte{0xFF, 0x0A}, w.b...)
 }
 
 // builtFrames is an 8×8 XYB image of n regular VarDCT frames of one byte,
@@ -624,14 +766,15 @@ func TestReadJXLHeaderICCContexts(t *testing.T) {
 	}
 }
 
-// TestReadJXLHeaderICCCheck: readJXLHeader's check sees an embedded ICC
-// profile's encoded size before its stream is read, and its error ends the
-// walk.
+// TestReadJXLHeaderICCCheck: ReadJXLHeaderCheckICC's check sees the image
+// fields and an embedded ICC profile's encoded size before its stream is
+// read, and its error ends the walk.
 func TestReadJXLHeaderICCCheck(t *testing.T) {
 	stop := errors.New("over budget")
 	var sizes []uint64
-	check := func(encSize uint64) error {
-		sizes = append(sizes, encSize)
+	var images []JXLHeader
+	check := func(image JXLHeader, encSize uint64) error {
+		sizes, images = append(sizes, encSize), append(images, image)
 		return stop
 	}
 	// The stream after enc_size is cut off: only the check can end it
@@ -639,22 +782,27 @@ func TestReadJXLHeaderICCCheck(t *testing.T) {
 	data := iccCodestream(func(b *jxlBits) { putU64(b, 1<<28) })
 	data = data[:len(data)-5]
 	// The image fields are read: an 8×8 RGB image.
-	if h, err := readJXLHeader(data, check); !errors.Is(err, stop) || !reflect.DeepEqual(h, JXLHeader{XSize: 8, YSize: 8}) || !slices.Equal(sizes, []uint64{1 << 28}) {
-		t.Errorf("%+v, %v, sizes %v", h, err, sizes)
+	image := JXLHeader{XSize: 8, YSize: 8}
+	if h, err := ReadJXLHeaderCheckICC(data, check); !errors.Is(err, stop) || !reflect.DeepEqual(h, image) ||
+		!slices.Equal(sizes, []uint64{1 << 28}) || !reflect.DeepEqual(images, []JXLHeader{image}) {
+		t.Errorf("%+v, %v, sizes %v, images %+v", h, err, sizes, images)
 	}
 	// On a file of libjxl's: called once, and the walk goes on without an
 	// error.
-	sizes = nil
+	sizes, images = nil, nil
 	data = colorVector(t, "xyb-icc.jxl")
-	h, err := readJXLHeader(data, func(encSize uint64) error {
-		sizes = append(sizes, encSize)
+	h, err := ReadJXLHeaderCheckICC(data, func(image JXLHeader, encSize uint64) error {
+		sizes, images = append(sizes, encSize), append(images, image)
 		return nil
 	})
 	if err != nil || h.End != len(data) || len(sizes) != 1 || sizes[0] == 0 || sizes[0] > uint64(len(data))*8 {
 		t.Errorf("xyb-icc.jxl: %+v, %v, sizes %v", h, err, sizes)
 	}
+	if want := (JXLHeader{XYB: true, XSize: h.XSize, YSize: h.YSize}); h.XSize == 0 || !reflect.DeepEqual(images, []JXLHeader{want}) {
+		t.Errorf("xyb-icc.jxl: the check saw %+v, want %+v", images, want)
+	}
 	sizes = nil
-	if h, err := readJXLHeader(data, check); !errors.Is(err, stop) || !h.XYB || h.Frames != 0 {
+	if h, err := ReadJXLHeaderCheckICC(data, check); !errors.Is(err, stop) || !h.XYB || h.Frames != 0 {
 		t.Errorf("xyb-icc.jxl, stopped: %+v, %v", h, err)
 	}
 }

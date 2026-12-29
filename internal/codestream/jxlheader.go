@@ -48,10 +48,30 @@ type JXLHeader struct {
 	// XSize and YSize are the image's size, as its SizeHeader declares it
 	// (before any orientation is applied).
 	XSize, YSize uint64
+	// ExtraChannels is how many extra channels the image header declares
+	// (num_extra_channels), up to 4096.
+	ExtraChannels int
 	// FrameInfo describes the first MaxJXLFrameInfo frames, in codestream
 	// order, the preview first; Frames counts them all. A caller that must
 	// see every frame checks that len(FrameInfo) == Frames.
 	FrameInfo []JXLFrame
+
+	// What follows is over every frame, however many FrameInfo describes.
+	// A frame's index counts frames in codestream order from 0, the
+	// preview first.
+
+	// FrameFlags is the union of the frames' Flags.
+	FrameFlags uint64
+	// SplinesFrame is the first frame that draws splines (JXLFlagSplines),
+	// and SplinesFrameIndex its index; both are zero when none does.
+	SplinesFrame      JXLFrame
+	SplinesFrameIndex int
+	// LargestFrame is the first frame of the largest area in image pixels,
+	// LargestFrameIndex its index, and LargestFrameArea that area, XSize ×
+	// YSize, below 2^62; all are zero without a frame.
+	LargestFrame      JXLFrame
+	LargestFrameIndex int
+	LargestFrameArea  uint64
 }
 
 // MaxJXLFrameInfo is how many frames JXLHeader.FrameInfo describes at
@@ -127,7 +147,7 @@ type JXLFrame struct {
 // ICC profile, then each frame's header and table of contents, skipping
 // its data, through the last frame. An error after the image header
 // returns the JXLHeader's image fields (XYB, Gray, XYBColorSpace, Black,
-// XSize, YSize).
+// XSize, YSize, ExtraChannels).
 //
 // The fields are read as libjxl 0.12 reads them (lib/jxl/headers.cc,
 // image_metadata.cc, color_encoding_internal.cc, icc_codec.cc,
@@ -137,13 +157,16 @@ type JXLFrame struct {
 // entropy-coded, and read with the decoder in jxlentropy.go. libjxl is BSD
 // 3-Clause (third_party/libjxl/LICENSE).
 func ReadJXLHeader(data []byte) (JXLHeader, error) {
-	return readJXLHeader(data, nil)
+	return ReadJXLHeaderCheckICC(data, nil)
 }
 
-// readJXLHeader is ReadJXLHeader with iccCheck, when not nil, called with
-// an embedded ICC profile's encoded size (enc_size) before its stream is
-// read; an error from it ends the walk there and is returned as it is.
-func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader, error) {
+// ReadJXLHeaderCheckICC is ReadJXLHeader with check, when not nil, called
+// before an embedded ICC profile's stream is read, with the image fields
+// and the stream's encoded size (enc_size, at most 2^28): the walk reads
+// that many symbols, of which a byte of the stream may hold 256. An error
+// from check ends the walk there and is returned as it is, with the image
+// fields.
+func ReadJXLHeaderCheckICC(data []byte, check func(image JXLHeader, encSize uint64) error) (JXLHeader, error) {
 	var h JXLHeader
 	cs, err := jxlCodestream(data, -1)
 	if err != nil {
@@ -161,16 +184,20 @@ func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader,
 		return h, err
 	}
 	h.XYB, h.Gray, h.XYBColorSpace, h.Black = m.xyb, m.gray, m.xybColorSpace, m.black
-	h.XSize, h.YSize = m.xsize, m.ysize
+	h.XSize, h.YSize, h.ExtraChannels = m.xsize, m.ysize, len(m.ecDimShift)
+	image := h // what an error returns: the image fields only
 	if m.wantICC {
+		var iccCheck func(uint64) error
+		if check != nil {
+			iccCheck = func(encSize uint64) error { return check(image, encSize) }
+		}
 		r.skipICC(&m, iccCheck)
 		if err := r.check("ICC profile"); err != nil {
-			return h, err
+			return image, err
 		}
 	}
 	r.align()
 
-	image := h // what an error returns: the image fields only
 	mainFrames, varDCT := 0, 0
 	for preview := m.havePreview; ; preview = false {
 		f := readFrameHeader(r, &m, preview)
@@ -181,15 +208,25 @@ func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader,
 		if err := r.skipFrame(&f, xs, ys); err != nil {
 			return image, err
 		}
-		h.Frames++
-		if len(h.FrameInfo) < MaxJXLFrameInfo {
-			h.FrameInfo = append(h.FrameInfo, JXLFrame{
-				Type: JXLFrameType(f.typ), LFLevel: uint8(f.dcLevel), Upsampling: uint8(f.upsampling),
-				Preview: preview, Cropped: f.custom, IsLast: f.isLast,
-				X0: f.x0, Y0: f.y0, XSize: x, YSize: y, CodedXSize: xs, CodedYSize: ys,
-				Flags: f.flags,
-			})
+		fr := JXLFrame{
+			Type: JXLFrameType(f.typ), LFLevel: uint8(f.dcLevel), Upsampling: uint8(f.upsampling),
+			Preview: preview, Cropped: f.custom, IsLast: f.isLast,
+			X0: f.x0, Y0: f.y0, XSize: x, YSize: y, CodedXSize: xs, CodedYSize: ys,
+			Flags: f.flags,
 		}
+		if len(h.FrameInfo) < MaxJXLFrameInfo {
+			h.FrameInfo = append(h.FrameInfo, fr)
+		}
+		if f.flags&JXLFlagSplines != 0 && h.FrameFlags&JXLFlagSplines == 0 {
+			h.SplinesFrame, h.SplinesFrameIndex = fr, h.Frames
+		}
+		h.FrameFlags |= f.flags
+		// Each side is at most 2^31 (the image's; a custom size is at most
+		// 2^30 + 18687), so the area is below 2^62.
+		if area := x * y; area > h.LargestFrameArea {
+			h.LargestFrame, h.LargestFrameIndex, h.LargestFrameArea = fr, h.Frames, area
+		}
+		h.Frames++
 		if f.ycbcr {
 			shift := f.chromaShift()
 			if h.YCbCrFrames > 0 && shift != h.ChromaShift {
