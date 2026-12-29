@@ -274,17 +274,20 @@ func TestJXLCodestreamJoin(t *testing.T) {
 		"last flag early": {boxesOf(v1, p(0, "a"), last(3, "d"), p(2, "c"), p(1, "b")), "abcd", false},
 		"last flag late":  {boxesOf(v1, p(0, "a"), p(2, "c"), p(1, "b"), last(3, "d")), "abcd", false},
 		// Out of order needs ftyp minor version 1, as libjxl refuses it.
-		"reordered, v0":           {boxesOf(v0, p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
-		"reordered, no ftyp":      {boxesOf(p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
-		"reordered, ftyp third":   {boxesOf(p(0, "a"), v1, last(2, "c"), p(1, "b")), "out of order", true},
-		"reordered, ftyp short":   {boxesOf(box("ftyp", []byte("jxl \x00\x00\x00\x01")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
-		"reordered, other brand":  {boxesOf(box("ftyp", []byte("jxlx\x00\x00\x00\x01jxl ")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
-		"reordered, v2":           {boxesOf(box("ftyp", []byte("jxl \x00\x00\x00\x02jxl ")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
-		"not from 0, v0":          {boxesOf(v0, last(1, "b")), "out of order", true},
-		"duplicate in turn":       {boxesOf(v1, p(0, "a"), p(0, "a"), last(1, "b")), "repeated", true},
-		"duplicate held":          {boxesOf(v1, p(0, "a"), p(2, "c"), p(2, "c"), p(1, "b"), last(3, "d")), "repeated", true},
-		"duplicate after joining": {boxesOf(v1, p(0, "a"), p(2, "c"), p(1, "b"), p(2, "c"), last(3, "d")), "repeated", true},
-		"duplicate last":          {boxesOf(v1, p(0, "a"), last(2, "c"), last(2, "c"), p(1, "b")), "after the last", true},
+		"reordered, v0":          {boxesOf(v0, p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
+		"reordered, no ftyp":     {boxesOf(p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
+		"reordered, ftyp third":  {boxesOf(p(0, "a"), v1, last(2, "c"), p(1, "b")), "out of order", true},
+		"reordered, ftyp short":  {boxesOf(box("ftyp", []byte("jxl \x00\x00\x00\x01")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
+		"reordered, other brand": {boxesOf(box("ftyp", []byte("jxlx\x00\x00\x00\x01jxl ")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
+		"reordered, v2":          {boxesOf(box("ftyp", []byte("jxl \x00\x00\x00\x02jxl ")), p(0, "a"), last(2, "c"), p(1, "b")), "out of order", true},
+		"not from 0, v0":         {boxesOf(v0, last(1, "b")), "out of order", true},
+		"duplicate in turn":      {boxesOf(v1, p(0, "a"), p(0, "a"), last(1, "b")), "repeated", true},
+		"duplicate held":         {boxesOf(v1, p(0, "a"), p(2, "c"), p(2, "c"), p(1, "b"), last(3, "d")), "repeated", true},
+		// Joined twice, the held duplicate would take box 3's turn: only
+		// the check when it is popped refuses it.
+		"duplicate held, no box 3": {boxesOf(v1, p(0, "a"), p(2, "c"), p(2, "c"), p(1, "b"), last(4, "e")), "repeated", true},
+		"duplicate after joining":  {boxesOf(v1, p(0, "a"), p(2, "c"), p(1, "b"), p(2, "c"), last(3, "d")), "repeated", true},
+		"duplicate last":           {boxesOf(v1, p(0, "a"), last(2, "c"), last(2, "c"), p(1, "b")), "after the last", true},
 		// A gap: what follows it never joins, so libjxl's codestream ends
 		// before it.
 		"a box missing":  {boxesOf(v1, p(0, "a"), last(2, "c")), "box 1 missing", true},
