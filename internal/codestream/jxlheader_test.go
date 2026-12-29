@@ -1,13 +1,17 @@
 package codestream
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
 // colorVector reads one of the #181 files libjxl's encoder wrote
@@ -15,6 +19,17 @@ import (
 func colorVector(t testing.TB, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "decoder", "jpegxl", "testdata", "color", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// frameVector reads one of the #161 frame corpus's files
+// (decoder/jpegxl/testdata/frames/README.md).
+func frameVector(t testing.TB, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "decoder", "jpegxl", "testdata", "frames", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +702,7 @@ func TestReadJXLHeaderICC(t *testing.T) {
 // putFlatANS writes the rest of a stream's histograms after its context
 // map, for one cluster: ANS of 32 slots with literal tokens, the flat
 // histogram of 4 symbols. It returns the histogram's alias table.
-func putFlatANS(t *testing.T, w *jxlBits) []aliasEntry {
+func putFlatANS(t testing.TB, w *jxlBits) []aliasEntry {
 	w.put(0, 1) // ANS
 	w.put(0, 2) // log alpha size 5
 	w.put(5, 3) // hybrid uint split at the alphabet
@@ -699,7 +714,7 @@ func putFlatANS(t *testing.T, w *jxlBits) []aliasEntry {
 
 // iccANS writes an ICC stream of the bytes given, ANS-coded, with its
 // state flipped in one bit when corrupt.
-func iccANS(t *testing.T, bytes []uint32, corrupt bool) func(*jxlBits) {
+func iccANS(t testing.TB, bytes []uint32, corrupt bool) func(*jxlBits) {
 	return func(w *jxlBits) {
 		putU64(w, uint64(len(bytes)))
 		w.put(0, 1) // no LZ77
@@ -898,7 +913,7 @@ func permutedCodestream(end int, lehmer []int, symbols ...int) []byte {
 // ANS-coded over symbols 0 to 3, its state flipped in one bit when
 // corrupt. Whatever it decodes to passes the Lehmer checks, so only the
 // final state can refuse it.
-func permutedCodestreamANS(t *testing.T, symbols []uint32, corrupt bool) []byte {
+func permutedCodestreamANS(t testing.TB, symbols []uint32, corrupt bool) []byte {
 	var w jxlBits
 	w.put(0, 1) // SizeHeader not small: 300×264
 	w.put(0, 2)
@@ -968,21 +983,102 @@ func TestReadJXLHeaderPermutedTOC(t *testing.T) {
 	}
 }
 
-// FuzzReadJXLHeader: ReadJXLHeader neither panics nor reads past its
-// input, on any bytes.
+// fuzzICCEncSize is the longest embedded ICC stream FuzzReadJXLHeader reads:
+// its check refuses a longer one. The walk reads up to 2^28 symbols, 256
+// a byte of input, which takes about 7 s at the ~26 ns a symbol measured
+// for #161; 2^22 symbols take about 0.1 s.
+const fuzzICCEncSize = 1 << 22
+
+// fuzzWalkAlloc is the most FuzzReadJXLHeader lets a walk allocate besides
+// joining a container's jxlp boxes, which copies the codestream: the
+// costliest entropy codes TestReadJXLHeaderAllocation reads (an ICC stream
+// of 42 full prefix codes that fills the LZ77 window, then 10 frames whose
+// permuted tables of contents have 8 full codes each) allocated 9,881,544
+// bytes, and a walk reuses its tables, so that doesn't grow with the
+// input. 12 MiB is 27% more.
+const fuzzWalkAlloc = 12 << 20
+
+// errFuzzICC is FuzzReadJXLHeader's check's refusal.
+var errFuzzICC = errors.New("an ICC stream longer than the fuzz target reads")
+
+// imageFields is h's image fields, what ReadJXLHeaderCheckICC's check sees.
+func imageFields(h JXLHeader) JXLHeader {
+	return JXLHeader{XYB: h.XYB, Gray: h.Gray, XYBColorSpace: h.XYBColorSpace, Black: h.Black,
+		XSize: h.XSize, YSize: h.YSize, ExtraChannels: h.ExtraChannels}
+}
+
+// FuzzReadJXLHeader: on any bytes, the walk neither panics nor reads past
+// its input, allocates at most fuzzWalkAlloc besides joining jxlp boxes,
+// and returns what ReadJXLHeader does when ReadJXLHeaderCheckICC's check
+// passes, and the check's error as it is, with the image fields, when it
+// doesn't. An embedded ICC stream longer than fuzzICCEncSize is refused
+// by the check, and then not read by ReadJXLHeader. Seeds: the #181 files
+// of decoder/jpegxl/testdata/color, the frame corpus's files with an
+// embedded ICC profile or a permuted table of contents, and the costliest
+// and ANS-coded streams the tests build.
 func FuzzReadJXLHeader(f *testing.F) {
 	for _, name := range []string{"xyb.jxl", "rgb-vardct-progressive-dc.jxl", "layers-alpha.jxl", "extra-channels.jxl",
 		"animation.jxl", "jpeg-420.jxl", "rgb-lossless.jxl", "cmyk.jxl",
 		"xyb-icc.jxl", "rgb-lossless-icc.jxl", "rgb-vardct-group-order.jxl"} {
 		f.Add(colorVector(f, name))
 	}
+	for _, name := range []string{"icc-gray-lossless.jxl", "icc-large-vardct.jxl", "icc-noisy-lossless.jxl",
+		"icc-progressive-center.jxl", "progressive-ac-center.jxl", "qprogressive-ac-corner.jxl",
+		"responsive-lossless-center.jxl"} {
+		f.Add(frameVector(f, name))
+	}
+	f.Add(worstCodestream(1, true))
+	f.Add(worstCodestream(3, false))
+	f.Add(permutedCodestreamANS(f, []uint32{3, 2, 0, 1}, false))
+	f.Add(iccCodestream(iccANS(f, []uint32{3, 1, 0, 2, 2, 3, 0, 1, 1}, false)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		h, err := ReadJXLHeader(data)
+		var join uint64
+		if bytes.HasPrefix(data, jxlContainer) {
+			join = testutil.AllocatedBytes(func() { jxlCodestream(data, -1) })
+		}
+		var image JXLHeader
+		checked := false
+		check := func(img JXLHeader, encSize uint64) error {
+			image, checked = img, true
+			if encSize > fuzzICCEncSize {
+				return errFuzzICC
+			}
+			return nil
+		}
+		var h JXLHeader
+		var err error
+		alloc := testutil.AllocatedBytes(func() { h, err = ReadJXLHeaderCheckICC(data, check) })
+		if alloc > join+fuzzWalkAlloc {
+			t.Errorf("the walk allocated %d bytes, %d of them joining jxlp boxes: more than %d besides", alloc, join, fuzzWalkAlloc)
+		}
+		if errors.Is(err, errFuzzICC) {
+			if err != errFuzzICC || !checked || !reflect.DeepEqual(h, image) {
+				t.Errorf("the check refused: %+v, %v; want the image fields %+v and the check's error as it is", h, err, image)
+			}
+			return
+		}
+		if checked && !reflect.DeepEqual(imageFields(h), image) {
+			t.Errorf("the check saw the image fields %+v; the walk returns %+v", image, imageFields(h))
+		}
+		h2, err2 := ReadJXLHeader(data)
+		if !reflect.DeepEqual(h, h2) || fmt.Sprint(err) != fmt.Sprint(err2) {
+			t.Errorf("with a check that passes: %+v, %v; ReadJXLHeader: %+v, %v", h, err, h2, err2)
+		}
 		if err != nil {
 			return
 		}
 		if cs, _ := jxlCodestream(data, -1); h.End > len(cs) || h.Frames < 1 || h.YCbCrFrames > h.Frames || (h.XYB && h.YCbCrFrames > 0) {
 			t.Errorf("read %+v from %d codestream bytes", h, len(cs))
+		}
+		if len(h.FrameInfo) != min(h.Frames, MaxJXLFrameInfo) || h.LargestFrameIndex >= h.Frames || h.SplinesFrameIndex >= h.Frames ||
+			h.LargestFrameArea != h.LargestFrame.XSize*h.LargestFrame.YSize ||
+			(h.FrameFlags&JXLFlagSplines != 0) != (h.SplinesFrame.Flags&JXLFlagSplines != 0) {
+			t.Errorf("inconsistent frames: %+v", h)
+		}
+		for _, fr := range h.FrameInfo {
+			if fr.XSize*fr.YSize > h.LargestFrameArea || fr.Flags&^h.FrameFlags != 0 {
+				t.Errorf("frame %+v isn't counted in %+v", fr, h)
+			}
 		}
 	})
 }

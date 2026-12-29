@@ -227,7 +227,7 @@ func TestReadUintConfig(t *testing.T) {
 
 // aliasTable builds the alias table of counts, failing the test where it is
 // refused.
-func aliasTable(t *testing.T, counts []int32, logAlphaSize uint32) []aliasEntry {
+func aliasTable(t testing.TB, counts []int32, logAlphaSize uint32) []aliasEntry {
 	t.Helper()
 	a := make([]aliasEntry, 1<<logAlphaSize)
 	r := &jxlFields{}
