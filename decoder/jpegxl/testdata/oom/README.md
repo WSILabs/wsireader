@@ -2,9 +2,17 @@
 
 libjxl allocates some structures with `std::vector`, outside the memory
 manager that the memory budget (#158) bounds. Each file here makes libjxl
-allocate far more than its size that way. `TestOutOfMemory` decodes them in
-a child process under a 256 MiB memory cap. Each must fail with
-`ErrMemoryLimit` and leave the process running.
+allocate far more than its size that way. `TestOutOfMemory` decodes them
+with libjxl alone in a child process under a 256 MiB memory cap. Each must
+fail with `ErrMemoryLimit` and leave the process running.
+
+`Decode` refuses the four codestreams before libjxl runs (#161,
+`walk.go`), also with `ErrMemoryLimit`: the spline files because a frame
+draws splines, `tree-8x8-f8192x4096.jxl` because its frame is more than 4
+times the image's area. `TestOutOfMemory`'s child checks those refusals
+through `Decode` first, and `TestCheckHeadersCrafted` without libjxl.
+`jpeg8192.jxl` passes them: its one frame is the image, and its JPEG
+coefficients follow the image size, which the caller accepts.
 
 The four codestreams were written by hand with `mkcrafted.go`. From the
 repository root:

@@ -3,10 +3,13 @@
 package jpegxl
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,7 +19,7 @@ import (
 
 // The memory budget (#158). testdata/budget/README.md describes the files.
 
-func readVector(t *testing.T, path string) []byte {
+func readVector(t testing.TB, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -50,7 +53,8 @@ func budgetFor(src []byte, w, h, extra int) uint64 {
 
 // TestBudgetRefusesLargeLayer: an 8×8 image whose frame is a far larger
 // layer. libjxl 0.12 took 199 MiB and 115 MiB for these; the budget for an
-// 8×8 image is 32 MiB and a bit.
+// 8×8 image is 32 MiB and a bit. Decode refuses the frame before libjxl
+// runs (#161); libjxl alone is stopped by the budget.
 func TestBudgetRefusesLargeLayer(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -60,8 +64,8 @@ func TestBudgetRefusesLargeLayer(t *testing.T) {
 		{"layer2048-ec4.jxl", 4},
 	} {
 		b := readVector(t, budgetFile(tc.name))
-		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrMemoryLimit) || !strings.Contains(err.Error(), "allowed for this 8×8 image") {
-			t.Errorf("%s: Decode err = %v, want ErrMemoryLimit for an 8×8 image", tc.name, err)
+		if _, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{}); !errors.Is(err, decoder.ErrMemoryLimit) || !strings.Contains(err.Error(), "times the area of the 8×8 image") {
+			t.Errorf("%s: Decode err = %v, want ErrMemoryLimit for a frame larger than the 8×8 image", tc.name, err)
 		}
 		_, st, err := decodeChecked(t, b, nil, 0)
 		if err == nil || !st.refused {
@@ -160,9 +164,14 @@ func TestSizeCheckedAtBasicInfo(t *testing.T) {
 
 // TestHeaderRefused: Decode reads the header as the readers do and refuses
 // one internal/codestream won't read, before libjxl sees it. Here a
-// container's jxlp boxes are out of order. libjxl 0.12 joins them by index
-// (ftyp minor version 1) and decodes it; the log shows what this build's
-// libjxl does on its own.
+// container's jxlp boxes are joined by counter under ftyp minor version 1,
+// as libjxl 0.12 and later join them, and the two boxes of the codestream
+// decode in either order; but a box held past the last one is refused,
+// where libjxl decodes the codestream without it (the log shows what this
+// build's libjxl does on its own). Under a libjxl older than 0.12, which
+// reads jxlp boxes in file order, the reordered container is refused
+// before libjxl runs; it is checked on this build's libjxl and as if 0.11.2
+// were linked.
 func TestHeaderRefused(t *testing.T) {
 	cs := readVector(t, filepath.Join("..", "..", "internal", "codestream", "testdata", "jxl", "64x40.jxl"))
 	box := func(typ string, payload []byte) []byte {
@@ -172,17 +181,168 @@ func TestHeaderRefused(t *testing.T) {
 	jxlp := func(index uint32, part []byte) []byte {
 		return box("jxlp", append(binary.BigEndian.AppendUint32(nil, index), part...))
 	}
-	half := len(cs) / 2
-	b := box("JXL ", []byte{0x0D, 0x0A, 0x87, 0x0A})
-	b = append(b, box("ftyp", []byte("jxl \x00\x00\x00\x01jxl "))...)
-	b = append(b, jxlp(1|1<<31, cs[half:])...)
-	b = append(b, jxlp(0, cs[:half])...)
-	_, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
-	if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "header:") {
-		t.Errorf("err = %v, want ErrCorruptInput from the header", err)
+	container := func(boxes ...[]byte) []byte {
+		b := box("JXL ", []byte{0x0D, 0x0A, 0x87, 0x0A})
+		b = append(b, box("ftyp", []byte("jxl \x00\x00\x00\x01jxl "))...)
+		for _, x := range boxes {
+			b = append(b, x...)
+		}
+		return b
 	}
+	half := len(cs) / 2
+	want, err := (&cgoDecoder{}).Decode(cs, decoder.DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := container(jxlp(0, cs[:half]), jxlp(2, []byte("past the end")), jxlp(1|1<<31, cs[half:]))
+	check := func(t *testing.T) {
+		reorders := linkedVersion() >= minReorderVersion
+		for name, b := range map[string][]byte{
+			"in order":  container(jxlp(0, cs[:half]), jxlp(1|1<<31, cs[half:])),
+			"reordered": container(jxlp(1|1<<31, cs[half:]), jxlp(0, cs[:half])),
+		} {
+			img, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+			if name == "reordered" && !reorders {
+				if !errors.Is(err, decoder.ErrCodecUnavailable) || !strings.Contains(err.Error(), "file order") {
+					t.Errorf("%s, libjxl %s: err = %v, want ErrCodecUnavailable: it reads the boxes in file order", name, libjxlVersion(), err)
+				}
+				continue
+			}
+			if err != nil || !bytes.Equal(img.Pix, want.Pix) {
+				t.Errorf("%s: %v; want the bare codestream's pixels", name, err)
+			}
+		}
+		_, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+		if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "after the last") {
+			t.Errorf("a box held past the last: err = %v, want ErrCorruptInput from the headers", err)
+		}
+	}
+	t.Run("linked", check)
+	t.Run("as libjxl 0.11.2", func(t *testing.T) {
+		withLinkedVersion(t, 11002)
+		check(t)
+	})
 	_, _, err = decode(b, decoder.RGB8, nil, 64, 40, 0)
-	t.Logf("libjxl alone: %v", err)
+	t.Logf("a box held past the last, libjxl %s alone: %v", libjxlVersion(), err)
+}
+
+// TestOutOfOrderBoxes: the two files libjxl 0.13's encoder wrote with
+// JXL_ENC_FRAME_SETTING_OUTPUT_MODE 2 (testdata/frames: jxlp boxes out of
+// counter order, ftyp minor version 1) have their size read, are
+// inspected and decode, to the lossless gradient they were made from, as
+// libjxl alone decodes them. Their boxes in any order decode the same, as
+// libjxl joins them by counter. The walk refuses them as libjxl alone
+// does under ftyp minor version 0, with a box repeated and with one
+// missing. A libjxl older than 0.12 reads the boxes in file order, so
+// there, and as if 0.11.2 were linked, Decode refuses the files before
+// libjxl runs, and the rest isn't checked.
+func TestOutOfOrderBoxes(t *testing.T) {
+	rng := rand.New(rand.NewPCG(161, 2))
+	for _, c := range []struct {
+		name string
+		w, h int
+	}{{"jxlp-out-of-order.jxl", 384, 384}, {"jxlp-out-of-order-icc.jxl", 128, 1152}} {
+		src := readVector(t, filepath.Join("testdata", "frames", c.name))
+		if w, h, _, err := codestream.Size(codestream.JXL, src); err != nil || w != c.w || h != c.h {
+			t.Fatalf("%s: Size %d×%d, %v; want %d×%d", c.name, w, h, err, c.w, c.h)
+		}
+		ci, err := (&factory{}).Inspect(src)
+		if err != nil || ci.ColorEncoding != decoder.ColorRGB || ci.ChromaSubsampling != decoder.Subsampling444 || !ci.Boxed {
+			t.Errorf("%s: Inspect %+v, %v; want RGB 4:4:4, boxed", c.name, ci, err)
+		}
+		refused := func(t *testing.T) {
+			_, err := (&cgoDecoder{}).Decode(src, decoder.DecodeOptions{})
+			if !errors.Is(err, decoder.ErrCodecUnavailable) || !strings.Contains(err.Error(), "file order") {
+				t.Errorf("%s, libjxl %s: Decode: %v; want ErrCodecUnavailable: it reads the boxes in file order", c.name, libjxlVersion(), err)
+			}
+		}
+		t.Run(c.name+" as libjxl 0.11.2", func(t *testing.T) {
+			withLinkedVersion(t, 11002)
+			refused(t)
+		})
+		if linkedVersion() < minReorderVersion {
+			refused(t)
+			continue
+		}
+		img, err := (&cgoDecoder{}).Decode(src, decoder.DecodeOptions{})
+		if err != nil {
+			t.Fatalf("%s: Decode: %v", c.name, err)
+		}
+		// The gradient of mkvectors.go's fill, 8-bit RGB, lossless.
+		bad := 0
+		for y := range c.h {
+			for x := range c.w {
+				for ch := range 3 {
+					if img.Pix[y*img.Stride+3*x+ch] != byte(x*180/c.w+y*60/c.h+ch*5) {
+						bad++
+					}
+				}
+			}
+		}
+		if img.Width != c.w || img.Height != c.h || bad != 0 {
+			t.Errorf("%s: %d×%d, %d samples off the gradient", c.name, img.Width, img.Height, bad)
+		}
+		lib, _, err := decode(src, decoder.RGB8, nil, c.w, c.h, 0)
+		if err != nil || !bytes.Equal(lib.Pix, img.Pix) {
+			t.Errorf("%s: libjxl alone: %v; want Decode's pixels", c.name, err)
+		}
+
+		// The container's head, then its jxlp boxes as written.
+		boxes, _ := codestream.JXLBoxes(src)
+		var head []byte
+		var jxlps [][]byte
+		for _, b := range boxes {
+			raw := src[b.Start : b.Start+8+len(b.Payload)]
+			if binary.BigEndian.Uint32(raw) != uint32(len(raw)) {
+				t.Fatalf("%s: a %s box with another header", c.name, b.Type)
+			}
+			if b.Type == "jxlp" {
+				jxlps = append(jxlps, raw)
+			} else if jxlps == nil {
+				head = append(head, raw...)
+			}
+		}
+		join := func(boxes [][]byte) []byte {
+			b := bytes.Clone(head)
+			for _, x := range boxes {
+				b = append(b, x...)
+			}
+			return b
+		}
+		for i := range 8 {
+			perm := make([][]byte, len(jxlps))
+			for to, from := range rng.Perm(len(jxlps)) {
+				perm[to] = jxlps[from]
+			}
+			b := join(perm)
+			got, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+			if err != nil || !bytes.Equal(got.Pix, img.Pix) {
+				t.Errorf("%s, order %d: %v; want the file's pixels", c.name, i, err)
+			}
+			if lib, _, err := decode(b, decoder.RGB8, nil, c.w, c.h, 0); err != nil || !bytes.Equal(lib.Pix, img.Pix) {
+				t.Errorf("%s, order %d: libjxl alone: %v; want the file's pixels", c.name, i, err)
+			}
+		}
+
+		v0 := bytes.Clone(src)
+		v0[12+8+7] = 0 // the ftyp box's minor version
+		last := len(jxlps) - 1
+		for name, b := range map[string][]byte{
+			"ftyp minor version 0": v0,
+			"a box repeated":       join(append(slices.Clone(jxlps[:last]), jxlps[3], jxlps[last])),
+			"the last box missing": join(jxlps[:last]),
+			"a box missing":        join(append(slices.Clone(jxlps[:3]), jxlps[4:]...)),
+		} {
+			_, err := (&cgoDecoder{}).Decode(b, decoder.DecodeOptions{})
+			// From Size's header (64 bytes) or the walk's headers.
+			if !errors.Is(err, decoder.ErrCorruptInput) || !strings.Contains(err.Error(), "header") {
+				t.Errorf("%s, %s: err = %v, want ErrCorruptInput from the headers", c.name, name, err)
+			}
+			if _, _, err := decode(b, decoder.RGB8, nil, c.w, c.h, 0); err == nil {
+				t.Errorf("%s, %s: libjxl alone decodes it", c.name, name)
+			}
+		}
+	}
 }
 
 // TestBudgetBeforeHeader: a container whose first jxlp box ends inside the

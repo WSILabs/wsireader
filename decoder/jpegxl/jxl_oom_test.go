@@ -22,7 +22,10 @@ import (
 )
 
 // libjxl allocates some structures with std::vector, outside its memory
-// manager (#161). testdata/oom/README.md describes the files.
+// manager (#161). testdata/oom/README.md describes the files. Decode
+// refuses most of them before libjxl runs (walk.go); the child decodes
+// them with libjxl alone (decode, reconstruct), so the catch in guard.cpp
+// stays tested.
 
 // oomChildEnv names the oomCase a child process of TestOutOfMemory
 // decodes under the cap.
@@ -41,19 +44,27 @@ type oomCase struct {
 	src         []byte
 	w, h        int
 	reconstruct bool
+	// refusal is a part of Decode's error when it refuses the file before
+	// libjxl runs; checkHeaders lets the others through.
+	refusal string
 }
 
 func oomFile(name string) string { return filepath.Join("testdata", "oom", name) }
 
 func oomCases(t *testing.T) []oomCase {
 	var cases []oomCase
-	for _, name := range []string{"splines-1024.jxl", "splines-8x8-f2048x1024.jxl", "longspline-8x8.jxl", "tree-8x8-f8192x4096.jxl"} {
-		b := readVector(t, oomFile(name))
+	for _, f := range []struct{ name, refusal string }{
+		{"splines-1024.jxl", "draws splines"},
+		{"splines-8x8-f2048x1024.jxl", "draws splines"},
+		{"longspline-8x8.jxl", "draws splines"},
+		{"tree-8x8-f8192x4096.jxl", "more than 4 times the area of the 8×8 image"},
+	} {
+		b := readVector(t, oomFile(f.name))
 		w, h, _, err := codestream.Size(codestream.JXL, b)
 		if err != nil {
-			t.Fatalf("%s: %v", name, err)
+			t.Fatalf("%s: %v", f.name, err)
 		}
-		cases = append(cases, oomCase{name: name, src: b, w: w, h: h})
+		cases = append(cases, oomCase{name: f.name, src: b, w: w, h: h, refusal: f.refusal})
 	}
 	return append(cases,
 		oomCase{name: "jpeg8192.jxl", src: readVector(t, oomFile("jpeg8192.jxl")), w: 8192, h: 8192, reconstruct: true},
@@ -64,7 +75,7 @@ func oomCases(t *testing.T) []oomCase {
 // markers of 64 KiB, which ends there. libjxl sizes each marker's buffer
 // as it reads the box, before any of the marker's data. ReconstructJPEG
 // refuses it before libjxl (#156); the child calls libjxl directly.
-func jbrdAppMarkers(t *testing.T, n int) []byte {
+func jbrdAppMarkers(t testing.TB, n int) []byte {
 	var bits []byte
 	nbits := 0
 	put := func(v uint64, n int) {
@@ -103,7 +114,9 @@ func jbrdAppMarkers(t *testing.T, n int) []byte {
 // past it outside its memory manager fails with ErrMemoryLimit, and the
 // process goes on. Without the catch in guard.cpp, std::bad_alloc escaped
 // libjxl and ended the process. Each file is decoded in a child process
-// with the cap, oomRuns times, then a real tile and JPEG.
+// with the cap, oomRuns times by libjxl alone, then a real tile and JPEG.
+// The child first decodes the files Decode refuses before libjxl through
+// Decode, which must fail for the refusal's reason, not the catch's.
 //
 // On Windows, where libjxl is built with C++ exceptions, a failed decode
 // must also leave no memory behind. Elsewhere libjxl's destructors don't
@@ -130,7 +143,7 @@ func TestOutOfMemory(t *testing.T) {
 				t.Fatalf("child: %v\n%s", err, out)
 			}
 			var first uint64
-			results, after := 0, false
+			results, after, walked := 0, false, false
 			s := bufio.NewScanner(bytes.NewReader(out))
 			for s.Scan() {
 				f := strings.SplitN(s.Text(), "\t", 7)
@@ -153,6 +166,13 @@ func TestOutOfMemory(t *testing.T) {
 					} else if runtime.GOOS == "windows" && mem > first+16<<20 {
 						t.Errorf("#%s: committed %d MiB, %d MiB after the first run", run, mem>>20, first>>20)
 					}
+				case "OOM-WALK":
+					// ErrMemoryLimit, err
+					walked = true
+					t.Logf("Decode: %s", f[2])
+					if f[1] != "true" || !strings.Contains(f[2], c.refusal) {
+						t.Errorf("Decode: %s; want ErrMemoryLimit for %q, before libjxl runs", f[2], c.refusal)
+					}
 				case "OOM-AFTER":
 					after = true
 					if f[1] != "ok" {
@@ -160,8 +180,8 @@ func TestOutOfMemory(t *testing.T) {
 					}
 				}
 			}
-			if results != oomRuns || !after {
-				t.Fatalf("child reported %d results (want %d), after = %v:\n%s", results, oomRuns, after, out)
+			if results != oomRuns || !after || walked != (c.refusal != "") {
+				t.Fatalf("child reported %d results (want %d), after = %v, Decode = %v:\n%s", results, oomRuns, after, walked, out)
 			}
 		})
 	}
@@ -178,6 +198,10 @@ func oomChild(t *testing.T, name string) {
 	for _, c := range oomCases(t) {
 		if c.name != name {
 			continue
+		}
+		if c.refusal != "" {
+			_, err := (&cgoDecoder{}).Decode(c.src, decoder.DecodeOptions{})
+			fmt.Printf("OOM-WALK\t%t\t%v\n", errors.Is(err, decoder.ErrMemoryLimit), err)
 		}
 		for run := 0; run < oomRuns; run++ {
 			var st decodeStats

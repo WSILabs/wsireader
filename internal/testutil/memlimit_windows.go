@@ -78,14 +78,22 @@ type processMemoryCounters struct {
 // CommittedMemory is the memory this process has committed, the amount
 // LimitMemory caps.
 func CommittedMemory() (uint64, error) {
+	now, _, err := CommittedMemoryPeak()
+	return now, err
+}
+
+// CommittedMemoryPeak is the memory this process has committed
+// (PagefileUsage, as CommittedMemory), and the most it has committed at any
+// time since it started (PeakPagefileUsage), which never goes down.
+func CommittedMemoryPeak() (now, peak uint64, err error) {
 	self, err := syscall.GetCurrentProcess()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var m processMemoryCounters
 	m.cb = uint32(unsafe.Sizeof(m))
 	if r, _, err := procGetProcessMemoryInfo.Call(uintptr(self), uintptr(unsafe.Pointer(&m)), uintptr(m.cb)); r == 0 {
-		return 0, fmt.Errorf("GetProcessMemoryInfo: %w", err)
+		return 0, 0, fmt.Errorf("GetProcessMemoryInfo: %w", err)
 	}
-	return uint64(m.PagefileUsage), nil
+	return uint64(m.PagefileUsage), uint64(m.PeakPagefileUsage), nil
 }

@@ -119,9 +119,8 @@ func TestJXLSizeErrors(t *testing.T) {
 		"box smaller than its header": cat(sig, []byte{0, 0, 0, 4, 'j', 'x', 'l', 'c'}),
 		"64-bit size cut short":       cat(sig, []byte{0, 0, 0, 1, 'j', 'x', 'l', 'c', 0, 0}),
 		"codestream box, not JPEG XL": cat(sig, box("jxlc", []byte{0xFF, 0xD8, 0xFF})),
-		// libjxl 0.12 joins jxlp boxes by index (ftyp minor version 1), so
-		// a decoy first in the file would be checked in place of the real
-		// SizeHeader (#155 review).
+		// Out of counter order without ftyp minor version 1, which libjxl
+		// refuses too.
 		"jxlp out of order": cat(sig, box("jxlp", jxlp(1, true, bare[:64])), box("jxlp", jxlp(0, false, bare))),
 		"jxlp not from 0":   cat(sig, box("jxlp", jxlp(1, true, bare))),
 		"jxlp after the last": cat(sig, box("jxlp", jxlp(0, true, bare[:3])),
@@ -134,8 +133,15 @@ func TestJXLSizeErrors(t *testing.T) {
 			t.Errorf("%s: %d×%d, want an error", name, w, h)
 		}
 	}
+	// libjxl 0.12 and later join jxlp boxes by counter under ftyp minor
+	// version 1, so the SizeHeader read is box 0's, not a decoy's first in
+	// the file (#155 review).
+	b := cat(sig, box("ftyp", []byte("jxl \x00\x00\x00\x01jxl ")), box("jxlp", jxlp(1, true, decoy[:64])), box("jxlp", jxlp(0, false, bare)))
+	if w, h, ok, err := Size(JXL, b); err != nil || !ok || w != 1920 || h != 1080 {
+		t.Errorf("jxlp out of order, ftyp minor version 1: %d×%d ok=%v err=%v, want 1920×1080", w, h, ok, err)
+	}
 	// A size-0 box runs to the end of the data.
-	b := cat(sig, []byte{0, 0, 0, 0, 'j', 'x', 'l', 'c'}, bare)
+	b = cat(sig, []byte{0, 0, 0, 0, 'j', 'x', 'l', 'c'}, bare)
 	if w, h, ok, err := Size(JXL, b); err != nil || !ok || w != 1920 || h != 1080 {
 		t.Errorf("size-0 jxlc: %d×%d ok=%v err=%v, want 1920×1080", w, h, ok, err)
 	}
