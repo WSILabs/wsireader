@@ -1,7 +1,7 @@
 package jpegxl
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/wsilabs/wsireader/decoder"
@@ -14,7 +14,9 @@ func TestCodedColor(t *testing.T) {
 	s420 := [3][2]uint8{{1, 1}, {0, 0}, {1, 1}}
 	rgb := codestream.JXLHeader{Frames: 1, SingleVarDCT: true}
 	ycbcr := codestream.JXLHeader{Frames: 1, YCbCrFrames: 1, ChromaShift: s420, SingleVarDCT: true}
-	unread := fmt.Errorf("%w: an ICC profile", codestream.ErrJXLFramesUnread)
+	// An error after the image header: ReadJXLHeader returns its image
+	// fields.
+	unread := errors.New("JPEG XL frame truncated")
 	type want struct {
 		c decoder.ColorEncoding
 		s decoder.ChromaSubsampling
@@ -31,7 +33,7 @@ func TestCodedColor(t *testing.T) {
 	}{
 		{"XYB", 3, true, codestream.JXLHeader{XYB: true, Frames: 1}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"XYB, frames unread", 3, true, codestream.JXLHeader{XYB: true}, unread, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
-		{"XYB, header unreadable", 3, true, codestream.JXLHeader{}, fmt.Errorf("truncated"), want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
+		{"XYB, header unreadable", 3, true, codestream.JXLHeader{}, errors.New("truncated"), want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"gray XYB", 1, true, codestream.JXLHeader{XYB: true, Gray: true}, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"XYB color space, not XYB-encoded", 3, false, codestream.JXLHeader{XYBColorSpace: true, Frames: 1, SingleVarDCT: true}, nil, want{decoder.ColorUnknown, decoder.SubsamplingUnknown, decoder.LosslessNo}},
 		{"RGB VarDCT", 3, false, rgb, nil, want{decoder.ColorRGB, decoder.Subsampling444, decoder.LosslessNo}},
@@ -45,7 +47,7 @@ func TestCodedColor(t *testing.T) {
 		{"Cb and Cr differ", 3, false, codestream.JXLHeader{Frames: 1, YCbCrFrames: 1, ChromaShift: [3][2]uint8{{1, 1}, {0, 0}, {1, 0}}}, nil, want{decoder.ColorYCbCr, decoder.SubsamplingUnknown, decoder.LosslessUnknown}},
 		{"YCbCr and RGB frames", 3, false, codestream.JXLHeader{Frames: 2, YCbCrFrames: 1, ChromaShift: s420}, nil, unknown},
 		{"frames unread", 3, false, codestream.JXLHeader{}, unread, unknown},
-		{"header unreadable", 3, false, codestream.JXLHeader{}, fmt.Errorf("truncated"), unknown},
+		{"header unreadable", 3, false, codestream.JXLHeader{}, errors.New("truncated"), unknown},
 		{"libjxl says XYB, the header doesn't", 3, true, rgb, nil, want{decoder.ColorXYB, decoder.Subsampling444, decoder.LosslessNo}},
 		{"the header says XYB, libjxl doesn't", 3, false, codestream.JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true}, nil, unknown},
 		{"the header says gray, libjxl doesn't", 3, false, codestream.JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}, nil, unknown},

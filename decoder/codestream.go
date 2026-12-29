@@ -54,10 +54,9 @@ type CodestreamInfo struct {
 	// three channels and decodes to one); else ColorGrayscale, or ColorYCbCr
 	// or ColorRGB from its frame headers (do_YCbCr: libjxl recompresses a
 	// JPEG that isn't RGB as YCbCr). It reports ColorUnknown where the frame
-	// headers can't be read without an entropy decoder (an embedded ICC
-	// profile, a permuted table of contents) or without the whole
-	// codestream, where frames differ, for CMYK, and for a color space of XYB
-	// without XYB coding (#181).
+	// headers can't be read (a truncated or invalid codestream), where frames
+	// differ, for CMYK, and for a color space of XYB without XYB coding
+	// (#181).
 	ColorEncoding ColorEncoding
 
 	// DecodedColorSpace is the colorspace of the component planes the codec's

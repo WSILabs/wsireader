@@ -43,14 +43,14 @@ func TestInspectCodedColor(t *testing.T) {
 		l    decoder.Lossless
 	}{
 		{"xyb.jxl", xyb, s444, lossy},
-		{"xyb-icc.jxl", xyb, s444, lossy}, // the frames aren't read
+		{"xyb-icc.jxl", xyb, s444, lossy},
 		{"rgb-vardct.jxl", rgb, s444, lossy},
 		{"rgb-vardct-2100x24.jxl", rgb, s444, lossy},
 		{"rgb-vardct-progressive-ac.jxl", rgb, s444, lossy},
 		{"rgb-vardct-progressive-dc.jxl", rgb, s444, lunk}, // two frames
 		{"rgb-vardct-progressive-dc2.jxl", rgb, s444, lunk},
 		{"rgb-vardct-filters.jxl", rgb, s444, lossy},
-		{"rgb-vardct-group-order.jxl", unk, sunk, lunk},
+		{"rgb-vardct-group-order.jxl", rgb, s444, lossy}, // a permuted TOC
 		{"rgb-vardct-resampling2.jxl", rgb, s444, lossy},
 		{"rgb-modular-lossy.jxl", rgb, s444, lunk},
 		{"rgb-modular-epf.jxl", rgb, s444, lunk},
@@ -59,7 +59,7 @@ func TestInspectCodedColor(t *testing.T) {
 		{"rgb-lossless-group128.jxl", rgb, s444, lunk},
 		{"rgb-lossless-group1024.jxl", rgb, s444, lunk},
 		{"rgb16-lossless.jxl", rgb, s444, lunk},
-		{"rgb-lossless-icc.jxl", unk, sunk, lunk},
+		{"rgb-lossless-icc.jxl", rgb, s444, lunk},
 		{"gray-lossless.jxl", gray, none, lunk},
 		{"gray-vardct.jxl", gray, none, lossy},
 		{"gray-xyb.jxl", xyb, s444, lossy}, // three channels stored

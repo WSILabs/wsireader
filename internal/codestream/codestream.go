@@ -257,3 +257,27 @@ func (r *bitReader) read(n int) uint64 {
 	}
 	return v
 }
+
+// peek returns the next n bits (n ≤ 56) as read(n) would, without reading
+// them; bits past the end are zeros. With consume, it lets a prefix code
+// look at more bits than its code uses, as libjxl's BitReader.PeekBits.
+func (r *bitReader) peek(n int) uint64 {
+	i := r.pos >> 3
+	var w uint64
+	if i+8 <= len(r.data) {
+		w = binary.LittleEndian.Uint64(r.data[i:])
+	} else {
+		for k := 0; i+k < len(r.data); k++ {
+			w |= uint64(r.data[i+k]) << (8 * k)
+		}
+	}
+	return w >> (r.pos & 7) & (1<<n - 1)
+}
+
+// consume reads n bits: what read(n) would read, peeked before.
+func (r *bitReader) consume(n int) {
+	r.pos += n
+	if r.pos > 8*len(r.data) {
+		r.pos, r.short = 8*len(r.data), true
+	}
+}

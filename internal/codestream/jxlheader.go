@@ -2,9 +2,9 @@ package codestream
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"math"
+	mathbits "math/bits"
 )
 
 // JXLHeader is what a JPEG XL codestream's headers say about how its color
@@ -29,8 +29,7 @@ type JXLHeader struct {
 	Black bool
 
 	// Frames counts the frames, a preview included, and YCbCrFrames the
-	// ones coded in YCbCr. Both are 0 when ReadJXLHeader returns
-	// ErrJXLFramesUnread.
+	// ones coded in YCbCr.
 	Frames, YCbCrFrames int
 	// ChromaShift is how the YCbCr frames subsample each channel, in JPEG
 	// XL's channel order (Cb, Y, Cr): the horizontal and vertical shift
@@ -47,23 +46,27 @@ type JXLHeader struct {
 	End int
 }
 
-// ErrJXLFramesUnread matches ReadJXLHeader's error for a codestream whose
-// image header was read but whose frames can't be reached without an
-// entropy decoder: an embedded ICC profile, or a table of contents in a
-// permuted order. The JXLHeader's image fields (XYB, Gray, XYBColorSpace,
-// Black) are set.
-var ErrJXLFramesUnread = errors.New("JPEG XL frames not read")
-
 // ReadJXLHeader reads a JPEG XL codestream's headers, bare or in a
-// container, without decoding anything: the image header, then each
-// frame's header and table of contents, skipping its data, through the
-// last frame.
+// container, without decoding anything: the image header and any embedded
+// ICC profile, then each frame's header and table of contents, skipping
+// its data, through the last frame. An error after the image header
+// returns the JXLHeader's image fields (XYB, Gray, XYBColorSpace, Black).
 //
 // The fields are read as libjxl 0.12 reads them (lib/jxl/headers.cc,
-// image_metadata.cc, color_encoding_internal.cc, frame_header.cc,
-// loop_filter.cc, toc.cc, fields.cc), and refused where libjxl refuses
-// them; libjxl is BSD 3-Clause (third_party/libjxl/LICENSE).
+// image_metadata.cc, color_encoding_internal.cc, icc_codec.cc,
+// icc_codec_common.cc, frame_header.cc, loop_filter.cc, toc.cc,
+// coeff_order.cc, lehmer_code.h, fields.cc), and refused where libjxl
+// refuses them; the ICC profile and a permuted table of contents are
+// entropy-coded, and read with the decoder in jxlentropy.go. libjxl is BSD
+// 3-Clause (third_party/libjxl/LICENSE).
 func ReadJXLHeader(data []byte) (JXLHeader, error) {
+	return readJXLHeader(data, nil)
+}
+
+// readJXLHeader is ReadJXLHeader with iccCheck, when not nil, called with
+// an embedded ICC profile's encoded size (enc_size) before its stream is
+// read; an error from it ends the walk there and is returned as it is.
+func readJXLHeader(data []byte, iccCheck func(encSize uint64) error) (JXLHeader, error) {
 	var h JXLHeader
 	cs, err := jxlCodestream(data, -1)
 	if err != nil {
@@ -82,7 +85,10 @@ func ReadJXLHeader(data []byte) (JXLHeader, error) {
 	}
 	h.XYB, h.Gray, h.XYBColorSpace, h.Black = m.xyb, m.gray, m.xybColorSpace, m.black
 	if m.wantICC {
-		return h, fmt.Errorf("%w: an embedded ICC profile is entropy-coded", ErrJXLFramesUnread)
+		r.skipICC(&m, iccCheck)
+		if err := r.check("ICC profile"); err != nil {
+			return h, err
+		}
 	}
 	r.align()
 
@@ -132,6 +138,7 @@ type jxlMeta struct {
 	xyb, gray, black   bool
 	xybColorSpace      bool
 	wantICC            bool
+	iccEncSize         uint64 // an embedded ICC profile's enc_size
 }
 
 // readImageMetadata reads ImageMetadata (image_metadata.cc).
@@ -330,6 +337,179 @@ func readTransformData(r *jxlFields, xyb bool) {
 			}
 		}
 	}
+}
+
+// ICC stream parameters (icc_codec.cc, icc_codec_common.h).
+const (
+	iccContexts     = 41      // kNumICCContexts
+	iccPreambleSize = 20      // two varints of up to 10 bytes
+	iccMaxEncSize   = 1 << 28 // the encoded size libjxl accepts
+	iccMaxSize      = 1 << 28 // the decoded size libjxl accepts
+)
+
+// skipICC reads an embedded ICC profile's stream, which follows the image
+// header (ICCReader::Init and Process in icc_codec.cc): its encoded size,
+// its entropy code, then that many byte symbols. It doesn't undo the ICC
+// prediction (UnpredictICC), so it keeps only what reading the symbols
+// needs: the two previous bytes, which pick each symbol's context, and the
+// first 20, whose sizes are checked as libjxl's CheckPreamble does.
+func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error) {
+	base := r.pos
+	m.iccEncSize = r.u64()
+	if r.short {
+		return
+	}
+	if m.iccEncSize > iccMaxEncSize {
+		r.fail("ICC profile of %d encoded bytes", m.iccEncSize)
+		return
+	}
+	if iccCheck != nil {
+		if err := iccCheck(m.iccEncSize); err != nil {
+			r.err = err
+			return
+		}
+	}
+	code, contextMap := readHistograms(r, iccContexts, false)
+	if r.err != nil {
+		return
+	}
+	s := newANSReader(r, code, 0)
+	size := int(m.iccEncSize)
+	var preamble [iccPreambleSize]byte
+	var b1, b2 uint8 // the previous two bytes
+	i := 0
+	next := func() {
+		// libjxl stores each symbol in a byte.
+		b := uint8(s.readHybridUint(r, iccContext(i, b1, b2), contextMap))
+		if i < iccPreambleSize {
+			preamble[i] = b
+		}
+		b1, b2 = b, b1
+	}
+	for ; i < min(2, size); i++ {
+		next()
+	}
+	if size > iccPreambleSize {
+		for ; i < iccPreambleSize; i++ {
+			next()
+		}
+		if r.short || r.err != nil {
+			return
+		}
+		// libjxl checks the preamble in a buffer of the first 1024 bytes.
+		checkICCPreamble(r, preamble[:], min(1024, size), m.iccEncSize)
+	}
+	for ; i < size && r.err == nil; i++ {
+		if i%512 == 0 && i > 0 { // libjxl's checkpoints
+			if r.short {
+				return
+			}
+			// At most 256 symbols a byte: more needs LZ77 copies that
+			// libjxl takes for a corrupt stream. It compares in float.
+			if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
+				r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
+				return
+			}
+		}
+		next()
+	}
+	if r.err == nil && !r.short && !s.finalState() {
+		r.fail("ICC stream ends in ANS state %#x", s.state)
+	}
+}
+
+// iccContext is ICCANSContext (icc_codec_common.cc): one context for the
+// first 129 bytes, then one by the kinds of the previous two.
+func iccContext(i int, b1, b2 uint8) int {
+	if i <= 128 {
+		return 0
+	}
+	return 1 + int(iccByteKind1(b1)) + int(iccByteKind2(b2))*8
+}
+
+// iccByteKind1 is ByteKind1 (icc_codec_common.cc).
+func iccByteKind1(b uint8) uint8 {
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z':
+		return 0
+	case '0' <= b && b <= '9', b == '.', b == ',':
+		return 1
+	case b == 0:
+		return 2
+	case b == 1:
+		return 3
+	case b < 16:
+		return 4
+	case b == 255:
+		return 6
+	case b > 240:
+		return 5
+	}
+	return 7
+}
+
+// iccByteKind2 is ByteKind2 (icc_codec_common.cc).
+func iccByteKind2(b uint8) uint8 {
+	switch {
+	case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z':
+		return 0
+	case '0' <= b && b <= '9', b == '.', b == ',':
+		return 1
+	case b < 16:
+		return 2
+	case b > 240:
+		return 3
+	}
+	return 4
+}
+
+// checkICCPreamble checks the stream's first two varints, the decoded size
+// and the commands' size, as CheckPreamble (icc_codec.cc) does: both fit 32
+// bits, the commands fit the first size bytes, the stream is at most 64 KiB
+// larger than the profile, and the profile is at most 256 MiB.
+func checkICCPreamble(r *jxlFields, preamble []byte, size int, encSize uint64) {
+	pos := 0
+	osize, ok := iccVarInt(preamble, size, &pos)
+	if !ok || osize>>32 != 0 {
+		r.fail("ICC profile size unreadable")
+		return
+	}
+	csize, ok := iccVarInt(preamble, size, &pos)
+	if !ok || csize>>32 != 0 || uint64(pos)+csize > uint64(size) {
+		r.fail("ICC commands size unreadable")
+		return
+	}
+	if osize+65536 < encSize {
+		r.fail("ICC profile of %d bytes encoded in %d", osize, encSize)
+		return
+	}
+	if osize > iccMaxSize {
+		r.fail("ICC profile of %d bytes", osize)
+	}
+}
+
+// iccVarInt reads a base-128 varint of up to 10 bytes, from *pos below size
+// (DecodeVarInt in icc_codec.cc). Two of them fit the preamble's 20 bytes.
+func iccVarInt(b []byte, size int, pos *int) (uint64, bool) {
+	var v uint64
+	for i := range 10 {
+		if *pos >= size {
+			return 0, false
+		}
+		c := b[*pos]
+		*pos++
+		if i == 9 { // the 10th byte gives only bit 63
+			if c&0x80 != 0 || c&0x7E != 0 {
+				return 0, false
+			}
+			return v | uint64(c&1)<<63, true
+		}
+		v |= uint64(c&0x7F) << (7 * i)
+		if c&0x80 == 0 {
+			return v, true
+		}
+	}
+	return 0, false
 }
 
 // Frame types (FrameType in frame_header.h).
@@ -620,8 +800,15 @@ func (r *jxlFields) skipFrame(m *jxlMeta, f *jxlFrame, preview bool) error {
 	if entries > maxEntries {
 		return fmt.Errorf("JPEG XL frame: %d TOC entries", entries)
 	}
+	// Each entry takes at least 12 bits (ReadToc's check_bit_budget).
 	if r.bool() {
-		return fmt.Errorf("%w: a permuted table of contents is entropy-coded", ErrJXLFramesUnread)
+		if r.remaining() < entries*12 {
+			return fmt.Errorf("JPEG XL table of contents truncated")
+		}
+		r.skipPermutation(entries)
+		if r.err != nil {
+			return r.err
+		}
 	}
 	r.align()
 	if r.remaining() < entries*12 {
@@ -638,6 +825,44 @@ func (r *jxlFields) skipFrame(m *jxlMeta, f *jxlFrame, preview bool) error {
 	r.pos += int(size) * 8
 	return nil
 }
+
+// permutationContexts is kPermutationContexts (coeff_order.h).
+const permutationContexts = 8
+
+// skipPermutation reads the permutation of a table of contents whose
+// entries are stored in another order than their sections (ReadToc in
+// toc.cc, DecodePermutation and ReadPermutation in coeff_order.cc): its
+// entropy code, how many entries it moves, then each one's Lehmer code,
+// the rank of its section among those not yet placed. The order doesn't
+// change how many bytes the sections take, so the permutation isn't built:
+// DecodeLehmerCode can't fail on codes that pass these checks.
+func (r *jxlFields) skipPermutation(size uint64) {
+	code, contextMap := readHistograms(r, permutationContexts, false)
+	if r.err != nil {
+		return
+	}
+	s := newANSReader(r, code, 0)
+	end := uint64(s.readHybridUint(r, coeffOrderContext(uint32(size)), contextMap))
+	if end > size {
+		r.fail("permutation of %d of %d TOC entries", end, size)
+		return
+	}
+	var last uint32
+	for i := uint64(0); i < end && r.ok(); i++ {
+		last = s.readHybridUint(r, coeffOrderContext(last), contextMap)
+		if uint64(last) >= size-i {
+			r.fail("Lehmer code %d for TOC entry %d of %d", last, i, size)
+			return
+		}
+	}
+	if r.ok() && !s.finalState() {
+		r.fail("TOC permutation ends in ANS state %#x", s.state)
+	}
+}
+
+// coeffOrderContext is CoeffOrderContext (coeff_order.cc): the token of v
+// in a hybrid uint of split exponent 0, at most 7.
+func coeffOrderContext(v uint32) int { return min(mathbits.Len32(v), permutationContexts-1) }
 
 func divCeil(a, b uint64) uint64 { return (a + b - 1) / b }
 

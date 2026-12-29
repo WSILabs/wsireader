@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,61 +47,58 @@ func TestReadJXLHeaderVectors(t *testing.T) {
 		return JXLHeader{Frames: 1, YCbCrFrames: 1, ChromaShift: shift, SingleVarDCT: true}
 	}
 	for _, c := range []struct {
-		name   string
-		want   JXLHeader
-		unread bool // ErrJXLFramesUnread
+		name string
+		want JXLHeader
 	}{
-		{"xyb.jxl", JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true}, false},
-		{"xyb-icc.jxl", JXLHeader{XYB: true}, true},
-		{"rgb-vardct.jxl", oneVarDCT, false},
-		{"rgb-vardct-2100x24.jxl", oneVarDCT, false}, // two DC groups
-		{"rgb-vardct-progressive-ac.jxl", oneVarDCT, false},
+		{"xyb.jxl", JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true}},
+		// An embedded ICC profile: an entropy-coded stream before the frames.
+		{"xyb-icc.jxl", JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true}},
+		{"rgb-vardct.jxl", oneVarDCT},
+		{"rgb-vardct-2100x24.jxl", oneVarDCT}, // two DC groups
+		{"rgb-vardct-progressive-ac.jxl", oneVarDCT},
 		// A DC frame (Modular) before the VarDCT frame.
-		{"rgb-vardct-progressive-dc.jxl", JXLHeader{Frames: 2}, false},
+		{"rgb-vardct-progressive-dc.jxl", JXLHeader{Frames: 2}},
 		// DC frames of levels 2 and 1.
-		{"rgb-vardct-progressive-dc2.jxl", JXLHeader{Frames: 3}, false},
-		{"rgb-vardct-filters.jxl", oneVarDCT, false}, // no Gaborish, 3 EPF iterations
-		{"rgb-vardct-group-order.jxl", JXLHeader{}, true},
-		{"rgb-vardct-resampling2.jxl", oneVarDCT, false},
-		{"rgb-modular-lossy.jxl", one, false},
-		{"rgb-modular-epf.jxl", one, false},
-		{"rgb-lossless.jxl", one, false}, // intrinsic size, tone mapping
+		{"rgb-vardct-progressive-dc2.jxl", JXLHeader{Frames: 3}},
+		{"rgb-vardct-filters.jxl", oneVarDCT}, // no Gaborish, 3 EPF iterations
+		// Center-first group order: a permuted, entropy-coded table of
+		// contents.
+		{"rgb-vardct-group-order.jxl", oneVarDCT},
+		{"rgb-vardct-resampling2.jxl", oneVarDCT},
+		{"rgb-modular-lossy.jxl", one},
+		{"rgb-modular-epf.jxl", one},
+		{"rgb-lossless.jxl", one}, // intrinsic size, tone mapping
 		// A custom white point and primaries, a gamma, the perceptual intent.
-		{"rgb-lossless-custom-color.jxl", one, false},
-		{"rgb-lossless-group128.jxl", one, false},
-		{"rgb-lossless-group1024.jxl", one, false},
-		{"rgb16-lossless.jxl", one, false},
-		{"rgb-lossless-icc.jxl", JXLHeader{}, true},
-		{"gray-lossless.jxl", JXLHeader{Gray: true, Frames: 1}, false},
-		{"gray-vardct.jxl", JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}, false},
-		{"gray-xyb.jxl", JXLHeader{XYB: true, Gray: true, Frames: 1, SingleVarDCT: true}, false},
-		{"animation.jxl", JXLHeader{Frames: 3}, false},
-		{"animation-timecodes.jxl", JXLHeader{Frames: 3}, false},
-		{"layers-alpha.jxl", JXLHeader{Frames: 2}, false},   // cropped, blended, named
-		{"layers-replace.jxl", JXLHeader{Frames: 2}, false}, // cropped, replacing
-		{"extra-channels.jxl", one, false},                  // alpha, a named spot color and depth
-		{"cmyk.jxl", JXLHeader{Black: true, Frames: 1}, false},
-		{"jpeg-420.jxl", recompressed(shift420), false},
-		{"jpeg-422.jxl", recompressed(shift422), false},
-		{"jpeg-440.jxl", recompressed(shift440), false},
-		{"jpeg-444.jxl", recompressed([3][2]uint8{}), false},
-		{"jpeg-420-nojbrd.jxl", recompressed(shift420), false},
+		{"rgb-lossless-custom-color.jxl", one},
+		{"rgb-lossless-group128.jxl", one},
+		{"rgb-lossless-group1024.jxl", one},
+		{"rgb16-lossless.jxl", one},
+		{"rgb-lossless-icc.jxl", one},
+		{"gray-lossless.jxl", JXLHeader{Gray: true, Frames: 1}},
+		{"gray-vardct.jxl", JXLHeader{Gray: true, Frames: 1, SingleVarDCT: true}},
+		{"gray-xyb.jxl", JXLHeader{XYB: true, Gray: true, Frames: 1, SingleVarDCT: true}},
+		{"animation.jxl", JXLHeader{Frames: 3}},
+		{"animation-timecodes.jxl", JXLHeader{Frames: 3}},
+		{"layers-alpha.jxl", JXLHeader{Frames: 2}},   // cropped, blended, named
+		{"layers-replace.jxl", JXLHeader{Frames: 2}}, // cropped, replacing
+		{"extra-channels.jxl", one},                  // alpha, a named spot color and depth
+		{"cmyk.jxl", JXLHeader{Black: true, Frames: 1}},
+		{"jpeg-420.jxl", recompressed(shift420)},
+		{"jpeg-422.jxl", recompressed(shift422)},
+		{"jpeg-440.jxl", recompressed(shift440)},
+		{"jpeg-444.jxl", recompressed([3][2]uint8{})},
+		{"jpeg-420-nojbrd.jxl", recompressed(shift420)},
 		// libjxl recompresses a grayscale JPEG with do_YCbCr set.
-		{"jpeg-gray.jxl", JXLHeader{Gray: true, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}, false},
-		{"jpeg-rgb.jxl", oneVarDCT, false}, // an Adobe marker with transform 0
+		{"jpeg-gray.jxl", JXLHeader{Gray: true, Frames: 1, YCbCrFrames: 1, SingleVarDCT: true}},
+		{"jpeg-rgb.jxl", oneVarDCT}, // an Adobe marker with transform 0
 	} {
 		data := colorVector(t, c.name)
 		got, err := ReadJXLHeader(data)
-		if c.unread {
-			if !errors.Is(err, ErrJXLFramesUnread) {
-				t.Errorf("%s: err = %v, want ErrJXLFramesUnread", c.name, err)
-			}
-		} else if err != nil {
+		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
-		} else {
-			c.want.End = codestreamLen(t, data)
 		}
+		c.want.End = codestreamLen(t, data)
 		if got != c.want {
 			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.want)
 		}
@@ -133,9 +132,6 @@ func TestReadJXLHeaderOtherFiles(t *testing.T) {
 		n := codestreamLen(t, data)
 		for _, pad := range []int{0, 1} {
 			h, err := ReadJXLHeader(append(data[:len(data):len(data)], make([]byte, pad)...))
-			if errors.Is(err, ErrJXLFramesUnread) {
-				break
-			}
 			if err != nil || h.End != n {
 				t.Errorf("%s (+%d bytes): end %d of %d, %v", f, pad, h.End, n, err)
 			}
@@ -167,7 +163,8 @@ func TestReadJXLHeaderContainer(t *testing.T) {
 
 // TestReadJXLHeaderTruncated: no proper prefix of a codestream reads.
 func TestReadJXLHeaderTruncated(t *testing.T) {
-	for _, name := range []string{"cmyk.jxl", "layers-alpha.jxl", "animation.jxl", "jpeg-420-nojbrd.jxl", "rgb-vardct-progressive-dc.jxl"} {
+	for _, name := range []string{"cmyk.jxl", "layers-alpha.jxl", "animation.jxl", "jpeg-420-nojbrd.jxl", "rgb-vardct-progressive-dc.jxl",
+		"xyb-icc.jxl", "rgb-lossless-icc.jxl", "rgb-vardct-group-order.jxl"} {
 		data := colorVector(t, name)
 		for n := 0; n < len(data); n++ {
 			if h, err := ReadJXLHeader(data[:n]); err == nil {
@@ -298,11 +295,243 @@ func TestReadJXLHeaderXYBColorSpace(t *testing.T) {
 	}
 }
 
+// iccCodestream is an 8×8 RGB image whose color encoding wants an ICC
+// profile, with the ICC stream stream writes, then one frame of 3 bytes.
+func iccCodestream(stream func(w *jxlBits)) []byte {
+	var w jxlBits
+	w.put(1, 1) // SizeHeader small
+	w.put(0, 5) // 8 high
+	w.put(1, 3) // ratio 1
+	w.put(0, 1) // ImageMetadata not all_default
+	w.put(0, 1) // no extra_fields
+	w.put(0, 1) // integer samples
+	w.put(0, 2) // 8 bits
+	w.put(1, 1) // modular_16_bit_buffer_sufficient
+	w.put(0, 2) // no extra channels
+	w.put(0, 1) // not xyb_encoded
+	w.put(0, 1) // ColorEncoding not all_default
+	w.put(1, 1) // want_icc
+	w.put(0, 2) // color space RGB
+	w.put(0, 2) // no extensions
+	w.put(1, 1) // CustomTransformData all_default
+	stream(&w)
+	w.align()
+	w.put(1, 1) // FrameHeader all_default
+	w.put(0, 1) // TOC not permuted
+	w.align()
+	w.put(0, 2) // one entry of 3 bytes
+	w.put(3, 10)
+	w.align()
+	w.put(0x5A5A5A, 24)
+	return append([]byte{0xFF, 0x0A}, w.b...)
+}
+
+// iccZeros writes an ICC stream of n zero bytes: one cluster, whose prefix
+// code has one symbol, which takes no bits.
+func iccZeros(n uint64) func(*jxlBits) {
+	return func(w *jxlBits) {
+		putU64(w, n)
+		w.put(0, 1) // no LZ77
+		w.put(1, 1) // a simple context map, 0 bits per context
+		w.put(0, 2)
+		w.put(1, 1)  // prefix codes
+		w.put(15, 4) // tokens are values
+		putVarLen16(w, 0)
+	}
+}
+
+// iccCopies writes an ICC stream of encSize bytes: 1 (the profile's
+// size), 0 (the commands' size), then an LZ77 copy of zeros, which costs
+// no bits.
+func iccCopies(encSize uint64) func(*jxlBits) {
+	return func(w *jxlBits) {
+		putU64(w, encSize)
+		w.put(1, 1) // LZ77, minimum symbol 224, minimum length 3
+		w.put(0, 4)
+		w.put(0, 4)  // lengths: hybrid uint of split exponent 0
+		w.put(1, 1)  // a simple context map, 0 bits per context
+		w.put(0, 2)  //   (the distance's too)
+		w.put(1, 1)  // prefix codes
+		w.put(15, 4) // tokens are values
+		putVarLen16(w, 241)
+		code := putSimpleCode(w, 242, 0, 1, 241)
+		code.put(w, 1)
+		code.put(w, 0)
+		code.put(w, 241) // length token 17: 2^16 + 16 raw bits, plus 3
+		w.put(0, 16)
+		code.put(w, 0) // distance 0 + 1
+	}
+}
+
+// iccCommands writes an ICC stream of 2000 bytes: the profile's size 1,
+// the commands' size csize (128 to 16383), then zeros.
+func iccCommands(csize int) func(*jxlBits) {
+	return func(w *jxlBits) {
+		putU64(w, 2000)
+		w.put(0, 1) // no LZ77
+		w.put(1, 1) // a simple context map, 0 bits per context
+		w.put(0, 2)
+		w.put(1, 1)
+		w.put(15, 4)
+		putVarLen16(w, 255)
+		lo, hi := csize&0x7F|0x80, csize>>7
+		code := putSimpleCode(w, 256, 0, 1, lo, hi)
+		for _, b := range []int{1, lo, hi} {
+			code.put(w, b)
+		}
+		for range 2000 - 3 {
+			code.put(w, 0)
+		}
+	}
+}
+
+// TestReadJXLHeaderICC: an embedded ICC profile's stream is read to its
+// end, and refused where libjxl's ICCReader refuses it.
+func TestReadJXLHeaderICC(t *testing.T) {
+	for _, x := range []struct {
+		name    string
+		stream  func(*jxlBits)
+		refusal string // a part of the error, or "" to read
+	}{
+		{"5 zeros", iccZeros(5), ""},
+		// A stream at most 64 KiB larger than the profile it decodes to.
+		{"64 KiB of zeros", iccZeros(65536), ""},
+		{"64 KiB and 1 of zeros", iccZeros(65537), "encoded in"},
+		{"2^28 + 1 encoded bytes", iccZeros(1<<28 + 1), "encoded bytes"},
+		// At most 256 symbols a byte, checked every 64 Ki symbols.
+		{"64 KiB copied", iccCopies(65536), ""},
+		{"64 KiB and 1 copied", iccCopies(65537), "65536 symbols in"},
+		// The commands fit the first 1024 bytes.
+		{"commands of 1000 bytes", iccCommands(1000), ""},
+		{"commands of 1100 bytes", iccCommands(1100), "commands size"},
+	} {
+		data := iccCodestream(x.stream)
+		h, err := ReadJXLHeader(data)
+		if x.refusal != "" {
+			if err == nil || !strings.Contains(err.Error(), x.refusal) {
+				t.Errorf("%s: %+v, %v; want an error with %q", x.name, h, err, x.refusal)
+			}
+			continue
+		}
+		if want := (JXLHeader{Frames: 1, SingleVarDCT: true, End: len(data)}); err != nil || h != want {
+			t.Errorf("%s: %+v, %v; want %+v", x.name, h, err, want)
+		}
+	}
+}
+
+// TestReadJXLHeaderICCCheck: readJXLHeader's check sees an embedded ICC
+// profile's encoded size before its stream is read, and its error ends the
+// walk.
+func TestReadJXLHeaderICCCheck(t *testing.T) {
+	stop := errors.New("over budget")
+	var sizes []uint64
+	check := func(encSize uint64) error {
+		sizes = append(sizes, encSize)
+		return stop
+	}
+	// The stream after enc_size is cut off: only the check can end it
+	// without an error of its own.
+	data := iccCodestream(func(b *jxlBits) { putU64(b, 1<<28) })
+	data = data[:len(data)-5]
+	if h, err := readJXLHeader(data, check); !errors.Is(err, stop) || h != (JXLHeader{}) || !slices.Equal(sizes, []uint64{1 << 28}) {
+		t.Errorf("%+v, %v, sizes %v", h, err, sizes)
+	}
+	// On a file of libjxl's: called once, and the walk goes on without an
+	// error.
+	sizes = nil
+	data = colorVector(t, "xyb-icc.jxl")
+	h, err := readJXLHeader(data, func(encSize uint64) error {
+		sizes = append(sizes, encSize)
+		return nil
+	})
+	if err != nil || h.End != len(data) || len(sizes) != 1 || sizes[0] == 0 || sizes[0] > uint64(len(data))*8 {
+		t.Errorf("xyb-icc.jxl: %+v, %v, sizes %v", h, err, sizes)
+	}
+	sizes = nil
+	if h, err := readJXLHeader(data, check); !errors.Is(err, stop) || !h.XYB || h.Frames != 0 {
+		t.Errorf("xyb-icc.jxl, stopped: %+v, %v", h, err)
+	}
+}
+
+// permutedCodestream is a 300×264 XYB image of one frame of 2×2 groups,
+// so 7 TOC entries, stored permuted: end entries move, with Lehmer codes
+// lehmer, coded with a simple prefix code over symbols.
+func permutedCodestream(end int, lehmer []int, symbols ...int) []byte {
+	var w jxlBits
+	w.put(0, 1) // SizeHeader not small
+	w.put(0, 2) // height: 9 bits, plus 1
+	w.put(263, 9)
+	w.put(0, 3) // ratio 0: a width follows
+	w.put(0, 2)
+	w.put(299, 9)
+	w.put(1, 1) // ImageMetadata all_default: XYB
+	w.put(1, 1) // CustomTransformData all_default
+	w.align()
+	w.put(1, 1) // FrameHeader all_default
+	w.put(1, 1) // TOC permuted
+	w.put(0, 1) // no LZ77
+	w.put(1, 1) // a simple context map of 8 contexts, 0 bits each
+	w.put(0, 2)
+	w.put(1, 1)  // prefix codes
+	w.put(15, 4) // tokens are values
+	alphabet := max(slices.Max(symbols)+1, 2)
+	putVarLen16(&w, alphabet-1)
+	code := putSimpleCode(&w, alphabet, symbols...)
+	code.put(&w, end)
+	for _, l := range lehmer {
+		code.put(&w, l)
+	}
+	w.align()
+	sizes := []int{1, 2, 3, 4, 5, 6, 7}
+	for _, n := range sizes {
+		w.put(0, 2) // Bits(10)
+		w.put(uint64(n), 10)
+	}
+	w.align()
+	for _, n := range sizes {
+		for range n {
+			w.put(0xA5, 8)
+		}
+	}
+	return append([]byte{0xFF, 0x0A}, w.b...)
+}
+
+// TestReadJXLHeaderPermutedTOC: a permuted table of contents is read past
+// its permutation, whose Lehmer codes are checked as libjxl checks them.
+func TestReadJXLHeaderPermutedTOC(t *testing.T) {
+	for _, x := range []struct {
+		name    string
+		data    []byte
+		refused bool
+	}{
+		{"entries 0 to 2 moved", permutedCodestream(3, []int{2, 0, 1}, 0, 1, 2, 3), false},
+		{"none moved", permutedCodestream(0, nil, 0), false},
+		{"all moved, in order", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 0}, 7, 0), false},
+		{"Lehmer code 1 for the last entry", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 1}, 7, 0, 1), true},
+		{"the largest Lehmer codes", permutedCodestream(1, []int{6}, 1, 6), false},
+		{"8 of 7 moved", permutedCodestream(8, nil, 8), true},
+		{"Lehmer code 7 of 7", permutedCodestream(1, []int{7}, 1, 7), true},
+		{"Lehmer code 5 for entry 2", permutedCodestream(3, []int{0, 0, 5}, 3, 0, 5), true},
+	} {
+		h, err := ReadJXLHeader(x.data)
+		if x.refused {
+			if err == nil {
+				t.Errorf("%s: read %+v", x.name, h)
+			}
+			continue
+		}
+		if want := (JXLHeader{XYB: true, Frames: 1, SingleVarDCT: true, End: len(x.data)}); err != nil || h != want {
+			t.Errorf("%s: %+v, %v; want %+v", x.name, h, err, want)
+		}
+	}
+}
+
 // FuzzReadJXLHeader: ReadJXLHeader neither panics nor reads past its
 // input, on any bytes.
 func FuzzReadJXLHeader(f *testing.F) {
 	for _, name := range []string{"xyb.jxl", "rgb-vardct-progressive-dc.jxl", "layers-alpha.jxl", "extra-channels.jxl",
-		"animation.jxl", "jpeg-420.jxl", "rgb-lossless.jxl", "cmyk.jxl"} {
+		"animation.jxl", "jpeg-420.jxl", "rgb-lossless.jxl", "cmyk.jxl",
+		"xyb-icc.jxl", "rgb-lossless-icc.jxl", "rgb-vardct-group-order.jxl"} {
 		f.Add(colorVector(f, name))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
