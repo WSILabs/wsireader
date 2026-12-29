@@ -675,38 +675,40 @@ func TestReadHuffmanSecondLevel(t *testing.T) {
 	}
 }
 
-// TestReadANSCodesReused: the second cluster's code or histogram doesn't
-// see what the first left in the scratch it reuses.
+// TestReadANSCodesReused: a cluster's code or histogram doesn't see what
+// an earlier one left in the scratch it reuses.
 func TestReadANSCodesReused(t *testing.T) {
-	// Prefix codes over 13 symbols: the first gives symbol 12 a length,
-	// the second's lengths end at symbol 3, so 12 must be 0 again.
+	// Prefix codes over 13 symbols. The first gives symbol 12 3 bits; the
+	// second's lengths, 1, 2 and 2 for symbols 0 to 2, end at symbol 3, so
+	// 12 must be 0 again, or its entry takes symbol 2's.
 	var w jxlBits
 	putVarLen16(&w, 12)
 	putVarLen16(&w, 12)
-	w.put(0, 2) // 1 bit for symbols 0 and 12 (repeats of zeros between)
-	for _, v := range []int{1, 0, 0, 0, 0, 0, 1} {
-		if v == 1 {
-			w.put(7, 4)
+	w.put(0, 2)                                    // 1 bit for 0, 2 for 10, 3 for 11 and 12
+	for _, v := range []int{2, 2, 2, 0, 0, 0, 2} { // 1, 2, 3, 4, 0, 5, 17
+		if v == 2 {
+			w.put(3, 3)
 		} else {
 			w.put(0, 2)
 		}
 	}
-	w.put(0, 1)
-	w.put(1, 1)
-	w.put(0, 3)
-	w.put(1, 1)
-	w.put(0, 3)
-	w.put(0, 1)
-	w.put(0, 2) // 1, 2, 3 and 3 bits for symbols 0 to 3
+	cl := canonical([]int{0, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2})
+	cl.put(&w, 1)
+	cl.put(&w, 17) // 3 + 6 zeros
+	w.put(6, 3)
+	cl.put(&w, 2)
+	cl.put(&w, 3)
+	cl.put(&w, 3)
+	w.put(0, 2) // 1 bit for 0, 2 for 1 and 2
 	w.put(7, 4)
-	w.put(3, 3)
-	w.put(3, 3)
+	w.put(7, 4)
 	w.put(0, 1)
-	w.put(1, 2)
-	w.put(3, 2)
-	w.put(3, 2)
-	for _, b := range [][2]int{{0, 1}, {1, 2}, {3, 3}, {7, 3}} { // 0 1 2 3 with the second
-		w.put(uint64(b[0]), b[1])
+	w.put(1, 1)
+	w.put(1, 1)
+	second := canonical([]int{1, 2, 2})
+	seq := []int{2, 0, 2, 1, 0, 2, 0}
+	for _, s := range seq {
+		second.put(&w, s)
 	}
 	r := fieldsOf(&w)
 	code := &ansCode{usePrefix: true, logAlphaSize: prefixMaxBits}
@@ -714,11 +716,12 @@ func TestReadANSCodesReused(t *testing.T) {
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	if got := readSymbols(r, code.huffman[1], 4); !slices.Equal(got, []int{0, 1, 2, 3}) || r.pos != w.n {
+	if got := readSymbols(r, code.huffman[1], len(seq)); !slices.Equal(got, seq) || r.pos != w.n {
 		t.Errorf("the second code: %v after %d of %d bits", got, r.pos, w.n)
 	}
 
-	// ANS histograms: the first has a count at symbol 1, the second none.
+	// ANS histograms: the first has a count at symbol 1 and the second
+	// none; the third has one symbol, 3.
 	w = jxlBits{}
 	w.put(0, 2)
 	w.put(0, 1) // shift 0
@@ -727,14 +730,20 @@ func TestReadANSCodesReused(t *testing.T) {
 	w.put(15, 4) // log 1: symbol 1
 	w.put(0, 3)  // log 9
 	putComplexHistogram(&w)
+	w.put(1, 1) // simple
+	w.put(0, 1) // one symbol
+	putVarLen8(&w, 3)
 	r = fieldsOf(&w)
 	code = &ansCode{logAlphaSize: 5}
-	readANSCodes(r, code, 2)
+	readANSCodes(r, code, 3)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	if want := aliasTable(t, []int32{3901, 0, 39, 39, 39, 39, 39}, 5); !slices.Equal(code.aliasTables[32:], want) {
+	if want := aliasTable(t, []int32{3901, 0, 39, 39, 39, 39, 39}, 5); !slices.Equal(code.aliasTables[32:64], want) {
 		t.Errorf("the second histogram's alias table differs")
+	}
+	if want := aliasTable(t, []int32{0, 0, 0, ansTabSize}, 5); !slices.Equal(code.aliasTables[64:], want) {
+		t.Errorf("the third histogram's alias table differs")
 	}
 }
 
