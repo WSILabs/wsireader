@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.100.0] — 2026-12-29
+
 ### Fixed
 
 - **SVS and OME-TIFF read wsitools' archive codecs** (#195, for

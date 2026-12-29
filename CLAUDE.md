@@ -885,6 +885,58 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     - A record built on a coincidence can be wrong for years. IFE's 496
       matched the tile count only because max_scale equals the tile side;
       the other axis (345 vs 346 tiles) showed it.
+- **v0.100.0 (2026-12-29):** **JPEG XL allocations outside libjxl's
+  budget bounded, SVS and OME-TIFF archive codecs** (#161, #195).
+  - **#161:** `jpegxl.Decode` and `ReconstructJPEG` read every frame
+    header before libjxl runs (`decoder/jpegxl/walk.go`, `checkHeaders`).
+    They refuse with `ErrMemoryLimit` splines, a frame of more than 4×
+    the image's area and an ICC profile encoded larger than the budget.
+    A header the walk can't read is `ErrCorruptInput`. `Inspect` refuses
+    nothing.
+    - **How:** a Go port of libjxl 0.12's entropy decoder (prefix codes,
+      ANS, context maps, LZ77) in `internal/codestream` lets the #181 walk
+      read past ICC profiles and permuted tables of contents, so
+      `Inspect`'s `ColorEncoding` is now known for those files.
+    - **Decisions (user):**
+      - the 4× bound was measured first: local maximum 1.0 on 5,377
+        frames, 2.5 on a libjxl layer past the canvas, and 21–23 B per
+        pixel and channel for crafted trees at the limit;
+      - an animation cut short in a later frame fails as corrupt;
+      - Lab and XYZ profiles (JPEG XL's unknown color space) report
+        `ColorUnknown`, and `Decode` returns their samples as stored.
+    - **`jxlp` boxes out of order:** libjxl 0.12+ writes them with
+      `JXL_ENC_FRAME_SETTING_OUTPUT_MODE` 2, under ftyp minor version 1.
+      They are now joined by counter, as `decode.cc` does, for `Size`, the
+      walk and the reconstruction data. libjxl 0.11 reads them in file
+      order, so with it linked such a file is refused
+      (`ErrCodecUnavailable`).
+    - **Gates:**
+      - no false positive on 5,377 local frames, the 48-file libjxl 0.13
+        corpus (`decoder/jpegxl/testdata/frames`), the repository's other
+        JPEG XL files and 55 DICOM frames;
+      - ICC profiles byte-equal to libjxl's;
+      - mutations caught;
+      - fuzzing clean: the new `FuzzJXLWalk` (the walk against libjxl,
+        and libjxl's commit against the budget) 11.7 M inputs and
+        `FuzzReadJXLHeader` 14 M, over two campaigns.
+
+      The walk costs under 40 µs per tile.
+  - **#195:** SVS and OME-TIFF decode wsitools' `--allow-nonconformant`
+    archive codes as generic TIFF does: WebP 50001, JPEG XL 50002, AVIF
+    60001 and HTJ2K 60003. SVS also gains Deflate and JPEG 2000 under
+    34712.
+  - **Tests:** the wsitools JPEG XL DICOM sample is remade in RGB (#193),
+    and SVS descriptions and time zones have fuzz targets (#194).
+  - **Lessons:**
+    - An independent review aimed at "which conformant file would this
+      refuse?" found two: `jxlp` boxes out of order, and Lab/XYZ reported
+      as RGB.
+    - Check a library's behavior against the oldest supported version,
+      not only the local one. Local vcpkg links libjxl 0.13 and Linux CI
+      0.11.1, which ignores `jxlp` counters. CI caught a bypass the local
+      suite couldn't.
+    - The plan's "~10 B per pixel and channel" was half the measured
+      21–23. Measure a margin before stating it.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
