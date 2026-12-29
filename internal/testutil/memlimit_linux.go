@@ -15,9 +15,20 @@ import (
 // LimitMemory caps this process's data memory (RLIMIT_DATA) at n bytes;
 // past it, allocations fail. Since Linux 4.7 the limit counts private
 // writable mappings, so it bounds what malloc and the Go heap map, not
-// address space that is only reserved.
+// address space that is only reserved. It sets the soft limit and leaves
+// the hard one as it was, so RaiseMemoryLimit can raise the cap again.
 func LimitMemory(n uint64) error {
-	return syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: n, Max: n})
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_DATA, &old); err != nil {
+		return err
+	}
+	return syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: n, Max: old.Max})
+}
+
+// RaiseMemoryLimit sets the cap LimitMemory set to n bytes, which may be
+// more than before, up to the hard limit.
+func RaiseMemoryLimit(n uint64) error {
+	return LimitMemory(n)
 }
 
 // CommittedMemory is this process's data memory (VmData), the amount

@@ -121,7 +121,11 @@ func jbrdAppMarkers(t testing.TB, n int) []byte {
 // On Windows, where libjxl is built with C++ exceptions, a failed decode
 // must also leave no memory behind. Elsewhere libjxl's destructors don't
 // run on the way out (see jxl_cgo.go), and Linux's VmData also counts what
-// glibc keeps for reuse, so the memory is only logged.
+// glibc keeps for reuse, so the memory is only logged. There the failed
+// decodes can leave the cap almost reached (CI, libjxl 0.11.1, spline
+// files: 170, 218, then 254 of 256 MiB), so on Linux the cap is raised
+// to oomCap above what is committed before the real tile and JPEG; the
+// leak they would trip over is libjxl's, already known.
 func TestOutOfMemory(t *testing.T) {
 	if name := os.Getenv(oomChildEnv); name != "" {
 		oomChild(t, name)
@@ -214,6 +218,18 @@ func oomChild(t *testing.T, name string) {
 			}
 			mem, _ := testutil.CommittedMemory()
 			fmt.Printf("OOM\t%d\t%t\t%d\t%d\t%d\t%v\n", run, errors.Is(err, decoder.ErrMemoryLimit), st.threw, st.left, mem, err)
+		}
+	}
+	// Where the cap can go up (Linux, whose libjxl leaks on a failed
+	// decode), the real tile and JPEG get oomCap above what is committed.
+	// Windows frees what a failed decode held (checked by the parent), so
+	// its cap stays.
+	if mem, err := testutil.CommittedMemory(); err == nil {
+		switch err := testutil.RaiseMemoryLimit(mem + oomCap); {
+		case errors.Is(err, errors.ErrUnsupported):
+		case err != nil:
+			fmt.Printf("OOM-AFTER\tcan't raise the cap to %d MiB: %v\n", (mem+oomCap)>>20, err)
+			return
 		}
 	}
 	fmt.Printf("OOM-AFTER\t%s\n", oomAfter(t))

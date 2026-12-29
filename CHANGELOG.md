@@ -15,6 +15,19 @@ is archived.
 
 ## [Unreleased]
 
+### Tests
+
+- **`TestOutOfMemory` no longer fails at random on Linux** (after #161).
+  On Linux, libjxl is built without C++ exceptions and leaks what a failed
+  decode held. After the three failed spline decodes, the child's 256 MiB
+  cap could be almost reached (170, 218, then 254 MiB on CI's libjxl
+  0.11.1), and the real tile decoded after them failed: once in four Linux
+  runs since #161 added a refused `Decode` to the child. The child now
+  raises the cap to 256 MiB above what is committed before that last
+  decode (new `testutil.RaiseMemoryLimit`; on Linux, `LimitMemory` now
+  leaves the hard limit as it was). Windows frees what a failed decode
+  held, which the test checks, so its cap stays.
+
 ## [0.100.0] — 2026-12-29
 
 ### Fixed
