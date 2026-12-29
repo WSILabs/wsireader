@@ -68,7 +68,7 @@ func nonstandard(rep *wsireader.Report) []wsireader.Finding {
 }
 
 func wantMessage(level int, code uint32) string {
-	return fmt.Sprintf("level %d is stored as %s (TIFF compression %d), which OME-TIFF doesn't define; other OME-TIFF readers, OpenSlide and Bio-Formats among them, can't read it",
+	return fmt.Sprintf("level %d is stored as %s (TIFF compression %d), which OME-TIFF doesn't define; OpenSlide and Bio-Formats can't read it",
 		level, codecNames[code], code)
 }
 

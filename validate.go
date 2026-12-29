@@ -86,8 +86,7 @@ const (
 	// format doesn't define: e.g. an SVS level in JPEG XL (TIFF compression
 	// 50002), which wsitools writes into archives only with
 	// --allow-nonconformant (#198). The slide reads correctly in wsireader;
-	// other readers of the format, OpenSlide and Bio-Formats among them,
-	// refuse it. A Warning.
+	// OpenSlide and Bio-Formats refuse it. A Warning.
 	CheckNonstandardCompression CheckCode = "nonstandard-compression"
 	// CheckOrphanIFD is reserved: orphan-IFD detection is wired off in v1 (the
 	// TIFF hooks pass an always-reachable predicate). Kept for when a reachability

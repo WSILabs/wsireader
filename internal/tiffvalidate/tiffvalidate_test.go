@@ -46,7 +46,7 @@ func TestNonstandardCompression(t *testing.T) {
 	for code, name := range map[uint32]string{50001: "WebP", 50002: "JPEG XL", 60001: "AVIF", 60003: "HTJ2K"} {
 		msg, ok := NonstandardCompression("SVS", 2, code)
 		want := "level 2 is stored as " + name + " (TIFF compression " + strconv.Itoa(int(code)) +
-			"), which SVS doesn't define; other SVS readers, OpenSlide and Bio-Formats among them, can't read it"
+			"), which SVS doesn't define; OpenSlide and Bio-Formats can't read it"
 		if !ok || msg != want {
 			t.Errorf("code %d: %q, %v; want %q", code, msg, ok, want)
 		}

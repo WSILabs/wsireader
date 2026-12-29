@@ -99,6 +99,6 @@ func NonstandardCompression(format string, level int, code uint32) (string, bool
 	if !ok {
 		return "", false
 	}
-	return fmt.Sprintf("level %d is stored as %s (TIFF compression %d), which %s doesn't define; other %s readers, OpenSlide and Bio-Formats among them, can't read it",
-		level, name, code, format, format), true
+	return fmt.Sprintf("level %d is stored as %s (TIFF compression %d), which %s doesn't define; OpenSlide and Bio-Formats can't read it",
+		level, name, code, format), true
 }
