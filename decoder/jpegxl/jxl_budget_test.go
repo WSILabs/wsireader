@@ -16,7 +16,7 @@ import (
 
 // The memory budget (#158). testdata/budget/README.md describes the files.
 
-func readVector(t *testing.T, path string) []byte {
+func readVector(t testing.TB, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {

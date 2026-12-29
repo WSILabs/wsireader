@@ -4,6 +4,7 @@ package testutil
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -38,4 +39,10 @@ func CommittedMemory() (uint64, error) {
 		}
 	}
 	return 0, fmt.Errorf("no VmData in /proc/self/status")
+}
+
+// CommittedMemoryPeak is implemented for Windows only: Linux keeps no peak
+// of VmData (VmPeak is address space, VmHWM resident memory).
+func CommittedMemoryPeak() (now, peak uint64, err error) {
+	return 0, 0, errors.ErrUnsupported
 }

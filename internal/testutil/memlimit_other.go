@@ -14,3 +14,8 @@ func LimitMemory(uint64) error {
 func CommittedMemory() (uint64, error) {
 	return 0, errors.ErrUnsupported
 }
+
+// CommittedMemoryPeak is implemented for Windows only.
+func CommittedMemoryPeak() (now, peak uint64, err error) {
+	return 0, 0, errors.ErrUnsupported
+}

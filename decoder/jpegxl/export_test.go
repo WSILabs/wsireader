@@ -15,3 +15,26 @@ var (
 	CheckHeaders = checkHeaders
 	LibjxlICC    = libjxlICC
 )
+
+// UnwalkedUse is what libjxl alone committed decoding a codestream, or
+// rebuilding its JPEG, for TestJXLCommitOutsideBudget (runLibjxl).
+type UnwalkedUse struct {
+	CSide       uint64 // the most the C side committed (commitUse.cSide)
+	Exact       bool   // commitUse.exact
+	Limit, Peak uint64 // the decode budget, and the most its manager held
+	OutLen      uint64 // the output's bytes
+	Err         error
+	MeasureErr  error // why it wasn't measured
+}
+
+// MeasureUnwalked runs libjxl on src without the walk and measures what
+// the process committed.
+func MeasureUnwalked(src []byte, jpeg bool) UnwalkedUse {
+	w, h := sizeOrZero(src)
+	r := runLibjxl(src, w, h, jpeg, true)
+	return UnwalkedUse{
+		CSide: r.use.cSide(), Exact: r.use.exact,
+		Limit: r.st.limit, Peak: r.st.peak, OutLen: r.outLen,
+		Err: r.err, MeasureErr: r.measureErr,
+	}
+}

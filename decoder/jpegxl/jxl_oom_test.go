@@ -75,7 +75,7 @@ func oomCases(t *testing.T) []oomCase {
 // markers of 64 KiB, which ends there. libjxl sizes each marker's buffer
 // as it reads the box, before any of the marker's data. ReconstructJPEG
 // refuses it before libjxl (#156); the child calls libjxl directly.
-func jbrdAppMarkers(t *testing.T, n int) []byte {
+func jbrdAppMarkers(t testing.TB, n int) []byte {
 	var bits []byte
 	nbits := 0
 	put := func(v uint64, n int) {
