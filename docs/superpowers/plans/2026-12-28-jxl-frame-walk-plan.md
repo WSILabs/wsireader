@@ -42,10 +42,13 @@ the entropy decoder, both gaps closed, then the refusals.
 
 ## Decisions
 
+Decided by the user, 2026-12-28: 1, 2 (measure first), 3 and the T7
+oracle as recommended.
+
 1. **Error:** refusals wrap `decoder.ErrMemoryLimit`. The reason is memory
    the budget can't see, callers already handle that error (#158, #175),
    and no new public name is needed. The message names the frame and the
-   rule. *(Recommended; a separate sentinel is the alternative.)*
+   rule.
 2. **"Larger than the image":** frame pixels (after its custom size, before
    upsampling is undone) greater than image pixels. It's an area test
    because tree, patch and context-map limits follow area. Before it is
@@ -120,10 +123,10 @@ each; checkpoint after T4 and after T8.
   - the decision 2 table (largest frame / image by type).
 - **T7 Oracle for the entropy decoder.** Prefix-coded streams have no final
   state check, so a wrong decoder could still land at the right end.
-  Optionally, a test-only port of `UnpredictICC` checks that the decoded
-  profile equals libjxl's `JxlDecoderGetColorAsICCProfile` byte for byte
-  on every ICC file. *(Recommended: ~200 test lines, and it exercises
-  every entropy path the ICC stream uses.)*
+  A test-only port of `UnpredictICC` checks that the decoded profile
+  equals libjxl's `JxlDecoderGetColorAsICCProfile` byte for byte on every
+  ICC file (~200 test lines; it exercises every entropy path the ICC
+  stream uses).
 - **T8 Refusal tests and mutation.** `TestOutOfMemory`: each crafted file
   in `testdata/oom/` is refused before libjxl, with its reason. Mutation:
   remove each refusal and the file commits its memory again; mutate the
@@ -150,3 +153,11 @@ each; checkpoint after T4 and after T8.
 - Entropy-decoder mutations caught.
 - Fuzzing clean.
 - Decode cost unchanged within noise.
+
+## After this
+
+- SVS and OME-TIFF decode wsitools' TIFF codes 50001, 50002, 60001,
+  60003 (and SVS Deflate), as generic TIFF does (user 2026-12-28).
+- Decode wsitools-a5's Aperio RGB JPEG XL recompression with jxl-oxide, to
+  see whether libjxl's mean-3.8 gap from libjpeg is libjxl's alone (user
+  2026-12-28: later).
