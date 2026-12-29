@@ -937,6 +937,38 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       suite couldn't.
     - The plan's "~10 B per pixel and channel" was half the measured
       21–23. Measure a margin before stating it.
+- **v0.101.0 (2026-12-29):** **`Validate` warns on SVS and OME-TIFF
+  levels in codecs those formats don't define** (#198, for wsitools)
+  **+ a Linux test flake fixed** (#197).
+  - **#198:** a new `CheckNonstandardCompression`
+    (`nonstandard-compression`), always a Warning. It flags levels in WebP
+    50001, JPEG XL 50002, AVIF 60001 or HTJ2K 60003, which wsitools
+    writes only with `--allow-nonconformant`. Since #195 these files had
+    validated clean.
+    - **Placement:** one finding per level, with planes rolled up into
+      `Count`. The code list is in `internal/tiffvalidate`, called by the
+      SVS and OME-TIFF `Validate` hooks.
+    - **Measured** (black-box): OpenSlide 4.0.1 and Bio-Formats 9.0.0
+      refuse all four codes at open, and both read Deflate SVS. JPEG 2000
+      under 34712 in SVS is refused by OpenSlide and read by Bio-Formats.
+    - **Decisions (user):**
+      - a new Warning code rather than `non-conformant-format`, which is
+        always an Error (one severity per code);
+      - Deflate isn't flagged;
+      - 34712 is left out: no writer is known.
+    - **Gate:** 91 local SVS/OME-TIFF files show the same findings as
+      before, plus 13 warnings on the 8 archives; nothing else changed
+      across 130 TIFFs.
+  - **#197:** `TestOutOfMemory`'s child raises its cap before the last
+    decode on Linux (`testutil.RaiseMemoryLimit`). libjxl 0.11's
+    `-fno-exceptions` leak had left no headroom (254 of 256 MiB).
+  - **Lessons:**
+    - Measure the other readers before writing a conformance message.
+      The published SVS and OME-TIFF pages name no complete codec list.
+      OpenSlide and Bio-Formats themselves settled what to flag, and
+      showed Deflate is fine.
+    - A test that runs after a known leak needs its own headroom. It
+      passed 54 times before a small change tipped it.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

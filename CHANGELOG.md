@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.101.0] — 2026-12-29
+
 ### Added
 
 - **`Validate` warns on SVS and OME-TIFF levels in codecs those formats
