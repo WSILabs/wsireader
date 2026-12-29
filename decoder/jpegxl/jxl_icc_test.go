@@ -634,9 +634,13 @@ func TestJXLICCOracle(t *testing.T) {
 }
 
 // minCommittedICC is how many committed files embed an ICC profile that
-// libjxl hands out: three in testdata/frames (icc-*.jxl) and two in
-// testdata/color (rgb-lossless-icc.jxl, xyb-icc.jxl).
-const minCommittedICC = 5
+// libjxl hands out: four in testdata/frames (icc-*.jxl) and two in
+// testdata/color (rgb-lossless-icc.jxl, xyb-icc.jxl). Their streams, all
+// prefix-coded, take LZ77 (icc-large-vardct.jxl), a simple context map,
+// and an entropy-coded one without move-to-front (icc-gray-lossless.jxl)
+// and with it (icc-noisy-lossless.jxl). libjxl writes no ICC stream with
+// ANS, whose final state the walk checks.
+const minCommittedICC = 6
 
 // TestJXLICCOracleLocal runs the oracle on local files too, found as
 // TestJXLFrameGateLocal finds them, when WSIREADER_JXL_LOCAL lists folders

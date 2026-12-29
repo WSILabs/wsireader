@@ -16,7 +16,7 @@ package main
 #include <lcms2.h>
 
 enum { PAT_GRADIENT = 0, PAT_TEXT = 1, PAT_MIXED = 2 };
-enum { ICC_NONE = 0, ICC_RGB_SMALL = 1, ICC_RGB_LARGE = 2, ICC_GRAY = 3 };
+enum { ICC_NONE = 0, ICC_RGB_SMALL = 1, ICC_RGB_LARGE = 2, ICC_GRAY = 3, ICC_RGB_NOISY = 4 };
 enum { LAYOUT_ONE = 0, LAYOUT_ANIMATION_CROPS = 1, LAYOUT_PAST_CANVAS = 2, LAYOUT_REFERENCE = 3 };
 
 typedef struct {
@@ -135,6 +135,26 @@ static int icc(int kind, void **out, cmsUInt32Number *n) {
         uint32_t sq = i * i, cube = sq * i;
         uint32_t v = (uint32_t)(((uint64_t)sq * 255 * (3 - c) + (uint64_t)cube * c) * 65535 / (255ull * 255 * 255 * 3));
         tab[i] = (cmsUInt16Number)v;
+      }
+      curves[c] = cmsBuildTabulatedToneCurve16(NULL, 256, tab);
+    }
+    p = cmsCreateRGBProfile(&d65, &prim, curves);
+    for (int c = 0; c < 3; c++) cmsFreeToneCurve(curves[c]);
+  } else if (kind == ICC_RGB_NOISY) {
+    // A 256-entry ramp per channel with up to ±2000 of noise from a fixed
+    // xorshift: diverse enough bytes that libjxl codes the ICC stream's
+    // context map with move-to-front, which the ICC profile oracle needs
+    // (#161).
+    uint32_t rng = 23258;
+    cmsToneCurve *curves[3];
+    for (int c = 0; c < 3; c++) {
+      cmsUInt16Number tab[256];
+      for (uint32_t i = 0; i < 256; i++) {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        int32_t v = (int32_t)(i * 257) + (int32_t)(rng % 4001) - 2000;
+        tab[i] = (cmsUInt16Number)(v < 0 ? 0 : v > 65535 ? 65535 : v);
       }
       curves[c] = cmsBuildTabulatedToneCurve16(NULL, 256, tab);
     }
@@ -389,6 +409,7 @@ func main() {
 		// Embedded ICC profiles.
 		{"icc-gray-lossless.jxl", with(base(64, 48), func(s *C.spec) { s.gray, s.icc = 1, C.ICC_GRAY }), nil},
 		{"icc-large-vardct.jxl", with(base(64, 48), func(s *C.spec) { s.distance, s.icc = 1, C.ICC_RGB_LARGE }), nil},
+		{"icc-noisy-lossless.jxl", with(base(64, 48), func(s *C.spec) { s.icc = C.ICC_RGB_NOISY }), nil},
 		{"icc-progressive-center.jxl", with(lossy(300, 264), func(s *C.spec) { s.icc = C.ICC_RGB_SMALL }),
 			[][2]int{{progDC, 1}, {progAC, 1}, {groupOrder, 1}}},
 		// Group orders: permuted tables of contents.

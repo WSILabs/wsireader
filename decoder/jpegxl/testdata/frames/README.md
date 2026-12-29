@@ -16,7 +16,9 @@ of contents, LF frames, extra channels, patches and their reference frames,
 upsampling, noise, crops, a preview. `TestJXLFrameGate` checks that the
 walk ends where each codestream ends, finds the frames libjxl reports, and
 that libjxl decodes each file, and that each file has what it was made
-with (`corpusFeatures`).
+with (`corpusFeatures`). `TestJXLICCOracle` checks that the ICC profile the
+walk's entropy decoder reads from each `icc-*.jxl` file is libjxl's, byte
+for byte.
 
 Frames as the walk reads them: R regular, Ref reference-only, LF*n* an LF
 frame of level *n*, P the preview; a size is in image pixels, `@x,y` an
@@ -26,6 +28,7 @@ origin, `up`*n* the upsampling.
 |---|---|---|
 | `icc-gray-lossless.jxl` | 64×48 gray, lossless, a gray ICC profile (64-entry tone curve) | R |
 | `icc-large-vardct.jxl` | 64×48, distance 1, `uses_original_profile`, an RGB ICC profile with 256-entry curves (about 2 KB) | R |
+| `icc-noisy-lossless.jxl` | 64×48 lossless, an RGB ICC profile with 256-entry curves of a ramp plus noise, whose stream's context map libjxl codes with move-to-front | R |
 | `icc-progressive-center.jxl` | 300×264 XYB, the 16-entry ICC profile of `../color`, `PROGRESSIVE_DC` 1, `PROGRESSIVE_AC` 1, `GROUP_ORDER` 1 | LF1 38×33, R |
 | `progressive-ac-center.jxl` | 300×264 XYB, `PROGRESSIVE_AC` 1, `GROUP_ORDER` 1 (center first: a permuted TOC) | R |
 | `qprogressive-ac-corner.jxl` | as above with `QPROGRESSIVE_AC` 1, the center at (0, 0) | R |
