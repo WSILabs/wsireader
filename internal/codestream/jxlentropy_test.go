@@ -675,6 +675,69 @@ func TestReadHuffmanSecondLevel(t *testing.T) {
 	}
 }
 
+// TestReadANSCodesReused: the second cluster's code or histogram doesn't
+// see what the first left in the scratch it reuses.
+func TestReadANSCodesReused(t *testing.T) {
+	// Prefix codes over 13 symbols: the first gives symbol 12 a length,
+	// the second's lengths end at symbol 3, so 12 must be 0 again.
+	var w jxlBits
+	putVarLen16(&w, 12)
+	putVarLen16(&w, 12)
+	w.put(0, 2) // 1 bit for symbols 0 and 12 (repeats of zeros between)
+	for _, v := range []int{1, 0, 0, 0, 0, 0, 1} {
+		if v == 1 {
+			w.put(7, 4)
+		} else {
+			w.put(0, 2)
+		}
+	}
+	w.put(0, 1)
+	w.put(1, 1)
+	w.put(0, 3)
+	w.put(1, 1)
+	w.put(0, 3)
+	w.put(0, 1)
+	w.put(0, 2) // 1, 2, 3 and 3 bits for symbols 0 to 3
+	w.put(7, 4)
+	w.put(3, 3)
+	w.put(3, 3)
+	w.put(0, 1)
+	w.put(1, 2)
+	w.put(3, 2)
+	w.put(3, 2)
+	for _, b := range [][2]int{{0, 1}, {1, 2}, {3, 3}, {7, 3}} { // 0 1 2 3 with the second
+		w.put(uint64(b[0]), b[1])
+	}
+	r := fieldsOf(&w)
+	code := &ansCode{usePrefix: true, logAlphaSize: prefixMaxBits}
+	readANSCodes(r, code, 2)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := readSymbols(r, code.huffman[1], 4); !slices.Equal(got, []int{0, 1, 2, 3}) || r.pos != w.n {
+		t.Errorf("the second code: %v after %d of %d bits", got, r.pos, w.n)
+	}
+
+	// ANS histograms: the first has a count at symbol 1, the second none.
+	w = jxlBits{}
+	w.put(0, 2)
+	w.put(0, 1) // shift 0
+	putVarLen8(&w, 0)
+	w.put(1, 7)  // log 11
+	w.put(15, 4) // log 1: symbol 1
+	w.put(0, 3)  // log 9
+	putComplexHistogram(&w)
+	r = fieldsOf(&w)
+	code = &ansCode{logAlphaSize: 5}
+	readANSCodes(r, code, 2)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if want := aliasTable(t, []int32{3901, 0, 39, 39, 39, 39, 39}, 5); !slices.Equal(code.aliasTables[32:], want) {
+		t.Errorf("the second histogram's alias table differs")
+	}
+}
+
 // TestReadANSCodesSizeWraps: libjxl keeps a prefix code's alphabet size in
 // 16 bits, so 65536 symbols is a code over one, which takes no bits.
 func TestReadANSCodesSizeWraps(t *testing.T) {
