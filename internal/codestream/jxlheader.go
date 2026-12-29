@@ -369,11 +369,11 @@ func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error) {
 			return
 		}
 	}
-	code, contextMap := readHistograms(r, iccContexts, false)
+	code, contextMap := readHistograms(r, iccContexts, false, 0)
 	if r.err != nil {
 		return
 	}
-	s := newANSReader(r, code, 0)
+	s := newANSReader(r, code)
 	size := int(m.iccEncSize)
 	var preamble [iccPreambleSize]byte
 	var b1, b2 uint8 // the previous two bytes
@@ -393,27 +393,30 @@ func (r *jxlFields) skipICC(m *jxlMeta, iccCheck func(encSize uint64) error) {
 		for ; i < iccPreambleSize; i++ {
 			next()
 		}
-		if r.short || r.err != nil {
+		if !r.ok() {
 			return
 		}
-		// libjxl checks the preamble in a buffer of the first 1024 bytes.
+		// libjxl checks the preamble in its buffer of the decoded stream,
+		// which then holds the first 1024 bytes, so commands that end past
+		// them are refused. That ports a detail of libjxl's buffer, which
+		// libjxl enforces as a refusal: if libjxl drops it, this refuses
+		// files libjxl reads.
 		checkICCPreamble(r, preamble[:], min(1024, size), m.iccEncSize)
 	}
-	for ; i < size && r.err == nil; i++ {
-		if i%512 == 0 && i > 0 { // libjxl's checkpoints
-			if r.short {
-				return
-			}
-			// At most 256 symbols a byte: more needs LZ77 copies that
-			// libjxl takes for a corrupt stream. It compares in float.
-			if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
-				r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
-				return
-			}
+	// A truncated stream stops here at once; libjxl stops at its next
+	// checkpoint, every 512 symbols, with the same refusal.
+	for ; i < size && r.ok(); i++ {
+		// Every 2^16 symbols libjxl takes more than 256 symbols a byte for
+		// a corrupt stream (comparing in float, as here). Symbols that take
+		// no bits make it: LZ77 copies, but also a prefix code of one
+		// symbol or an ANS histogram of one.
+		if used := float32(r.pos-base) / 8; i&0xFFFF == 0 && float32(i) > used*256 {
+			r.fail("ICC stream of %d symbols in %.0f bytes", i, used)
+			return
 		}
 		next()
 	}
-	if r.err == nil && !r.short && !s.finalState() {
+	if r.ok() && !s.finalState() {
 		r.fail("ICC stream ends in ANS state %#x", s.state)
 	}
 }
@@ -837,11 +840,11 @@ const permutationContexts = 8
 // change how many bytes the sections take, so the permutation isn't built:
 // DecodeLehmerCode can't fail on codes that pass these checks.
 func (r *jxlFields) skipPermutation(size uint64) {
-	code, contextMap := readHistograms(r, permutationContexts, false)
+	code, contextMap := readHistograms(r, permutationContexts, false, 0)
 	if r.err != nil {
 		return
 	}
-	s := newANSReader(r, code, 0)
+	s := newANSReader(r, code)
 	end := uint64(s.readHybridUint(r, coeffOrderContext(uint32(size)), contextMap))
 	if end > size {
 		r.fail("permutation of %d of %d TOC entries", end, size)
@@ -876,6 +879,7 @@ func unpackSigned(u uint64) int64 {
 type jxlFields struct {
 	bitReader
 	err error
+	es  *entropyScratch // the entropy decoder's, from its first code
 }
 
 func (r *jxlFields) fail(format string, args ...any) {

@@ -429,7 +429,7 @@ func putFlatANS(t *testing.T, w *jxlBits) []aliasEntry {
 	w.put(0, 1) // not simple
 	w.put(1, 1) // flat
 	putVarLen8(w, 3)
-	return aliasTable(t, flatHistogram(4, ansTabSize), 5)
+	return aliasTable(t, flat(4), 5)
 }
 
 // iccANS writes an ICC stream of the bytes given, ANS-coded, with its
@@ -459,6 +459,45 @@ func TestReadJXLHeaderICCANS(t *testing.T) {
 	}
 	if h, err := ReadJXLHeader(iccCodestream(iccANS(t, bytes, true))); err == nil || !strings.Contains(err.Error(), "ANS state") {
 		t.Errorf("a corrupt stream: %+v, %v", h, err)
+	}
+}
+
+// TestReadJXLHeaderICCContexts: an ICC stream whose context map gives two
+// contexts their own clusters, each with its own prefix code. Past byte
+// 128, a byte after 97 then 0 ('a', then a 0) has context 17, cluster 1;
+// after 0 then 97, context 3, cluster 0. The bytes alternate, 0 first, so
+// reading any byte with the other cluster's code loses the stream.
+func TestReadJXLHeaderICCContexts(t *testing.T) {
+	const n = 200
+	data := iccCodestream(func(w *jxlBits) {
+		putU64(w, n)
+		w.put(0, 1) // no LZ77
+		w.put(1, 1) // a simple context map, 1 bit per context
+		w.put(1, 2)
+		for ctx := range iccContexts {
+			w.put(map[bool]uint64{true: 1}[ctx == 17], 1)
+		}
+		w.put(1, 1) // prefix codes
+		w.put(15, 4)
+		w.put(15, 4)
+		putVarLen16(w, 97)
+		putVarLen16(w, 97)
+		codes := []prefixCode{
+			putSimpleCode(w, 98, 0, 97),    // 0: 1 bit, 0; 97: 1 bit, 1
+			putSimpleCode(w, 98, 97, 0, 5), // 97: 1 bit, 0; 0: 2 bits, 1 0
+		}
+		// The preamble: a profile of 0 bytes, 97 bytes of commands.
+		for i := range n {
+			b := []int{0, 97}[i%2]
+			cluster := 0
+			if i > 128 && i%2 == 0 {
+				cluster = 1
+			}
+			codes[cluster].put(w, b)
+		}
+	})
+	if h, err := ReadJXLHeader(data); err != nil || h.End != len(data) || h.Frames != 1 {
+		t.Errorf("%+v, %v", h, err)
 	}
 }
 

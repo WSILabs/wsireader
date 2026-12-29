@@ -12,6 +12,17 @@ import (
 
 func fieldsOf(w *jxlBits) *jxlFields { return &jxlFields{bitReader: bitReader{data: w.b}} }
 
+// flat is the flat histogram of n symbols.
+func flat(n int) []int32 { return flatHistogram(make([]int32, n), ansTabSize) }
+
+// readCode reads a prefix code over alphabetSize symbols into a table of
+// its own.
+func readCode(r *jxlFields, alphabetSize int) ([]huffmanCode, error) {
+	table := make([]huffmanCode, alphabetSize+376)
+	n, err := readHuffmanCode(r, alphabetSize, table)
+	return table[:n], err
+}
+
 // putVarLen16 writes what decodeVarLenUint16 reads.
 func putVarLen16(w *jxlBits, n int) {
 	switch {
@@ -266,8 +277,8 @@ func TestAliasTableCovers(t *testing.T) {
 		{0, 0, ansTabSize, 0},
 		{1, ansTabSize - 1},
 		{1000, 3096},
-		flatHistogram(3, ansTabSize),
-		flatHistogram(31, ansTabSize),
+		flat(3),
+		flat(31),
 		{3901, 0, 39, 39, 39, 39, 39},
 		odd,
 	} {
@@ -432,9 +443,9 @@ func TestReadSimpleCode(t *testing.T) {
 			code.put(&w, s)
 		}
 		r := fieldsOf(&w)
-		table, ok := readHuffmanCode(r, 12)
-		if !ok {
-			t.Errorf("%v: refused", symbols)
+		table, err := readCode(r, 12)
+		if err != nil {
+			t.Errorf("%v: %v", symbols, err)
 			continue
 		}
 		if got := readSymbols(r, table, len(seq)); !slices.Equal(got, seq) || r.pos != w.n {
@@ -454,16 +465,17 @@ func TestReadSimpleCode(t *testing.T) {
 	w.put(3, 3) // 2
 	w.put(7, 3) // 7
 	r := fieldsOf(&w)
-	table, ok := readHuffmanCode(r, 10)
-	if got := readSymbols(r, table, 4); !ok || !slices.Equal(got, []int{9, 4, 2, 7}) || r.pos != w.n {
-		t.Errorf("1, 2, 3, 3 bits: %v, %v", got, ok)
+	table, err := readCode(r, 10)
+	if got := readSymbols(r, table, 4); err != nil || !slices.Equal(got, []int{9, 4, 2, 7}) || r.pos != w.n {
+		t.Errorf("1, 2, 3, 3 bits: %v, %v", got, err)
 	}
 	for _, x := range []struct {
 		name    string
 		symbols []uint64
+		want    error
 	}{
-		{"a symbol twice", []uint64{3, 5, 3}},
-		{"a symbol outside the alphabet", []uint64{3, 12}},
+		{"a symbol twice", []uint64{3, 5, 3}, errPrefixSymbolTwice},
+		{"a symbol outside the alphabet", []uint64{3, 12}, errPrefixSymbolOutside},
 	} {
 		var w jxlBits
 		w.put(1, 2)
@@ -471,8 +483,8 @@ func TestReadSimpleCode(t *testing.T) {
 		for _, s := range x.symbols {
 			w.put(s, 4)
 		}
-		if _, ok := readHuffmanCode(fieldsOf(&w), 12); ok {
-			t.Errorf("%s: accepted", x.name)
+		if _, err := readCode(fieldsOf(&w), 12); err != x.want {
+			t.Errorf("%s: %v", x.name, err)
 		}
 	}
 }
@@ -520,6 +532,21 @@ func TestReadHuffmanCodeLengths(t *testing.T) {
 			w.put(1, 1) // 16: repeat 3 + 3
 			w.put(3, 2)
 		}, []int{0, 7, 3, 4, 5, 1, 6, 2}, func(w *jxlBits, s int) { w.put(rev3(s), 3) }},
+		{"repeats of the previous length, the second extending the first", 8, func(w *jxlBits) {
+			w.put(0, 2)
+			for _, v := range []int{0, 0, 1, 0, 0, 0, 0, 0, 1} { // 3 and 16, 1 bit each
+				if v == 1 {
+					w.put(7, 4)
+				} else {
+					w.put(0, 2)
+				}
+			}
+			w.put(0, 1) // 3
+			w.put(1, 1) // 16: 3 more
+			w.put(0, 2)
+			w.put(1, 1) // 16 again: (3 - 2) << 2 + 3 = 7 in all
+			w.put(0, 2)
+		}, []int{0, 7, 3, 4, 5, 1, 6, 2}, func(w *jxlBits, s int) { w.put(rev3(s), 3) }},
 		{"repeats of zeros, the second extending the first", 13, func(w *jxlBits) {
 			w.put(0, 2)
 			// Lengths 1 and 17 of 1 bit each: 1, then 2, 3, 4, 0, 5 none,
@@ -545,9 +572,9 @@ func TestReadHuffmanCodeLengths(t *testing.T) {
 			x.writeSymbol(&w, s)
 		}
 		r := fieldsOf(&w)
-		table, ok := readHuffmanCode(r, x.alphabetSize)
-		if !ok {
-			t.Errorf("%s: refused", x.name)
+		table, err := readCode(r, x.alphabetSize)
+		if err != nil {
+			t.Errorf("%s: %v", x.name, err)
 			continue
 		}
 		if got := readSymbols(r, table, len(x.symbols)); !slices.Equal(got, x.symbols) || r.pos != w.n {
@@ -562,8 +589,89 @@ func TestReadHuffmanCodeLengths(t *testing.T) {
 	w.put(3, 3)
 	w.put(0, 1)
 	w.put(1, 2)
-	if _, ok := readHuffmanCode(fieldsOf(&w), 2); ok {
-		t.Error("an incomplete code accepted")
+	if _, err := readCode(fieldsOf(&w), 2); err != errPrefixIncomplete {
+		t.Errorf("an incomplete code: %v", err)
+	}
+}
+
+// TestReadHuffmanSecondLevel: a code of 292 of 300 symbols with lengths
+// from 2 to 15 bits, so second-level tables under the 8-bit root, reads
+// every symbol back.
+func TestReadHuffmanSecondLevel(t *testing.T) {
+	var multiset []int
+	for range 100 {
+		multiset = append(multiset, 8)
+	}
+	for range 100 {
+		multiset = append(multiset, 9)
+	}
+	for range 80 {
+		multiset = append(multiset, 10)
+	}
+	multiset = append(multiset, 2, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 15, 0, 0, 0, 0, 0, 0, 0, 0)
+	const alphabet = 300
+	lengths := make([]int, alphabet) // spread over the alphabet: 7 is prime to 300
+	kraft := 0
+	for k, l := range multiset {
+		lengths[k*7%alphabet] = l
+		if l > 0 {
+			kraft += 1 << (15 - l)
+		}
+	}
+	if kraft != 1<<15 {
+		t.Fatalf("Kraft sum %d", kraft)
+	}
+	last := 0
+	for s, l := range lengths {
+		if l > 0 {
+			last = s
+		}
+	}
+	// The code length code: 3 bits for 0, 8, 9, 10; 4 for the rest.
+	clLengths := make([]int, codeLengthCodes)
+	for _, l := range []int{0, 8, 9, 10} {
+		clLengths[l] = 3
+	}
+	for _, l := range []int{2, 4, 6, 11, 12, 13, 14, 15} {
+		clLengths[l] = 4
+	}
+	var w jxlBits
+	w.put(0, 2) // no skip
+	for _, sym := range codeLengthCodeOrder {
+		// The static code of each code length code length.
+		b := map[int][2]int{0: {0, 2}, 3: {2, 2}, 4: {1, 2}}[clLengths[sym]]
+		w.put(uint64(b[0]), b[1])
+	}
+	cl := canonical(clLengths)
+	for s := range last + 1 { // the lengths after the last nonzero one aren't read
+		cl.put(&w, lengths[s])
+	}
+	code := canonical(lengths)
+	var seq []int
+	for k := range alphabet {
+		if s := k * 113 % alphabet; lengths[s] > 0 {
+			seq = append(seq, s)
+		}
+	}
+	seq = append(seq, seq[:40]...)
+	for _, s := range seq {
+		code.put(&w, s)
+	}
+	r := fieldsOf(&w)
+	table, err := readCode(r, alphabet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(table) <= 1<<huffmanTableBits {
+		t.Fatalf("table of %d entries: no second level", len(table))
+	}
+	if got := readSymbols(r, table, len(seq)); !slices.Equal(got, seq) || r.pos != w.n {
+		for i := range got {
+			if got[i] != seq[i] {
+				t.Fatalf("symbol %d: %d, want %d (%d bits)", i, got[i], seq[i], lengths[seq[i]])
+			}
+		}
+		t.Errorf("read to bit %d of %d", r.pos, w.n)
 	}
 }
 
@@ -575,7 +683,7 @@ func TestReadANSCodesSizeWraps(t *testing.T) {
 	r := fieldsOf(&w)
 	code := &ansCode{usePrefix: true, logAlphaSize: prefixMaxBits}
 	readANSCodes(r, code, 1)
-	if r.err != nil || len(code.huffman) != 1 || &code.huffman[0][0] != &zeroBitCode[0] {
+	if r.err != nil || &code.huffman[0][0] != &zeroBitCode[0] {
 		t.Errorf("%v", r.err)
 	}
 }
@@ -624,7 +732,7 @@ func TestReadContextMap(t *testing.T) {
 	} {
 		got := make([]uint8, len(x.want))
 		r := fieldsOf(x.w)
-		if n := readContextMap(r, got); r.err != nil || !slices.Equal(got, x.want) || n != 3 || r.pos != x.w.n {
+		if n := readContextMap(r, got, 0); r.err != nil || !slices.Equal(got, x.want) || n != 3 || r.pos != x.w.n {
 			t.Errorf("%s: %v, %d clusters, after %d of %d bits, %v", x.name, got, n, r.pos, x.w.n, r.err)
 		}
 	}
@@ -636,7 +744,7 @@ func TestReadContextMap(t *testing.T) {
 	unused.put(0, 2)
 	unused.put(2, 2)
 	r := fieldsOf(&unused)
-	if readContextMap(r, make([]uint8, 2)); r.err == nil {
+	if readContextMap(r, make([]uint8, 2), 0); r.err == nil {
 		t.Error("a map leaving cluster 1 unused accepted")
 	}
 	// LZ77 in a map of two contexts.
@@ -646,7 +754,7 @@ func TestReadContextMap(t *testing.T) {
 	lz.put(0, 4)
 	lz.put(8, 4)
 	r = fieldsOf(&lz)
-	if readContextMap(r, make([]uint8, 2)); r.err == nil || !strings.Contains(r.err.Error(), "LZ77") {
+	if readContextMap(r, make([]uint8, 2), 0); r.err == nil || !strings.Contains(r.err.Error(), "LZ77") {
 		t.Errorf("LZ77 in a map of two: %v", r.err)
 	}
 }
@@ -714,11 +822,11 @@ func TestANSStream(t *testing.T) {
 		}
 		putANSStream(&w, state, chunks)
 		r := fieldsOf(&w)
-		code, contextMap := readHistograms(r, 1, false)
+		code, contextMap := readHistograms(r, 1, false, 0)
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		s := newANSReader(r, code, 0)
+		s := newANSReader(r, code)
 		var got []uint32
 		for range symbols {
 			got = append(got, s.readHybridUint(r, 0, contextMap))
@@ -739,7 +847,7 @@ func TestANSStream(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		var w jxlBits
 		w.put(0, 2) // not simple, no MTF
-		flat := flatHistogram(3, ansTabSize)
+		flat := flat(3)
 		table := putANSHistograms(t, &w, func(w *jxlBits) {
 			w.put(0, 1)
 			w.put(1, 1)
@@ -757,7 +865,7 @@ func TestANSStream(t *testing.T) {
 		putANSStream(&w, state, chunks)
 		r := fieldsOf(&w)
 		got := make([]uint8, len(want))
-		n := readContextMap(r, got)
+		n := readContextMap(r, got, 0)
 		if corrupt {
 			if r.err == nil {
 				t.Errorf("a context map ending in the wrong state: %v", got)
@@ -818,25 +926,18 @@ func TestLZ77(t *testing.T) {
 	w.put(7, 3)             // 226: length 226 - 224 + 3
 	w.put(3, 3)             // 9
 	r := fieldsOf(&w)
-	code, contextMap := readHistograms(r, 1, false)
+	code, contextMap := readHistograms(r, 1, false, 0)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	s := newANSReader(r, code, 0)
-	if got := readValues(r, s, contextMap, 8); !slices.Equal(got, []uint32{5, 7, 5, 7, 5, 7, 5, 9}) || r.err != nil || r.pos != w.n {
+	s := newANSReader(r, code)
+	if got := readValues(r, &s, contextMap, 8); !slices.Equal(got, []uint32{5, 7, 5, 7, 5, 7, 5, 9}) || r.err != nil || r.pos != w.n {
 		t.Errorf("copy at distance 2: %v after %d of %d bits, %v", got, r.pos, w.n, r.err)
 	}
 
-	// A copy before any value copies zeros. With a distance multiplier,
-	// distance code 3 is special distance (-1, 1): 1 for a width of 2;
-	// without, it is 4.
-	for _, x := range []struct {
-		multiplier int
-		want       []uint32
-	}{
-		{0, []uint32{0, 0, 0, 5, 7, 9, 0, 5, 7}},
-		{2, []uint32{0, 0, 0, 5, 7, 9, 9, 9, 9}},
-	} {
+	// A copy before any value copies zeros, also when an earlier stream
+	// of the walk wrote the window; distance code 3 is distance 4.
+	zeros := func() *jxlBits {
 		var w jxlBits
 		putLZ77Histograms(&w, 8, 15)
 		putVarLen16(&w, 299)
@@ -849,14 +950,20 @@ func TestLZ77(t *testing.T) {
 			lit.put(&w, v)
 		}
 		d.put(&w, 3)
-		r := fieldsOf(&w)
-		code, contextMap := readHistograms(r, 1, false)
+		return &w
+	}
+	for _, es := range []*entropyScratch{nil, r.es} { // a new window, the one 5 7 5 7 ... wrote
+		w := zeros()
+		r := fieldsOf(w)
+		r.es = es
+		code, contextMap := readHistograms(r, 1, false, 0)
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		s := newANSReader(r, code, x.multiplier)
-		if got := readValues(r, s, contextMap, len(x.want)); !slices.Equal(got, x.want) || r.err != nil || r.pos != w.n {
-			t.Errorf("multiplier %d: %v after %d of %d bits, %v", x.multiplier, got, r.pos, w.n, r.err)
+		s := newANSReader(r, code)
+		want := []uint32{0, 0, 0, 5, 7, 9, 0, 5, 7}
+		if got := readValues(r, &s, contextMap, len(want)); !slices.Equal(got, want) || r.err != nil || r.pos != w.n {
+			t.Errorf("window reused %v: %v after %d of %d bits, %v", es != nil, got, r.pos, w.n, r.err)
 		}
 	}
 
@@ -878,12 +985,12 @@ func TestLZ77(t *testing.T) {
 	d.put(&w, 21)      // distance 2^20 + 1, from 2^20 + 1 values
 	w.put(0, 20)
 	r = fieldsOf(&w)
-	code, contextMap = readHistograms(r, 1, false)
+	code, contextMap = readHistograms(r, 1, false, 0)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	s = newANSReader(r, code, 0)
-	got := readValues(r, s, contextMap, 1<<20+4)
+	s = newANSReader(r, code)
+	got := readValues(r, &s, contextMap, 1<<20+4)
 	for i, v := range got[:1<<20+1] {
 		if want := []uint32{9, 5}[i%2]; v != want {
 			t.Fatalf("value %d: %d, want %d", i, v, want)
@@ -892,8 +999,11 @@ func TestLZ77(t *testing.T) {
 	if tail := got[1<<20+1:]; !slices.Equal(tail, []uint32{5, 9, 5}) || r.err != nil || r.pos != w.n {
 		t.Errorf("a copy from past the window: %v after %d of %d bits, %v", tail, r.pos, w.n, r.err)
 	}
-	if len(s.window) != lz77WindowSize {
-		t.Errorf("window of %d values", len(s.window))
+	for i, c := range s.window {
+		if c == nil {
+			t.Errorf("window chunk %d not taken", i)
+			break
+		}
 	}
 
 	// A length that wraps past 2^32 is refused.
@@ -905,28 +1015,62 @@ func TestLZ77(t *testing.T) {
 	lit.put(&w, 256)   // length token 32: 2^31 + 31 raw bits
 	w.put(1<<31-1, 31) //   = 2^32 - 1, plus 3
 	r = fieldsOf(&w)
-	code, contextMap = readHistograms(r, 1, false)
+	code, contextMap = readHistograms(r, 1, false, 0)
 	if r.err != nil {
 		t.Fatal(r.err)
 	}
-	s = newANSReader(r, code, 0)
+	s = newANSReader(r, code)
 	if s.readHybridUint(r, 0, contextMap); r.err == nil {
 		t.Error("a wrapped length accepted")
 	}
 }
 
-// TestSpecialDistances: the table's ends, for a width of 300.
-func TestSpecialDistances(t *testing.T) {
+// TestICCVarInt: DecodeVarInt's 10-byte rule: the 10th byte gives bit 63
+// only, and ends the varint.
+func TestICCVarInt(t *testing.T) {
+	nines := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
 	for _, x := range []struct {
-		index int
-		want  uint32
-	}{{0, 300}, {1, 1}, {3, 299}, {9, 298}, {96, 8}, {119, 2108}} {
-		if got := specialDistance(x.index, 300); got != x.want {
-			t.Errorf("special distance %d: %d, want %d", x.index, got, x.want)
+		name string
+		b    []byte
+		want uint64
+		pos  int
+		ok   bool
+	}{
+		{"one byte", []byte{0x05, 0x80}, 5, 1, true},
+		{"two bytes", []byte{0xE8, 0x07}, 1000, 2, true},
+		{"nine bytes", append(slices.Clone(nines[:8]), 0x7F), 1<<63 - 1, 9, true},
+		{"ten bytes", append(slices.Clone(nines), 0x01), 1<<64 - 1, 10, true},
+		{"a 10th byte over bit 63", append(slices.Clone(nines), 0x02), 0, 0, false},
+		{"a 10th byte that continues", append(slices.Clone(nines), 0x81), 0, 0, false},
+		{"past the size", []byte{0x80, 0x80}, 0, 0, false},
+	} {
+		pos := 0
+		v, ok := iccVarInt(x.b, len(x.b), &pos)
+		if ok != x.ok || ok && (v != x.want || pos != x.pos) {
+			t.Errorf("%s: %d at %d, %v", x.name, v, pos, ok)
 		}
 	}
-	if got := specialDistance(3, 1); got != 1 { // (-1, 1) at width 1: 0, at least 1
-		t.Errorf("special distance 3 at width 1: %d", got)
+	// The sizes: the profile at most 2^28, both in 32 bits, the commands
+	// within the buffer. Real buffers hold at most 1024 bytes, which the
+	// 32-bit check on the commands can't reach: a buffer of 2^40 here.
+	for _, x := range []struct {
+		name     string
+		preamble []byte
+		ok       bool
+	}{
+		{"a profile of 2^28", []byte{0x80, 0x80, 0x80, 0x80, 0x01, 0}, true},
+		{"a profile of 2^28 + 1", []byte{0x81, 0x80, 0x80, 0x80, 0x01, 0}, false},
+		{"a profile of 2^32", []byte{0x80, 0x80, 0x80, 0x80, 0x10, 0}, false},
+		{"commands of 2^32 - 1", []byte{1, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F}, true},
+		{"commands of 2^32", []byte{1, 0x80, 0x80, 0x80, 0x80, 0x10}, false},
+	} {
+		r := &jxlFields{}
+		pre := make([]byte, iccPreambleSize)
+		copy(pre, x.preamble)
+		checkICCPreamble(r, pre, 1<<40, 21)
+		if (r.err == nil) != x.ok {
+			t.Errorf("%s: %v", x.name, r.err)
+		}
 	}
 }
 

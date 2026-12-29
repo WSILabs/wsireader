@@ -1,6 +1,7 @@
 package codestream
 
 import (
+	"errors"
 	mathbits "math/bits"
 	"slices"
 )
@@ -19,13 +20,57 @@ import (
 // context map grouping the stream's contexts into clusters, then for each
 // cluster either an ANS histogram or a prefix (Huffman) code, and a hybrid
 // uint configuration splitting each token into high bits and raw low bits.
+//
+// A prefix code over 2^15 symbols takes a table of 132 KB and as little as
+// 11 bytes of input (#161), and a walk can read an entropy code for every
+// frame. So the codes don't allocate their own buffers: one entropyScratch
+// per walk holds them, and each code reuses them in turn, growing them
+// when it needs more.
+
+// entropyScratch is the memory one walk's entropy codes share. One code is
+// in use at a time: a context map's own code is done with before the code
+// it maps reads its histograms, the ICC stream's before the first frame's,
+// each frame's before the next frame's. So a walk allocates what its
+// costliest code needs, whatever its number of frames.
+type entropyScratch struct {
+	codeLengths []uint8       // one prefix code's lengths
+	sorted      []uint16      // its symbols, by code length
+	tables      []huffmanCode // the prefix code tables of a code's clusters
+	alias       []aliasEntry  // the ANS alias tables of a code's clusters
+	counts      [maxHistogram]int32
+	// A stream's code, its context map's, and that one's: a context map of
+	// two contexts can't use LZ77, so has no context map of its own.
+	codes  [3]ansCode
+	window lz77Window
+}
+
+// scratch is the walk's entropyScratch, allocated by its first entropy
+// code.
+func (r *jxlFields) scratch() *entropyScratch {
+	if r.es == nil {
+		r.es = new(entropyScratch)
+	}
+	return r.es
+}
+
+// grow returns s resized to n, reallocated only when its capacity is
+// short: to at least twice it, so a walk allocates at most twice the
+// largest size it needs. The contents are left as they were.
+func grow[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n, max(n, 2*cap(s)))
+	}
+	return s[:n]
+}
 
 // Entropy coder parameters (ans_params.h).
 const (
-	ansLogTabSize = 12
-	ansTabSize    = 1 << ansLogTabSize
-	prefixMaxBits = 15
-	ansSignature  = 0x13 // the initial and final ANS state, over 16 bits
+	ansLogTabSize      = 12
+	ansTabSize         = 1 << ansLogTabSize
+	ansMaxAlphabetSize = 256
+	prefixMaxBits      = 15
+	ansSignature       = 0x13    // the initial and final ANS state, over 16 bits
+	maxHistogram       = 255 + 3 // the most counts ReadHistogram reads
 )
 
 // hybridUint is HybridUintConfig (dec_ans.h): a token below splitToken is
@@ -48,8 +93,7 @@ func (c hybridUint) value(r *bitReader, token uint32) uint32 {
 	}
 	inToken := c.msbInToken + c.lsbInToken
 	nbits := c.splitExponent - inToken + (token-c.splitToken)>>inToken
-	// libjxl keeps the low 5 bits of a longer count rather than refuse it:
-	// the stream is then invalid, which a later check finds.
+	// libjxl keeps the low 5 bits of a longer count, without an error.
 	nbits &= 31
 	low := uint64(token & (1<<c.lsbInToken - 1))
 	t := uint64(token >> c.lsbInToken)
@@ -92,38 +136,22 @@ type lz77Params struct {
 	distanceCluster      uint32 // nonserialized_distance_context
 }
 
-// LZ77 window and special distances (dec_ans.h).
+// The LZ77 window (dec_ans.h): a copy reaches at most 2^20 values back.
+//
+// libjxl also maps distance codes below 120 to special distances
+// (kSpecialDistances) when its reader is given a distance multiplier, an
+// image width, which only Modular image data passes. Every stream the walk
+// reads has none, so a distance code d is d + 1.
 const (
-	lz77WindowSize      = 1 << 20
-	lz77WindowMask      = lz77WindowSize - 1
-	numSpecialDistances = 120
+	lz77WindowSize = 1 << 20
+	lz77WindowMask = lz77WindowSize - 1
+	lz77Chunk      = 1 << 12 // values per chunk of the window
 )
 
-// specialDistances is kSpecialDistances (dec_ans.h, from WebP lossless):
-// a distance code below 120 names an offset (dx, dy) in an image of the
-// reader's distance multiplier as width.
-var specialDistances = [numSpecialDistances][2]int8{
-	{0, 1}, {1, 0}, {1, 1}, {-1, 1}, {0, 2}, {2, 0}, {1, 2}, {-1, 2},
-	{2, 1}, {-2, 1}, {2, 2}, {-2, 2}, {0, 3}, {3, 0}, {1, 3}, {-1, 3},
-	{3, 1}, {-3, 1}, {2, 3}, {-2, 3}, {3, 2}, {-3, 2}, {0, 4}, {4, 0},
-	{1, 4}, {-1, 4}, {4, 1}, {-4, 1}, {3, 3}, {-3, 3}, {2, 4}, {-2, 4},
-	{4, 2}, {-4, 2}, {0, 5}, {3, 4}, {-3, 4}, {4, 3}, {-4, 3}, {5, 0},
-	{1, 5}, {-1, 5}, {5, 1}, {-5, 1}, {2, 5}, {-2, 5}, {5, 2}, {-5, 2},
-	{4, 4}, {-4, 4}, {3, 5}, {-3, 5}, {5, 3}, {-5, 3}, {0, 6}, {6, 0},
-	{1, 6}, {-1, 6}, {6, 1}, {-6, 1}, {2, 6}, {-2, 6}, {6, 2}, {-6, 2},
-	{4, 5}, {-4, 5}, {5, 4}, {-5, 4}, {3, 6}, {-3, 6}, {6, 3}, {-6, 3},
-	{0, 7}, {7, 0}, {1, 7}, {-1, 7}, {5, 5}, {-5, 5}, {7, 1}, {-7, 1},
-	{4, 6}, {-4, 6}, {6, 4}, {-6, 4}, {2, 7}, {-2, 7}, {7, 2}, {-7, 2},
-	{3, 7}, {-3, 7}, {7, 3}, {-7, 3}, {5, 6}, {-5, 6}, {6, 5}, {-6, 5},
-	{8, 0}, {4, 7}, {-4, 7}, {7, 4}, {-7, 4}, {8, 1}, {8, 2}, {6, 6},
-	{-6, 6}, {8, 3}, {5, 7}, {-5, 7}, {7, 5}, {-7, 5}, {8, 4}, {6, 7},
-	{-6, 7}, {7, 6}, {-7, 6}, {8, 5}, {7, 7}, {-7, 7}, {8, 6}, {8, 7}}
-
-// specialDistance is SpecialDistance (dec_ans.h): at least 1.
-func specialDistance(index, multiplier int) uint32 {
-	d := int(specialDistances[index][0]) + multiplier*int(specialDistances[index][1])
-	return uint32(max(d, 1))
-}
+// lz77Window holds the last 2^20 values of a stream, in chunks allocated
+// as the stream reaches them: a small stream never takes the 4 MiB libjxl
+// allocates up front, and a walk takes each chunk once.
+type lz77Window [lz77WindowSize / lz77Chunk]*[lz77Chunk]uint32
 
 // aliasEntry is AliasTable::Entry (ans_common.h). Each entry covers
 // entrySize consecutive ANS slots: the first cutoff belong to the entry's
@@ -152,11 +180,13 @@ func aliasLookup(table []aliasEntry, slot, logEntrySize, entrySizeMinus1 uint32)
 func initAliasTable(r *jxlFields, dist []int32, logAlphaSize uint32, a []aliasEntry) {
 	const rng = ansTabSize
 	tableSize := 1 << logAlphaSize
+	clear(a[:tableSize]) // a is reused from an earlier code
 	for len(dist) > 0 && dist[len(dist)-1] == 0 {
 		dist = dist[:len(dist)-1]
 	}
+	placeholder := [1]int32{rng}
 	if len(dist) == 0 { // an empty alphabet: one placeholder symbol
-		dist = []int32{rng}
+		dist = placeholder[:]
 	}
 	if len(dist) > tableSize {
 		r.fail("ANS histogram of %d symbols for %d", len(dist), tableSize)
@@ -186,8 +216,11 @@ func initAliasTable(r *jxlFields, dist []int32, logAlphaSize uint32, a []aliasEn
 		}
 		return
 	}
-	var underfull, overfull []uint32
-	cutoffs := make([]uint32, tableSize)
+	// The stacks, in arrays: an entry is on at most one at a time.
+	var underfullAt, overfullAt [ansMaxAlphabetSize]uint32
+	underfull, overfull := underfullAt[:0], overfullAt[:0]
+	var cutoffsAt [ansMaxAlphabetSize]uint32
+	cutoffs := cutoffsAt[:tableSize]
 	for i, v := range dist {
 		cutoffs[i] = uint32(v)
 		if cutoffs[i] > entrySize {
@@ -237,13 +270,13 @@ func initAliasTable(r *jxlFields, dist []int32, logAlphaSize uint32, a []aliasEn
 	}
 }
 
-// flatHistogram is CreateFlatHistogram (ans_common.h): n counts summing to
-// total, the larger ones first.
-func flatHistogram(n int, total int32) []int32 {
-	counts := make([]int32, n)
+// flatHistogram is CreateFlatHistogram (ans_common.h): it fills counts
+// with counts summing to total, the larger ones first, and returns it.
+func flatHistogram(counts []int32, total int32) []int32 {
+	n := int32(len(counts))
 	for i := range counts {
-		counts[i] = total / int32(n)
-		if int32(i) < total%int32(n) {
+		counts[i] = total / n
+		if int32(i) < total%n {
 			counts[i]++
 		}
 	}
@@ -301,8 +334,10 @@ var histogramLogCodes = [128][2]uint8{
 // readHistogram reads an ANS histogram's counts, summing to 2^12
 // (ReadHistogram in dec_ans.cc): one or two symbols, a flat histogram, or
 // each count's log and its top bits, one count left out to make the sum.
+// The counts are in the walk's scratch, until the next histogram.
 func readHistogram(r *jxlFields) []int32 {
 	const rng = ansTabSize
+	buf := r.scratch().counts[:]
 	if r.bool() { // simple: one or two symbols
 		var symbols [2]int
 		maxSymbol := 0
@@ -311,7 +346,8 @@ func readHistogram(r *jxlFields) []int32 {
 			symbols[i] = decodeVarLenUint8(r)
 			maxSymbol = max(maxSymbol, symbols[i])
 		}
-		counts := make([]int32, maxSymbol+1)
+		counts := buf[:maxSymbol+1]
+		clear(counts)
 		if n == 1 {
 			counts[symbols[0]] = rng
 			return counts
@@ -325,7 +361,7 @@ func readHistogram(r *jxlFields) []int32 {
 		return counts
 	}
 	if r.bool() { // flat
-		return flatHistogram(decodeVarLenUint8(r)+1, rng)
+		return flatHistogram(buf[:decodeVarLenUint8(r)+1], rng)
 	}
 	// The precision of the counts: a unary length of at most 3, then that
 	// many bits.
@@ -339,9 +375,10 @@ func readHistogram(r *jxlFields) []int32 {
 		return nil
 	}
 	length := decodeVarLenUint8(r) + 3
-	counts := make([]int32, length)
-	logCounts := make([]int, length)
-	same := make([]int, length) // the length of a run starting here
+	counts := buf[:length]
+	clear(counts)
+	var logCounts [maxHistogram]int
+	var same [maxHistogram]int // the length of a run starting here
 	omitLog, omitPos := -1, -1
 	for i := 0; i < length; i++ {
 		c := histogramLogCodes[r.peek(7)]
@@ -449,20 +486,33 @@ var codeLengthCodeLengths = [16]huffmanCode{
 	{2, 0}, {2, 4}, {2, 3}, {3, 2}, {2, 0}, {2, 4}, {2, 3}, {4, 5},
 }
 
+// Why libjxl refuses a prefix code (dec_huffman.cc).
+var (
+	errPrefixAlphabet       = errors.New("an alphabet over 2^15 symbols")
+	errPrefixSymbolOutside  = errors.New("a symbol outside the alphabet")
+	errPrefixSymbolTwice    = errors.New("a symbol listed twice")
+	errPrefixCodeLengthCode = errors.New("an incomplete code length code")
+	errPrefixRepeat         = errors.New("a repeat past the alphabet")
+	errPrefixIncomplete     = errors.New("code lengths that don't make a complete code")
+	errPrefixTable          = errors.New("a table larger than libjxl's buffer")
+)
+
 // readHuffmanCode reads a prefix code over alphabetSize symbols
-// (HuffmanDecodingData::ReadFromBitStream): a simple code of up to four
-// symbols, or the code lengths, coded with a code length code. ok is false
-// where libjxl refuses the code.
-func readHuffmanCode(r *jxlFields, alphabetSize int) (table []huffmanCode, ok bool) {
+// (HuffmanDecodingData::ReadFromBitStream) into table, which holds
+// alphabetSize + 376 entries, as libjxl's buffer: a simple code of up to
+// four symbols, or the code lengths, coded with a code length code. It
+// returns the size of the table built, or why libjxl refuses the code.
+func readHuffmanCode(r *jxlFields, alphabetSize int, table []huffmanCode) (int, error) {
 	if alphabetSize > 1<<prefixMaxBits {
-		return nil, false
+		return 0, errPrefixAlphabet
 	}
+	// libjxl builds into a new buffer, of zeros.
+	clear(table)
 	// 1 for a simple code; else how many code length code lengths are
 	// skipped (0, 2 or 3).
 	simpleOrSkip := int(r.read(2))
 	if simpleOrSkip == 1 {
-		table = make([]huffmanCode, 1<<huffmanTableBits)
-		return table, readSimpleCode(r, alphabetSize, table)
+		return 1 << huffmanTableBits, readSimpleCode(r, alphabetSize, table[:1<<huffmanTableBits])
 	}
 	var clLengths [codeLengthCodes]uint8
 	space, numCodes := 32, 0
@@ -476,31 +526,41 @@ func readHuffmanCode(r *jxlFields, alphabetSize int) (table []huffmanCode, ok bo
 			numCodes++
 		}
 	}
-	codeLengths := make([]uint8, alphabetSize)
-	if numCodes != 1 && space != 0 || !readCodeLengths(r, &clLengths, codeLengths) {
-		return nil, false
+	if numCodes != 1 && space != 0 {
+		return 0, errPrefixCodeLengthCode
+	}
+	sc := r.scratch()
+	codeLengths := grow(sc.codeLengths, alphabetSize)
+	sc.codeLengths = codeLengths
+	clear(codeLengths)
+	sc.sorted = grow(sc.sorted, max(alphabetSize, codeLengthCodes))
+	if err := readCodeLengths(r, &clLengths, codeLengths, sc.sorted); err != nil {
+		return 0, err
 	}
 	var counts [prefixMaxBits + 1]uint16
 	for _, l := range codeLengths {
 		counts[l]++
 	}
-	table = make([]huffmanCode, alphabetSize+376)
-	n := buildHuffmanTable(table, huffmanTableBits, codeLengths, &counts)
-	return table[:n], n > 0
+	n := buildHuffmanTable(table, huffmanTableBits, codeLengths, &counts, sc.sorted)
+	if n == 0 {
+		return 0, errPrefixTable
+	}
+	return n, nil
 }
 
 // readCodeLengths reads each symbol's code length with the code length
 // code: lengths 0 to 15, 16 to repeat the previous nonzero length and 17 to
 // repeat 0, 3 or more times (ReadHuffmanCodeLengths in dec_huffman.cc). The
-// lengths must make a complete code.
-func readCodeLengths(r *jxlFields, clLengths *[codeLengthCodes]uint8, codeLengths []uint8) bool {
+// lengths must make a complete code. codeLengths starts at zeros; sorted
+// is buildHuffmanTable's.
+func readCodeLengths(r *jxlFields, clLengths *[codeLengthCodes]uint8, codeLengths []uint8, sorted []uint16) error {
 	var counts [prefixMaxBits + 1]uint16
 	for _, l := range clLengths {
 		counts[l]++
 	}
 	var table [32]huffmanCode
-	if buildHuffmanTable(table[:], 5, clLengths[:], &counts) == 0 {
-		return false
+	if buildHuffmanTable(table[:], 5, clLengths[:], &counts, sorted) == 0 {
+		return errPrefixCodeLengthCode
 	}
 	numSymbols := len(codeLengths)
 	symbol, repeat := 0, 0
@@ -537,7 +597,7 @@ func readCodeLengths(r *jxlFields, clLengths *[codeLengthCodes]uint8, codeLength
 		repeat += int(r.read(extraBits)) + 3
 		delta := repeat - oldRepeat
 		if symbol+delta > numSymbols {
-			return false
+			return errPrefixRepeat
 		}
 		for k := range delta {
 			codeLengths[symbol+k] = repeatLen
@@ -548,13 +608,16 @@ func readCodeLengths(r *jxlFields, clLengths *[codeLengthCodes]uint8, codeLength
 		}
 	}
 	// The lengths not read stay 0.
-	return space == 0
+	if space != 0 {
+		return errPrefixIncomplete
+	}
+	return nil
 }
 
 // readSimpleCode fills table, 256 entries, with a code over one to four
 // symbols (ReadSimpleCode in dec_huffman.cc); four symbols take 2 bits
 // each, or 1, 2, 3 and 3.
-func readSimpleCode(r *jxlFields, alphabetSize int, table []huffmanCode) bool {
+func readSimpleCode(r *jxlFields, alphabetSize int, table []huffmanCode) error {
 	maxBits := 0
 	if alphabetSize > 1 {
 		maxBits = mathbits.Len(uint(alphabetSize - 1))
@@ -564,14 +627,14 @@ func readSimpleCode(r *jxlFields, alphabetSize int, table []huffmanCode) bool {
 	for i := range n {
 		sym := uint16(r.read(maxBits))
 		if int(sym) >= alphabetSize {
-			return false
+			return errPrefixSymbolOutside
 		}
 		s[i] = sym
 	}
 	for i := 0; i < n-1; i++ {
 		for j := i + 1; j < n; j++ {
 			if s[i] == s[j] {
-				return false
+				return errPrefixSymbolTwice
 			}
 		}
 	}
@@ -621,19 +684,20 @@ func readSimpleCode(r *jxlFields, alphabetSize int, table []huffmanCode) bool {
 	for ; size != 1<<huffmanTableBits; size <<= 1 {
 		copy(table[size:2*size], table[:size])
 	}
-	return true
+	return nil
 }
 
 // buildHuffmanTable builds the table of a code from its lengths, in symbol
 // order: a root table of rootBits, then second-level tables for longer
-// codes (BuildHuffmanTable in huffman_table.cc). It returns the table's
-// size, or 0 where the table doesn't fit root.
+// codes (BuildHuffmanTable in huffman_table.cc). sorted, at least as long
+// as codeLengths, takes the symbols sorted by length. It returns the
+// table's size, or 0 where the table doesn't fit root.
 //
 // libjxl sizes root at the alphabet size plus 376, which holds any
 // complete code over the alphabet; readCodeLengths only accepts complete
 // codes. The bound is checked here rather than trusted: a table that
 // didn't fit would overrun libjxl's buffer, and Go would panic.
-func buildHuffmanTable(root []huffmanCode, rootBits int, codeLengths []uint8, count *[prefixMaxBits + 1]uint16) int {
+func buildHuffmanTable(root []huffmanCode, rootBits int, codeLengths []uint8, count *[prefixMaxBits + 1]uint16, sorted []uint16) int {
 	if len(codeLengths) > 1<<prefixMaxBits {
 		return 0
 	}
@@ -648,7 +712,6 @@ func buildHuffmanTable(root []huffmanCode, rootBits int, codeLengths []uint8, co
 			maxLength = l
 		}
 	}
-	sorted := make([]uint16, len(codeLengths))
 	for s, l := range codeLengths {
 		if l != 0 {
 			sorted[offset[l]] = uint16(s)
@@ -741,24 +804,33 @@ func nextTableBitSize(count *[prefixMaxBits + 1]uint16, l, rootBits int) int {
 	return l - rootBits
 }
 
+// maxContexts is the most contexts a stream the walk reads has: the ICC
+// stream's 41 and LZ77's distance context.
+const maxContexts = iccContexts + 1
+
 // ansCode is the entropy code of a stream (ANSCode in dec_ans.h): per
 // cluster, an ANS alias table or a prefix code, and a hybrid uint
-// configuration.
+// configuration; and the context map. It lives in the walk's scratch, its
+// tables in the scratch's buffers.
 type ansCode struct {
 	usePrefix    bool
 	logAlphaSize uint32
-	aliasTables  []aliasEntry    // 2^logAlphaSize per cluster
-	huffman      [][]huffmanCode // per cluster
-	configs      []hybridUint    // per cluster
+	aliasTables  []aliasEntry               // 2^logAlphaSize per cluster
+	huffman      [maxContexts][]huffmanCode // per cluster
+	configs      [maxContexts]hybridUint    // per cluster
+	contextMap   [maxContexts]uint8
 	lz77         lz77Params
 }
 
 // readHistograms reads the entropy code of a stream of numContexts
 // contexts, and the context map naming each context's cluster
 // (DecodeHistograms in dec_ans.cc). With LZ77 the distance has a context of
-// its own, the last.
-func readHistograms(r *jxlFields, numContexts int, disallowLZ77 bool) (*ansCode, []uint8) {
-	code := &ansCode{}
+// its own, the last. depth is 0 for a stream, 1 for its context map's own
+// code, and 2 for that one's; each depth has its ansCode in the scratch.
+func readHistograms(r *jxlFields, numContexts int, disallowLZ77 bool, depth int) (*ansCode, []uint8) {
+	sc := r.scratch()
+	code := &sc.codes[depth]
+	*code = ansCode{}
 	if r.bool() {
 		code.lz77.enabled = true
 		code.lz77.minSymbol = uint32(r.u32(val(224), val(512), val(4096), bitsOffset(15, 8)))
@@ -774,10 +846,14 @@ func readHistograms(r *jxlFields, numContexts int, disallowLZ77 bool) (*ansCode,
 	if r.err != nil {
 		return nil, nil
 	}
+	if numContexts > maxContexts {
+		r.fail("an entropy code of %d contexts", numContexts) // not a stream the walk reads
+		return nil, nil
+	}
 	clusters := 1
-	contextMap := make([]uint8, numContexts)
+	contextMap := code.contextMap[:numContexts]
 	if numContexts > 1 {
-		clusters = readContextMap(r, contextMap)
+		clusters = readContextMap(r, contextMap, depth)
 		if r.err != nil {
 			return nil, nil
 		}
@@ -789,8 +865,7 @@ func readHistograms(r *jxlFields, numContexts int, disallowLZ77 bool) (*ansCode,
 	} else {
 		code.logAlphaSize = uint32(r.read(2)) + 5
 	}
-	code.configs = make([]hybridUint, clusters)
-	for i := range code.configs {
+	for i := range clusters {
 		code.configs[i] = readUintConfig(r, code.logAlphaSize)
 		if r.err != nil {
 			return nil, nil
@@ -804,36 +879,46 @@ func readHistograms(r *jxlFields, numContexts int, disallowLZ77 bool) (*ansCode,
 }
 
 // readANSCodes reads each cluster's prefix code or ANS histogram
-// (DecodeANSCodes in dec_ans.cc).
+// (DecodeANSCodes in dec_ans.cc), into the scratch's buffers.
 func readANSCodes(r *jxlFields, code *ansCode, clusters int) {
+	sc := r.scratch()
 	maxAlphabetSize := 1 << code.logAlphaSize
 	if code.usePrefix {
 		// libjxl keeps each size in 16 bits, so a size of 65536 is 0: a
 		// code over one symbol.
-		sizes := make([]uint16, clusters)
-		for c := range sizes {
+		var sizes [maxContexts]uint16
+		room := 0 // libjxl's buffers: the alphabet size plus 376 each
+		for c := range clusters {
 			sizes[c] = uint16(decodeVarLenUint16(r) + 1)
 			if int(sizes[c]) > maxAlphabetSize {
 				r.fail("prefix code over %d symbols", sizes[c])
 				return
 			}
+			if sizes[c] > 1 {
+				room += int(sizes[c]) + 376
+			}
 		}
-		code.huffman = make([][]huffmanCode, clusters)
-		for c, size := range sizes {
+		// Each table takes the room it is built in, packed after the last.
+		sc.tables = grow(sc.tables, room)
+		at := 0
+		for c, size := range sizes[:clusters] {
 			if size <= 1 {
 				code.huffman[c] = zeroBitCode[:]
 				continue
 			}
-			table, ok := readHuffmanCode(r, int(size))
-			if !ok {
-				r.fail("prefix code %d over %d symbols refused", c, size)
+			n, err := readHuffmanCode(r, int(size), sc.tables[at:at+int(size)+376])
+			if err != nil {
+				r.fail("prefix code %d over %d symbols: %v", c, size, err)
 				return
 			}
-			code.huffman[c] = table
+			code.huffman[c] = sc.tables[at : at+n : at+n]
+			at += n
 		}
 		return
 	}
-	code.aliasTables = make([]aliasEntry, clusters<<code.logAlphaSize)
+	n := clusters << code.logAlphaSize
+	sc.alias = grow(sc.alias, n)
+	code.aliasTables = sc.alias[:n:n]
 	for c := range clusters {
 		counts := readHistogram(r)
 		if r.err != nil {
@@ -855,8 +940,9 @@ const maxClusters = 256
 
 // readContextMap reads which cluster each context uses and returns the
 // number of clusters, each of which must be used (DecodeContextMap and
-// VerifyContextMap in dec_context_map.cc).
-func readContextMap(r *jxlFields, contextMap []uint8) int {
+// VerifyContextMap in dec_context_map.cc). depth is the depth of the code
+// the map is for.
+func readContextMap(r *jxlFields, contextMap []uint8, depth int) int {
 	if r.bool() { // simple: a fixed number of bits per context
 		n := int(r.read(2))
 		for i := range contextMap {
@@ -864,11 +950,11 @@ func readContextMap(r *jxlFields, contextMap []uint8) int {
 		}
 	} else {
 		useMTF := r.bool()
-		code, sink := readHistograms(r, 1, len(contextMap) <= 2)
+		code, sink := readHistograms(r, 1, len(contextMap) <= 2, depth+1)
 		if r.err != nil {
 			return 0
 		}
-		s := newANSReader(r, code, 0)
+		s := newANSReader(r, code)
 		var maxSym uint32
 		for i := range contextMap {
 			sym := s.readHybridUint(r, 0, sink)
@@ -927,29 +1013,20 @@ type ansReader struct {
 	code                          *ansCode
 	state                         uint32
 	logEntrySize, entrySizeMinus1 uint32
-	// LZ77: the values decoded so far, the last 2^20 of them, grown as
-	// they are decoded rather than allocated at its full 4 MiB as libjxl
-	// does; and a copy in progress.
-	window                         []uint32
+	// LZ77: the walk's window, which earlier streams may have written, the
+	// values this stream has decoded, and a copy in progress.
+	window                         *lz77Window
 	numDecoded, numToCopy, copyPos uint32
-	special                        []uint32 // special distances, with a multiplier
 }
 
 // newANSReader starts reading symbols: an ANS stream starts with its 32-bit
-// state (ANSSymbolReader::Create). A nonzero distanceMultiplier enables
-// the special distances.
-func newANSReader(r *jxlFields, code *ansCode, distanceMultiplier int) *ansReader {
-	s := &ansReader{code: code, state: ansSignature << 16}
+// state (ANSSymbolReader::Create).
+func newANSReader(r *jxlFields, code *ansCode) ansReader {
+	s := ansReader{code: code, state: ansSignature << 16, window: &r.scratch().window}
 	if !code.usePrefix {
 		s.state = uint32(r.read(32))
 		s.logEntrySize = ansLogTabSize - code.logAlphaSize
 		s.entrySizeMinus1 = 1<<s.logEntrySize - 1
-	}
-	if code.lz77.enabled && distanceMultiplier != 0 {
-		s.special = make([]uint32, numSpecialDistances)
-		for i := range s.special {
-			s.special[i] = specialDistance(i, distanceMultiplier)
-		}
 	}
 	return s
 }
@@ -993,14 +1070,10 @@ func (s *ansReader) readHybridUint(r *jxlFields, ctx int, contextMap []uint8) ui
 	// In uint32, as libjxl adds them: a length that wraps is refused below.
 	s.numToCopy = lz.length.value(&r.bitReader, token-lz.minSymbol) + lz.minLength
 	dToken := s.readSymbol(r, lz.distanceCluster)
-	distance := uint64(s.code.configs[lz.distanceCluster].value(&r.bitReader, dToken))
-	if n := uint64(len(s.special)); distance < n {
-		distance = uint64(s.special[distance])
-	} else {
-		distance = distance + 1 - n
-	}
-	// A copy reaches back at most to the first value and at most the
-	// window; at the start, it copies zeros.
+	// No special distances (lz77Window's comment): code d is distance
+	// d + 1, which reaches back at most to the first value and at most the
+	// window. At the start, the copy is of zeros.
+	distance := uint64(s.code.configs[lz.distanceCluster].value(&r.bitReader, dToken)) + 1
 	distance = min(distance, uint64(s.numDecoded), lz77WindowSize)
 	s.copyPos = s.numDecoded - uint32(distance)
 	if s.numToCopy < lz.minLength {
@@ -1014,10 +1087,13 @@ func (s *ansReader) readHybridUint(r *jxlFields, ctx int, contextMap []uint8) ui
 // copyOne copies the next value of an LZ77 copy.
 func (s *ansReader) copyOne() uint32 {
 	var v uint32
-	// copyPos is past the window only at the start (distance 0), where
-	// libjxl zeroes the window for the copy.
-	if i := s.copyPos & lz77WindowMask; int(i) < len(s.window) {
-		v = s.window[i]
+	// copyPos reaches numDecoded only in a copy from the start (distance
+	// 0), of zeros, which libjxl writes into the window for it. Its slot is
+	// then one this stream hasn't written, or (past 2^20 values) one the
+	// copy wrote: a zero. Any other slot read is one this stream wrote.
+	if s.copyPos != s.numDecoded || s.numDecoded >= lz77WindowSize {
+		i := s.copyPos & lz77WindowMask
+		v = s.window[i/lz77Chunk][i%lz77Chunk]
 	}
 	s.copyPos++
 	s.numToCopy--
@@ -1025,17 +1101,15 @@ func (s *ansReader) copyOne() uint32 {
 	return v
 }
 
-// push adds a decoded value to the window, growing it up to 2^20 values.
+// push adds a decoded value to the window, taking its chunk when the
+// stream first reaches it.
 func (s *ansReader) push(v uint32) {
-	if n := len(s.window); n < lz77WindowSize {
-		if n == cap(s.window) {
-			w := make([]uint32, n, min(max(2*n, 64), lz77WindowSize))
-			copy(w, s.window)
-			s.window = w
-		}
-		s.window = append(s.window, v)
-	} else {
-		s.window[s.numDecoded&lz77WindowMask] = v
+	i := s.numDecoded & lz77WindowMask
+	c := s.window[i/lz77Chunk]
+	if c == nil {
+		c = new([lz77Chunk]uint32)
+		s.window[i/lz77Chunk] = c
 	}
+	c[i%lz77Chunk] = v
 	s.numDecoded++
 }
