@@ -585,23 +585,25 @@ func TestReadJXLHeaderPermutedTOC(t *testing.T) {
 	for _, x := range []struct {
 		name    string
 		data    []byte
-		refused bool
+		refusal string // a part of the error, or "" to read
 	}{
-		{"entries 0 to 2 moved", permutedCodestream(3, []int{2, 0, 1}, 0, 1, 2, 3), false},
-		{"none moved", permutedCodestream(0, nil, 0), false},
-		{"all moved, in order", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 0}, 7, 0), false},
-		{"Lehmer code 1 for the last entry", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 1}, 7, 0, 1), true},
-		{"the largest Lehmer codes", permutedCodestream(1, []int{6}, 1, 6), false},
-		{"8 of 7 moved", permutedCodestream(8, nil, 8), true},
-		{"Lehmer code 7 of 7", permutedCodestream(1, []int{7}, 1, 7), true},
-		{"Lehmer code 5 for entry 2", permutedCodestream(3, []int{0, 0, 5}, 3, 0, 5), true},
-		{"ANS-coded", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, false), false},
-		{"ANS-coded, ending in another state", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, true), true},
+		{"entries 0 to 2 moved", permutedCodestream(3, []int{2, 0, 1}, 0, 1, 2, 3), ""},
+		{"none moved", permutedCodestream(0, nil, 0), ""},
+		{"all moved, in order", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 0}, 7, 0), ""},
+		{"Lehmer code 1 for the last entry", permutedCodestream(7, []int{0, 0, 0, 0, 0, 0, 1}, 7, 0, 1), "Lehmer code 1"},
+		{"the largest Lehmer codes", permutedCodestream(1, []int{6}, 1, 6), ""},
+		// The entries moved are checked first: past the last entry, any
+		// Lehmer code would be refused too.
+		{"8 of 7 moved", permutedCodestream(8, []int{0, 0, 0, 0, 0, 0, 0, 0}, 8, 0), "permutation of 8 of 7"},
+		{"Lehmer code 7 of 7", permutedCodestream(1, []int{7}, 1, 7), "Lehmer code 7"},
+		{"Lehmer code 5 for entry 2", permutedCodestream(3, []int{0, 0, 5}, 3, 0, 5), "Lehmer code 5"},
+		{"ANS-coded", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, false), ""},
+		{"ANS-coded, ending in another state", permutedCodestreamANS(t, []uint32{3, 2, 0, 1}, true), "ANS state"},
 	} {
 		h, err := ReadJXLHeader(x.data)
-		if x.refused {
-			if err == nil {
-				t.Errorf("%s: read %+v", x.name, h)
+		if x.refusal != "" {
+			if err == nil || !strings.Contains(err.Error(), x.refusal) {
+				t.Errorf("%s: %+v, %v; want an error with %q", x.name, h, err, x.refusal)
 			}
 			continue
 		}
