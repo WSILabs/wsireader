@@ -171,6 +171,36 @@ is archived.
     search finds the same element as the parser's for each of the four
     attributes (6,600 lookups).
 
+### Changed
+
+- **The DICOM parser moves to `github.com/WSILabs/dicom` v1.1.0-wsilabs.4,**
+  the first release of the fork as the maintained parser (upstream merged
+  one change in 2026).
+  - **What's in it:**
+    - every declared length is checked against the bytes left before
+      anything is allocated, deflated input included. This is a second guard
+      behind wsireader's header walk (#203);
+    - nesting is limited to 64;
+    - malformed values return errors instead of panicking;
+    - `FindElementByTagNested` no longer leaks (#205);
+    - Thai and Latin-9 character sets decode;
+    - truncated input is an error rather than a shorter data set.
+  - **Where it comes from:** most of the bounding is from TravvDX/dicom
+    (Marc Akbar, MIT); `WSILABS-FORK.md` in the fork lists every change.
+  - **JPIP Referenced Deflate refused:** the parser now inflates the two JPIP
+    Referenced Deflate transfer syntaxes (1.2.840.10008.1.2.4.95 and .4.205),
+    as the standard says, so the walk refuses them as it refuses Deflated
+    Explicit VR. It would otherwise check bytes the parser never reads as
+    elements. Such an instance references its pixels elsewhere, so there was
+    nothing to read.
+  - **Checked:**
+    - every local DICOM file (1,715) parses to the same dataset as with .3;
+    - the DICOM gate over every local series is unchanged;
+    - NEMA WG-26's new Extended Offset Table case reads the same on both:
+      CPTAC-AML C3L-01187-41 (CC BY 4.0), 9.4 GB at level 0, offsets past
+      4 GiB. All 420,000 tiles of its copy with the table, which is also a
+      BigTIFF file, match the copy without one.
+
 ## [0.101.0] — 2026-12-29
 
 ### Added
