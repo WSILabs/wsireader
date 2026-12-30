@@ -49,9 +49,12 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 			w.Write(mib64)
 			w.endSeq()
 		})},
+		// The parser takes 0xFFFF for an undefined length. As DA it then
+		// allocates 4 GiB; LO fails without allocating, so a regression
+		// here fails the test without exhausting the machine.
 		{"2-byte length 0xFFFF", "2-byte length of 0xFFFF", explicitWith(func(w *dsWriter) {
-			w.tag(0x0008, 0x0020)
-			w.WriteString("DA")
+			w.tag(0x0008, 0x1030)
+			w.WriteString("LO")
 			binary.Write(&w.Buffer, binary.LittleEndian, uint16(0xFFFF))
 			w.Write(bytes.Repeat([]byte{'1'}, 0xFFFF))
 		})},
