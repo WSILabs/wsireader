@@ -18,8 +18,8 @@ import (
 // and a 4-byte length. The walk follows the standard (longVR). Versions of
 // the parser up to v1.1.0-wsilabs.2 read OV, SV and UV with a 2-byte length:
 // after an Extended Offset Table (OV) the parser read the real length as the
-// next tag, lost sync, and declared values of hundreds of megabytes. Every
-// version reads "NA", which is no VR, with a 4-byte length.
+// next tag, lost sync, and declared values of hundreds of megabytes (#202).
+// Every version reads "NA", which is no VR, with a 4-byte length.
 //
 // parserAgrees asks the linked parser how it reads a VR, once per VR, rather
 // than assuming a version: a program that imports wsireader may build it
