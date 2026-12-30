@@ -1,22 +1,57 @@
 package wsireader
 
 import (
-	"context"
 	"image"
+	"math"
 
-	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/resample"
 )
 
-// resampleImageIntoUsing is a thin wrapper over resample.ImageInto that
-// preserves the kernel choice. Allows future no-op fast-path when src
-// dims match dst dims.
-func resampleImageIntoUsing(ctx context.Context, src, dst *decoder.Image, kernel resample.Kernel) error {
-	if src.Width == dst.Width && src.Height == dst.Height {
-		copy(dst.Pix, src.Pix)
-		return nil
+// regionAxis maps one axis of an output onto the level it reads (#211):
+// the region's L0 span [l0Min, l0Max), on a level-0 axis l0Len long, read
+// from a level levelLen long whose pixels are decoded es to one (the codec
+// scale), onto out pixels. It returns the mapping and the effective-level
+// pixel of the mapping's source index 0.
+//
+// An L0 coordinate x lands at x·levelLen / (l0Len·es) on the effective
+// level: each axis by the level's size over level 0's, as Pyramid.Regions
+// does (#145), so the whole slide maps onto the whole level. A reader's
+// Downsample comes from the widths alone, and a level whose height was
+// rounded otherwise from its width's would come out stretched; ds is used
+// only when level 0's size is unknown.
+//
+// The source is the effective-level pixels the region covers: from the
+// one holding its first L0 pixel to the one holding its last, the first
+// one's fraction left out being the Offset. A pixel covered by less than a
+// millionth is left out, and a region inside the slide never reaches past
+// the level's last pixel. A region past the slide's edge keeps its outside
+// pixels, which read as background. At level 0 with no codec scale the
+// mapping is resample.FullAxis of the region, so every kernel gives
+// exactly resample.ImageInto of ReadRegion(region).
+func regionAxis(l0Min, l0Max, l0Len, levelLen, es, out int, ds float64) (resample.Axis, int) {
+	const eps = 1e-6
+	at := func(x int) float64 {
+		if l0Len > 0 && levelLen > 0 {
+			// Multiply first: exact, so x = l0Len lands exactly on the edge.
+			return float64(x) * float64(levelLen) / (float64(l0Len) * float64(es))
+		}
+		return float64(x) / (ds * float64(es))
 	}
-	return resample.ImageIntoContext(ctx, src, dst, kernel)
+	x0, x1 := at(l0Min), at(l0Max)
+	base := int(math.Floor(x0 + eps))
+	end := int(math.Ceil(x1 - eps))
+	if l0Max <= l0Len {
+		end = min(end, (levelLen+es-1)/es)
+	}
+	if end <= base {
+		end = base + 1
+	}
+	return resample.Axis{
+		SrcLen: end - base,
+		DstLen: out,
+		Offset: x0 - float64(base),
+		Scale:  (x1 - x0) / float64(out),
+	}, base
 }
 
 // stripCacheCapacity converts a byte budget into a tile-count cap for

@@ -48,33 +48,18 @@ func round16(v float64) uint16 {
 	return uint16(v)
 }
 
-func bilinear16(src, dst *decoder.Image, done func() error) error {
-	spp := int(src.Format.Samples) // 1 or 3, checked by imageInto
-	sx := float64(src.Width) / float64(dst.Width)
-	sy := float64(src.Height) / float64(dst.Height)
+func bilinear16(src, dst *decoder.Image, r resolved, done func() error) error {
+	spp := int(src.Format.Samples) // 1 or 3, checked by partInto
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err
 		}
-		fy := max((float64(dy)+0.5)*sy-0.5, 0) // clamp to the first row (#77)
-		y0 := int(fy)
-		y1 := y0 + 1
-		if y1 >= src.Height {
-			y1 = src.Height - 1
-		}
-		wy := fy - float64(y0)
+		y0, y1, wy := r.y.idx[dy], r.y.end[dy], r.y.w[dy]
 		r0 := src.Pix[y0*src.Stride:]
 		r1 := src.Pix[y1*src.Stride:]
 		d := dst.Pix[dy*dst.Stride:]
 		for dx := 0; dx < dst.Width; dx++ {
-			fx := max((float64(dx)+0.5)*sx-0.5, 0) // clamp to the first column (#77)
-			x0 := int(fx)
-			x1 := x0 + 1
-			if x1 >= src.Width {
-				x1 = src.Width - 1
-			}
-			wx := fx - float64(x0)
-
+			x0, x1, wx := r.x.idx[dx], r.x.end[dx], r.x.w[dx]
 			for c := 0; c < spp; c++ {
 				i0, i1 := x0*spp+c, x1*spp+c
 				p00 := float64(sample16(r0, i0))
@@ -93,7 +78,7 @@ func bilinear16(src, dst *decoder.Image, done func() error) error {
 // out) covers in a source of n: [⌊d·n/out⌋, ⌊(d+1)·n/out⌋), at least one
 // pixel wide. Computed in integers, so the last box ends exactly at n;
 // in floating point, 11·(15/11) came out just under 15 and the last source
-// column was dropped (#79). Every Box kernel uses it.
+// column was dropped (#79). Axis.box uses it for a whole-image mapping.
 func boxSpan(d, n, out int) (s0, s1 int) {
 	s0 = int(int64(d) * int64(n) / int64(out))
 	s1 = int(int64(d+1) * int64(n) / int64(out))
@@ -106,28 +91,25 @@ func boxSpan(d, n, out int) (s0, s1 int) {
 	return s0, s1
 }
 
-func box16(src, dst *decoder.Image, done func() error) error {
-	spp := int(src.Format.Samples) // 1 or 3, checked by imageInto
-	xs := make([][2]int, dst.Width)
-	for dx := range xs {
-		xs[dx][0], xs[dx][1] = boxSpan(dx, src.Width, dst.Width)
-	}
+func box16(src, dst *decoder.Image, r resolved, done func() error) error {
+	spp := int(src.Format.Samples) // 1 or 3, checked by partInto
 	for c := 0; c < spp; c++ {
 		for dy := 0; dy < dst.Height; dy++ {
 			if err := checkDone(done, dy); err != nil {
 				return err
 			}
-			y0, y1 := boxSpan(dy, src.Height, dst.Height)
+			y0, y1 := r.y.idx[dy], r.y.end[dy]
 			d := dst.Pix[dy*dst.Stride:]
-			for dx, x := range xs {
+			for dx := 0; dx < dst.Width; dx++ {
+				x0, x1 := r.x.idx[dx], r.x.end[dx]
 				var acc uint64
 				for sy := y0; sy < y1; sy++ {
 					s := src.Pix[sy*src.Stride:]
-					for sx := x[0]; sx < x[1]; sx++ {
+					for sx := x0; sx < x1; sx++ {
 						acc += uint64(sample16(s, sx*spp+c))
 					}
 				}
-				n := uint64((y1 - y0) * (x[1] - x[0]))
+				n := uint64((y1 - y0) * (x1 - x0))
 				put16(d, dx*spp+c, uint16((acc+n/2)/n))
 			}
 		}
@@ -135,38 +117,27 @@ func box16(src, dst *decoder.Image, done func() error) error {
 	return nil
 }
 
-func lanczos16(src, dst *decoder.Image, done func() error) error {
-	spp := int(src.Format.Samples) // 1 or 3, checked by imageInto
-	scaleX := float64(src.Width) / float64(dst.Width)
-	scaleY := float64(src.Height) / float64(dst.Height)
-
-	supportX := lanczosA
-	if scaleX > 1 {
-		supportX = lanczosA * scaleX
-	}
-	supportY := lanczosA
-	if scaleY > 1 {
-		supportY = lanczosA * scaleY
-	}
-
-	xw := buildLanczosWeights(dst.Width, src.Width, scaleX, supportX)
-	yw := buildLanczosWeights(dst.Height, src.Height, scaleY, supportY)
+func lanczos16(src, dst *decoder.Image, r resolved, done func() error) error {
+	spp := int(src.Format.Samples) // 1 or 3, checked by partInto
+	xw, yw := r.x.rows, r.y.rows
+	lo, hi := r.y.lo, r.y.hi
 
 	row := make([]float64, src.Width)
-	tmp := make([]float64, src.Height*dst.Width)
+	tmp := make([]float64, (hi-lo)*dst.Width)
 	acc := make([]float64, dst.Width)
 	for c := 0; c < spp; c++ {
-		// Horizontal pass, as lanczosGray's: channel c of each source row,
-		// widened to float once, into tmp (dst.Width × src.Height).
-		for sy := 0; sy < src.Height; sy++ {
-			if err := checkDone(done, sy); err != nil {
+		// Horizontal pass, as lanczosGray's: channel c of each source row
+		// the output reads, widened to float once, into tmp
+		// (dst.Width × (hi−lo)).
+		for sy := lo; sy < hi; sy++ {
+			if err := checkDone(done, sy-lo); err != nil {
 				return err
 			}
 			s := src.Pix[sy*src.Stride:]
 			for x := range row {
 				row[x] = float64(sample16(s, x*spp+c))
 			}
-			t := tmp[sy*dst.Width : (sy+1)*dst.Width]
+			t := tmp[(sy-lo)*dst.Width : (sy-lo+1)*dst.Width]
 			for dx, wr := range xw {
 				px := row[wr.start : wr.start+len(wr.w)]
 				var a float64
@@ -185,7 +156,8 @@ func lanczos16(src, dst *decoder.Image, done func() error) error {
 			wr := yw[dy]
 			clear(acc)
 			for k, wk := range wr.w {
-				t := tmp[(wr.start+k)*dst.Width : (wr.start+k+1)*dst.Width]
+				ri := wr.start + k - lo
+				t := tmp[ri*dst.Width : (ri+1)*dst.Width]
 				for dx, v := range t {
 					acc[dx] += wk * v
 				}

@@ -13,19 +13,31 @@ type weightRow struct {
 	w     []float64
 }
 
-// buildLanczosWeights precomputes, for every output position along one axis,
-// the clamped source window and its Lanczos weights normalized to sum 1.
+// lanczosRows precomputes, for output positions [d0, d1) of a, the
+// clamped source window and its Lanczos weights normalized to sum 1.
 // Normalizing per axis is exactly equivalent to the naive 2-D convolution's
 // single wSum = (Σwx)(Σwy) normalization, so output is preserved. All sin()
-// calls happen here, once per output position — never in the resample loops.
-func buildLanczosWeights(dstLen, srcLen int, scale, support float64) []weightRow {
-	rows := make([]weightRow, dstLen)
-	for d := 0; d < dstLen; d++ {
-		center := (float64(d)+0.5)*scale - 0.5
+// calls happen here, once per output position — never in the resample
+// loops. The support widens with the scale when downsampling.
+func (a Axis) lanczosRows(d0, d1 int) []weightRow {
+	scale, srcLen := a.Scale, a.SrcLen
+	support := float64(lanczosA)
+	if scale > 1 {
+		support = lanczosA * scale
+	}
+	rows := make([]weightRow, d1-d0)
+	for i := range rows {
+		center := (float64(d0+i)+0.5)*scale - 0.5
+		if a.Offset != 0 {
+			center += a.Offset
+		}
 		i0 := int(math.Floor(center - support))
 		i1 := int(math.Ceil(center + support))
 		if i0 < 0 {
 			i0 = 0
+		}
+		if i0 > srcLen-1 {
+			i0 = srcLen - 1 // only an offset mapping reaches past the end
 		}
 		if i1 >= srcLen {
 			i1 = srcLen - 1
@@ -47,46 +59,46 @@ func buildLanczosWeights(dstLen, srcLen int, scale, support float64) []weightRow
 		for k := range w {
 			w[k] /= sum
 		}
-		rows[d] = weightRow{start: i0, w: w}
+		rows[i] = weightRow{start: i0, w: w}
 	}
 	return rows
 }
 
-// lanczosSeparableInto resamples src into dst with separable Lanczos (a=3):
-// a horizontal 1-D pass into a float intermediate, then a vertical 1-D pass.
-// This is O(out·scale) with no transcendental in the hot loops (the naive
-// 2-D form is O(out·scale²) with two sin() per source pixel). Output matches
-// the naive convolution to within 1 LSB per channel (see
-// TestLanczosSeparableEquivalence). Rounding happens only once, at the end of
-// the vertical pass, to avoid double-rounding.
+// lanczosSeparableInto resamples the whole of src into dst: lanczosPart
+// with ImageInto's mapping.
 func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {
-	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
-
-	scaleX := float64(src.Width) / float64(dst.Width)
-	scaleY := float64(src.Height) / float64(dst.Height)
-
-	supportX := lanczosA
-	if scaleX > 1 {
-		supportX = lanczosA * scaleX
+	r, err := resolve(src, dst, Lanczos, fullPart(src, dst))
+	if err != nil {
+		return err
 	}
-	supportY := lanczosA
-	if scaleY > 1 {
-		supportY = lanczosA * scaleY
-	}
+	return lanczosPart(src, dst, r, done)
+}
 
-	xw := buildLanczosWeights(dst.Width, src.Width, scaleX, supportX)
-	yw := buildLanczosWeights(dst.Height, src.Height, scaleY, supportY)
+// lanczosPart resamples 8-bit RGB and RGBA with separable Lanczos (a=3),
+// the best quality for arbitrary downsampling ratios: a horizontal 1-D
+// pass into a float intermediate, then a vertical 1-D pass. This is
+// O(out·scale) with no transcendental in the hot loops (the naive 2-D form
+// is O(out·scale²) with two sin() per source pixel). Output matches the
+// naive convolution to within 1 LSB per channel (see
+// TestLanczosSeparableEquivalence). Rounding happens only once, at the end
+// of the vertical pass, to avoid double-rounding. Only the source rows the
+// output reads, [r.y.lo, r.y.hi), take the horizontal pass. partInto sends
+// Gray8 to lanczosGray and 16-bit formats to lanczos16.
+func lanczosPart(src, dst *decoder.Image, r resolved, done func() error) error {
+	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by partInto
+	xw, yw := r.x.rows, r.y.rows
+	lo, hi := r.y.lo, r.y.hi
 
-	// Horizontal pass: src (W×H) → tmp (dst.Width × src.Height), kept in
-	// float to avoid an intermediate round. tmp is row-major over source
-	// rows, each row holding dst.Width packed pixels of bpp channels.
-	tmp := make([]float64, src.Height*dst.Width*bpp)
-	for sy := 0; sy < src.Height; sy++ {
-		if err := checkDone(done, sy); err != nil {
+	// Horizontal pass: source rows [lo, hi) → tmp (dst.Width × (hi−lo)),
+	// kept in float to avoid an intermediate round. tmp is row-major over
+	// source rows, each row holding dst.Width packed pixels of bpp channels.
+	tmp := make([]float64, (hi-lo)*dst.Width*bpp)
+	for sy := lo; sy < hi; sy++ {
+		if err := checkDone(done, sy-lo); err != nil {
 			return err
 		}
 		srcRow := sy * src.Stride
-		tmpRow := sy * dst.Width * bpp
+		tmpRow := (sy - lo) * dst.Width * bpp
 		for dx := 0; dx < dst.Width; dx++ {
 			wr := xw[dx]
 			var acc [4]float64
@@ -103,8 +115,7 @@ func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {
 		}
 	}
 
-	// Vertical pass: tmp (dst.Width × src.Height) → dst, rounding/clamping
-	// once at the end.
+	// Vertical pass: tmp → dst, rounding/clamping once at the end.
 	rowStride := dst.Width * bpp
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
@@ -116,7 +127,7 @@ func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {
 			col := dx * bpp
 			var acc [4]float64
 			for k, wk := range wr.w {
-				to := (wr.start+k)*rowStride + col
+				to := (wr.start+k-lo)*rowStride + col
 				for c := 0; c < bpp; c++ {
 					acc[c] += wk * tmp[to+c]
 				}

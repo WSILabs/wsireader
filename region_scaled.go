@@ -87,33 +87,32 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 		return convertTo(strip, cfg.format)
 	}
 
-	// Translate L0 rect to level rect via the chosen level's Downsample.
+	// Read the level pixels the region covers and resample them with the
+	// region's mapping (#211), as the strip path above does: the origin
+	// and size are fractional at a reduced level, and truncating them
+	// shifted and stretched the output.
 	lds := lvl.Downsample
 	if lds <= 0 {
 		lds = 1
 	}
-	levelX := int(float64(l0x) / lds)
-	levelY := int(float64(l0y) / lds)
-	levelW := int(float64(l0w) / lds)
-	levelH := int(float64(l0h) / lds)
-	if levelW <= 0 {
-		levelW = 1
+	var l0Size Size
+	if l0, err := s.r.Level(image, 0); err == nil {
+		l0Size = l0.Size
 	}
-	if levelH <= 0 {
-		levelH = 1
-	}
+	ax, baseX := regionAxis(l0x, l0x+l0w, l0Size.W, lvl.Size.W, 1, outW, lds)
+	ay, baseY := regionAxis(l0y, l0y+l0h, l0Size.H, lvl.Size.H, 1, outH, lds)
 
-	intermediate, err := s.imageReadRegion(image, level, Region{Origin: Point{X: levelX, Y: levelY}, Size: Size{W: levelW, H: levelH}}, opts...)
+	intermediate, err := s.imageReadRegion(image, level, Region{Origin: Point{X: baseX, Y: baseY}, Size: Size{W: ax.SrcLen, H: ay.SrcLen}}, opts...)
 	if err != nil {
 		return nil, err
 	}
 
-	if intermediate.Width == outW && intermediate.Height == outH {
+	if ax.Offset == 0 && ay.Offset == 0 && ax.SrcLen == outW && ay.SrcLen == outH && ax.Scale == 1 && ay.Scale == 1 {
 		return intermediate, nil // no resample needed; exact-match
 	}
 
 	dstImg := decoder.NewImageFormat(outW, outH, cfg.format)
-	if err := resample.ImageInto(intermediate, dstImg, cfg.kernel); err != nil {
+	if err := resample.PartInto(intermediate, dstImg, cfg.kernel, resample.Part{X: ax, Y: ay}); err != nil {
 		return nil, fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
 	}
 	return dstImg, nil

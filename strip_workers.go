@@ -1,5 +1,7 @@
 package wsireader
 
+import "image"
+
 // decodeWorker pulls tileKey requests from tileReqs, decodes via
 // imageDecodedTile(WithScale), and stores into the cache.
 //
@@ -93,33 +95,13 @@ func (it *StripIterator) tilesForStrip(stripIdx int) []tileKey {
 		outY1 = it.outSize.Y
 	}
 
-	// Effective (codec-scaled) source-level row range covering this strip.
-	scaleY := float64(it.l0Rect.Dy()) / (it.effDownsample * float64(it.outSize.Y))
-	levelY0 := int(float64(outY0)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample)
-	levelY1 := int(float64(outY1)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample) + 1
-
-	// Effective column range covers the full L0 x-range.
-	scaleX := 1.0 / it.effDownsample
-	levelX0 := int(float64(it.l0Rect.Min.X) * scaleX)
-	levelX1 := int(float64(it.l0Rect.Max.X)*scaleX) + 1
-
-	// Clip to effective level bounds.
-	if levelY0 < 0 {
-		levelY0 = 0
-	}
-	if levelY1 > it.effLevelH {
-		levelY1 = it.effLevelH
-	}
-	if levelX0 < 0 {
-		levelX0 = 0
-	}
-	if levelX1 > it.effLevelW {
-		levelX1 = it.effLevelW
-	}
-
-	if levelY0 >= levelY1 || levelX0 >= levelX1 {
+	// The effective-level pixels the strip reads, as Next gathers them
+	// (stripWindow, #211), clipped to the level.
+	clip := it.stripWindow(outY0, outY1).Intersect(image.Rect(0, 0, it.effLevelW, it.effLevelH))
+	if clip.Empty() {
 		return nil
 	}
+	levelX0, levelY0, levelX1, levelY1 := clip.Min.X, clip.Min.Y, clip.Max.X, clip.Max.Y
 
 	// Layout-aware tile selection (opentile-go#60): for readers with a non-regular tile
 	// grid (e.g. BIF with overlapping tiles), use TilesIntersecting to get the

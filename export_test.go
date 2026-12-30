@@ -24,6 +24,9 @@ func (s *Slide) HandleCountForTest() int {
 // codec-scale gate engages for JP2K/HTJ2K sources.
 func (it *StripIterator) IDCTScaleForTest() int { return it.idctScale }
 
+// SourceLevelForTest returns the index of the level the iterator reads.
+func (it *StripIterator) SourceLevelForTest() int { return it.sourceLevel.Index }
+
 // FailMmapForTest makes every OpenFile mapping attempt fail, as on a
 // filesystem without mmap support, until the returned restore is called.
 func FailMmapForTest() (restore func()) {

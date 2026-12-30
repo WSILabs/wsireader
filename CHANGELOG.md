@@ -15,6 +15,47 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ScaledStrips` resampled each strip on its own** (#211).
+  - **The bug:** each strip's source window started at a truncated row and
+    column and took one extra row and column, and the whole window was
+    resampled onto the strip. For every kernel the output was stretched by
+    about one source pixel and changed with the strip height.
+    - On a 2048 × 2048 JPEG region without codec scaling, 50–60% of bytes
+      differed from the same kernel on the full-resolution region, by up to
+      63–133 levels at edges. Box at 2× wasn't exact either.
+    - Lanczos is the default, so everything built on `ScaledStrips` was
+      affected (DZI and SZI conversion, thumbnails, scaled regions), since
+      it shipped in v0.26.
+  - **The fix:** a region gets one mapping per axis, and each strip
+    resamples its part of it, from the source pixels the mapping names (the
+    new `resample.PartInto`). The strips join into exactly the image one
+    resample makes, whatever their height. From level 0 without codec
+    scaling, that is `resample.ImageInto` of `ReadRegion(region)`, for
+    every kernel.
+  - **Reduced levels:** each axis maps by the level's size over level 0's,
+    as `Pyramid.Regions` does, so the whole slide lands exactly on the
+    whole level. A reader's `Downsample` comes from the widths alone.
+  - **`ReadRegionScaled`** uses the same mapping and gives the image
+    `ScaledStrips` gives. Without codec scaling it truncated a region's
+    origin and size on a reduced level, which shifted its output; it now
+    samples where the region's edges fall.
+  - **Past the slide's edge,** a region's outside reads as background, as
+    in `ReadRegion`. `ScaledStrips` used to stretch the inside over the
+    whole output.
+  - **What changes:** every scaled read except a copy (scale 1, or the
+    whole slide at a level's size) changes slightly. `resample.ImageInto`
+    is unchanged: byte-identical on 2,000 cases of every format, kernel and
+    size pair. An empty source now returns an error instead of panicking.
+
+### Added
+
+- **`resample.Axis`, `FullAxis`, `Part`, `PartInto`, `PartIntoContext`
+  and `Axis.Needs`** (#211): resample an output in pieces that join into
+  exactly the image one call makes. An `Axis` can start and end inside
+  source pixels.
+
 ## [0.102.0] — 2026-12-30
 
 ### Added
