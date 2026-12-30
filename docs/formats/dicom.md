@@ -355,7 +355,9 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
       layout than PS3.5 Table 7.1-1, found by asking the linked parser how it
       reads each VR (`internal/dicom/parserlayout.go`, #202);
     - a private top-level UN of undefined length, Implicit VR inside (PS3.5
-      §6.2.2), which the parser reads as the file's syntax (#203).
+      §6.2.2), which the parser reads as the file's syntax (#203). An empty
+      one, with no items or only empty ones, reads the same in both and is
+      left alone.
   - **Refused, since they can't be cut:** such elements inside a sequence or
     in the file meta group, and headers the two would read differently, all
     malformed (#203):
@@ -370,6 +372,10 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
       Implicit VR, from the parser's dictionary. It reads Pixel Data by tag
       whatever the VR;
     - an undefined length in the file meta group;
+    - a second Transfer Syntax UID, or one that isn't a plain UID (digits
+      and dots, then padding). The parser takes the first, trims both ends
+      and splits on backslashes, so a leading space or a second value made
+      it read the data set under another syntax than the walk checked;
     - a standard tag written as a UN of undefined length, whose contents
       cutting would lose.
   - **Skipped:** Pixel Data nested in a sequence, such as an Icon Image (#203).
