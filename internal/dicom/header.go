@@ -56,7 +56,10 @@ const maxNesting = 64
 // Endian return an error.
 func LocatePixelData(r io.ReaderAt, size int64) (PixelData, error) {
 	h, err := walkHeader(r, size)
-	return h.pixelData, err
+	if err != nil {
+		return PixelData{}, err
+	}
+	return h.pixelData, nil
 }
 
 // elementSpan is where one top-level data element sits in the file.
@@ -68,16 +71,24 @@ type elementSpan struct {
 }
 
 // headerLayout is what walkHeader finds: Pixel Data and the top-level
-// Per-Frame Functional Groups Sequence (5200,9230), which ParseInstance
-// keeps away from the dataset parser (#27).
+// elements ParseInstance keeps away from the dataset parser. The Per-Frame
+// Functional Groups Sequence (5200,9230) is most of the parse on a large
+// sparse instance, and readFramePositions reads it (#27). The cut elements
+// are the Extended Offset Table and its lengths, which the walk reads
+// itself, and any element whose VR the parser reads with another header
+// layout (parserAgrees).
 type headerLayout struct {
 	pixelData PixelData
 	perFrame  elementSpan
-	implicit  bool // Implicit VR Little Endian data set
+	cut       []elementSpan // in file order
+	implicit  bool          // Implicit VR Little Endian data set
 }
 
 // walkHeader walks the data elements like LocatePixelData and also records
-// the Per-Frame Functional Groups Sequence span.
+// the spans ParseInstance keeps from the parser. An element whose VR the
+// parser reads with another header layout is refused in the file meta group
+// or inside a sequence, where it can't be cut out. A file without Pixel Data
+// returns errNoPixelData with the rest of the layout.
 func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	c := &cursor{r: r, size: size}
 	pre, err := c.read(132)
@@ -114,6 +125,9 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		}
 		el, err := c.header(false)
 		if err != nil {
+			return headerLayout{}, err
+		}
+		if err := c.parserReads(el, "in the file meta group"); err != nil {
 			return headerLayout{}, err
 		}
 		if n == 0 && el.tag == 0x00020000 && el.vr == "UL" && el.length == 4 {
@@ -188,11 +202,15 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err := c.skipValue(el, implicit, 0); err != nil {
 			return headerLayout{}, err
 		}
-		if el.tag == 0x52009230 {
-			h.perFrame = elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
+		span := elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
+		switch {
+		case el.tag == 0x52009230:
+			h.perFrame = span
+		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
+			h.cut = append(h.cut, span)
 		}
 	}
-	return headerLayout{}, errNoPixelData
+	return h, errNoPixelData
 }
 
 // element is one data element header; the cursor sits on its value.
@@ -378,6 +396,9 @@ func (c *cursor) checkItem(it element, implicit bool, depth int) error {
 		if err != nil {
 			return err
 		}
+		if err := c.parserReads(el, "inside a sequence"); err != nil {
+			return err
+		}
 		if err := c.skipValue(el, implicit, depth); err != nil {
 			return err
 		}
@@ -428,8 +449,21 @@ func (c *cursor) skipItemDataset(implicit bool, depth int) error {
 		if err != nil {
 			return err
 		}
+		if err := c.parserReads(el, "inside a sequence"); err != nil {
+			return err
+		}
 		if err := c.skipValue(el, implicit, depth); err != nil {
 			return err
 		}
 	}
+}
+
+// parserReads refuses an element, just read, whose VR the dataset parser
+// reads with another header layout than the walk (parserAgrees), where it
+// can't be cut from what the parser sees.
+func (c *cursor) parserReads(el element, where string) error {
+	if el.vr == "" || parserAgrees(el.vr) {
+		return nil
+	}
+	return fmt.Errorf("dicom: element (%04X,%04X) %s has VR %s, which the linked dataset parser (github.com/WSILabs/dicom) reads with another length than PS3.5 Table 7.1-1 gives", el.tag>>16, el.tag&0xFFFF, where, el.vr)
 }
