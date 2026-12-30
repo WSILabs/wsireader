@@ -52,6 +52,12 @@ is archived.
     flagged, on both levels and the thumbnail. Copies relabeled, or with
     their transfer syntax changed, give each case once; 20 mutations of the
     check were caught by the tests.
+  - **Gate:** on the 213 local DICOM series that list, `Validate` gives the
+    same findings as before plus 8 warnings, all on XYB frames labeled RGB:
+    the dcmjs series (the committed copy and a local one) and a local copy
+    of the wsitools set from before #193 remade it. Four more folders can't
+    be listed by either build, because of a separate bug with Extended Offset
+    Tables.
 
 ## [0.101.0] — 2026-12-29
 
