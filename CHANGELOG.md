@@ -98,10 +98,62 @@ is archived.
     - the walk's cuts and the parser's view, checked directly;
     - the parser's layout for every standard VR;
     - a `FuzzOpenDICOM` seed with an Extended Offset Table.
-  - **Found on the way (#203, not fixed here):** the independent review found
-    five more headers that the walk and the parser read differently in
-    crafted files, among them delimiter lengths and a 2-byte length of
-    0xFFFF.
+  - **Found on the way:** the independent review found five more headers
+    that the walk and the parser read differently in crafted files (#203,
+    below).
+- **DICOM: crafted headers can no longer make the parser allocate up to
+  4 GiB** (#203, found by the reviews of #202 and of this fix). The header
+  walk and the dataset parser read some headers differently. So the parser
+  read lengths the walk never checked, and a file of a few hundred bytes
+  could allocate 64 MiB to 4 GiB; some ended the process with an
+  unrecoverable "out of memory". Since v0.69.0.
+  - **Refused, all malformed:**
+    - a delimiter whose length isn't 0 (PS3.5 §7.5). The parser reads the
+      length as a value's, or in Explicit VR as a VR and a length;
+    - a 2-byte length of 0xFFFF, which the parser takes for an undefined
+      length. No value has an odd length;
+    - an item or delimiter tag where a data element belongs. The walk
+      skipped its value, and the parser descends into it;
+    - an undefined length the parser doesn't read as a sequence of items.
+      In Implicit VR it takes the VR from its dictionary: a DA of undefined
+      length allocated 4 GiB, and an OB or nested Pixel Data was read as raw
+      items. It also reads Pixel Data by tag whatever the VR. The walk now
+      asks the parser's own `tag.GetVRKind`;
+    - an undefined length in the file meta group;
+    - a second Transfer Syntax UID, or one that isn't a plain UID. The
+      parser takes the first, trims both ends and splits on backslashes,
+      the walk took the last: a leading space, a second value or a second
+      element made the parser read the whole data set under another syntax
+      (Implicit for Explicit VR, or Big Endian), which voided every length
+      the walk had checked.
+  - **UN of undefined length:** it holds Implicit VR (PS3.5 §6.2.2), which
+    the parser reads as the file's syntax.
+    - **Cut:** a private one at the top level, so such files now parse.
+    - **Refused:** a standard tag written that way, as the parser's error did
+      before. Cutting would lose its contents, such as Shared Functional
+      Groups' pixel spacing. Also refused: one inside a sequence.
+    - **Left alone:** an empty one, with no items or only empty ones, which
+      both read the same.
+  - **The Per-Frame Functional Groups Sequence:** every one is now cut from
+    what the parser sees, not only the last. Inside it, the walk and
+    `readFramePositions` allow what only the parser misreads, such as a
+    nested UN of undefined length. A sparse instance without Pixel Data has
+    its positions read by `readFramePositions` too.
+  - **Accepted:** a zero-length Item Delimitation Item ending a
+    defined-length item. It isn't conformant, but both read it alike.
+  - **Skipped:** Pixel Data nested in a sequence, such as an Icon Image, was
+    decoded at its declared size. It is now skipped.
+  - **Gate:** every local DICOM folder lists and opens as before: 214
+    folders, 219 series, identical findings.
+  - **Tests:**
+    - every refused layout fails on the old code; two of them allocated
+      4.3 GB and 67 MB there;
+    - the files that must still open, among them sparse Per-Frame groups with
+      nested UNs, fail on this fix before the second review;
+    - eighteen mutations, one per check, all caught;
+    - the VR the walk assumes in Implicit VR, checked against the parser's;
+    - a `FuzzOpenDICOM` seed with a private UN of undefined length and an
+      Icon Image.
 
 ## [0.101.0] — 2026-12-29
 

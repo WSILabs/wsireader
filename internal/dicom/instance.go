@@ -168,16 +168,20 @@ var (
 // the dataset parser then sees just the bytes before it, so the cost doesn't
 // depend on the size of the pixel data (wsireader#21). Everything an Instance
 // holds precedes Pixel Data in a WSM instance. A file without Pixel Data is
-// parsed whole, and PixelData is left not Located.
+// parsed to its end, with the same cuts, and PixelData is left not Located.
 //
 // The dataset parser allocates each value at its declared length before
 // reading it, so it only sees bytes the walk has checked: every value length,
-// nested ones included, fits its container, and for every VR the parser reads
-// an element's header as the walk did (#202; #203 lists headers the two
-// still read differently). The Extended Offset Table, which the walk reads
-// itself, and any top-level element whose VR the parser reads with another
-// header layout are cut from what it sees; such an element inside a sequence
-// is refused (parserAgrees). A file the walk can't follow to the end (a Deflated
+// nested ones included, fits its container, and the parser reads every
+// header as the walk did. The Extended Offset Table, which the walk reads
+// itself, every Per-Frame Functional Groups Sequence, any top-level element
+// whose VR the parser reads with another header layout (parserAgrees, #202)
+// and a private top-level UN of undefined length are cut from what it sees.
+// The walk refuses such elements where they can't be cut, and headers the
+// two would read differently (#203): a delimiter with a nonzero length, a
+// 2-byte length of 0xFFFF, an item or delimiter tag where a data element
+// belongs, an undefined length the parser wouldn't read as items
+// (parserReadsItems). A file the walk can't follow to the end (a Deflated
 // or Big Endian transfer syntax, a length past its container, a malformed
 // sequence) returns the walk's error; such a file was parsed whole before,
 // but no reader could locate its pixels either.
@@ -212,18 +216,23 @@ func ParseInstance(path string) (inst Instance, err error) {
 		if err != nil {
 			return Instance{}, err
 		}
-		return instanceFromDataset(ds, path, PixelData{}), nil
+		in := instanceFromDataset(ds, path, PixelData{})
+		if in.Sparse() {
+			// The Per-Frame Functional Groups Sequence is cut here too.
+			if in.FramePositions, err = readFramePositions(f, fi.Size(), h); err != nil {
+				return Instance{}, err
+			}
+		}
+		return in, nil
 	}
 	// The dataset parser sees the header minus the Per-Frame Functional
 	// Groups Sequence: one generic element per nested attribute of every
 	// frame is most of the parse on a large TILED_SPARSE instance, and
 	// readFramePositions reads what is needed from it directly (#27).
-	skip := h.cut
-	if h.perFrame.start != 0 {
-		skip = append([]elementSpan{h.perFrame}, h.cut...)
-	}
-	hdr, n := parserView(f, h.pixelData.Offset, skip)
-	ds, err = dicom.Parse(hdr, n, nil, dicom.AllowMismatchPixelDataLength())
+	hdr, n := parserView(f, h.pixelData.Offset, h.cut)
+	// SkipPixelData: Pixel Data nested in a sequence (an Icon Image) would
+	// otherwise be decoded at its declared size (#203).
+	ds, err = dicom.Parse(hdr, n, nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
 	if err != nil {
 		return Instance{}, err
 	}
@@ -304,7 +313,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	}
 	if in.Sparse() {
 		// Empty when the caller cut the sequence out (ParseInstance reads it
-		// with readFramePositions); filled from a whole-file parse.
+		// with readFramePositions); filled by a parse that keeps it (the
+		// tests' fullParse).
 		in.FramePositions = parseFramePositions(ds)
 	}
 	in.BitsAllocated = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0100})

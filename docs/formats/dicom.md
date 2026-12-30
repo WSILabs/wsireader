@@ -344,15 +344,43 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   and the Extended Offset Table. `formats/dicom/frames.go` indexes and reads the
   frames from the file on demand (wsireader#21).
 - The header walk checks every value length before the parser, which
-  allocates each value at its declared length, sees it (#133; #203 lists
-  headers the two still read differently). The parser
-  never sees the Extended Offset Table, which the walk reads itself, or a
-  top-level element whose VR it reads with another header layout than PS3.5
-  Table 7.1-1: the walk asks the linked parser how it reads each VR
-  (`internal/dicom/parserlayout.go`). Such an element inside a sequence or in
-  the file meta group can't be cut, so the instance is refused. Parser
-  versions up to `v1.1.0-wsilabs.2` read OV, SV and UV with a 2-byte length
-  and lost sync after an Extended Offset Table (#202).
+  allocates each value at its declared length, sees it (#133), and the parser
+  must read every header as the walk did.
+  - **Cut from what the parser sees:**
+    - the Extended Offset Table, which the walk reads itself;
+    - every Per-Frame Functional Groups Sequence, which `readFramePositions`
+      reads (#27). Inside it the walk allows what only the parser would
+      misread, such as a nested UN of undefined length;
+    - a top-level element whose VR the parser reads with another header
+      layout than PS3.5 Table 7.1-1, found by asking the linked parser how it
+      reads each VR (`internal/dicom/parserlayout.go`, #202);
+    - a private top-level UN of undefined length, Implicit VR inside (PS3.5
+      §6.2.2), which the parser reads as the file's syntax (#203). An empty
+      one, with no items or only empty ones, reads the same in both and is
+      left alone.
+  - **Refused, since they can't be cut:** such elements inside a sequence or
+    in the file meta group, and headers the two would read differently, all
+    malformed (#203):
+    - a delimiter with a nonzero length (§7.5);
+    - a 2-byte length of 0xFFFF, which the parser takes for undefined. No
+      value has an odd length;
+    - an item or delimiter tag where a data element belongs. A zero-length
+      Item Delimitation Item ending a defined-length item isn't conformant
+      either, but both read it alike, so it is accepted;
+    - an undefined length the parser doesn't read as a sequence of items. It
+      asks the parser's own `tag.GetVRKind`, with the VR from the file or, in
+      Implicit VR, from the parser's dictionary. It reads Pixel Data by tag
+      whatever the VR;
+    - an undefined length in the file meta group;
+    - a second Transfer Syntax UID, or one that isn't a plain UID (digits
+      and dots, then padding). The parser takes the first, trims both ends
+      and splits on backslashes, so a leading space or a second value made
+      it read the data set under another syntax than the walk checked;
+    - a standard tag written as a UN of undefined length, whose contents
+      cutting would lose.
+  - **Skipped:** Pixel Data nested in a sequence, such as an Icon Image (#203).
+  - Parser versions up to `v1.1.0-wsilabs.2` read OV, SV and UV with a 2-byte
+    length and lost sync after an Extended Offset Table (#202).
 - Design spec: `docs/superpowers/specs/2026-06-02-dicom-reader-design.md`
 - Plan: `docs/superpowers/plans/2026-06-02-dicom-reader.md`
 - Work branch: `feat/dicom-reader`

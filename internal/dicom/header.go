@@ -71,12 +71,13 @@ type elementSpan struct {
 }
 
 // headerLayout is what walkHeader finds: Pixel Data and the top-level
-// elements ParseInstance keeps away from the dataset parser. The Per-Frame
-// Functional Groups Sequence (5200,9230) is most of the parse on a large
-// sparse instance, and readFramePositions reads it (#27). The cut elements
-// are the Extended Offset Table and its lengths, which the walk reads
-// itself, and any element whose VR the parser reads with another header
-// layout (parserAgrees).
+// elements ParseInstance keeps away from the dataset parser (cut). The
+// Per-Frame Functional Groups Sequence (5200,9230) is most of the parse on a
+// large sparse instance, and readFramePositions reads the last one
+// (perFrame, #27); every one is cut. The others cut are the Extended Offset
+// Table and its lengths, which the walk reads itself, any element whose VR
+// the parser reads with another header layout (parserAgrees, #202) and a
+// private UN of undefined length (#203).
 type headerLayout struct {
 	pixelData PixelData
 	perFrame  elementSpan
@@ -111,6 +112,7 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	// syntax by reading an element under each, allocating the value's
 	// declared length first (6 KB of input allocated 64 MB).
 	var ts string
+	sawTS := false
 	groupLen, groupStart := int64(-1), int64(0)
 	for n := 0; ; n++ {
 		if c.off >= size {
@@ -130,6 +132,11 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err := c.parserReads(el, "in the file meta group"); err != nil {
 			return headerLayout{}, err
 		}
+		if el.length == UndefinedLength {
+			// No meta element is a sequence, and the parser would read a UN's
+			// contents as Explicit VR where the walk reads Implicit (#203).
+			return headerLayout{}, fmt.Errorf("dicom: file meta group: element (%04X,%04X) has undefined length", el.tag>>16, el.tag&0xFFFF)
+		}
 		if n == 0 && el.tag == 0x00020000 && el.vr == "UL" && el.length == 4 {
 			v, err := c.read(4)
 			if err != nil {
@@ -138,11 +145,22 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			groupLen, groupStart = int64(binary.LittleEndian.Uint32(v)), c.off+4
 		}
 		if el.tag == 0x00020010 {
+			// The parser takes the first Transfer Syntax UID, trims both
+			// ends and splits on backslashes; the walk must read the same
+			// syntax, or every length it checked is read under another
+			// (#203). A plain UID reads the same either way.
+			if sawTS {
+				return headerLayout{}, errors.New("dicom: file meta group: Transfer Syntax UID (0002,0010) appears twice")
+			}
+			sawTS = true
 			v, err := c.read(int(el.length))
 			if err != nil {
 				return headerLayout{}, err
 			}
 			ts = strings.TrimRight(string(v), "\x00 ")
+			if !plainUID(ts) {
+				return headerLayout{}, fmt.Errorf("dicom: file meta group: Transfer Syntax UID %q isn't a plain UID", ts)
+			}
 		}
 		if err := c.skipValue(el, false, 0); err != nil {
 			return headerLayout{}, err
@@ -173,6 +191,9 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err != nil {
 			return headerLayout{}, err
 		}
+		if err := notItemTag(el, start, "at the top level"); err != nil {
+			return headerLayout{}, err
+		}
 		switch el.tag {
 		case 0x7FE00010:
 			pd.Offset = start
@@ -199,18 +220,32 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			}
 		}
 		valueStart := c.off
-		if err := c.skipValue(el, implicit, 0); err != nil {
+		emptyUN := el.vr == "UN" && el.length == UndefinedLength && c.emptyItemsAhead()
+		c.inPerFrame = el.tag == 0x52009230
+		err = c.skipValue(el, implicit, 0)
+		c.inPerFrame = false
+		if err != nil {
 			return headerLayout{}, err
 		}
 		span := elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
 		switch {
-		// The VR first: a Per-Frame Functional Groups Sequence in a VR the
-		// parser misreads must be cut too, and perFrame keeps only the last
-		// of several, which the parser would otherwise see.
+		case el.tag == 0x52009230:
+			// Every one is cut, whatever its VR; readFramePositions reads the
+			// last.
+			h.perFrame = span
+			h.cut = append(h.cut, span)
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
 			h.cut = append(h.cut, span)
-		case el.tag == 0x52009230:
-			h.perFrame = span
+		case el.vr == "UN" && el.length == UndefinedLength && !emptyUN:
+			// Implicit VR inside (PS3.5 §6.2.2), which the parser reads as
+			// the file's syntax (#203). A private element is cut, which loses
+			// nothing wsireader reads; a standard one would lose its
+			// contents (Shared Functional Groups written as UN: no pixel
+			// spacing), so it is refused, as the parser's error did before.
+			if el.tag>>16&1 == 0 {
+				return headerLayout{}, fmt.Errorf("dicom: element (%04X,%04X) is a UN of undefined length, Implicit VR inside, which the dataset parser can't read", el.tag>>16, el.tag&0xFFFF)
+			}
+			h.cut = append(h.cut, span)
 		}
 	}
 	return h, errNoPixelData
@@ -244,6 +279,10 @@ type cursor struct {
 	// end is the end of the defined-length sequence or item the cursor is
 	// in; 0 at the top level, where the file's end bounds values.
 	end int64
+	// inPerFrame is set while the cursor walks a top-level Per-Frame
+	// Functional Groups Sequence, which the parser never sees: what only the
+	// parser would misread is allowed in it (#203).
+	inPerFrame bool
 }
 
 // limit is the first byte past the cursor's container.
@@ -313,6 +352,11 @@ func (c *cursor) header(implicit bool) (element, error) {
 		return el, nil
 	}
 	el.length = uint32(binary.LittleEndian.Uint16(b[6:]))
+	if el.length == 0xFFFF {
+		// The parser takes it for an undefined length (#203), and no value
+		// has an odd length (PS3.5 §7.1.1).
+		return element{}, fmt.Errorf("dicom: element (%04X,%04X) at %d has a 2-byte length of 0xFFFF", el.tag>>16, el.tag&0xFFFF, c.off)
+	}
 	c.off += 8
 	return el, nil
 }
@@ -338,14 +382,102 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		c.off += int64(el.length)
 		return nil
 	}
-	// Undefined length: a sequence of items. An explicit-VR UN of undefined
-	// length is encoded Implicit VR inside (PS3.5 §6.2.2).
+	// Undefined length: a sequence of items, which the parser must read as
+	// one too. An explicit-VR UN of undefined length is encoded Implicit VR
+	// inside (PS3.5 §6.2.2).
+	if !parserReadsItems(el.tag, el.vr) {
+		return fmt.Errorf("dicom: element (%04X,%04X) has undefined length, which the dataset parser doesn't read as a sequence of items", el.tag>>16, el.tag&0xFFFF)
+	}
 	if el.vr == "UN" {
+		if depth > 0 && !c.inPerFrame && !c.emptyItemsAhead() {
+			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
+		}
 		implicit = true
 	} else if !implicit && el.vr != "SQ" {
 		return fmt.Errorf("dicom: element (%04X,%04X) VR %s has undefined length", el.tag>>16, el.tag&0xFFFF, el.vr)
 	}
 	return c.skipItems(implicit, depth+1)
+}
+
+// parserReadsItems reports whether the dataset parser reads an element of
+// undefined length as a sequence of items, as the walk does (#203). It asks
+// the parser's own tag.GetVRKind, with the VR read from the file in
+// Explicit VR (vr) or, in Implicit VR (vr ""), the one its readVR takes:
+// the first its dictionary lists, OW for Pixel Data and Overlay Data, UN
+// for a tag it doesn't know (parserImplicitVR). A sequence or a UN is read
+// as items. Pixel Data is read by tag whatever the VR; OB, OW, OV, SV and UV
+// as raw items 8 bytes at a time, which lose sync on a value that looks like
+// an item header; anything else as one value of 0xFFFFFFFF bytes (a DA
+// allocated 4 GiB).
+func parserReadsItems(t uint32, vr string) bool {
+	tg := tag.Tag{Group: uint16(t >> 16), Element: uint16(t)}
+	if vr == "" {
+		vr = parserImplicitVR(t)
+	}
+	k := tag.GetVRKind(tg, vr)
+	return k == tag.VRSequence || k == tag.VRUnknown
+}
+
+// parserImplicitVR is the VR the parser's readVR gives an Implicit VR
+// element: the first its dictionary lists, OW for Pixel Data and Overlay
+// Data, UN for a tag it doesn't know. TestParserImplicitVR checks it against
+// the parser.
+func parserImplicitVR(t uint32) string {
+	info, err := tag.Find(tag.Tag{Group: uint16(t >> 16), Element: uint16(t)})
+	switch {
+	case err != nil:
+		return tag.UnknownVR
+	case info.Tag == tag.PixelData || info.Tag == tag.OverlayData:
+		return "OW"
+	case len(info.VRs) > 0:
+		return info.VRs[0]
+	}
+	return tag.UnknownVR
+}
+
+// plainUID reports whether s is a UID of digits and dots only (PS3.5 §9.1).
+func plainUID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if (s[i] < '0' || s[i] > '9') && s[i] != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// emptyItemsAhead reports whether the undefined-length sequence whose value
+// the cursor sits on holds only empty items. The parser reads a UN's
+// contents as Explicit VR where the walk reads Implicit, but item and
+// delimiter headers of length 0 read the same either way, so an empty UN
+// needs neither a cut nor a refusal. The cursor doesn't move.
+func (c *cursor) emptyItemsAhead() bool {
+	off := c.off
+	defer func() { c.off = off }()
+	for {
+		b, err := c.read(8)
+		if err != nil {
+			return false
+		}
+		t := uint32(binary.LittleEndian.Uint16(b))<<16 | uint32(binary.LittleEndian.Uint16(b[2:]))
+		l := binary.LittleEndian.Uint32(b[4:])
+		c.off += 8
+		switch {
+		case t == 0xFFFEE0DD && l == 0:
+			return true
+		case t == 0xFFFEE000 && l == 0:
+		case t == 0xFFFEE000 && l == UndefinedLength:
+			d, err := c.read(8)
+			if err != nil || binary.LittleEndian.Uint16(d) != 0xFFFE || binary.LittleEndian.Uint16(d[2:]) != 0xE00D || binary.LittleEndian.Uint32(d[4:]) != 0 {
+				return false
+			}
+			c.off += 8
+		default:
+			return false
+		}
+	}
 }
 
 // dictSequence reports whether the parser's dictionary gives tag t the VR
@@ -395,8 +527,18 @@ func (c *cursor) checkItem(it element, implicit bool, depth int) error {
 	c.end = end
 	defer func() { c.end = outer }()
 	for c.off < end {
+		at := c.off
 		el, err := c.header(implicit)
 		if err != nil {
+			return err
+		}
+		if el.tag == 0xFFFEE00D && el.length == 0 {
+			// An Item Delimitation Item belongs only in an undefined-length
+			// item (PS3.5 §7.5.1), but some writers end a defined-length one
+			// with it, and the parser reads its 8 bytes as the walk does.
+			continue
+		}
+		if err := notItemTag(el, at, "inside an item"); err != nil {
 			return err
 		}
 		if err := c.parserReads(el, "inside a sequence"); err != nil {
@@ -425,7 +567,7 @@ func (c *cursor) skipItems(implicit bool, depth int) error {
 		}
 		switch it.tag {
 		case 0xFFFEE0DD: // Sequence Delimitation Item
-			return nil
+			return delimiterLength(it, c.off-8)
 		case 0xFFFEE000: // Item
 			if err := c.checkItem(it, implicit, depth); err != nil {
 				return err
@@ -445,11 +587,18 @@ func (c *cursor) skipItemDataset(implicit bool, depth int) error {
 			return err
 		}
 		if binary.LittleEndian.Uint16(b) == 0xFFFE && binary.LittleEndian.Uint16(b[2:]) == 0xE00D {
-			c.off += 8 // Item Delimitation Item: tag + zero length
-			return nil
+			d, err := c.header(true)
+			if err != nil {
+				return err
+			}
+			return delimiterLength(d, c.off-8)
 		}
+		at := c.off
 		el, err := c.header(implicit)
 		if err != nil {
+			return err
+		}
+		if err := notItemTag(el, at, "inside an item"); err != nil {
 			return err
 		}
 		if err := c.parserReads(el, "inside a sequence"); err != nil {
@@ -461,11 +610,31 @@ func (c *cursor) skipItemDataset(implicit bool, depth int) error {
 	}
 }
 
+// notItemTag refuses an item or delimiter tag (FFFE,xxxx) where a data
+// element belongs: the walk would skip its value, and the parser descends
+// into an item or reads a delimiter's header as an element's (#203).
+func notItemTag(el element, at int64, where string) error {
+	if el.tag>>16 != 0xFFFE {
+		return nil
+	}
+	return fmt.Errorf("dicom: item or delimiter tag (FFFE,%04X) at %d %s, where a data element belongs", el.tag&0xFFFF, at, where)
+}
+
+// delimiterLength refuses a Sequence or Item Delimitation Item whose length
+// isn't 0, as PS3.5 §7.5 requires: the parser reads the length as a value's
+// (#203).
+func delimiterLength(d element, at int64) error {
+	if d.length == 0 {
+		return nil
+	}
+	return fmt.Errorf("dicom: delimiter (FFFE,%04X) at %d has length %d, not 0", d.tag&0xFFFF, at, d.length)
+}
+
 // parserReads refuses an element, just read, whose VR the dataset parser
 // reads with another header layout than the walk (parserAgrees), where it
 // can't be cut from what the parser sees.
 func (c *cursor) parserReads(el element, where string) error {
-	if el.vr == "" || parserAgrees(el.vr) {
+	if el.vr == "" || c.inPerFrame || parserAgrees(el.vr) {
 		return nil
 	}
 	return fmt.Errorf("dicom: element (%04X,%04X) %s has VR %s, which the linked dataset parser (github.com/WSILabs/dicom) reads with another length than PS3.5 Table 7.1-1 gives", el.tag>>16, el.tag&0xFFFF, where, el.vr)
