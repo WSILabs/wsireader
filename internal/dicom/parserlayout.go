@@ -42,6 +42,72 @@ func parserAgrees(vr string) bool {
 // header as the walk does.
 var parserLayout sync.Map
 
+// parserReadsUN reports whether the linked parser reads a UN of undefined
+// length as Implicit VR Little Endian whatever the transfer syntax, as PS3.5
+// 6.2.2 says and the walk does. Versions up to v1.1.0-wsilabs.4 read it as
+// the file's syntax, so the walk cut or refused one (#203); from .5 it
+// needn't. Asked of the parser once, as parserAgrees is.
+func parserReadsUN() bool {
+	unOnce.Do(func() { unAgrees = probeUN() })
+	return unAgrees
+}
+
+var (
+	unOnce   sync.Once
+	unAgrees bool
+)
+
+// probeUN parses an Explicit VR file holding a UN of undefined length whose
+// item has one Implicit VR element, then an Explicit VR LO. The parser
+// agrees if it reads both. Read as Explicit VR, the inner element's length
+// bytes become a VR and its value a 2-byte length: at most 64 KiB.
+func probeUN() (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	ts := probeElement(tag.TransferSyntaxUID, "UI", []byte("1.2.840.10008.1.2.1\x00"))
+	var b []byte
+	b = append(b, make([]byte, 128)...)
+	b = append(b, "DICM"...)
+	b = append(b, probeElement(tag.FileMetaInformationGroupLength, "UL", binary.LittleEndian.AppendUint32(nil, uint32(len(ts))))...)
+	b = append(b, ts...)
+	le := binary.LittleEndian
+	implicit := func(t tag.Tag, length uint32, value []byte) []byte {
+		e := le.AppendUint16(nil, t.Group)
+		e = le.AppendUint16(e, t.Element)
+		e = le.AppendUint32(e, length)
+		return append(e, value...)
+	}
+	un := le.AppendUint16(nil, probeTag.Group)
+	un = le.AppendUint16(un, probeTag.Element)
+	un = append(un, 'U', 'N', 0, 0)
+	b = append(b, le.AppendUint32(un, UndefinedLength)...)
+	b = append(b, implicit(tag.Item, UndefinedLength, nil)...)
+	b = append(b, implicit(probeSentinel, 4, []byte("priv"))...)
+	b = append(b, implicit(tag.ItemDelimitationItem, 0, nil)...)
+	b = append(b, implicit(tag.SequenceDelimitationItem, 0, nil)...)
+	b = append(b, probeElement(tag.StudyDescription, "LO", []byte("OK"))...)
+	ds, err := dicom.Parse(bytes.NewReader(b), int64(len(b)), nil)
+	if err != nil {
+		return false
+	}
+	inner, err := ds.FindElementByTagNested(probeSentinel)
+	if err != nil {
+		return false
+	}
+	if v, _ := inner.Value.GetValue().([]byte); string(v) != "priv" {
+		return false
+	}
+	s, err := ds.FindElementByTag(tag.StudyDescription)
+	if err != nil {
+		return false
+	}
+	got, _ := s.Value.GetValue().([]string)
+	return len(got) == 1 && got[0] == "OK"
+}
+
 var (
 	probeTag      = tag.Tag{Group: 0x0009, Element: 0x1010}
 	probeSentinel = tag.Tag{Group: 0x0009, Element: 0x1011}

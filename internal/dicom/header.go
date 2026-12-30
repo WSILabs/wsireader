@@ -224,7 +224,10 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			}
 		}
 		valueStart := c.off
-		emptyUN := el.vr == "UN" && el.length == UndefinedLength && c.emptyItemsAhead()
+		// A UN of undefined length the parser reads as the walk does: an
+		// empty one, or any once the parser reads its contents as Implicit
+		// VR (parserReadsUN).
+		emptyUN := el.vr == "UN" && el.length == UndefinedLength && (parserReadsUN() || c.emptyItemsAhead())
 		c.inPerFrame = el.tag == 0x52009230
 		err = c.skipValue(el, implicit, 0)
 		c.inPerFrame = false
@@ -393,7 +396,7 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		return fmt.Errorf("dicom: element (%04X,%04X) has undefined length, which the dataset parser doesn't read as a sequence of items", el.tag>>16, el.tag&0xFFFF)
 	}
 	if el.vr == "UN" {
-		if depth > 0 && !c.inPerFrame && !c.emptyItemsAhead() {
+		if depth > 0 && !c.inPerFrame && !parserReadsUN() && !c.emptyItemsAhead() {
 			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
 		}
 		implicit = true
