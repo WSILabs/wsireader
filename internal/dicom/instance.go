@@ -592,13 +592,17 @@ func findNested(ds dicom.Dataset, t tag.Tag) (*dicom.Element, error) {
 	return nil, fmt.Errorf("unable to find %v element: %w", t, dicom.ErrorElementNotFound)
 }
 
-// findDeep is findNested over elems.
+// findDeep is findNested over elems. It doesn't look inside private
+// (odd-group) sequences: a standard attribute a vendor copied into one, which
+// comes first in file order, would otherwise win over the real one. No local
+// instance takes any of findNested's attributes from one (measured on 1,711,
+// 2026-12-30).
 func findDeep(elems []*dicom.Element, t tag.Tag) *dicom.Element {
 	for _, e := range elems {
 		if e.Tag == t {
 			return e
 		}
-		if e.Value == nil || e.Value.ValueType() != dicom.Sequences {
+		if e.Tag.Group%2 == 1 || e.Value == nil || e.Value.ValueType() != dicom.Sequences {
 			continue
 		}
 		items, _ := e.Value.GetValue().([]*dicom.SequenceItemValue)

@@ -141,9 +141,9 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 	}
 }
 
-// A top-level UN of undefined length holds Implicit VR (PS3.5 §6.2.2); the
-// parser reads it as the file's syntax, so it is cut from what the parser
-// sees and the rest parses.
+// A private top-level UN of undefined length holds Implicit VR (PS3.5
+// §6.2.2). It is cut from what the parser sees whatever the parser, and the
+// rest parses.
 func TestParseInstanceCutsUndefinedLengthUN(t *testing.T) {
 	sparse, _, _ := sparseInstance(t, true)
 	crafted := eotInstance(t, func(w *dsWriter) {
@@ -620,5 +620,52 @@ func TestParseInstanceUndefinedLengthUN(t *testing.T) {
 				t.Errorf("instance = %+v", in)
 			}
 		})
+	}
+}
+
+// A standard attribute copied into a private sequence, which comes first in
+// file order, doesn't win over the real one: the nested search skips private
+// subtrees.
+func TestParseInstancePrivateSequenceDoesNotShadow(t *testing.T) {
+	b := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x0009, 0x1010, "SQ")
+		w.item()
+		w.str(0x0028, 0x0030, "DS", `9\9`)
+		w.endItem()
+		w.endSeq()
+		w.openSeq(0x5200, 0x9229, "SQ")
+		w.item()
+		w.openSeq(0x0028, 0x9110, "SQ")
+		w.item()
+		w.str(0x0028, 0x0030, "DS", `0.0005\0.0005`)
+		w.endItem()
+		w.endSeq()
+		w.endItem()
+		w.endSeq()
+	})
+	in, err := ParseInstance(writeTemp(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.PixelSpacingX != 0.0005 || in.PixelSpacingY != 0.0005 {
+		t.Errorf("pixel spacing %v x %v, want the Shared Functional Groups' 0.0005", in.PixelSpacingX, in.PixelSpacingY)
+	}
+}
+
+// A private top-level UN stays cut once the parser reads UNs as Implicit VR:
+// malformed contents in it (an odd-length Rows, read by its dictionary VR)
+// can't fail the open.
+func TestParseInstanceKeepsCuttingPrivateUN(t *testing.T) {
+	b := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0028, 0x0010, "", []byte{1, 2, 3})
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+	})
+	if _, err := ParseInstance(writeTemp(t, b)); err != nil {
+		t.Errorf("ParseInstance: %v", err)
 	}
 }

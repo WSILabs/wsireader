@@ -57,10 +57,13 @@ var (
 	unAgrees bool
 )
 
-// probeUN parses an Explicit VR file holding a UN of undefined length whose
-// item has one Implicit VR element, then an Explicit VR LO. The parser
-// agrees if it reads both. Read as Explicit VR, the inner element's length
-// bytes become a VR and its value a 2-byte length: at most 64 KiB.
+// probeUN parses an Explicit VR file holding the UNs of undefined length the
+// walk hands the parser once it agrees: a standard sequence written as UN at
+// the top level, and a private UN nested in an Explicit VR sequence's item,
+// each holding one Implicit VR element, then an Explicit VR LO. The parser
+// agrees if it reads all three. Read as Explicit VR, an inner element's
+// value bytes become a tag and what follows a VR and a 2-byte length: at
+// most 64 KiB.
 func probeUN() (ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -80,14 +83,29 @@ func probeUN() (ok bool) {
 		e = le.AppendUint32(e, length)
 		return append(e, value...)
 	}
-	un := le.AppendUint16(nil, probeTag.Group)
-	un = le.AppendUint16(un, probeTag.Element)
-	un = append(un, 'U', 'N', 0, 0)
-	b = append(b, le.AppendUint32(un, UndefinedLength)...)
+	explicitOpen := func(t tag.Tag, vr string) []byte {
+		e := le.AppendUint16(nil, t.Group)
+		e = le.AppendUint16(e, t.Element)
+		e = append(e, vr...)
+		e = append(e, 0, 0)
+		return le.AppendUint32(e, UndefinedLength)
+	}
+	closeItem := func() []byte {
+		return append(implicit(tag.ItemDelimitationItem, 0, nil), implicit(tag.SequenceDelimitationItem, 0, nil)...)
+	}
+	// Shared Functional Groups as UN, holding Pixel Spacing.
+	b = append(b, explicitOpen(tag.SharedFunctionalGroupsSequence, "UN")...)
+	b = append(b, implicit(tag.Item, UndefinedLength, nil)...)
+	b = append(b, implicit(tag.PixelSpacing, 4, []byte(`1\1 `))...)
+	b = append(b, closeItem()...)
+	// A private UN nested in Specimen Description Sequence's item.
+	b = append(b, explicitOpen(tag.SpecimenDescriptionSequence, "SQ")...)
+	b = append(b, implicit(tag.Item, UndefinedLength, nil)...)
+	b = append(b, explicitOpen(probeTag, "UN")...)
 	b = append(b, implicit(tag.Item, UndefinedLength, nil)...)
 	b = append(b, implicit(probeSentinel, 4, []byte("priv"))...)
-	b = append(b, implicit(tag.ItemDelimitationItem, 0, nil)...)
-	b = append(b, implicit(tag.SequenceDelimitationItem, 0, nil)...)
+	b = append(b, closeItem()...)
+	b = append(b, closeItem()...)
 	b = append(b, probeElement(tag.StudyDescription, "LO", []byte("OK"))...)
 	ds, err := dicom.Parse(bytes.NewReader(b), int64(len(b)), nil)
 	if err != nil {
@@ -98,6 +116,13 @@ func probeUN() (ok bool) {
 		return false
 	}
 	if v, _ := inner.Value.GetValue().([]byte); string(v) != "priv" {
+		return false
+	}
+	ps, err := ds.FindElementByTagNested(tag.PixelSpacing)
+	if err != nil {
+		return false
+	}
+	if v, _ := ps.Value.GetValue().([]string); len(v) != 2 || v[0] != "1" {
 		return false
 	}
 	s, err := ds.FindElementByTag(tag.StudyDescription)
