@@ -6,10 +6,12 @@
 package dicom
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -170,10 +172,15 @@ var (
 //
 // The dataset parser allocates each value at its declared length before
 // reading it, so it only sees bytes the walk has checked: every value length,
-// nested ones included, fits its container. A file the walk can't follow to
-// the end (a Deflated or Big Endian transfer syntax, a length past its
-// container, a malformed sequence) returns the walk's error; such a file was
-// parsed whole before, but no reader could locate its pixels either.
+// nested ones included, fits its container, and for every VR the parser reads
+// an element's header as the walk did (#202; #203 lists headers the two
+// still read differently). The Extended Offset Table, which the walk reads
+// itself, and any top-level element whose VR the parser reads with another
+// header layout are cut from what it sees; such an element inside a sequence
+// is refused (parserAgrees). A file the walk can't follow to the end (a Deflated
+// or Big Endian transfer syntax, a length past its container, a malformed
+// sequence) returns the walk's error; such a file was parsed whole before,
+// but no reader could locate its pixels either.
 //
 // It never panics: a malformed instance (e.g. an input that trips a parser
 // bug) returns an error via the recover guard. HTJ2K transfer syntaxes parse
@@ -200,7 +207,8 @@ func ParseInstance(path string) (inst Instance, err error) {
 			return Instance{}, herr
 		}
 		// The walk reached the end of the file: every length is checked.
-		ds, err = dicom.Parse(io.NewSectionReader(f, 0, fi.Size()), fi.Size(), nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
+		r, n := parserView(f, fi.Size(), h.cut)
+		ds, err = dicom.Parse(r, n, nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
 		if err != nil {
 			return Instance{}, err
 		}
@@ -210,7 +218,11 @@ func ParseInstance(path string) (inst Instance, err error) {
 	// Groups Sequence: one generic element per nested attribute of every
 	// frame is most of the parse on a large TILED_SPARSE instance, and
 	// readFramePositions reads what is needed from it directly (#27).
-	hdr, n := headerWithout(f, h)
+	skip := h.cut
+	if h.perFrame.start != 0 {
+		skip = append([]elementSpan{h.perFrame}, h.cut...)
+	}
+	hdr, n := parserView(f, h.pixelData.Offset, skip)
 	ds, err = dicom.Parse(hdr, n, nil, dicom.AllowMismatchPixelDataLength())
 	if err != nil {
 		return Instance{}, err
@@ -224,16 +236,29 @@ func ParseInstance(path string) (inst Instance, err error) {
 	return in, nil
 }
 
-// headerWithout returns the bytes before Pixel Data, minus the Per-Frame
-// Groups Sequence when there is one, as one stream and its length. Cutting
-// a whole top-level element leaves a valid data set.
-func headerWithout(f io.ReaderAt, h headerLayout) (io.Reader, int64) {
-	end := h.pixelData.Offset
-	pf := h.perFrame
-	if pf.start == 0 {
-		return io.NewSectionReader(f, 0, end), end
+// parserView returns the bytes before end minus the top-level elements in
+// skip, as one stream and its length. Cutting whole top-level elements
+// leaves a valid data set.
+func parserView(f io.ReaderAt, end int64, skip []elementSpan) (io.Reader, int64) {
+	skip = slices.Clone(skip)
+	slices.SortFunc(skip, func(a, b elementSpan) int { return cmp.Compare(a.start, b.start) })
+	var parts []io.Reader
+	var n, at int64
+	for _, s := range skip {
+		if s.start >= end {
+			break
+		}
+		if s.start > at {
+			parts = append(parts, io.NewSectionReader(f, at, s.start-at))
+			n += s.start - at
+		}
+		at = max(at, s.end)
 	}
-	return io.MultiReader(io.NewSectionReader(f, 0, pf.start), io.NewSectionReader(f, pf.end, end-pf.end)), pf.start + end - pf.end
+	if end > at {
+		parts = append(parts, io.NewSectionReader(f, at, end-at))
+		n += end - at
+	}
+	return io.MultiReader(parts...), n
 }
 
 // instanceFromDataset builds an Instance from a parsed dataset.

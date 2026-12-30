@@ -343,6 +343,16 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   run over the header bytes only; `internal/dicom/header.go` locates Pixel Data
   and the Extended Offset Table. `formats/dicom/frames.go` indexes and reads the
   frames from the file on demand (wsireader#21).
+- The header walk checks every value length before the parser, which
+  allocates each value at its declared length, sees it (#133; #203 lists
+  headers the two still read differently). The parser
+  never sees the Extended Offset Table, which the walk reads itself, or a
+  top-level element whose VR it reads with another header layout than PS3.5
+  Table 7.1-1: the walk asks the linked parser how it reads each VR
+  (`internal/dicom/parserlayout.go`). Such an element inside a sequence or in
+  the file meta group can't be cut, so the instance is refused. Parser
+  versions up to `v1.1.0-wsilabs.2` read OV, SV and UV with a 2-byte length
+  and lost sync after an Extended Offset Table (#202).
 - Design spec: `docs/superpowers/specs/2026-06-02-dicom-reader-design.md`
 - Plan: `docs/superpowers/plans/2026-06-02-dicom-reader.md`
 - Work branch: `feat/dicom-reader`

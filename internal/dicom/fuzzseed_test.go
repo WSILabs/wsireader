@@ -21,7 +21,9 @@ import (
 //     a JPEG XL thumbnail, every frame internal/codestream's flat 64×40
 //     test file (#155);
 //   - jxl-xyb: the jxl series labeled XYB, which Validate warns about
-//     (#189).
+//     (#189);
+//   - jpeg-eot: the jpeg series with an Extended Offset Table and its
+//     lengths, VR OV, which parsers up to v1.1.0-wsilabs.2 misread (#202).
 //
 // All values are invented.
 func TestFuzzSeeds(t *testing.T) {
@@ -83,6 +85,14 @@ func TestFuzzSeeds(t *testing.T) {
 			seedInstance(seedSpec{ts: jxlTS, kind: "THUMBNAIL", sop: "1.7.3", total: [2]int{64, 40}, tile: [2]int{64, 40},
 				photometric: "RGB", frames: jxlFrames(1)}),
 		}},
+		{"jpeg-eot", [3][]byte{
+			seedInstance(seedSpec{ts: jpegTS, kind: "VOLUME", sop: "1.5.1", total: [2]int{64, 64}, tile: [2]int{32, 32},
+				photometric: "YBR_FULL_422", dimOrg: "TILED_FULL", eot: true, frames: jpegFrames(4, 32, 32, 0)}),
+			seedInstance(seedSpec{ts: jpegTS, kind: "VOLUME", sop: "1.5.2", total: [2]int{32, 32}, tile: [2]int{32, 32},
+				photometric: "YBR_FULL_422", dimOrg: "TILED_FULL", eot: true, frames: jpegFrames(1, 32, 32, 5)}),
+			seedInstance(seedSpec{ts: jpegTS, kind: "LABEL", sop: "1.5.3", total: [2]int{24, 16}, tile: [2]int{24, 16},
+				photometric: "YBR_FULL_422", frames: jpegFrames(1, 24, 16, 9)}),
+		}},
 		{"jxl-xyb", [3][]byte{
 			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.6.1", total: [2]int{128, 80}, tile: [2]int{64, 40},
 				photometric: "XYB", dimOrg: "TILED_FULL", frames: jxlFrames(4)}),
@@ -107,6 +117,7 @@ type seedSpec struct {
 	photometric string
 	dimOrg      string   // Dimension Organization Type, or none
 	positions   [][2]int // Plane Position (Slide) per frame (column, row), or none
+	eot         bool     // an Extended Offset Table and its lengths (encapsulated only)
 	frames      [][]byte
 }
 
@@ -171,13 +182,28 @@ func seedInstance(s seedSpec) []byte {
 		w.el(0x7FE0, 0x0010, "OB", all)
 		return w.Bytes()
 	}
+	for i, f := range s.frames {
+		if len(f)%2 == 1 {
+			s.frames[i] = append(f, 0)
+		}
+	}
+	if s.eot {
+		// Each frame's item, from the first item after the Basic Offset
+		// Table, and the frame's length (PS3.5 §A.4).
+		var offsets, lengths []byte
+		at := 0
+		for _, f := range s.frames {
+			offsets = binary.LittleEndian.AppendUint64(offsets, uint64(at))
+			lengths = binary.LittleEndian.AppendUint64(lengths, uint64(len(f)))
+			at += 8 + len(f)
+		}
+		w.el(0x7FE0, 0x0001, "OV", offsets)
+		w.el(0x7FE0, 0x0002, "OV", lengths)
+	}
 	w.openSeq(0x7FE0, 0x0010, "OB")
 	w.tag(0xFFFE, 0xE000)
 	w.u32raw(0) // empty Basic Offset Table
 	for _, f := range s.frames {
-		if len(f)%2 == 1 {
-			f = append(f, 0)
-		}
 		w.tag(0xFFFE, 0xE000)
 		w.u32raw(uint32(len(f)))
 		w.Write(f)

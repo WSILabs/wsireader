@@ -57,7 +57,51 @@ is archived.
     the dcmjs series (the committed copy and a local one) and a local copy
     of the wsitools set from before #193 remade it. Four more folders can't
     be listed by either build, because of a separate bug with Extended Offset
-    Tables.
+    Tables (#202).
+
+### Fixed
+
+- **DICOM: explicit-VR instances with an Extended Offset Table list and
+  open** (#202). Released versions failed them in three ways: listing ran
+  out of memory, a series was left out without an error, or a series listed
+  but failed to open ("no VOLUME level in series").
+  - **Cause:** the dataset parser, `github.com/WSILabs/dicom` up to
+    `v1.1.0-wsilabs.2`, read Explicit VR OV, SV and UV with a 2-byte
+    length. PS3.5 Table 7.1-1 gives two reserved bytes and a 4-byte length.
+    Large instances need an Extended Offset Table (7FE0,0001, VR OV) for
+    offsets past 4 GiB. After one, the parser lost sync and declared values
+    of hundreds of megabytes. The header walk reads the standard's layout,
+    so #133's rule, that the parser sees only lengths the walk checked,
+    didn't hold.
+  - **Fix:**
+    - **The parser:** moves to `v1.1.0-wsilabs.3`, which cherry-picks
+      upstream PR 398 (WSILabs/dicom#1).
+    - **The table:** wsireader no longer hands the parser the Extended
+      Offset Table, which the walk reads itself.
+    - **Other VRs:** the walk asks the linked parser how it reads each VR,
+      once per VR. A top-level element the parser would misread is cut from
+      what it sees. One inside a sequence or in the file meta group can't be
+      cut, so the instance is refused. Every version reads "NA", which is no
+      VR, with a 4-byte length.
+  - **Gate:** over the 214 local DICOM folders:
+    - 219 series list, up from 213. None fails to list; 4 folders did.
+    - 3 more series open.
+    - The only new finding: a 3DHISTECH thumbnail's swapped Total Pixel
+      Matrix (#87), in a series that now reads.
+    - No local file has OV, SV or UV inside a sequence.
+  - **Tests:**
+    - synthetic instances whose misread bytes declare 64 MiB: an Extended
+      Offset Table, which failed with the old parser, and "NA" elements at
+      the top level, without Pixel Data, as a Per-Frame Functional Groups
+      Sequence and inside a sequence, which fail on the old code with any
+      parser;
+    - the walk's cuts and the parser's view, checked directly;
+    - the parser's layout for every standard VR;
+    - a `FuzzOpenDICOM` seed with an Extended Offset Table.
+  - **Found on the way (#203, not fixed here):** the independent review found
+    five more headers that the walk and the parser read differently in
+    crafted files, among them delimiter lengths and a 2-byte length of
+    0xFFFF.
 
 ## [0.101.0] — 2026-12-29
 
