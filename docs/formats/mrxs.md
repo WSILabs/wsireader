@@ -48,7 +48,7 @@ what was *measured* on real files, which the reader is built on.
     stored, and the intended view is 90° clockwise from that.
   - **`LabelRotation`:** 180 by convention when there's a label.
     CMU-1, -2, -3 and Mirax2.2-1's labels are stored upside down;
-    Mirax2.2-4's is upright, so a text-orientation detector (openscope-qt
+    Mirax2.2-4's is upright, so a text-orientation detector (OpenScope
     has one) knows better.
   - **Never applied:** pixels and coordinates stay as stored.
 - **`Validate`** reports index entries starting inside a data file's header
@@ -70,7 +70,7 @@ SHA-256, extracted to `sample_files/mrxs/` (local, gitignored):
 | Sample | Version | Notes |
 |---|---|---|
 | CMU-1 | 1.9 | full-resolution scan; the canonical case |
-| CMU-2 | 1.9 | full scan, same canvas as CMU-1 (109,240 × 220,696); openscope-qt's MRXS sample |
+| CMU-2 | 1.9 | full scan, same canvas as CMU-1 (109,240 × 220,696); OpenScope's MRXS sample |
 | CMU-3 | 1.9 | full scan, same canvas as CMU-1 |
 | CMU-1-Saved-1_2 | 1.9 | quick save at 1/2 |
 | CMU-1-Saved-1_16 | 1.9 | quick save at 1/16 |

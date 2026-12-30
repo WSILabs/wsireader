@@ -19,7 +19,7 @@ GCC 16, which released CMake can't ABI-probe for the vcpkg codec build, and its
 runtime DLLs crash winlibs-built C++ codecs when both are on PATH.
 
 Keep the toolchain **off the global PATH**, so MSVC-based builds on the same
-machine (e.g. openscope-qt) are unaffected. `scripts/devenv.sh` expects this
+machine (e.g. OpenScope) are unaffected. `scripts/devenv.sh` expects this
 layout (override the root with `WR_TOOLS`):
 
 ```

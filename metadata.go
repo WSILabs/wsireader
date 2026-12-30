@@ -119,7 +119,7 @@ type Metadata struct {
 	// horizontal and upright, independent of SlideRotation (#37). Advisory;
 	// see Rotation. MIRAX: 180 by convention (4 of the 5 sample labels are
 	// stored upside down; Mirax2.2-4's is upright), so a text-orientation
-	// detector, such as openscope-qt's, knows better for a given slide.
+	// detector, such as OpenScope's, knows better for a given slide.
 	// 0, RotationSourceNone when the slide has no label, and for other
 	// formats.
 	LabelRotation Rotation

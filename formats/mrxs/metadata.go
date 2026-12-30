@@ -69,7 +69,7 @@ func (c *container) metadata() wsireader.Metadata {
 // portrait though it is stored like Mirax2.2-1. Without it (CMU-1, -2, -3,
 // the quick saves, the SlideMaster export), 90 by convention: 3DHISTECH
 // SlideViewer shows CMU-3 as stored, portrait, and the intended view is
-// 90° clockwise from that. openscope-qt applies the same rules, reading
+// 90° clockwise from that. OpenScope applies the same rules, reading
 // the value with QString::toInt, so a non-integer ("180.0") falls back to
 // the convention there and here.
 func (c *container) slideRotation() wsireader.Rotation {
