@@ -333,7 +333,7 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	in.PixelRepresentation = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0103})
 	in.ImagedVolumeWidth = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0001})
 	in.ImagedVolumeHeight = firstFL(ds, tag.Tag{Group: 0x0048, Element: 0x0002})
-	if e, err := ds.FindElementByTagNested(tag.Tag{Group: 0x0028, Element: 0x2000}); err == nil {
+	if e, err := findNested(ds, tag.Tag{Group: 0x0028, Element: 0x2000}); err == nil {
 		if v, ok := e.Value.GetValue().([]byte); ok {
 			in.ICCProfile = v
 		}
@@ -579,10 +579,43 @@ func firstFL(ds dicom.Dataset, t tag.Tag) float64 {
 	return 0
 }
 
+// findNested returns the first element with tag t anywhere in ds, in the
+// order the parser's Dataset.FindElementByTagNested searches: each element,
+// then the items of a sequence, depth first. That method ranges over
+// FlatIterator and returns on a match, which leaves the goroutine feeding
+// the channel blocked for good, holding the whole dataset: every instance
+// listed or opened stayed in memory (#205).
+func findNested(ds dicom.Dataset, t tag.Tag) (*dicom.Element, error) {
+	if e := findDeep(ds.Elements, t); e != nil {
+		return e, nil
+	}
+	return nil, fmt.Errorf("unable to find %v element: %w", t, dicom.ErrorElementNotFound)
+}
+
+// findDeep is findNested over elems.
+func findDeep(elems []*dicom.Element, t tag.Tag) *dicom.Element {
+	for _, e := range elems {
+		if e.Tag == t {
+			return e
+		}
+		if e.Value == nil || e.Value.ValueType() != dicom.Sequences {
+			continue
+		}
+		items, _ := e.Value.GetValue().([]*dicom.SequenceItemValue)
+		for _, item := range items {
+			nested, _ := item.GetValue().([]*dicom.Element)
+			if f := findDeep(nested, t); f != nil {
+				return f
+			}
+		}
+	}
+	return nil
+}
+
 // nestedFloat finds the first DS-valued element with tag t anywhere
 // (including inside sequences) and parses it as a float.
 func nestedFloat(ds dicom.Dataset, t tag.Tag) float64 {
-	e, err := ds.FindElementByTagNested(t)
+	e, err := findNested(ds, t)
 	if err != nil {
 		return 0
 	}
@@ -596,7 +629,7 @@ func nestedFloat(ds dicom.Dataset, t tag.Tag) float64 {
 // nestedPixelSpacing reads PixelSpacing (row\col spacing in mm) from the
 // Shared Functional Groups → Pixel Measures sequence.
 func nestedPixelSpacing(ds dicom.Dataset) (x, y float64, ok bool) {
-	e, err := ds.FindElementByTagNested(tPixelSpacing)
+	e, err := findNested(ds, tPixelSpacing)
 	if err != nil {
 		return 0, 0, false
 	}
@@ -613,7 +646,7 @@ func nestedPixelSpacing(ds dicom.Dataset) (x, y float64, ok bool) {
 // nestedDS returns the first value of a decimal string (DS) element found
 // anywhere in ds, or 0 when it is absent or doesn't parse.
 func nestedDS(ds dicom.Dataset, tg tag.Tag) float64 {
-	e, err := ds.FindElementByTagNested(tg)
+	e, err := findNested(ds, tg)
 	if err != nil {
 		return 0
 	}
