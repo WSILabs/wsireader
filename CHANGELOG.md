@@ -155,6 +155,22 @@ is archived.
     - a `FuzzOpenDICOM` seed with a private UN of undefined length and an
       Icon Image.
 
+- **DICOM: listed and opened instances no longer stay in memory** (#205,
+  found by the survey of the upstream parser's issues). Every DICOM
+  instance wsireader listed or opened kept its whole parsed header alive
+  for the life of the process, ICC profile included: about 13 MB per
+  instance on a GT450 series.
+  - **Cause:** the parser's `Dataset.FindElementByTagNested` ranges over a
+    channel fed by a goroutine and returns on the first match, leaving the
+    goroutine blocked for good. `ParseInstance` called it for the ICC
+    profile, objective power, pixel spacing and spacing between slices.
+  - **Fix:** wsireader searches the dataset itself, in the same depth-first
+    order, with no goroutine.
+  - **Checked:** 20 parses of a synthetic instance left 20 goroutines behind
+    on the old code and none now. On all 1,650 local DICOM files, the new
+    search finds the same element as the parser's for each of the four
+    attributes (6,600 lookups).
+
 ## [0.101.0] — 2026-12-29
 
 ### Added
