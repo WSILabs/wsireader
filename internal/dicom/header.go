@@ -179,7 +179,11 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	switch ts {
 	case "1.2.840.10008.1.2":
 		implicit = true
-	case "1.2.840.10008.1.2.1.99", "1.2.840.10008.1.2.2":
+	// Deflated data sets and Big Endian, which the walk doesn't read. The
+	// JPIP Referenced Deflate syntaxes deflate the data set too, and the
+	// parser inflates them since v1.1.0-wsilabs.4, so the walk would check
+	// bytes the parser never reads as elements.
+	case "1.2.840.10008.1.2.1.99", "1.2.840.10008.1.2.4.95", "1.2.840.10008.1.2.4.205", "1.2.840.10008.1.2.2":
 		return headerLayout{}, fmt.Errorf("%w (transfer syntax %s)", errUnsupportedEncoding, ts)
 	}
 

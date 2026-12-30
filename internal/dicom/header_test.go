@@ -236,6 +236,8 @@ func TestLocatePixelDataErrors(t *testing.T) {
 		{"no Pixel Data", noPD, errNoPixelData},
 		{"deflated", fileMeta("1.2.840.10008.1.2.1.99"), errUnsupportedEncoding},
 		{"big endian", fileMeta("1.2.840.10008.1.2.2"), errUnsupportedEncoding},
+		{"JPIP Referenced Deflate", fileMeta("1.2.840.10008.1.2.4.95"), errUnsupportedEncoding},
+		{"JPIP HTJ2K Referenced Deflate", fileMeta("1.2.840.10008.1.2.4.205"), errUnsupportedEncoding},
 	} {
 		if _, err := LocatePixelData(bytes.NewReader(c.b), int64(len(c.b))); !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
