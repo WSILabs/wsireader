@@ -969,6 +969,57 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       showed Deflate is fine.
     - A test that runs after a known leak needs its own headroom. It
       passed 54 times before a small change tipped it.
+- **v0.102.0 (2026-12-30):** **DICOM: Extended Offset Tables read,
+  the parser bounded and maintained, no header leak** (#202, #203, #205)
+  **+ a JPEG XL label check** (#201, for wsitools#230).
+  - **#202:** released versions couldn't list or open explicit-VR
+    instances with an Extended Offset Table (VR OV). The parser,
+    WSILabs/dicom, read OV/SV/UV with a 2-byte length, lost sync, and
+    allocated gigabytes. A capped gate over every local series found it:
+    listing ran out of memory, series vanished from listings, or opened
+    with "no VOLUME level".
+    - **The fork:** v1.1.0-wsilabs.3 cherry-picks upstream PR 398.
+    - **The walk:** it no longer hands the parser the Extended Offset
+      Table, and asks the linked parser how it reads each VR
+      (`parserAgrees`).
+  - **#203:** three independent reviews found nine more headers that the
+    walk and the parser read differently in crafted files, each 64 MiB to
+    4 GiB. Among them: a transfer syntax read two ways, delimiter lengths,
+    0xFFFF lengths, misplaced item tags, undefined lengths the parser
+    doesn't read as items, and undefined-length UNs. The walk refuses or
+    cuts each, and every Per-Frame sequence is cut.
+  - **#205:** the parser's `FindElementByTagNested` leaked a goroutine
+    holding the parsed dataset, so every listed or opened instance stayed
+    in memory. wsireader searches the dataset itself.
+  - **The fork is the maintained parser now.** Upstream merged one PR in
+    2026. Surveys of its 56 PRs and 93 issues led to:
+    - **.4:** TravvDX/dicom's 12 bounding commits (Marc Akbar, MIT), the
+      leak, Thai and Latin-9 character sets, and truncation as an error.
+    - **.5:** a UN of undefined length read as Implicit VR.
+    - **wsireader:** it refuses the JPIP Referenced Deflate syntaxes (.4
+      inflates them), and reads standard and nested UNs once
+      `parserReadsUN` says the parser agrees.
+    - **Gates:** a before/after sweep over 1,726 local files gave identical
+      datasets.
+    - **NEMA WG-26:** its new Extended Offset Table case (CPTAC-AML, CC BY
+      4.0, offsets past 4 GiB) matches its no-table copy tile for tile.
+  - **#201:** `CheckPhotometricMismatch` warns when a DICOM JPEG XL
+    label contradicts the first frame's coding.
+  - **Lessons:**
+    - Ask a dependency how it behaves rather than assume a version. The
+      probes (`parserAgrees`, `parserReadsUN`, `TestParserImplicitVR`)
+      keep the walk right with any parser version and gate each bump.
+    - A capped gate needs a watcher. Under a Windows job object Go's fatal
+      "out of memory" can leave the process alive at the cap, and the
+      driver waited 1h50m.
+    - Keep reviewing until a round finds nothing new. Each of the three
+      #203 rounds found real gaps, the worst being the transfer syntax
+      read two ways.
+    - Measure before narrowing a search. Skipping private sequences in
+      the nested search changed nothing on 1,711 instances; that's why it
+      was safe.
+    - A session's WSL VM counts against everyone's memory: 11 GB of
+      vmmemWSL stopped a background task here.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

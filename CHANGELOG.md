@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.102.0] — 2026-12-30
+
 ### Added
 
 - **DICOM: `Validate` warns when a JPEG XL instance's Photometric
