@@ -3,13 +3,15 @@ package dicom
 import (
 	"bytes"
 	"encoding/binary"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// The headers the walk and the parser read differently (#203). Each crafted
-// value would make the parser allocate 64 MiB or more: ParseInstance must
-// refuse the file, or cut the element, before the parser sees it.
+// The headers the walk and the parser read differently (#203). Each layout
+// is one the walk accepted and the parser read another way; several made it
+// allocate 64 MiB to 4 GiB. ParseInstance must refuse the file, or cut the
+// element, before the parser sees it.
 
 // mib64 is a little-endian 64 MiB length.
 var mib64 = []byte{0, 0, 0, 4}
@@ -39,14 +41,15 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 			w.Write(make([]byte, 16))
 		})},
 		// In Explicit VR the parser reads a delimiter's length as a VR and
-		// a length: "OB", then 4 bytes from what follows.
+		// a length. "LO" and 16 make it read the Sequence Delimitation Item
+		// and 8 more bytes as a value, and lose sync after; "OB" would take
+		// the next tag as a 4-byte length, 3.7 GB.
 		{"Item Delimitation Item with a length", "delimiter (FFFE,E00D)", explicitWith(func(w *dsWriter) {
 			w.openSeq(0x0040, 0x0560, "SQ")
 			w.item()
 			w.str(0x0040, 0x0551, "LO", "SPEC-1")
 			w.tag(0xFFFE, 0xE00D)
-			w.WriteString("OB\x00\x00")
-			w.Write(mib64)
+			w.WriteString("LO\x10\x00")
 			w.endSeq()
 		})},
 		// The parser takes 0xFFFF for an undefined length. As DA it then
@@ -79,6 +82,59 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 			w.tag(0xFFFE, 0xE000)
 			w.u32raw(uint32(len(inner)))
 			w.Write(inner)
+		})},
+		// Implicit VR: the parser takes the VR from its dictionary, so an
+		// ICC Profile (OB) of undefined length is read as raw items, 8 bytes
+		// at a time, and the value below as an item of 64 MiB.
+		{"Implicit VR undefined length on an OB", "(0028,2000) has undefined length", implicitWith(func(w *dsWriter) {
+			w.openSeq(0x0028, 0x2000, "")
+			w.item()
+			w.el(0x0009, 0x1011, "", []byte{0xFE, 0xFF, 0x00, 0xE0, 0, 0, 0, 4})
+			w.endItem()
+			w.endSeq()
+		})},
+		{"Implicit VR nested Pixel Data of undefined length", "(7FE0,0010) has undefined length", implicitWith(func(w *dsWriter) {
+			w.openSeq(0x0088, 0x0200, "") // Icon Image Sequence
+			w.item()
+			w.openSeq(0x7FE0, 0x0010, "")
+			w.item()
+			w.el(0x0009, 0x1011, "", []byte{0xFE, 0xFF, 0xDD, 0xE0, 0, 0, 0, 0, 0x10, 0x00, 0x10, 0x00, 0, 0, 0, 4})
+			w.endItem()
+			w.endSeq()
+			w.endItem()
+			w.endSeq()
+		})},
+		// The parser reads (7FE0,0010) as Pixel Data whatever its VR.
+		{"nested Pixel Data as an undefined-length SQ", "(7FE0,0010) has undefined length", explicitWith(func(w *dsWriter) {
+			w.openSeq(0x0088, 0x0200, "SQ")
+			w.item()
+			w.openSeq(0x7FE0, 0x0010, "SQ")
+			w.item()
+			w.el(0x0009, 0x1011, "OB", []byte{0xFE, 0xFF, 0x00, 0xE0, 0, 0, 0, 4})
+			w.endItem()
+			w.endSeq()
+			w.endItem()
+			w.endSeq()
+		})},
+		{"UN of undefined length in the file meta group", "file meta group: element (0002,0102) has undefined length", metaWith(t, func(g *dsWriter) {
+			g.openSeq(0x0002, 0x0102, "UN")
+			g.item()
+			g.implicit = true
+			g.el(0x0009, 0x1011, "", []byte("priv"))
+			g.implicit = false
+			g.endItem()
+			g.endSeq()
+		})},
+		// A standard sequence written as UN: cutting it would lose its
+		// contents (here the pixel spacing), so it is refused.
+		{"standard tag as a top-level UN of undefined length", "(5200,9229) is a UN of undefined length", explicitWith(func(w *dsWriter) {
+			w.openSeq(0x5200, 0x9229, "UN")
+			w.item()
+			w.implicit = true
+			w.str(0x0028, 0x0030, "", `0.0005\0.0005`)
+			w.implicit = false
+			w.endItem()
+			w.endSeq()
 		})},
 		{"undefined-length UN inside a sequence", "UN of undefined length", explicitWith(func(w *dsWriter) {
 			w.openSeq(0x0040, 0x0560, "SQ")
@@ -178,4 +234,160 @@ func TestParseInstanceSkipsNestedPixelData(t *testing.T) {
 	if in.NumFrames != 2 || in.SeriesUID != "1.2.3.series" {
 		t.Errorf("instance = %+v", in)
 	}
+}
+
+// metaWith is an Explicit VR TILED_FULL instance whose file meta group also
+// holds the elements extra writes.
+func metaWith(t *testing.T, extra func(g *dsWriter)) []byte {
+	t.Helper()
+	var g dsWriter
+	g.str(0x0002, 0x0001, "OB", "\x00\x01")
+	g.str(0x0002, 0x0002, "UI", WSMStorageUID+"\x00")
+	g.str(0x0002, 0x0003, "UI", "1.2.3.4\x00")
+	g.str(0x0002, 0x0010, "UI", explicitLE+"\x00")
+	extra(&g)
+	var out dsWriter
+	out.Write(make([]byte, 128))
+	out.WriteString("DICM")
+	out.u32(0x0002, 0x0000, uint32(g.Len()))
+	out.Write(g.Bytes())
+	b := eotInstance(t, nil)
+	return append(out.Bytes(), b[len(fileMeta(explicitLE)):]...)
+}
+
+// definedItemSeq writes a defined-length sequence of one defined-length item
+// holding what item writes, as w encodes (Explicit or Implicit VR).
+func definedItemSeq(w *dsWriter, g, e uint16, item func(w *dsWriter)) {
+	in := dsWriter{implicit: w.implicit}
+	item(&in)
+	w.tag(g, e)
+	if w.implicit {
+		w.u32raw(uint32(8 + in.Len()))
+	} else {
+		w.header("SQ", uint32(8+in.Len()))
+	}
+	w.tag(0xFFFE, 0xE000)
+	w.u32raw(uint32(in.Len()))
+	w.Write(in.Bytes())
+}
+
+// Files the #203 refusals must still open: what the parser never sees, and
+// what it reads as the walk does.
+func TestParseInstanceAcceptsAfterRefusals(t *testing.T) {
+	privateUN := func(w *dsWriter) {
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0009, 0x1011, "", []byte("priv"))
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+	}
+	// A UN of undefined length nested in the Per-Frame Functional Groups
+	// Sequence, which is cut from the parser: a private functional group
+	// written by a converter without the private dictionary (PS3.5 §6.2.2).
+	perFrameUN := func(w *dsWriter) {
+		w.openSeq(0x5200, 0x9230, "SQ")
+		for range 2 {
+			w.item()
+			privateUN(w)
+			w.endItem()
+		}
+		w.endSeq()
+	}
+	// An Item Delimitation Item of length 0 ending a defined-length item.
+	delimitedSpecimen := func(w *dsWriter) {
+		definedItemSeq(w, 0x0040, 0x0560, func(in *dsWriter) {
+			in.str(0x0040, 0x0551, map[bool]string{false: "LO", true: ""}[in.implicit], "SPEC-1")
+			in.tag(0xFFFE, 0xE00D)
+			in.u32raw(0)
+		})
+	}
+	implicitWith := func(extra func(w *dsWriter)) []byte {
+		w := dsWriter{}
+		w.Write(fileMeta("1.2.840.10008.1.2"))
+		w.implicit = true
+		w.str(0x0008, 0x0016, "", WSMStorageUID+"\x00")
+		w.str(0x0020, 0x000E, "", "1.2.3.series\x00")
+		extra(&w)
+		w.el(0x7FE0, 0x0010, "", []byte{1, 2, 3, 4})
+		return w.Bytes()
+	}
+	specimen := func(in Instance) bool { return reflect.DeepEqual(in.SpecimenIdentifiers, []string{"SPEC-1"}) }
+	series := func(in Instance) bool { return in.SeriesUID == "1.2.3.series" }
+	for _, c := range []struct {
+		name string
+		b    []byte
+		ok   func(Instance) bool
+	}{
+		{"UN in the Per-Frame Functional Groups", eotInstance(t, perFrameUN), func(in Instance) bool { return in.NumFrames == 2 }},
+		{"UN in the Per-Frame Functional Groups, no Pixel Data", noPixelDataInstance(perFrameUN), series},
+		{"sparse, UN in each frame's functional groups", sparseWithUN(t), func(in Instance) bool {
+			return reflect.DeepEqual(in.FramePositions, []FramePos{{1, 1}, {257, 1}})
+		}},
+		{"zero-length Item Delimitation Item, Explicit VR", eotInstance(t, delimitedSpecimen), specimen},
+		{"zero-length Item Delimitation Item, Implicit VR", implicitWith(delimitedSpecimen), specimen},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in, err, alloc := parseCounted(t, c.b)
+			if err != nil {
+				t.Fatalf("ParseInstance: %v", err)
+			}
+			if alloc > parseAllocLimit {
+				t.Errorf("ParseInstance allocated %d bytes", alloc)
+			}
+			if !c.ok(in) {
+				t.Errorf("instance = %+v", in)
+			}
+		})
+	}
+}
+
+// sparseWithUN is a TILED_SPARSE instance whose Per-Frame Functional Groups
+// items each hold a Plane Position (Slide) and a private UN of undefined
+// length.
+func sparseWithUN(t *testing.T) []byte {
+	t.Helper()
+	w := dsWriter{}
+	w.Write(fileMeta(explicitLE))
+	w.str(0x0008, 0x0008, "CS", `ORIGINAL\PRIMARY\VOLUME\NONE`)
+	w.str(0x0008, 0x0016, "UI", WSMStorageUID+"\x00")
+	w.str(0x0020, 0x000E, "UI", "1.2.3.series\x00")
+	w.str(0x0020, 0x9311, "CS", "TILED_SPARSE")
+	w.u16(0x0028, 0x0002, 3)
+	w.str(0x0028, 0x0004, "CS", "YBR_FULL_422")
+	w.str(0x0028, 0x0008, "IS", "2")
+	w.u16(0x0028, 0x0010, 256)
+	w.u16(0x0028, 0x0011, 256)
+	w.u32(0x0048, 0x0006, 512)
+	w.u32(0x0048, 0x0007, 256)
+	w.openSeq(0x5200, 0x9230, "SQ")
+	for _, col := range []uint32{1, 257} {
+		w.item()
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0009, 0x1011, "", []byte("priv"))
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+		w.openSeq(0x0048, 0x021A, "SQ")
+		w.item()
+		w.el(0x0048, 0x021E, "SL", binary.LittleEndian.AppendUint32(nil, col))
+		w.el(0x0048, 0x021F, "SL", binary.LittleEndian.AppendUint32(nil, 1))
+		w.endItem()
+		w.endSeq()
+		w.endItem()
+	}
+	w.endSeq()
+	w.openSeq(0x7FE0, 0x0010, "OB")
+	w.tag(0xFFFE, 0xE000)
+	w.u32raw(0)
+	for _, f := range [][]byte{{0xFF, 0xD8, 0x01, 0x02}, {0xFF, 0xD8, 0x03, 0x04, 0x05, 0x06}} {
+		w.tag(0xFFFE, 0xE000)
+		w.u32raw(uint32(len(f)))
+		w.Write(f)
+	}
+	w.endSeq()
+	return w.Bytes()
 }

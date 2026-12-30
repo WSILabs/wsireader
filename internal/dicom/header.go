@@ -130,6 +130,11 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err := c.parserReads(el, "in the file meta group"); err != nil {
 			return headerLayout{}, err
 		}
+		if el.length == UndefinedLength {
+			// No meta element is a sequence, and the parser would read a UN's
+			// contents as Explicit VR where the walk reads Implicit (#203).
+			return headerLayout{}, fmt.Errorf("dicom: file meta group: element (%04X,%04X) has undefined length", el.tag>>16, el.tag&0xFFFF)
+		}
 		if n == 0 && el.tag == 0x00020000 && el.vr == "UL" && el.length == 4 {
 			v, err := c.read(4)
 			if err != nil {
@@ -202,22 +207,31 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			}
 		}
 		valueStart := c.off
-		if err := c.skipValue(el, implicit, 0); err != nil {
+		c.inPerFrame = el.tag == 0x52009230
+		err = c.skipValue(el, implicit, 0)
+		c.inPerFrame = false
+		if err != nil {
 			return headerLayout{}, err
 		}
 		span := elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
 		switch {
-		// The VR first: a Per-Frame Functional Groups Sequence in a VR the
-		// parser misreads must be cut too, and perFrame keeps only the last
-		// of several, which the parser would otherwise see.
+		case el.tag == 0x52009230:
+			// Every one is cut, whatever its VR; readFramePositions reads the
+			// last.
+			h.perFrame = span
+			h.cut = append(h.cut, span)
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
 			h.cut = append(h.cut, span)
 		case el.vr == "UN" && el.length == UndefinedLength:
 			// Implicit VR inside (PS3.5 §6.2.2), which the parser reads as
-			// the file's syntax (#203).
+			// the file's syntax (#203). A private element is cut, which loses
+			// nothing wsireader reads; a standard one would lose its
+			// contents (Shared Functional Groups written as UN: no pixel
+			// spacing), so it is refused, as the parser's error did before.
+			if el.tag>>16&1 == 0 {
+				return headerLayout{}, fmt.Errorf("dicom: element (%04X,%04X) is a UN of undefined length, Implicit VR inside, which the dataset parser can't read", el.tag>>16, el.tag&0xFFFF)
+			}
 			h.cut = append(h.cut, span)
-		case el.tag == 0x52009230:
-			h.perFrame = span
 		}
 	}
 	return h, errNoPixelData
@@ -251,6 +265,10 @@ type cursor struct {
 	// end is the end of the defined-length sequence or item the cursor is
 	// in; 0 at the top level, where the file's end bounds values.
 	end int64
+	// inPerFrame is set while the cursor walks a top-level Per-Frame
+	// Functional Groups Sequence, which the parser never sees: what only the
+	// parser would misread is allowed in it (#203).
+	inPerFrame bool
 }
 
 // limit is the first byte past the cursor's container.
@@ -350,10 +368,14 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		c.off += int64(el.length)
 		return nil
 	}
-	// Undefined length: a sequence of items. An explicit-VR UN of undefined
-	// length is encoded Implicit VR inside (PS3.5 §6.2.2).
+	// Undefined length: a sequence of items, which the parser must read as
+	// one too. An explicit-VR UN of undefined length is encoded Implicit VR
+	// inside (PS3.5 §6.2.2).
+	if !parserReadsItems(el.tag, el.vr) {
+		return fmt.Errorf("dicom: element (%04X,%04X) has undefined length, which the dataset parser doesn't read as a sequence of items", el.tag>>16, el.tag&0xFFFF)
+	}
 	if el.vr == "UN" {
-		if depth > 0 {
+		if depth > 0 && !c.inPerFrame {
 			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
 		}
 		implicit = true
@@ -361,6 +383,31 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		return fmt.Errorf("dicom: element (%04X,%04X) VR %s has undefined length", el.tag>>16, el.tag&0xFFFF, el.vr)
 	}
 	return c.skipItems(implicit, depth+1)
+}
+
+// parserReadsItems reports whether the dataset parser reads an element of
+// undefined length as a sequence of items, as the walk does (#203). It asks
+// the parser's own tag.GetVRKind, with the VR read from the file in
+// Explicit VR (vr) or, in Implicit VR (vr ""), the one its readVR takes:
+// the first its dictionary lists, OW for Pixel Data and Overlay Data, UN
+// for a tag it doesn't know. A sequence or a UN is read as items; Pixel Data
+// is read by tag whatever the VR, and anything else as one value of
+// 0xFFFFFFFF bytes (a DA allocated 4 GiB).
+func parserReadsItems(t uint32, vr string) bool {
+	tg := tag.Tag{Group: uint16(t >> 16), Element: uint16(t)}
+	if vr == "" {
+		vr = tag.UnknownVR
+		if info, err := tag.Find(tg); err == nil {
+			switch {
+			case info.Tag == tag.PixelData || info.Tag == tag.OverlayData:
+				vr = "OW"
+			case len(info.VRs) > 0:
+				vr = info.VRs[0]
+			}
+		}
+	}
+	k := tag.GetVRKind(tg, vr)
+	return k == tag.VRSequence || k == tag.VRUnknown
 }
 
 // dictSequence reports whether the parser's dictionary gives tag t the VR
@@ -414,6 +461,12 @@ func (c *cursor) checkItem(it element, implicit bool, depth int) error {
 		el, err := c.header(implicit)
 		if err != nil {
 			return err
+		}
+		if el.tag == 0xFFFEE00D && el.length == 0 {
+			// An Item Delimitation Item belongs only in an undefined-length
+			// item (PS3.5 §7.5.1), but some writers end a defined-length one
+			// with it, and the parser reads its 8 bytes as the walk does.
+			continue
 		}
 		if err := notItemTag(el, at, "inside an item"); err != nil {
 			return err
@@ -511,7 +564,7 @@ func delimiterLength(d element, at int64) error {
 // reads with another header layout than the walk (parserAgrees), where it
 // can't be cut from what the parser sees.
 func (c *cursor) parserReads(el element, where string) error {
-	if el.vr == "" || parserAgrees(el.vr) {
+	if el.vr == "" || c.inPerFrame || parserAgrees(el.vr) {
 		return nil
 	}
 	return fmt.Errorf("dicom: element (%04X,%04X) %s has VR %s, which the linked dataset parser (github.com/WSILabs/dicom) reads with another length than PS3.5 Table 7.1-1 gives", el.tag>>16, el.tag&0xFFFF, where, el.vr)

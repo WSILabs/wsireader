@@ -28,7 +28,7 @@ func readFramePositions(r io.ReaderAt, size int64, h headerLayout) ([]FramePos, 
 	if span.start == 0 {
 		return nil, nil
 	}
-	c := &cursor{r: r, size: size, off: span.valueStart}
+	c := &cursor{r: r, size: size, off: span.valueStart, inPerFrame: true}
 	defined := span.el.length != UndefinedLength
 	var out []FramePos
 	for {

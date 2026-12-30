@@ -220,11 +220,7 @@ func ParseInstance(path string) (inst Instance, err error) {
 	// Groups Sequence: one generic element per nested attribute of every
 	// frame is most of the parse on a large TILED_SPARSE instance, and
 	// readFramePositions reads what is needed from it directly (#27).
-	skip := h.cut
-	if h.perFrame.start != 0 {
-		skip = append([]elementSpan{h.perFrame}, h.cut...)
-	}
-	hdr, n := parserView(f, h.pixelData.Offset, skip)
+	hdr, n := parserView(f, h.pixelData.Offset, h.cut)
 	// SkipPixelData: Pixel Data nested in a sequence (an Icon Image) would
 	// otherwise be decoded at its declared size (#203).
 	ds, err = dicom.Parse(hdr, n, nil, dicom.SkipPixelData(), dicom.AllowMismatchPixelDataLength())
