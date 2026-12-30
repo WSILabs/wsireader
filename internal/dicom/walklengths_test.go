@@ -345,7 +345,9 @@ func TestParseInstanceAcceptsAfterRefusals(t *testing.T) {
 
 // sparseWithUN is a TILED_SPARSE instance whose Per-Frame Functional Groups
 // items each hold a Plane Position (Slide) and a private UN of undefined
-// length.
+// length, and a Pixel Measures functional group holding another: one level
+// deeper, where readFramePositions' walk refuses a nested UN unless it knows
+// it is in the Per-Frame sequence.
 func sparseWithUN(t *testing.T) []byte {
 	t.Helper()
 	w := dsWriter{}
@@ -369,6 +371,17 @@ func sparseWithUN(t *testing.T) []byte {
 		w.implicit = true
 		w.el(0x0009, 0x1011, "", []byte("priv"))
 		w.implicit = false
+		w.endItem()
+		w.endSeq()
+		w.openSeq(0x0028, 0x9110, "SQ") // Pixel Measures Sequence
+		w.item()
+		w.openSeq(0x0009, 0x1012, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0009, 0x1013, "", []byte("priv"))
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
 		w.endItem()
 		w.endSeq()
 		w.openSeq(0x0048, 0x021A, "SQ")
