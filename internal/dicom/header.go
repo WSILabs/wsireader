@@ -173,6 +173,9 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		if err != nil {
 			return headerLayout{}, err
 		}
+		if err := notItemTag(el, start, "at the top level"); err != nil {
+			return headerLayout{}, err
+		}
 		switch el.tag {
 		case 0x7FE00010:
 			pd.Offset = start
@@ -208,6 +211,10 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		// parser misreads must be cut too, and perFrame keeps only the last
 		// of several, which the parser would otherwise see.
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
+			h.cut = append(h.cut, span)
+		case el.vr == "UN" && el.length == UndefinedLength:
+			// Implicit VR inside (PS3.5 §6.2.2), which the parser reads as
+			// the file's syntax (#203).
 			h.cut = append(h.cut, span)
 		case el.tag == 0x52009230:
 			h.perFrame = span
@@ -313,6 +320,11 @@ func (c *cursor) header(implicit bool) (element, error) {
 		return el, nil
 	}
 	el.length = uint32(binary.LittleEndian.Uint16(b[6:]))
+	if el.length == 0xFFFF {
+		// The parser takes it for an undefined length (#203), and no value
+		// has an odd length (PS3.5 §7.1.1).
+		return element{}, fmt.Errorf("dicom: element (%04X,%04X) at %d has a 2-byte length of 0xFFFF", el.tag>>16, el.tag&0xFFFF, c.off)
+	}
 	c.off += 8
 	return el, nil
 }
@@ -341,6 +353,9 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 	// Undefined length: a sequence of items. An explicit-VR UN of undefined
 	// length is encoded Implicit VR inside (PS3.5 §6.2.2).
 	if el.vr == "UN" {
+		if depth > 0 {
+			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
+		}
 		implicit = true
 	} else if !implicit && el.vr != "SQ" {
 		return fmt.Errorf("dicom: element (%04X,%04X) VR %s has undefined length", el.tag>>16, el.tag&0xFFFF, el.vr)
@@ -395,8 +410,12 @@ func (c *cursor) checkItem(it element, implicit bool, depth int) error {
 	c.end = end
 	defer func() { c.end = outer }()
 	for c.off < end {
+		at := c.off
 		el, err := c.header(implicit)
 		if err != nil {
+			return err
+		}
+		if err := notItemTag(el, at, "inside an item"); err != nil {
 			return err
 		}
 		if err := c.parserReads(el, "inside a sequence"); err != nil {
@@ -425,7 +444,7 @@ func (c *cursor) skipItems(implicit bool, depth int) error {
 		}
 		switch it.tag {
 		case 0xFFFEE0DD: // Sequence Delimitation Item
-			return nil
+			return delimiterLength(it, c.off-8)
 		case 0xFFFEE000: // Item
 			if err := c.checkItem(it, implicit, depth); err != nil {
 				return err
@@ -445,11 +464,18 @@ func (c *cursor) skipItemDataset(implicit bool, depth int) error {
 			return err
 		}
 		if binary.LittleEndian.Uint16(b) == 0xFFFE && binary.LittleEndian.Uint16(b[2:]) == 0xE00D {
-			c.off += 8 // Item Delimitation Item: tag + zero length
-			return nil
+			d, err := c.header(true)
+			if err != nil {
+				return err
+			}
+			return delimiterLength(d, c.off-8)
 		}
+		at := c.off
 		el, err := c.header(implicit)
 		if err != nil {
+			return err
+		}
+		if err := notItemTag(el, at, "inside an item"); err != nil {
 			return err
 		}
 		if err := c.parserReads(el, "inside a sequence"); err != nil {
@@ -459,6 +485,26 @@ func (c *cursor) skipItemDataset(implicit bool, depth int) error {
 			return err
 		}
 	}
+}
+
+// notItemTag refuses an item or delimiter tag (FFFE,xxxx) where a data
+// element belongs: the walk would skip its value, and the parser descends
+// into an item or reads a delimiter's header as an element's (#203).
+func notItemTag(el element, at int64, where string) error {
+	if el.tag>>16 != 0xFFFE {
+		return nil
+	}
+	return fmt.Errorf("dicom: item or delimiter tag (FFFE,%04X) at %d %s, where a data element belongs", el.tag&0xFFFF, at, where)
+}
+
+// delimiterLength refuses a Sequence or Item Delimitation Item whose length
+// isn't 0, as PS3.5 §7.5 requires: the parser reads the length as a value's
+// (#203).
+func delimiterLength(d element, at int64) error {
+	if d.length == 0 {
+		return nil
+	}
+	return fmt.Errorf("dicom: delimiter (FFFE,%04X) at %d has length %d, not 0", d.tag&0xFFFF, at, d.length)
 }
 
 // parserReads refuses an element, just read, whose VR the dataset parser
