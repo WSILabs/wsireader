@@ -128,30 +128,6 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 			g.endItem()
 			g.endSeq()
 		})},
-		// A standard sequence written as UN: cutting it would lose its
-		// contents (here the pixel spacing), so it is refused.
-		{"standard tag as a top-level UN of undefined length", "(5200,9229) is a UN of undefined length", explicitWith(func(w *dsWriter) {
-			w.openSeq(0x5200, 0x9229, "UN")
-			w.item()
-			w.implicit = true
-			w.str(0x0028, 0x0030, "", `0.0005\0.0005`)
-			w.implicit = false
-			w.endItem()
-			w.endSeq()
-		})},
-		{"undefined-length UN inside a sequence", "UN of undefined length", explicitWith(func(w *dsWriter) {
-			w.openSeq(0x0040, 0x0560, "SQ")
-			w.item()
-			w.openSeq(0x0009, 0x1010, "UN")
-			w.item()
-			w.implicit = true
-			w.el(0x0009, 0x1011, "", []byte("priv"))
-			w.implicit = false
-			w.endItem()
-			w.endSeq()
-			w.endItem()
-			w.endSeq()
-		})},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err, alloc := parseCounted(t, c.b)
@@ -165,9 +141,9 @@ func TestParseInstanceRefusesMisreadHeaders(t *testing.T) {
 	}
 }
 
-// A top-level UN of undefined length holds Implicit VR (PS3.5 §6.2.2); the
-// parser reads it as the file's syntax, so it is cut from what the parser
-// sees and the rest parses.
+// A private top-level UN of undefined length holds Implicit VR (PS3.5
+// §6.2.2). It is cut from what the parser sees whatever the parser, and the
+// rest parses.
 func TestParseInstanceCutsUndefinedLengthUN(t *testing.T) {
 	sparse, _, _ := sparseInstance(t, true)
 	crafted := eotInstance(t, func(w *dsWriter) {
@@ -568,5 +544,128 @@ func TestParserImplicitVR(t *testing.T) {
 		if got := parserImplicitVR(tg); got != el.RawValueRepresentation {
 			t.Errorf("(%04X,%04X): parserImplicitVR %s, the parser %s", p.g, p.e, got, el.RawValueRepresentation)
 		}
+	}
+}
+
+// The linked parser reads a UN of undefined length as Implicit VR, as PS3.5
+// 6.2.2 says (WSILabs/dicom v1.1.0-wsilabs.5): the gate for moving to a
+// version that does, after which the walk neither cuts nor refuses one.
+func TestParserReadsUN(t *testing.T) {
+	if !parserReadsUN() {
+		t.Error("the linked parser reads a UN of undefined length as the file's syntax")
+	}
+}
+
+// A UN of undefined length nested in a sequence, or a standard sequence
+// written as one at the top level: refused while the parser reads its
+// contents as the file's syntax, read in full once it reads them as Implicit
+// VR.
+func TestParseInstanceUndefinedLengthUN(t *testing.T) {
+	nested := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x0040, 0x0560, "SQ")
+		w.item()
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0009, 0x1011, "", []byte("priv"))
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+		w.str(0x0040, 0x0551, "LO", "SPEC-1")
+		w.endItem()
+		w.endSeq()
+	})
+	// Shared Functional Groups written as UN by a converter with an old
+	// dictionary: its Pixel Spacing must be read, not lost to a cut.
+	standard := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x5200, 0x9229, "UN")
+		w.item()
+		w.implicit = true
+		w.openSeq(0x0028, 0x9110, "")
+		w.item()
+		w.str(0x0028, 0x0030, "", `0.0005\0.0005`)
+		w.endItem()
+		w.endSeq()
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+	})
+	for _, c := range []struct {
+		name, refusal string
+		b             []byte
+		ok            func(Instance) bool
+	}{
+		{"nested in a sequence", "UN of undefined length", nested, func(in Instance) bool {
+			return reflect.DeepEqual(in.SpecimenIdentifiers, []string{"SPEC-1"})
+		}},
+		{"standard sequence as UN", "(5200,9229) is a UN of undefined length", standard, func(in Instance) bool {
+			return in.PixelSpacingX == 0.0005 && in.PixelSpacingY == 0.0005
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in, err, alloc := parseCounted(t, c.b)
+			if alloc > parseAllocLimit {
+				t.Errorf("ParseInstance allocated %d bytes", alloc)
+			}
+			if !parserReadsUN() {
+				if err == nil || !strings.Contains(err.Error(), c.refusal) {
+					t.Errorf("err = %v, want a refusal containing %q", err, c.refusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseInstance: %v", err)
+			}
+			if !c.ok(in) {
+				t.Errorf("instance = %+v", in)
+			}
+		})
+	}
+}
+
+// A standard attribute copied into a private sequence, which comes first in
+// file order, doesn't win over the real one: the nested search skips private
+// subtrees.
+func TestParseInstancePrivateSequenceDoesNotShadow(t *testing.T) {
+	b := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x0009, 0x1010, "SQ")
+		w.item()
+		w.str(0x0028, 0x0030, "DS", `9\9`)
+		w.endItem()
+		w.endSeq()
+		w.openSeq(0x5200, 0x9229, "SQ")
+		w.item()
+		w.openSeq(0x0028, 0x9110, "SQ")
+		w.item()
+		w.str(0x0028, 0x0030, "DS", `0.0005\0.0005`)
+		w.endItem()
+		w.endSeq()
+		w.endItem()
+		w.endSeq()
+	})
+	in, err := ParseInstance(writeTemp(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.PixelSpacingX != 0.0005 || in.PixelSpacingY != 0.0005 {
+		t.Errorf("pixel spacing %v x %v, want the Shared Functional Groups' 0.0005", in.PixelSpacingX, in.PixelSpacingY)
+	}
+}
+
+// A private top-level UN stays cut once the parser reads UNs as Implicit VR:
+// malformed contents in it (an odd-length Rows, read by its dictionary VR)
+// can't fail the open.
+func TestParseInstanceKeepsCuttingPrivateUN(t *testing.T) {
+	b := eotInstance(t, func(w *dsWriter) {
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0028, 0x0010, "", []byte{1, 2, 3})
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+	})
+	if _, err := ParseInstance(writeTemp(t, b)); err != nil {
+		t.Errorf("ParseInstance: %v", err)
 	}
 }

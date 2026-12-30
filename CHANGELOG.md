@@ -201,6 +201,27 @@ is archived.
       4 GiB. All 420,000 tiles of its copy with the table, which is also a
       BigTIFF file, match the copy without one.
 
+- **A UN of undefined length is read, not refused** (WSILabs/dicom
+  v1.1.0-wsilabs.5).
+  - **The parser:** it now reads a UN of undefined length as Implicit VR
+    Little Endian in any transfer syntax (PS3.5 §6.2.2), as the walk does.
+  - **The walk:** it asks the parser once whether it reads UNs that way
+    (`parserReadsUN`). If it does, the walk no longer refuses a standard
+    sequence written as UN or a UN nested in a sequence (#203).
+    - A standard sequence written as UN, such as Shared Functional Groups
+      from a converter with an old dictionary, now opens with its contents,
+      Pixel Spacing included.
+    - A private top-level UN is still cut: it holds nothing wsireader reads.
+  - **Nested search:** it skips private sequences, so a standard attribute
+    copied into one can't win over the real one. No local instance takes a
+    value from one (1,711 measured).
+  - **Also in .5:** a delimiter's nonzero length is ignored, and a 2-byte
+    0xFFFF length is an error; the walk already refused both.
+  - **Checked:**
+    - all 1,726 local DICOM files parse identically to .4;
+    - the DICOM gate over 222 local series is unchanged;
+    - an independent review.
+
 ## [0.101.0] — 2026-12-29
 
 ### Added

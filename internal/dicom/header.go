@@ -77,7 +77,7 @@ type elementSpan struct {
 // (perFrame, #27); every one is cut. The others cut are the Extended Offset
 // Table and its lengths, which the walk reads itself, any element whose VR
 // the parser reads with another header layout (parserAgrees, #202) and a
-// private UN of undefined length (#203).
+// private UN of undefined length (#203), which holds nothing wsireader reads.
 type headerLayout struct {
 	pixelData PixelData
 	perFrame  elementSpan
@@ -133,8 +133,9 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			return headerLayout{}, err
 		}
 		if el.length == UndefinedLength {
-			// No meta element is a sequence, and the parser would read a UN's
-			// contents as Explicit VR where the walk reads Implicit (#203).
+			// No meta element is a sequence, and parsers up to
+			// v1.1.0-wsilabs.4 read a UN's contents as Explicit VR where the
+			// walk reads Implicit (#203).
 			return headerLayout{}, fmt.Errorf("dicom: file meta group: element (%04X,%04X) has undefined length", el.tag>>16, el.tag&0xFFFF)
 		}
 		if n == 0 && el.tag == 0x00020000 && el.vr == "UL" && el.length == 4 {
@@ -241,15 +242,19 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
 			h.cut = append(h.cut, span)
 		case el.vr == "UN" && el.length == UndefinedLength && !emptyUN:
-			// Implicit VR inside (PS3.5 §6.2.2), which the parser reads as
-			// the file's syntax (#203). A private element is cut, which loses
-			// nothing wsireader reads; a standard one would lose its
-			// contents (Shared Functional Groups written as UN: no pixel
-			// spacing), so it is refused, as the parser's error did before.
-			if el.tag>>16&1 == 0 {
+			// Implicit VR inside (PS3.5 §6.2.2). A private one is cut
+			// whatever the parser: it holds nothing wsireader reads, and
+			// malformed private contents can't fail the open. A standard
+			// one (Shared Functional Groups written as UN by an old
+			// dictionary) is read when the parser reads it as Implicit VR
+			// (parserReadsUN), and refused otherwise, since a parser that
+			// reads it as the file's syntax misreads it and cutting it would
+			// lose its contents.
+			if el.tag>>16&1 == 1 {
+				h.cut = append(h.cut, span)
+			} else if !parserReadsUN() {
 				return headerLayout{}, fmt.Errorf("dicom: element (%04X,%04X) is a UN of undefined length, Implicit VR inside, which the dataset parser can't read", el.tag>>16, el.tag&0xFFFF)
 			}
-			h.cut = append(h.cut, span)
 		}
 	}
 	return h, errNoPixelData
@@ -393,7 +398,7 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		return fmt.Errorf("dicom: element (%04X,%04X) has undefined length, which the dataset parser doesn't read as a sequence of items", el.tag>>16, el.tag&0xFFFF)
 	}
 	if el.vr == "UN" {
-		if depth > 0 && !c.inPerFrame && !c.emptyItemsAhead() {
+		if depth > 0 && !c.inPerFrame && !parserReadsUN() && !c.emptyItemsAhead() {
 			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
 		}
 		implicit = true

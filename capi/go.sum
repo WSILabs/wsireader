@@ -1,5 +1,5 @@
-github.com/WSILabs/dicom v1.1.0-wsilabs.4 h1:DSjhwGe2jZC1HBP+FzUKuEisovAyX0xbJeZsCaDAjr8=
-github.com/WSILabs/dicom v1.1.0-wsilabs.4/go.mod h1:xSi6Eyn0p5BUZdFnedNUZgN9dgyQQDzOOddzl3i86aM=
+github.com/WSILabs/dicom v1.1.0-wsilabs.5 h1:N8ScYDju1TbOb0K8TvMYmyBCB0F8qi5BrymW6EjIvNk=
+github.com/WSILabs/dicom v1.1.0-wsilabs.5/go.mod h1:xSi6Eyn0p5BUZdFnedNUZgN9dgyQQDzOOddzl3i86aM=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
 golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f h1:W3F4c+6OLc6H2lb//N1q4WpJkhzJCK5J6kUi1NTVXfM=
