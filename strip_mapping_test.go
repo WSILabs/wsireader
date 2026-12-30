@@ -289,3 +289,46 @@ func TestReducedLevelRegionIsSampledInPlace(t *testing.T) {
 		}
 	}
 }
+
+// A level whose height was rounded otherwise than its width (Leica's
+// fluorescence crop: 4737 × 6338 at level 0, 1184 × 1584 at level 1)
+// maps each axis by its own ratio. A region one row short of the slide
+// scaled to the level's size then spans 1583.75 level rows in 1584
+// output rows: it must be resampled, not copied, by both APIs alike.
+func TestReadRegionScaledCopiesOnlyAtScaleOne(t *testing.T) {
+	_, pyr := openSCNFluorescence(t)
+	pl, err := pyr.Plane(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.Levels[0].Size != (wsireader.Size{W: 4737, H: 6338}) || pl.Levels[1].Size != (wsireader.Size{W: 1184, H: 1584}) {
+		t.Fatalf("fixture changed: level 0 %v, level 1 %v", pl.Levels[0].Size, pl.Levels[1].Size)
+	}
+	region := wsireader.Region{Size: wsireader.Size{W: 4737, H: 6337}}
+	out := wsireader.Size{W: 1184, H: 1584}
+	for _, k := range mappingKernels {
+		strips, level := stripsImage(t, pl, region, out, 128, wsireader.WithStripKernel(k.k), wsireader.WithStripIDCTScale(1))
+		if level != 1 {
+			t.Fatalf("read level %d, want 1", level)
+		}
+		rs, err := pl.ReadRegionScaled(region, out, wsireader.WithResampleKernel(k.k))
+		testutil.SkipIfNoDecode(t, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, desc := samePixels(rs, strips); !ok {
+			t.Errorf("%s: ReadRegionScaled %s from ScaledStrips", k.name, desc)
+		}
+	}
+	whole, err := pl.Levels[1].ReadRegion(wsireader.Region{Size: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := pl.ReadRegionScaled(region, out, wsireader.WithResampleKernel(resample.Bilinear))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := samePixels(rs, whole); ok {
+		t.Error("Bilinear: the level's pixels came back unresampled")
+	}
+}
