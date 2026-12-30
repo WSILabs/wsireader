@@ -204,10 +204,13 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 		}
 		span := elementSpan{start: start, valueStart: valueStart, end: c.off, el: el}
 		switch {
-		case el.tag == 0x52009230:
-			h.perFrame = span
+		// The VR first: a Per-Frame Functional Groups Sequence in a VR the
+		// parser misreads must be cut too, and perFrame keeps only the last
+		// of several, which the parser would otherwise see.
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
 			h.cut = append(h.cut, span)
+		case el.tag == 0x52009230:
+			h.perFrame = span
 		}
 	}
 	return h, errNoPixelData

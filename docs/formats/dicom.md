@@ -344,7 +344,8 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   and the Extended Offset Table. `formats/dicom/frames.go` indexes and reads the
   frames from the file on demand (wsireader#21).
 - The header walk checks every value length before the parser, which
-  allocates each value at its declared length, sees it (#133). The parser
+  allocates each value at its declared length, sees it (#133; #203 lists
+  headers the two still read differently). The parser
   never sees the Extended Offset Table, which the walk reads itself, or a
   top-level element whose VR it reads with another header layout than PS3.5
   Table 7.1-1: the walk asks the linked parser how it reads each VR

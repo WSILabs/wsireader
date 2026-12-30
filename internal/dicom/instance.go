@@ -172,11 +172,12 @@ var (
 //
 // The dataset parser allocates each value at its declared length before
 // reading it, so it only sees bytes the walk has checked: every value length,
-// nested ones included, fits its container, and the parser reads each length
-// as the walk did. The Extended Offset Table, which the walk reads itself,
-// and any top-level element whose VR the parser reads with another header
-// layout are cut from what it sees; such an element inside a sequence is
-// refused (parserAgrees). A file the walk can't follow to the end (a Deflated
+// nested ones included, fits its container, and for every VR the parser reads
+// an element's header as the walk did (#202; #203 lists headers the two
+// still read differently). The Extended Offset Table, which the walk reads
+// itself, and any top-level element whose VR the parser reads with another
+// header layout are cut from what it sees; such an element inside a sequence
+// is refused (parserAgrees). A file the walk can't follow to the end (a Deflated
 // or Big Endian transfer syntax, a length past its container, a malformed
 // sequence) returns the walk's error; such a file was parsed whole before,
 // but no reader could locate its pixels either.
@@ -251,7 +252,7 @@ func parserView(f io.ReaderAt, end int64, skip []elementSpan) (io.Reader, int64)
 			parts = append(parts, io.NewSectionReader(f, at, s.start-at))
 			n += s.start - at
 		}
-		at = s.end
+		at = max(at, s.end)
 	}
 	if end > at {
 		parts = append(parts, io.NewSectionReader(f, at, end-at))

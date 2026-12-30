@@ -1,7 +1,10 @@
 package dicom
 
 import (
+	"bytes"
 	"encoding/binary"
+	"io"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -114,22 +117,134 @@ func naElement(w *dsWriter, g, e uint16) {
 	w.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0})
 }
 
+// noPixelDataInstance is an Explicit VR instance with the elements extra
+// writes and no Pixel Data, which ParseInstance parses whole.
+func noPixelDataInstance(extra func(w *dsWriter)) []byte {
+	w := dsWriter{}
+	w.Write(fileMeta(explicitLE))
+	w.str(0x0008, 0x0016, "UI", WSMStorageUID+"\x00")
+	w.str(0x0020, 0x000E, "UI", "1.2.3.series\x00")
+	extra(&w)
+	return w.Bytes()
+}
+
 // A top-level element whose VR the parser reads with another layout is cut
 // from what it sees, and the elements after it still parse.
 func TestParseInstanceCutsDisagreeingVR(t *testing.T) {
-	b := eotInstance(t, func(w *dsWriter) {
-		naElement(w, 0x0009, 0x1020)
-		w.str(0x0020, 0x0011, "IS", "7")
-	})
-	in, err, alloc := parseCounted(t, b)
+	seriesNumber := func(w *dsWriter) { w.str(0x0020, 0x0011, "IS", "7") }
+	for _, c := range []struct {
+		name string
+		b    []byte
+	}{
+		{"top level", eotInstance(t, func(w *dsWriter) {
+			naElement(w, 0x0009, 0x1020)
+			seriesNumber(w)
+		})},
+		{"no Pixel Data", noPixelDataInstance(func(w *dsWriter) {
+			naElement(w, 0x0009, 0x1020)
+			seriesNumber(w)
+		})},
+		// The Per-Frame Functional Groups Sequence is kept from the parser
+		// only when it is the last one in a file with Pixel Data.
+		{"Per-Frame Functional Groups, no Pixel Data", noPixelDataInstance(func(w *dsWriter) {
+			naElement(w, 0x5200, 0x9230)
+			seriesNumber(w)
+		})},
+		{"two Per-Frame Functional Groups", eotInstance(t, func(w *dsWriter) {
+			seriesNumber(w)
+			naElement(w, 0x5200, 0x9230)
+			w.openSeq(0x5200, 0x9230, "SQ")
+			w.endSeq()
+		})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in, err, alloc := parseCounted(t, c.b)
+			if err != nil {
+				t.Fatalf("ParseInstance: %v", err)
+			}
+			if alloc > parseAllocLimit {
+				t.Errorf("ParseInstance allocated %d bytes", alloc)
+			}
+			if in.SeriesNumber != "7" || in.SeriesUID != "1.2.3.series" {
+				t.Errorf("instance = %+v", in)
+			}
+		})
+	}
+}
+
+// The walk cuts the Extended Offset Table whatever the parser: this holds
+// with a parser that reads OV correctly too, where parsing it would do no
+// harm and the cut can't be seen from ParseInstance.
+func TestWalkHeaderCutsExtendedOffsetTable(t *testing.T) {
+	b := eotInstance(t, nil)
+	h, err := walkHeader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
-		t.Fatalf("ParseInstance: %v", err)
+		t.Fatal(err)
 	}
-	if alloc > parseAllocLimit {
-		t.Errorf("ParseInstance allocated %d bytes", alloc)
+	var tags []uint32
+	for _, s := range h.cut {
+		tags = append(tags, s.el.tag)
 	}
-	if in.SeriesNumber != "7" || in.NumFrames != 2 {
-		t.Errorf("instance = %+v", in)
+	if !reflect.DeepEqual(tags, []uint32{0x7FE00001, 0x7FE00002}) {
+		t.Fatalf("cut %08X, want the Extended Offset Table and its lengths", tags)
+	}
+	r, n := parserView(bytes.NewReader(b), h.pixelData.Offset, h.cut)
+	got, err := io.ReadAll(r)
+	if err != nil || int64(len(got)) != n {
+		t.Fatalf("read %d bytes (%v), view length %d", len(got), err, n)
+	}
+	want := append(append([]byte(nil), b[:h.cut[0].start]...), b[h.cut[1].end:h.pixelData.Offset]...)
+	if !bytes.Equal(got, want) {
+		t.Errorf("the view isn't the header minus the two tables")
+	}
+}
+
+// parserView keeps the bytes before end that no span covers, whatever the
+// spans' order, nesting or overlap.
+func TestParserView(t *testing.T) {
+	src := make([]byte, 100)
+	for i := range src {
+		src[i] = byte(i)
+	}
+	sp := func(a, b int64) elementSpan { return elementSpan{start: a, end: b} }
+	for _, c := range []struct {
+		name string
+		end  int64
+		skip []elementSpan
+	}{
+		{"none", 100, nil},
+		{"one", 100, []elementSpan{sp(10, 20)}},
+		{"adjacent", 100, []elementSpan{sp(10, 20), sp(20, 30)}},
+		{"unsorted", 100, []elementSpan{sp(60, 70), sp(10, 20)}},
+		{"nested", 100, []elementSpan{sp(10, 50), sp(20, 30)}},
+		{"overlapping", 100, []elementSpan{sp(10, 30), sp(20, 40)}},
+		{"at 0", 100, []elementSpan{sp(0, 5)}},
+		{"at the end", 100, []elementSpan{sp(90, 100)}},
+		{"across the end", 50, []elementSpan{sp(40, 60)}},
+		{"past the end", 50, []elementSpan{sp(60, 70)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var want []byte
+			for i := int64(0); i < c.end; i++ {
+				keep := true
+				for _, s := range c.skip {
+					if i >= s.start && i < s.end {
+						keep = false
+					}
+				}
+				if keep {
+					want = append(want, src[i])
+				}
+			}
+			r, n := parserView(bytes.NewReader(src), c.end, c.skip)
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) || n != int64(len(want)) {
+				t.Errorf("got %v (length %d), want %v", got, n, want)
+			}
+		})
 	}
 }
 
@@ -188,10 +303,12 @@ func TestParseInstanceNestedVeryLongVRs(t *testing.T) {
 				w.endItem()
 				w.endSeq()
 			})
-			_, err, alloc := parseCounted(t, b)
+			in, err, alloc := parseCounted(t, b)
 			if parserAgrees(vr) {
 				if err != nil {
 					t.Errorf("ParseInstance: %v", err)
+				} else if !reflect.DeepEqual(in.SpecimenIdentifiers, []string{"SPEC-1"}) {
+					t.Errorf("SpecimenIdentifiers = %q, want the item's element after the %s one", in.SpecimenIdentifiers, vr)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), "inside a sequence has VR "+vr) {
 				t.Errorf("err = %v, want a refusal of VR %s", err, vr)
