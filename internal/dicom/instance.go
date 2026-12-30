@@ -174,12 +174,14 @@ var (
 // reading it, so it only sees bytes the walk has checked: every value length,
 // nested ones included, fits its container, and the parser reads every
 // header as the walk did. The Extended Offset Table, which the walk reads
-// itself, any top-level element whose VR the parser reads with another header
-// layout (parserAgrees, #202) and a top-level UN of undefined length are cut
-// from what it sees; such elements inside a sequence are refused, as are
-// headers the two would read differently: a delimiter with a nonzero length,
-// a 2-byte length of 0xFFFF, an item or delimiter tag where a data element
-// belongs (#203). A file the walk can't follow to the end (a Deflated
+// itself, every Per-Frame Functional Groups Sequence, any top-level element
+// whose VR the parser reads with another header layout (parserAgrees, #202)
+// and a private top-level UN of undefined length are cut from what it sees.
+// The walk refuses such elements where they can't be cut, and headers the
+// two would read differently (#203): a delimiter with a nonzero length, a
+// 2-byte length of 0xFFFF, an item or delimiter tag where a data element
+// belongs, an undefined length the parser wouldn't read as items
+// (parserReadsItems). A file the walk can't follow to the end (a Deflated
 // or Big Endian transfer syntax, a length past its container, a malformed
 // sequence) returns the walk's error; such a file was parsed whole before,
 // but no reader could locate its pixels either.

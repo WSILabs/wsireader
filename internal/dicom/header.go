@@ -71,12 +71,13 @@ type elementSpan struct {
 }
 
 // headerLayout is what walkHeader finds: Pixel Data and the top-level
-// elements ParseInstance keeps away from the dataset parser. The Per-Frame
-// Functional Groups Sequence (5200,9230) is most of the parse on a large
-// sparse instance, and readFramePositions reads it (#27). The cut elements
-// are the Extended Offset Table and its lengths, which the walk reads
-// itself, and any element whose VR the parser reads with another header
-// layout (parserAgrees).
+// elements ParseInstance keeps away from the dataset parser (cut). The
+// Per-Frame Functional Groups Sequence (5200,9230) is most of the parse on a
+// large sparse instance, and readFramePositions reads the last one
+// (perFrame, #27); every one is cut. The others cut are the Extended Offset
+// Table and its lengths, which the walk reads itself, any element whose VR
+// the parser reads with another header layout (parserAgrees, #202) and a
+// private UN of undefined length (#203).
 type headerLayout struct {
 	pixelData PixelData
 	perFrame  elementSpan
