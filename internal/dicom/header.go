@@ -112,6 +112,7 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 	// syntax by reading an element under each, allocating the value's
 	// declared length first (6 KB of input allocated 64 MB).
 	var ts string
+	sawTS := false
 	groupLen, groupStart := int64(-1), int64(0)
 	for n := 0; ; n++ {
 		if c.off >= size {
@@ -144,11 +145,22 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			groupLen, groupStart = int64(binary.LittleEndian.Uint32(v)), c.off+4
 		}
 		if el.tag == 0x00020010 {
+			// The parser takes the first Transfer Syntax UID, trims both
+			// ends and splits on backslashes; the walk must read the same
+			// syntax, or every length it checked is read under another
+			// (#203). A plain UID reads the same either way.
+			if sawTS {
+				return headerLayout{}, errors.New("dicom: file meta group: Transfer Syntax UID (0002,0010) appears twice")
+			}
+			sawTS = true
 			v, err := c.read(int(el.length))
 			if err != nil {
 				return headerLayout{}, err
 			}
 			ts = strings.TrimRight(string(v), "\x00 ")
+			if !plainUID(ts) {
+				return headerLayout{}, fmt.Errorf("dicom: file meta group: Transfer Syntax UID %q isn't a plain UID", ts)
+			}
 		}
 		if err := c.skipValue(el, false, 0); err != nil {
 			return headerLayout{}, err
@@ -208,6 +220,7 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			}
 		}
 		valueStart := c.off
+		emptyUN := el.vr == "UN" && el.length == UndefinedLength && c.emptyItemsAhead()
 		c.inPerFrame = el.tag == 0x52009230
 		err = c.skipValue(el, implicit, 0)
 		c.inPerFrame = false
@@ -223,7 +236,7 @@ func walkHeader(r io.ReaderAt, size int64) (headerLayout, error) {
 			h.cut = append(h.cut, span)
 		case el.tag == 0x7FE00001, el.tag == 0x7FE00002, el.vr != "" && !parserAgrees(el.vr):
 			h.cut = append(h.cut, span)
-		case el.vr == "UN" && el.length == UndefinedLength:
+		case el.vr == "UN" && el.length == UndefinedLength && !emptyUN:
 			// Implicit VR inside (PS3.5 §6.2.2), which the parser reads as
 			// the file's syntax (#203). A private element is cut, which loses
 			// nothing wsireader reads; a standard one would lose its
@@ -376,7 +389,7 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 		return fmt.Errorf("dicom: element (%04X,%04X) has undefined length, which the dataset parser doesn't read as a sequence of items", el.tag>>16, el.tag&0xFFFF)
 	}
 	if el.vr == "UN" {
-		if depth > 0 && !c.inPerFrame {
+		if depth > 0 && !c.inPerFrame && !c.emptyItemsAhead() {
 			return fmt.Errorf("dicom: element (%04X,%04X) inside a sequence is a UN of undefined length, which the dataset parser reads as Explicit VR where PS3.5 §6.2.2 gives Implicit", el.tag>>16, el.tag&0xFFFF)
 		}
 		implicit = true
@@ -391,24 +404,80 @@ func (c *cursor) skipValue(el element, implicit bool, depth int) error {
 // the parser's own tag.GetVRKind, with the VR read from the file in
 // Explicit VR (vr) or, in Implicit VR (vr ""), the one its readVR takes:
 // the first its dictionary lists, OW for Pixel Data and Overlay Data, UN
-// for a tag it doesn't know. A sequence or a UN is read as items; Pixel Data
-// is read by tag whatever the VR, and anything else as one value of
-// 0xFFFFFFFF bytes (a DA allocated 4 GiB).
+// for a tag it doesn't know (parserImplicitVR). A sequence or a UN is read
+// as items. Pixel Data is read by tag whatever the VR; OB, OW, OV, SV and UV
+// as raw items 8 bytes at a time, which lose sync on a value that looks like
+// an item header; anything else as one value of 0xFFFFFFFF bytes (a DA
+// allocated 4 GiB).
 func parserReadsItems(t uint32, vr string) bool {
 	tg := tag.Tag{Group: uint16(t >> 16), Element: uint16(t)}
 	if vr == "" {
-		vr = tag.UnknownVR
-		if info, err := tag.Find(tg); err == nil {
-			switch {
-			case info.Tag == tag.PixelData || info.Tag == tag.OverlayData:
-				vr = "OW"
-			case len(info.VRs) > 0:
-				vr = info.VRs[0]
-			}
-		}
+		vr = parserImplicitVR(t)
 	}
 	k := tag.GetVRKind(tg, vr)
 	return k == tag.VRSequence || k == tag.VRUnknown
+}
+
+// parserImplicitVR is the VR the parser's readVR gives an Implicit VR
+// element: the first its dictionary lists, OW for Pixel Data and Overlay
+// Data, UN for a tag it doesn't know. TestParserImplicitVR checks it against
+// the parser.
+func parserImplicitVR(t uint32) string {
+	info, err := tag.Find(tag.Tag{Group: uint16(t >> 16), Element: uint16(t)})
+	switch {
+	case err != nil:
+		return tag.UnknownVR
+	case info.Tag == tag.PixelData || info.Tag == tag.OverlayData:
+		return "OW"
+	case len(info.VRs) > 0:
+		return info.VRs[0]
+	}
+	return tag.UnknownVR
+}
+
+// plainUID reports whether s is a UID of digits and dots only (PS3.5 §9.1).
+func plainUID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if (s[i] < '0' || s[i] > '9') && s[i] != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// emptyItemsAhead reports whether the undefined-length sequence whose value
+// the cursor sits on holds only empty items. The parser reads a UN's
+// contents as Explicit VR where the walk reads Implicit, but item and
+// delimiter headers of length 0 read the same either way, so an empty UN
+// needs neither a cut nor a refusal. The cursor doesn't move.
+func (c *cursor) emptyItemsAhead() bool {
+	off := c.off
+	defer func() { c.off = off }()
+	for {
+		b, err := c.read(8)
+		if err != nil {
+			return false
+		}
+		t := uint32(binary.LittleEndian.Uint16(b))<<16 | uint32(binary.LittleEndian.Uint16(b[2:]))
+		l := binary.LittleEndian.Uint32(b[4:])
+		c.off += 8
+		switch {
+		case t == 0xFFFEE0DD && l == 0:
+			return true
+		case t == 0xFFFEE000 && l == 0:
+		case t == 0xFFFEE000 && l == UndefinedLength:
+			d, err := c.read(8)
+			if err != nil || binary.LittleEndian.Uint16(d) != 0xFFFE || binary.LittleEndian.Uint16(d[2:]) != 0xE00D || binary.LittleEndian.Uint32(d[4:]) != 0 {
+				return false
+			}
+			c.off += 8
+		default:
+			return false
+		}
+	}
 }
 
 // dictSequence reports whether the parser's dictionary gives tag t the VR

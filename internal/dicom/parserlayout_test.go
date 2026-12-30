@@ -144,9 +144,12 @@ func TestParseInstanceCutsDisagreeingVR(t *testing.T) {
 			naElement(w, 0x0009, 0x1020)
 			seriesNumber(w)
 		})},
-		// The Per-Frame Functional Groups Sequence is kept from the parser
-		// only when it is the last one in a file with Pixel Data.
+		// Before #203 only the last Per-Frame Functional Groups Sequence,
+		// in a file with Pixel Data, was kept from the parser.
+		// TILED_FULL: a sparse instance would also have its positions read
+		// from the sequence, which this one can't give.
 		{"Per-Frame Functional Groups, no Pixel Data", noPixelDataInstance(func(w *dsWriter) {
+			w.str(0x0020, 0x9311, "CS", "TILED_FULL")
 			naElement(w, 0x5200, 0x9230)
 			seriesNumber(w)
 		})},

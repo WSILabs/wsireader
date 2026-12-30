@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/WSILabs/dicom"
+	"github.com/WSILabs/dicom/pkg/tag"
 )
 
 // The headers the walk and the parser read differently (#203). Each layout
@@ -403,4 +406,167 @@ func sparseWithUN(t *testing.T) []byte {
 	}
 	w.endSeq()
 	return w.Bytes()
+}
+
+// tsInstance is an Explicit VR TILED_FULL instance whose file meta group
+// holds the Transfer Syntax UID values given, in order, byte for byte.
+func tsInstance(t *testing.T, values ...string) []byte {
+	t.Helper()
+	var g dsWriter
+	g.str(0x0002, 0x0001, "OB", "\x00\x01")
+	g.str(0x0002, 0x0002, "UI", WSMStorageUID+"\x00")
+	g.str(0x0002, 0x0003, "UI", "1.2.3.4\x00")
+	for _, v := range values {
+		g.str(0x0002, 0x0010, "UI", v)
+	}
+	var out dsWriter
+	out.Write(make([]byte, 128))
+	out.WriteString("DICM")
+	out.u32(0x0002, 0x0000, uint32(g.Len()))
+	out.Write(g.Bytes())
+	b := eotInstance(t, nil)
+	return append(out.Bytes(), b[len(fileMeta(explicitLE)):]...)
+}
+
+// The walk reads the transfer syntax the parser reads: the parser takes the
+// first Transfer Syntax UID, trims both ends and splits on backslashes, so a
+// value those change, or a second one, made it read the data set under
+// another syntax than the walk checked.
+func TestParseInstanceRefusesAmbiguousTransferSyntax(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		b          []byte
+	}{
+		{"leading space", "isn't a plain UID", tsInstance(t, " 1.2.840.10008.1.2")},
+		{"leading NUL", "isn't a plain UID", tsInstance(t, "\x001.2.840.10008.1.2")},
+		{"two values", "isn't a plain UID", tsInstance(t, "1.2.840.10008.1.2\\1.2.840.10008.1.2.1")},
+		{"big endian, leading space", "isn't a plain UID", tsInstance(t, " 1.2.840.10008.1.2.2")},
+		{"twice", "appears twice", tsInstance(t, "1.2.840.10008.1.2.1\x00", "1.2.840.10008.1.2\x00")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err, alloc := parseCounted(t, c.b)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want one containing %q", err, c.want)
+			}
+			if alloc > parseAllocLimit {
+				t.Errorf("ParseInstance allocated %d bytes", alloc)
+			}
+		})
+	}
+	// The plain UID, NUL-padded as written, still opens.
+	if _, err := ParseInstance(writeTemp(t, tsInstance(t, explicitLE+"\x00"))); err != nil {
+		t.Errorf("plain UID: %v", err)
+	}
+}
+
+// What the parser reads alike stays open: an empty UN of undefined length
+// (standard or private, top level or nested), a nested VR the parser
+// misreads inside the Per-Frame Functional Groups Sequence, and a sparse
+// instance without Pixel Data, whose positions readFramePositions reads.
+func TestParseInstanceAcceptsReadAlike(t *testing.T) {
+	emptyUN := func(w *dsWriter, g, e uint16, items int) {
+		w.openSeq(g, e, "UN")
+		for range items {
+			w.item()
+			w.endItem()
+		}
+		w.endSeq()
+	}
+	sparseNoPixelData := noPixelDataInstance(func(w *dsWriter) {
+		w.str(0x0020, 0x9311, "CS", "TILED_SPARSE")
+		w.str(0x0028, 0x0008, "IS", "2")
+		w.openSeq(0x5200, 0x9230, "SQ")
+		for _, col := range []uint32{1, 257} {
+			w.item()
+			w.openSeq(0x0048, 0x021A, "SQ")
+			w.item()
+			w.el(0x0048, 0x021E, "SL", binary.LittleEndian.AppendUint32(nil, col))
+			w.el(0x0048, 0x021F, "SL", binary.LittleEndian.AppendUint32(nil, 1))
+			w.endItem()
+			w.endSeq()
+			w.endItem()
+		}
+		w.endSeq()
+	})
+	frames := func(in Instance) bool { return in.NumFrames == 2 }
+	for _, c := range []struct {
+		name string
+		b    []byte
+		ok   func(Instance) bool
+	}{
+		{"empty standard UN, no items", eotInstance(t, func(w *dsWriter) { emptyUN(w, 0x0040, 0x0555, 0) }), frames},
+		{"empty standard UN, an empty item", eotInstance(t, func(w *dsWriter) { emptyUN(w, 0x0040, 0x0555, 1) }), frames},
+		{"empty private UN in a sequence", eotInstance(t, func(w *dsWriter) {
+			w.openSeq(0x0040, 0x0560, "SQ")
+			w.item()
+			emptyUN(w, 0x0009, 0x1010, 1)
+			w.str(0x0040, 0x0551, "LO", "SPEC-1")
+			w.endItem()
+			w.endSeq()
+		}), func(in Instance) bool { return reflect.DeepEqual(in.SpecimenIdentifiers, []string{"SPEC-1"}) }},
+		{"misread VR in the Per-Frame Functional Groups", eotInstance(t, func(w *dsWriter) {
+			w.openSeq(0x5200, 0x9230, "SQ")
+			w.item()
+			naElement(w, 0x0009, 0x1020)
+			w.endItem()
+			w.endSeq()
+		}), frames},
+		{"sparse, no Pixel Data", sparseNoPixelData, func(in Instance) bool {
+			return reflect.DeepEqual(in.FramePositions, []FramePos{{1, 1}, {257, 1}})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in, err, alloc := parseCounted(t, c.b)
+			if err != nil {
+				t.Fatalf("ParseInstance: %v", err)
+			}
+			if alloc > parseAllocLimit {
+				t.Errorf("ParseInstance allocated %d bytes", alloc)
+			}
+			if !c.ok(in) {
+				t.Errorf("instance = %+v", in)
+			}
+		})
+	}
+}
+
+// parserImplicitVR gives the VR the parser itself reads an Implicit VR
+// element with, for each kind of tag the walk asks about.
+func TestParserImplicitVR(t *testing.T) {
+	w := dsWriter{}
+	w.Write(fileMeta("1.2.840.10008.1.2"))
+	w.implicit = true
+	type probe struct {
+		g, e  uint16
+		value []byte
+	}
+	probes := []probe{
+		{0x0008, 0x0000, []byte{0, 0, 0, 0}}, // group length
+		{0x0008, 0x0020, []byte("20250101")}, // DA
+		{0x0009, 0x1010, []byte{1, 2, 3, 4}}, // private
+		{0x0028, 0x2000, []byte{1, 2, 3, 4}}, // ICC Profile, OB
+		{0x0040, 0x0560, nil},                // Specimen Description Sequence, SQ
+		{0x6000, 0x3000, []byte{1, 2}},       // Overlay Data
+		{0x6002, 0x3000, []byte{1, 2}},       // a repeating overlay group
+		{0x7FE0, 0x0010, []byte{1, 2, 3, 4}}, // Pixel Data
+	}
+	for _, p := range probes {
+		w.el(p.g, p.e, "", p.value)
+	}
+	b := w.Bytes()
+	ds, err := dicom.Parse(bytes.NewReader(b), int64(len(b)), nil, dicom.SkipPixelData())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	for _, p := range probes {
+		tg := uint32(p.g)<<16 | uint32(p.e)
+		el, err := ds.FindElementByTag(tag.Tag{Group: p.g, Element: p.e})
+		if err != nil {
+			t.Errorf("(%04X,%04X): %v", p.g, p.e, err)
+			continue
+		}
+		if got := parserImplicitVR(tg); got != el.RawValueRepresentation {
+			t.Errorf("(%04X,%04X): parserImplicitVR %s, the parser %s", p.g, p.e, got, el.RawValueRepresentation)
+		}
+	}
 }

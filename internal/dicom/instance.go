@@ -168,7 +168,7 @@ var (
 // the dataset parser then sees just the bytes before it, so the cost doesn't
 // depend on the size of the pixel data (wsireader#21). Everything an Instance
 // holds precedes Pixel Data in a WSM instance. A file without Pixel Data is
-// parsed whole, and PixelData is left not Located.
+// parsed to its end, with the same cuts, and PixelData is left not Located.
 //
 // The dataset parser allocates each value at its declared length before
 // reading it, so it only sees bytes the walk has checked: every value length,
@@ -216,7 +216,14 @@ func ParseInstance(path string) (inst Instance, err error) {
 		if err != nil {
 			return Instance{}, err
 		}
-		return instanceFromDataset(ds, path, PixelData{}), nil
+		in := instanceFromDataset(ds, path, PixelData{})
+		if in.Sparse() {
+			// The Per-Frame Functional Groups Sequence is cut here too.
+			if in.FramePositions, err = readFramePositions(f, fi.Size(), h); err != nil {
+				return Instance{}, err
+			}
+		}
+		return in, nil
 	}
 	// The dataset parser sees the header minus the Per-Frame Functional
 	// Groups Sequence: one generic element per nested attribute of every
@@ -306,7 +313,8 @@ func instanceFromDataset(ds dicom.Dataset, path string, pd PixelData) Instance {
 	}
 	if in.Sparse() {
 		// Empty when the caller cut the sequence out (ParseInstance reads it
-		// with readFramePositions); filled from a whole-file parse.
+		// with readFramePositions); filled by a parse that keeps it (the
+		// tests' fullParse).
 		in.FramePositions = parseFramePositions(ds)
 	}
 	in.BitsAllocated = firstInt(ds, tag.Tag{Group: 0x0028, Element: 0x0100})
