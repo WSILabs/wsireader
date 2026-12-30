@@ -7,7 +7,7 @@ import (
 )
 
 // VIMSLIDE_SLIDE_ROTATION is the slide's turn when present and an integer:
-// modulo 360, down to a multiple of 90, as openscope-qt reads it
+// modulo 360, down to a multiple of 90, as OpenScope reads it
 // (QString::toInt). Absent or not an integer, 90 by convention (#37).
 func TestSlideRotation(t *testing.T) {
 	file := func(d int) wsireader.Rotation {

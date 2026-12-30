@@ -201,7 +201,7 @@ const maxSeam = 2
 // levels pieces are a few pixels wide (CMU-1 level 9: 340/128 = 2.66 px per
 // camera, cameras 2.42 px apart, overlap 0.23 px); a piece rounded down next
 // to a position rounded up left a 1-px column uncovered, which composited as
-// white seams through the tissue (openscope-qt, CMU-2 low-power view). The
+// white seams through the tissue (OpenScope, CMU-2 low-power view). The
 // extra pixels come from the adjacent pixels of the stored image (the next
 // camera's piece, which images the same edge to within the overlap); a piece
 // at the stored image's edge shifts its crop inward instead. Only pixels no

@@ -221,7 +221,7 @@ func TestLevelsRegister(t *testing.T) {
 // Seam gate: every pair of adjacent scanned cameras touches, on every level.
 // Registration can't see a 1-px seam (it shifts nothing); at deep levels
 // rounding piece sizes and positions separately left columns uncovered,
-// white stripes through the tissue (CMU-1 level 9; openscope-qt CMU-2).
+// white stripes through the tissue (CMU-1 level 9; OpenScope CMU-2).
 // Uncovered pixels next to an unscanned camera are real missing data
 // (OpenSlide shows them too), so the gate is on camera pairs, not pixels.
 func TestNoSeams(t *testing.T) {
