@@ -98,10 +98,36 @@ is archived.
     - the walk's cuts and the parser's view, checked directly;
     - the parser's layout for every standard VR;
     - a `FuzzOpenDICOM` seed with an Extended Offset Table.
-  - **Found on the way (#203, not fixed here):** the independent review found
-    five more headers that the walk and the parser read differently in
-    crafted files, among them delimiter lengths and a 2-byte length of
-    0xFFFF.
+  - **Found on the way:** the independent review found five more headers
+    that the walk and the parser read differently in crafted files (#203,
+    below).
+- **DICOM: crafted headers can no longer make the parser allocate up to
+  4 GiB** (#203, found by the review of #202). In five places the header
+  walk and the dataset parser read a header differently. So the parser
+  read lengths the walk never checked, and a file of a few hundred bytes
+  could allocate 64 MiB to 4 GiB; some ended the process with an
+  unrecoverable "out of memory". Since v0.69.0.
+  - **Refused, all malformed:**
+    - a delimiter whose length isn't 0 (PS3.5 §7.5). The parser reads the
+      length as a value's, or in Explicit VR as a VR and a length;
+    - a 2-byte length of 0xFFFF, which the parser takes for an undefined
+      length. No value has an odd length;
+    - an item or delimiter tag where a data element belongs. The walk
+      skipped its value, and the parser descends into it.
+  - **Cut or refused:** a UN of undefined length holds Implicit VR (PS3.5
+    §6.2.2), which the parser reads as the file's syntax. At the top level
+    it is cut from what the parser sees, so such files now parse; inside a
+    sequence it is refused.
+  - **Skipped:** Pixel Data nested in a sequence, such as an Icon Image, was
+    decoded at its declared size. It is now skipped.
+  - **Gate:** every local DICOM folder lists and opens as before: 214
+    folders, 219 series, identical findings.
+  - **Tests:**
+    - each case's layout, all failing on the old code. Two of them allocated
+      4.3 GB and 67 MB there;
+    - six mutations, one per check, all caught;
+    - a `FuzzOpenDICOM` seed with a private UN of undefined length and an
+      Icon Image.
 
 ## [0.101.0] — 2026-12-29
 
