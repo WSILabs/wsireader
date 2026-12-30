@@ -90,10 +90,18 @@ is archived.
       Matrix (#87), in a series that now reads.
     - No local file has OV, SV or UV inside a sequence.
   - **Tests:**
-    - synthetic instances whose misread bytes declare 64 MiB, which fail on
-      the old code;
+    - synthetic instances whose misread bytes declare 64 MiB: an Extended
+      Offset Table, which failed with the old parser, and "NA" elements at
+      the top level, without Pixel Data, as a Per-Frame Functional Groups
+      Sequence and inside a sequence, which fail on the old code with any
+      parser;
+    - the walk's cuts and the parser's view, checked directly;
     - the parser's layout for every standard VR;
     - a `FuzzOpenDICOM` seed with an Extended Offset Table.
+  - **Found on the way (#203, not fixed here):** the independent review found
+    five more headers that the walk and the parser read differently in
+    crafted files, among them delimiter lengths and a 2-byte length of
+    0xFFFF.
 
 ## [0.101.0] — 2026-12-29
 
