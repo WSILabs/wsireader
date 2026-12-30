@@ -23,11 +23,10 @@ import (
 // the output size is fixed by out, and the codec-domain scale is chosen
 // automatically from the residual downsample (the strip fast path below).
 //
-// Out-of-bounds: the L0 rectangle is auto-clipped against the slide
-// dimensions before level selection. Out-of-bounds output pixels read as
+// Out-of-bounds: the parts of the L0 rectangle outside the slide read as
 // the plane's background (white on an RGB plane, 0 on a single-sample
-// plane). Returns ErrRegionEmpty if the L0 rectangle has no in-bounds
-// pixels.
+// plane), and only output pixels that read the slide are resampled.
+// Returns ErrRegionEmpty if the L0 rectangle has no in-bounds pixels.
 func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
 	l0x, l0y, l0w, l0h := src.Origin.X, src.Origin.Y, src.Size.W, src.Size.H
 	outW, outH := out.W, out.H
@@ -45,20 +44,16 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	native := s.planeFormat(image)
 	cfg := newDecodeConfig(opts, native)
 
-	downsampleX := float64(l0w) / float64(outW)
-	downsampleY := float64(l0h) / float64(outH)
-	downsample := downsampleX
-	if downsampleY > downsample {
-		downsample = downsampleY
-	}
-	if downsample < 1.0 {
-		downsample = 1.0 // never upsample below L0
-	}
-
-	level := s.imageBestLevelForDownsample(image, downsample)
-	lvl, err := s.r.Level(image, level)
+	// The source level, by the factors the mapping uses (#211); never
+	// below level 0.
+	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
+	outSize := imagelib.Pt(outW, outH)
+	l0, lvl, err := s.scaledLevel(image, l0Rect, outSize)
 	if err != nil {
 		return nil, err
+	}
+	if l0Rect.Intersect(imagelib.Rect(0, 0, l0.Size.W, l0.Size.H)).Empty() {
+		return nil, ErrRegionEmpty // on either path below
 	}
 
 	// Fast path: route through the codec-scaling strip machinery when it
@@ -70,10 +65,8 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// decoder's RGBA is RGB plus opaque alpha. (RGBA used to fall through: a
 	// 64-px RGBA thumbnail of CMU-2 took ~300 ms vs 11 ms, #53.) Other
 	// cases fall through.
-	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
-	outSize := imagelib.Pt(outW, outH)
 	if decoder.CanConvert(native, cfg.format) &&
-		scaleCapable(lvl.Compression) && autoIDCTScale(lvl, l0Rect, outSize) > 1 {
+		scaleCapable(lvl.Compression) && autoIDCTScale(l0, lvl, l0Rect, outSize) > 1 {
 		sc := newStripConfig([]StripOption{WithStripKernel(cfg.kernel)})
 		it := newStripIterator(s, image, l0Rect, outSize, outH, sc)
 		defer it.Close()
@@ -91,31 +84,61 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// region's mapping (#211), as the strip path above does: the origin
 	// and size are fractional at a reduced level, and truncating them
 	// shifted and stretched the output.
-	lds := lvl.Downsample
-	if lds <= 0 {
-		lds = 1
-	}
-	var l0Size Size
-	if l0, err := s.r.Level(image, 0); err == nil {
-		l0Size = l0.Size
-	}
-	ax, baseX := regionAxis(l0x, l0x+l0w, l0Size.W, lvl.Size.W, 1, outW, lds)
-	ay, baseY := regionAxis(l0y, l0y+l0h, l0Size.H, lvl.Size.H, 1, outH, lds)
-
-	intermediate, err := s.imageReadRegion(image, level, Region{Origin: Point{X: baseX, Y: baseY}, Size: Size{W: ax.SrcLen, H: ay.SrcLen}}, opts...)
-	if err != nil {
-		return nil, err
-	}
-
+	fx, fy := levelFactors(l0, lvl)
+	ax, baseX := regionAxis(l0x, l0x+l0w, l0.Size.W, lvl.Size.W, fx, 1, outW)
+	ay, baseY := regionAxis(l0y, l0y+l0h, l0.Size.H, lvl.Size.H, fy, 1, outH)
 	if ax.Offset == 0 && ay.Offset == 0 && ax.SrcLen == outW && ay.SrcLen == outH && ax.Scale == 1 && ay.Scale == 1 {
-		return intermediate, nil // no resample needed; exact-match
+		// The region is whole level pixels at scale 1: a copy.
+		return s.imageReadRegion(image, lvl.Index, Region{Origin: Point{X: baseX, Y: baseY}, Size: out}, opts...)
 	}
 
-	dstImg := decoder.NewImageFormat(outW, outH, cfg.format)
-	if err := resample.PartInto(intermediate, dstImg, cfg.kernel, resample.Part{X: ax, Y: ay}); err != nil {
+	// Only the output pixels that read the level are resampled: the others
+	// read only background beyond it, and stay background (reaching).
+	k := cfg.kernel
+	x0, x1, err := reaching(ax, k, 0, outW, -baseX, lvl.Size.W-baseX)
+	if err != nil {
 		return nil, fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
 	}
+	y0, y1, err := reaching(ay, k, 0, outH, -baseY, lvl.Size.H-baseY)
+	if err != nil {
+		return nil, fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+	}
+	dstImg := decoder.NewImageFormat(outW, outH, cfg.format)
+	if x0 != 0 || x1 != outW || y0 != 0 || y1 != outH {
+		fillBackground(dstImg, native)
+	}
+	if x0 < x1 && y0 < y1 {
+		live := imagelib.Rect(x0, y0, x1, y1)
+		if err := s.resampleLevelPart(image, lvl.Index, dstImg, k, resample.Part{X: ax, Y: ay}, baseX, baseY, live, opts); err != nil {
+			return nil, err
+		}
+	}
 	return dstImg, nil
+}
+
+// resampleLevelPart resamples the output pixels live of dst from a level:
+// it reads the level pixels they need (Axis.Needs), from the mapping's
+// source index 0 at level pixel (baseX, baseY), and resamples them in
+// place with part's mapping.
+func (s *Slide) resampleLevelPart(image, level int, dst *decoder.Image, k resample.Kernel, part resample.Part, baseX, baseY int, live imagelib.Rectangle, opts []DecodeOption) error {
+	xlo, xhi, err := part.X.Needs(k, live.Min.X, live.Max.X)
+	if err != nil {
+		return err
+	}
+	ylo, yhi, err := part.Y.Needs(k, live.Min.Y, live.Max.Y)
+	if err != nil {
+		return err
+	}
+	src, err := s.imageReadRegion(image, level, Region{Origin: Point{X: baseX + xlo, Y: baseY + ylo}, Size: Size{W: xhi - xlo, H: yhi - ylo}}, opts...)
+	if err != nil {
+		return err
+	}
+	part.SrcX, part.SrcY = xlo, ylo
+	part.DstX, part.DstY = live.Min.X, live.Min.Y
+	if err := resample.PartInto(src, subImage(dst, live.Min.X, live.Min.Y, live.Dx(), live.Dy()), k, part); err != nil {
+		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+	}
+	return nil
 }
 
 // imageReadRegionScaledInto is the logic-bearing scaled-region-into-dst

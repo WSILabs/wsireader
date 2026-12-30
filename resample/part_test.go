@@ -290,3 +290,32 @@ func ExamplePartInto() {
 	// [7 10 13 16]
 	// [31 34 37 40]
 }
+
+// TestPartLanczosPastTheSource: Lanczos outputs centered past the source
+// read as one centered half a pixel past it, not as zero or as lobes alone
+// (on [100 120 140 160], offsets 6 and -6 gave [160 0 0] and [0 0 0]).
+func TestPartLanczosPastTheSource(t *testing.T) {
+	src := decoder.NewImageFormat(4, 1, decoder.Gray8)
+	copy(src.Pix, []byte{100, 120, 140, 160})
+	read := func(off float64, n int) []byte {
+		dst := decoder.NewImageFormat(n, 1, decoder.Gray8)
+		if err := PartInto(src, dst, Lanczos, Part{X: Axis{SrcLen: 4, DstLen: n, Offset: off, Scale: 1}, Y: FullAxis(1, 1)}); err != nil {
+			t.Fatal(err)
+		}
+		return dst.Pix
+	}
+	end, start := read(3.5, 1)[0], read(-0.5, 1)[0]
+	for d, v := range read(6, 3) {
+		if v != end {
+			t.Errorf("offset 6: pixel %d = %d, want %d (centered at 3.5)", d, v, end)
+		}
+	}
+	for d, v := range read(-6, 3) {
+		if v != start {
+			t.Errorf("offset -6: pixel %d = %d, want %d (centered at -0.5)", d, v, start)
+		}
+	}
+	if end < 150 || start > 110 {
+		t.Errorf("edge reads %d and %d, want near 160 and 100", end, start)
+	}
+}

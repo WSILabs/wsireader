@@ -31,13 +31,18 @@ func (a Axis) lanczosRows(d0, d1 int) []weightRow {
 		if a.Offset != 0 {
 			center += a.Offset
 		}
+		// A center more than half a pixel past the source would leave the
+		// window no weight, or one weighted only by the lobes. A whole-image
+		// mapping's centers lie strictly inside, so ImageInto never clamps.
+		if center < -0.5 {
+			center = -0.5
+		} else if c := float64(srcLen) - 0.5; center > c {
+			center = c
+		}
 		i0 := int(math.Floor(center - support))
 		i1 := int(math.Ceil(center + support))
 		if i0 < 0 {
 			i0 = 0
-		}
-		if i0 > srcLen-1 {
-			i0 = srcLen - 1 // only an offset mapping reaches past the end
 		}
 		if i1 >= srcLen {
 			i1 = srcLen - 1

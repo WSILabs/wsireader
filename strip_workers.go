@@ -97,7 +97,8 @@ func (it *StripIterator) tilesForStrip(stripIdx int) []tileKey {
 
 	// The effective-level pixels the strip reads, as Next gathers them
 	// (stripWindow, #211), clipped to the level.
-	clip := it.stripWindow(outY0, outY1).Intersect(image.Rect(0, 0, it.effLevelW, it.effLevelH))
+	win, _ := it.stripWindow(outY0, outY1)
+	clip := win.Intersect(image.Rect(0, 0, it.effLevelW, it.effLevelH))
 	if clip.Empty() {
 		return nil
 	}

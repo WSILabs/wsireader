@@ -26,8 +26,9 @@ func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
 // resamples it to out, sourcing from the best level for the downsample.
 // It is the image ScaledStrips makes of the same rectangle. On a reduced
 // level the rectangle's edges can fall inside level pixels, and it is
-// sampled where they fall: each axis maps by the level's size over level
-// 0's (#211).
+// sampled where they fall (#211): a level whose size is level 0's divided
+// by a whole number n, rounded, maps by exactly n, and any other by its
+// size over level 0's. The level read is chosen by the same factors.
 // WithFormat and WithResampleKernel apply; WithScale is ignored, because
 // the output size is fixed by out and the codec-domain scale is chosen
 // automatically.

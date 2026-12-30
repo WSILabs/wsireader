@@ -187,7 +187,9 @@ func TestCompositeSCNReference(t *testing.T) {
 		{Channel: 1, Color: wsireader.RGB{R: 13, G: 200, B: 77}, Start: 2, End: 169, Min: 0, Max: 255, Visible: true},
 		{Channel: 2, Color: colors[2], Start: 1, End: 131, Min: 0, Max: 255, Visible: true}, // listed twice
 	}
-	src := wsireader.Region{Size: wsireader.Size{W: 4737, H: 6338}}
+	// The area levels 1 and 2 cover: they are level 0 reduced by 4 and 16,
+	// rounded down, so the slide's last column and two rows aren't in them.
+	src := wsireader.Region{Size: wsireader.Size{W: 4736, H: 6336}}
 	for _, tc := range []struct {
 		out  wsireader.Size
 		d    []wsireader.ChannelDisplay

@@ -34,20 +34,35 @@ is archived.
     resample makes, whatever their height. From level 0 without codec
     scaling, that is `resample.ImageInto` of `ReadRegion(region)`, for
     every kernel.
-  - **Reduced levels:** each axis maps by the level's size over level 0's,
-    as `Pyramid.Regions` does, so the whole slide lands exactly on the
-    whole level. A reader's `Downsample` comes from the widths alone.
+  - **Reduced levels** (decided by the user): a level whose size is level
+    0's divided by a whole number n, rounded either way, maps by exactly n.
+    - Its pixels then line up with level 0's. On CMU-1.svs (8228 rows =
+      32914 / 4 rounded down), dividing by 4 registers best against level
+      0, where the size ratio was 0.25 level px off mid-slide. BIF and MRXS
+      place their tiles at exactly 2^i.
+    - Any other level maps by its size over level 0's. A reader's
+      `Downsample` is from the widths alone for most readers.
+    - Scaled reads choose their level by the same factors. By `Downsample`,
+      an exact 4× read skipped a level 4737 / 1184 = 4.0008 wide.
   - **`ReadRegionScaled`** uses the same mapping and gives the image
     `ScaledStrips` gives. Without codec scaling it truncated a region's
-    origin and size on a reduced level, which shifted its output; it now
-    samples where the region's edges fall.
+    origin and size on a reduced level, which put 5,089 samples of one
+    test region up to 89 levels away from where they belong.
   - **Past the slide's edge,** a region's outside reads as background, as
-    in `ReadRegion`. `ScaledStrips` used to stretch the inside over the
-    whole output.
-  - **What changes:** every scaled read except a copy (scale 1, or the
-    whole slide at a level's size) changes slightly. `resample.ImageInto`
-    is unchanged: byte-identical on 2,000 cases of every format, kernel and
-    size pair. An empty source now returns an error instead of panicking.
+    in `ReadRegion`, and only output pixels that read the slide are
+    resampled. `ScaledStrips` used to stretch the inside over the whole
+    output. `ReadRegionScaled` of a rectangle entirely outside the slide
+    returns `ErrRegionEmpty` on every path, as documented; with codec
+    scaling it returned background.
+  - **What changes:** every scaled read except a copy (scale 1, or a
+    level's own area at its size) changes slightly. `resample.ImageInto`
+    is unchanged: byte-identical on 2,000 cases of every format, kernel
+    and size pair, and on 22,964 random cases in the review. An empty
+    source now returns an error instead of panicking.
+  - **Checked:**
+    - new gates on CI fixtures, which fail on v0.102.0;
+    - 12 of 12 mutations caught;
+    - an independent review.
 
 ### Added
 

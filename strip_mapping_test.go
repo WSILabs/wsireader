@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -160,36 +162,50 @@ func TestScaledStripsCodecScaleJoin(t *testing.T) {
 	}
 }
 
-// The whole slide scaled to a level's size is that level's pixels, through
-// both APIs and every kernel: each axis maps by the level's size over level
-// 0's, so the slide's edges land on the level's (#211). Before, strips were
-// stretched by a source pixel.
-func TestWholeSlideOntoLevel(t *testing.T) {
+// wholeFactor is a level's whole-number factor along an axis: n when the
+// level's size is l0/n rounded either way, else 0.
+func wholeFactor(l0, level int) int {
+	n := int(math.Round(float64(l0) / float64(level)))
+	if d := l0 - n*level; n >= 1 && d < n && -d < n {
+		return n
+	}
+	return 0
+}
+
+// The area a reduced level covers (n level-0 pixels per level pixel, for
+// a level made by reducing level 0 by n) scaled to the level's size is
+// that level's pixels, through both APIs and every kernel (#211). Before,
+// strips were stretched by a source pixel.
+func TestLevelAreaOntoLevel(t *testing.T) {
 	s := openFixture(t, "svs", "239551.svs")
 	defer s.Close()
 	pl := s.Default()
 	l0 := pl.Levels[0].Size
-	whole := wsireader.Region{Size: l0}
 	n := 0
 	for i := 1; i < len(pl.Levels); i++ {
 		lv := &pl.Levels[i]
 		if lv.Size.W*lv.Size.H > 4<<20 {
 			continue // keep the test small: the coarse levels show it
 		}
+		nx, ny := wholeFactor(l0.W, lv.Size.W), wholeFactor(l0.H, lv.Size.H)
+		if nx == 0 || ny == 0 {
+			t.Fatalf("level %d (%v of %v) isn't a whole-number reduction", i, lv.Size, l0)
+		}
+		area := wsireader.Region{Size: wsireader.Size{W: nx * lv.Size.W, H: ny * lv.Size.H}}
 		want, err := lv.ReadRegion(wsireader.Region{Size: lv.Size})
 		testutil.SkipIfNoDecode(t, err)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, k := range mappingKernels {
-			got, level := stripsImage(t, pl, whole, lv.Size, 97, wsireader.WithStripKernel(k.k))
+			got, level := stripsImage(t, pl, area, lv.Size, 97, wsireader.WithStripKernel(k.k))
 			if level != i {
-				t.Fatalf("level %d size: ScaledStrips read level %d", i, level)
+				t.Fatalf("level %d area: ScaledStrips read level %d", i, level)
 			}
 			if ok, desc := samePixels(got, want); !ok {
 				t.Errorf("level %d %s: ScaledStrips %s from the level", i, k.name, desc)
 			}
-			rs, err := pl.ReadRegionScaled(whole, lv.Size, wsireader.WithResampleKernel(k.k))
+			rs, err := pl.ReadRegionScaled(area, lv.Size, wsireader.WithResampleKernel(k.k))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -207,9 +223,9 @@ func TestWholeSlideOntoLevel(t *testing.T) {
 // A region whose edges fall inside a reduced level's pixels is sampled
 // where the mapping puts each output pixel: here bilinear, computed
 // independently. Output pixel (x, y) is centered at L0 position
-// origin + (x+0.5)·w/outW, which lands at that times levelW/l0W on the
-// level, less half a pixel. Truncating the region to whole level pixels
-// shifted the output by up to most of a level pixel.
+// origin + (x+0.5)·w/outW, which lands at that over n on a level made by
+// reducing level 0 by n, less half a pixel. Truncating the region to whole
+// level pixels shifted the output by up to most of a level pixel.
 func TestReducedLevelRegionIsSampledInPlace(t *testing.T) {
 	s := openFixture(t, "svs", "239551.svs")
 	defer s.Close()
@@ -218,8 +234,11 @@ func TestReducedLevelRegionIsSampledInPlace(t *testing.T) {
 		t.Skip("one level")
 	}
 	l0, lv := pl.Levels[0].Size, &pl.Levels[1]
-	fx := float64(lv.Size.W) / float64(l0.W)
-	fy := float64(lv.Size.H) / float64(l0.H)
+	nx, ny := wholeFactor(l0.W, lv.Size.W), wholeFactor(l0.H, lv.Size.H)
+	if nx == 0 || ny == 0 {
+		t.Fatalf("level 1 (%v of %v) isn't a whole-number reduction", lv.Size, l0)
+	}
+	fx, fy := 1/float64(nx), 1/float64(ny)
 	region := wsireader.Region{Origin: wsireader.Point{X: 4097, Y: 6003}, Size: wsireader.Size{W: 3001, H: 2002}}
 	out := wsireader.Size{W: int(float64(region.Size.W) * fx), H: int(float64(region.Size.H) * fy)}
 	// The level pixels around the region, to sample from.
@@ -290,11 +309,11 @@ func TestReducedLevelRegionIsSampledInPlace(t *testing.T) {
 	}
 }
 
-// A level whose height was rounded otherwise than its width (Leica's
-// fluorescence crop: 4737 × 6338 at level 0, 1184 × 1584 at level 1)
-// maps each axis by its own ratio. A region one row short of the slide
-// scaled to the level's size then spans 1583.75 level rows in 1584
-// output rows: it must be resampled, not copied, by both APIs alike.
+// Leica's fluorescence crop is 4737 × 6338 at level 0 and 1184 × 1584 at
+// level 1: reduced by 4, rounded down. A region one row short of the slide
+// scaled to the level's size spans 1184.25 × 1584.25 level pixels, cut to
+// the level's 1184 × 1584: as many as the output, but at a scale just off
+// 1, so it must be resampled, not copied, by both APIs alike.
 func TestReadRegionScaledCopiesOnlyAtScaleOne(t *testing.T) {
 	_, pyr := openSCNFluorescence(t)
 	pl, err := pyr.Plane(0, 0)
@@ -330,5 +349,79 @@ func TestReadRegionScaledCopiesOnlyAtScaleOne(t *testing.T) {
 	}
 	if ok, _ := samePixels(rs, whole); ok {
 		t.Error("Bilinear: the level's pixels came back unresampled")
+	}
+}
+
+// An unknown kernel is an error from both APIs, not a white image: the
+// mapping's error used to be taken for an empty region.
+func TestScaledReadsRefuseUnknownKernel(t *testing.T) {
+	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
+	defer s.Close()
+	pl := s.Default()
+	region := wsireader.Region{Origin: wsireader.Point{X: 37, Y: 101}, Size: wsireader.Size{W: 1500, H: 1200}}
+	bad := resample.Kernel(99)
+	for _, out := range []wsireader.Size{{W: 750, H: 600}, {W: 1000, H: 800}} { // codec scale and none
+		it := pl.ScaledStrips(region, out, 64, wsireader.WithStripKernel(bad))
+		_, err := it.Next()
+		it.Close()
+		if err == nil || !strings.Contains(err.Error(), "unknown kernel") {
+			t.Errorf("ScaledStrips %v: err %v, want unknown kernel", out, err)
+		}
+		if _, err := pl.ReadRegionScaled(region, out, wsireader.WithResampleKernel(bad)); err == nil || !strings.Contains(err.Error(), "unknown kernel") {
+			t.Errorf("ReadRegionScaled %v: err %v, want unknown kernel", out, err)
+		}
+	}
+}
+
+// A region mostly outside the slide resamples only the output pixels that
+// read the slide; the rest is background. The pixels are those of one
+// resample of the whole region (TestScaledStripsAreOneResample covers a
+// region partly outside), and the cost is the slide's, not the region's:
+// an 11× region of this one-level slide allocated 52 MB through
+// ReadRegionScaled, against 5 MB before the mapping (#211).
+func TestScaledReadsMostlyOffSlide(t *testing.T) {
+	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
+	defer s.Close()
+	pl := s.Default()
+	l0 := pl.Levels[0].Size
+	region := wsireader.Region{Origin: wsireader.Point{X: -400, Y: -300}, Size: wsireader.Size{W: 3000, H: 3500}}
+	full, err := pl.Levels[0].ReadRegion(region)
+	testutil.SkipIfNoDecode(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := wsireader.Size{W: 300, H: 350}
+	for _, k := range mappingKernels {
+		got, _ := stripsImage(t, pl, region, out, 64, wsireader.WithStripKernel(k.k), wsireader.WithStripIDCTScale(1))
+		if ok, desc := samePixels(got, resample.Image(full, out.W, out.H, k.k)); !ok {
+			t.Errorf("%s: %s from one resample", k.name, desc)
+		}
+	}
+	huge := wsireader.Region{Origin: wsireader.Point{X: -5 * l0.W, Y: -5 * l0.H}, Size: wsireader.Size{W: 11 * l0.W, H: 11 * l0.H}}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	if _, err := pl.ReadRegionScaled(huge, wsireader.Size{W: 100, H: 100}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	mb := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+	t.Logf("an 11x region scaled to 100x100 allocated %.1f MB", mb)
+	if mb > 16 {
+		t.Errorf("an 11x region allocated %.1f MB, want at most 16", mb)
+	}
+	// Entirely outside: ErrRegionEmpty with codec scaling and without, and
+	// strips of background.
+	away := wsireader.Region{Origin: wsireader.Point{X: l0.W + 10, Y: 0}, Size: wsireader.Size{W: 600, H: 600}}
+	for _, o := range []wsireader.Size{{W: 300, H: 300}, {W: 400, H: 400}} {
+		if _, err := pl.ReadRegionScaled(away, o); !errors.Is(err, wsireader.ErrRegionEmpty) {
+			t.Errorf("ReadRegionScaled outside the slide to %v: err %v, want ErrRegionEmpty", o, err)
+		}
+		img, _ := stripsImage(t, pl, away, o, 64)
+		for _, b := range img.Pix {
+			if b != 0xFF {
+				t.Fatalf("ScaledStrips outside the slide to %v: not all background", o)
+			}
+		}
 	}
 }

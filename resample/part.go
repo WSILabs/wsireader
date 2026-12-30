@@ -12,9 +12,11 @@ import (
 // Axis maps one axis of an output image onto its source. Output pixel d,
 // for d in [0, DstLen), covers source coordinates [Offset + d·Scale,
 // Offset + (d+1)·Scale), so its center lies at Offset + (d+0.5)·Scale − 0.5
-// in source pixel indexes. The source has SrcLen pixels. A kernel that
-// reaches past them uses the edge pixels, as ImageInto does at an image's
-// edges.
+// in source pixel indexes. The source has SrcLen pixels. At its edges
+// each kernel does what ImageInto does at an image's: Nearest, Bilinear
+// and Box take the edge pixels, and Lanczos keeps the part of its window
+// on the source, its weights renormalized. An output centered more than
+// half a pixel past the source reads as one centered half a pixel past it.
 //
 // ImageInto maps the whole source onto the whole output (FullAxis). An
 // output made piece by piece, such as in horizontal strips, uses one Axis
@@ -177,7 +179,7 @@ func (a Axis) nearest(d int) int {
 	if a.full() {
 		s = d * a.SrcLen / a.DstLen
 	} else {
-		s = int(math.Floor(a.Offset + float64(d)*a.Scale))
+		s = int(math.Floor(a.Offset + float64(float64(d)*a.Scale))) // rounded product: no platform fuses it (as FMA) with the add
 	}
 	return min(max(s, 0), a.SrcLen-1)
 }
@@ -206,8 +208,10 @@ func (a Axis) box(d int) (s0, s1 int) {
 	if a.full() {
 		return boxSpan(d, a.SrcLen, a.DstLen)
 	}
-	s0 = int(math.Floor(a.Offset + float64(d)*a.Scale))
-	s1 = int(math.Floor(a.Offset + float64(d+1)*a.Scale))
+	// Rounding each product keeps every platform's spans the same: arm64
+	// would otherwise fuse it with the add (FMA).
+	s0 = int(math.Floor(a.Offset + float64(float64(d)*a.Scale)))
+	s1 = int(math.Floor(a.Offset + float64(float64(d+1)*a.Scale)))
 	s0 = min(max(s0, 0), a.SrcLen-1)
 	s1 = min(max(s1, s0+1), a.SrcLen)
 	return s0, s1
