@@ -344,15 +344,22 @@ Measured 2026-12-14 by sorting each level's stored tiles (`TileLocations`) by of
   and the Extended Offset Table. `formats/dicom/frames.go` indexes and reads the
   frames from the file on demand (wsireader#21).
 - The header walk checks every value length before the parser, which
-  allocates each value at its declared length, sees it (#133; #203 lists
-  headers the two still read differently). The parser
-  never sees the Extended Offset Table, which the walk reads itself, or a
-  top-level element whose VR it reads with another header layout than PS3.5
-  Table 7.1-1: the walk asks the linked parser how it reads each VR
-  (`internal/dicom/parserlayout.go`). Such an element inside a sequence or in
-  the file meta group can't be cut, so the instance is refused. Parser
-  versions up to `v1.1.0-wsilabs.2` read OV, SV and UV with a 2-byte length
-  and lost sync after an Extended Offset Table (#202).
+  allocates each value at its declared length, sees it (#133), and the parser
+  must read every header as the walk did.
+  - **Cut from what the parser sees:** the Extended Offset Table, which the
+    walk reads itself; a top-level element whose VR the parser reads with
+    another header layout than PS3.5 Table 7.1-1, found by asking the linked
+    parser how it reads each VR (`internal/dicom/parserlayout.go`, #202); and
+    a top-level UN of undefined length, Implicit VR inside (PS3.5 §6.2.2),
+    which the parser reads as the file's syntax (#203).
+  - **Refused, since they can't be cut:** such elements inside a sequence or
+    in the file meta group, and headers the two would read differently, all
+    malformed: a delimiter with a nonzero length (§7.5), a 2-byte length of
+    0xFFFF (the parser takes it for undefined; no value has an odd length),
+    and an item or delimiter tag where a data element belongs (#203).
+  - **Skipped:** Pixel Data nested in a sequence, such as an Icon Image (#203).
+  - Parser versions up to `v1.1.0-wsilabs.2` read OV, SV and UV with a 2-byte
+    length and lost sync after an Extended Offset Table (#202).
 - Design spec: `docs/superpowers/specs/2026-06-02-dicom-reader-design.md`
 - Plan: `docs/superpowers/plans/2026-06-02-dicom-reader.md`
 - Work branch: `feat/dicom-reader`

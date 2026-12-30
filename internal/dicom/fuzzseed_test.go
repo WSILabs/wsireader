@@ -23,7 +23,11 @@ import (
 //   - jxl-xyb: the jxl series labeled XYB, which Validate warns about
 //     (#189);
 //   - jpeg-eot: the jpeg series with an Extended Offset Table and its
-//     lengths, VR OV, which parsers up to v1.1.0-wsilabs.2 misread (#202).
+//     lengths, VR OV, which parsers up to v1.1.0-wsilabs.2 misread (#202);
+//   - jpeg-un-icon: the jpeg series with a private UN of undefined length,
+//     Implicit VR inside, and an Icon Image Sequence holding native Pixel
+//     Data, two structures the walk and the parser read differently
+//     (#203).
 //
 // All values are invented.
 func TestFuzzSeeds(t *testing.T) {
@@ -93,6 +97,14 @@ func TestFuzzSeeds(t *testing.T) {
 			seedInstance(seedSpec{ts: jpegTS, kind: "LABEL", sop: "1.5.3", total: [2]int{24, 16}, tile: [2]int{24, 16},
 				photometric: "YBR_FULL_422", frames: jpegFrames(1, 24, 16, 9)}),
 		}},
+		{"jpeg-un-icon", [3][]byte{
+			seedInstance(seedSpec{ts: jpegTS, kind: "VOLUME", sop: "1.4.1", total: [2]int{64, 64}, tile: [2]int{32, 32},
+				photometric: "YBR_FULL_422", dimOrg: "TILED_FULL", unIcon: true, frames: jpegFrames(4, 32, 32, 0)}),
+			seedInstance(seedSpec{ts: jpegTS, kind: "VOLUME", sop: "1.4.2", total: [2]int{32, 32}, tile: [2]int{32, 32},
+				photometric: "YBR_FULL_422", dimOrg: "TILED_FULL", unIcon: true, frames: jpegFrames(1, 32, 32, 5)}),
+			seedInstance(seedSpec{ts: jpegTS, kind: "LABEL", sop: "1.4.3", total: [2]int{24, 16}, tile: [2]int{24, 16},
+				photometric: "YBR_FULL_422", frames: jpegFrames(1, 24, 16, 9)}),
+		}},
 		{"jxl-xyb", [3][]byte{
 			seedInstance(seedSpec{ts: jxlTS, kind: "VOLUME", sop: "1.6.1", total: [2]int{128, 80}, tile: [2]int{64, 40},
 				photometric: "XYB", dimOrg: "TILED_FULL", frames: jxlFrames(4)}),
@@ -118,6 +130,7 @@ type seedSpec struct {
 	dimOrg      string   // Dimension Organization Type, or none
 	positions   [][2]int // Plane Position (Slide) per frame (column, row), or none
 	eot         bool     // an Extended Offset Table and its lengths (encapsulated only)
+	unIcon      bool     // a private UN of undefined length and an Icon Image Sequence
 	frames      [][]byte
 }
 
@@ -129,6 +142,17 @@ func seedInstance(s seedSpec) []byte {
 	w.str(0x0008, 0x0016, "UI", WSMStorageUID+"\x00")
 	w.str(0x0008, 0x0018, "UI", s.sop+"\x00")
 	w.str(0x0008, 0x0070, "LO", "Acme")
+	if s.unIcon {
+		// A private UN of undefined length: Implicit VR inside (PS3.5 §6.2.2).
+		w.str(0x0009, 0x0010, "LO", "ACME 1")
+		w.openSeq(0x0009, 0x1010, "UN")
+		w.item()
+		w.implicit = true
+		w.el(0x0009, 0x1011, "", []byte("priv"))
+		w.implicit = false
+		w.endItem()
+		w.endSeq()
+	}
 	w.str(0x0020, 0x000D, "UI", "1.9.100\x00")
 	w.str(0x0020, 0x000E, "UI", "1.9.200\x00")
 	w.str(0x0020, 0x0052, "UI", "1.9.300\x00")
@@ -147,6 +171,26 @@ func seedInstance(s seedSpec) []byte {
 	w.u16(0x0028, 0x0103, 0)
 	w.u32(0x0048, 0x0006, uint32(s.total[0]))
 	w.u32(0x0048, 0x0007, uint32(s.total[1]))
+	if s.unIcon {
+		// Icon Image Sequence: an 8 × 8 MONOCHROME2 icon in native Pixel Data.
+		w.openSeq(0x0088, 0x0200, "SQ")
+		w.item()
+		w.u16(0x0028, 0x0002, 1)
+		w.str(0x0028, 0x0004, "CS", "MONOCHROME2")
+		w.u16(0x0028, 0x0010, 8)
+		w.u16(0x0028, 0x0011, 8)
+		w.u16(0x0028, 0x0100, 8)
+		w.u16(0x0028, 0x0101, 8)
+		w.u16(0x0028, 0x0102, 7)
+		w.u16(0x0028, 0x0103, 0)
+		icon := make([]byte, 64)
+		for i := range icon {
+			icon[i] = byte(i * 4)
+		}
+		w.el(0x7FE0, 0x0010, "OB", icon)
+		w.endItem()
+		w.endSeq()
+	}
 	// Shared Functional Groups → Pixel Measures → Pixel Spacing (mm).
 	w.openSeq(0x5200, 0x9229, "SQ")
 	w.item()
