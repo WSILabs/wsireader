@@ -281,6 +281,23 @@ func TestIndexDiskOversizedEntry(t *testing.T) {
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Errorf("not deleted: %v", err)
 	}
+
+	// Nor is one past the folder's limit, for however large a slide.
+	SetIndexCacheDisk(1 << 10)
+	want.key.size = 1 << 40
+	if err := os.WriteFile(p, make([]byte, 16<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got = diskCache.load(want)
+	runtime.ReadMemStats(&after)
+	if got != nil {
+		t.Fatal("decoded")
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Errorf("an entry past the disk limit: loading allocated %d bytes", n)
+	}
 }
 
 // The disk cache keeps its folder within its limit, deleting the least
