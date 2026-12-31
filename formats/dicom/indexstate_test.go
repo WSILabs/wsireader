@@ -72,6 +72,7 @@ func TestFrameIndexState(t *testing.T) {
 		{"a table and a walk to do", []*frameIndex{table, needed()}, wsireader.IndexNeeded},
 		{"a table and a walk done", []*frameIndex{table, fi}, wsireader.IndexBuilt},
 		{"a walk done and one to do", []*frameIndex{fi, needed()}, wsireader.IndexNeeded},
+		{"a walk to do and one done", []*frameIndex{needed(), fi}, wsireader.IndexNeeded},
 		{"a walk to do and one failed", []*frameIndex{needed(), bad}, wsireader.IndexFailed},
 		{"a failed walk and a table", []*frameIndex{bad, table}, wsireader.IndexFailed},
 	} {
