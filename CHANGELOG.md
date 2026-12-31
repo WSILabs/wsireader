@@ -54,6 +54,21 @@ is archived.
     - Twelve golden hashes are re-recorded: the six Lanczos enlargements
       and their naive-reference twins.
 
+- **A forced `WithStripIDCTScale` gave wrong pixels on codecs that can't
+  scale** (#214).
+  - **The bug:** the option's doc says codecs that can't scale ignore it,
+    but `ScaledStrips` took the forced scale on any level. Its geometry
+    assumed tiles decoded at 1/s, while Deflate, LZW, raw, WebP, JPEG XL,
+    AVIF, PNG and BMP decode them at full size. On XT375 at a quarter of its
+    size, a forced 2 or 4 gave 97,772 of 97,800 samples wrong, with no
+    error.
+  - **The fix:** the forced scale applies only to JPEG, JPEG 2000 and HTJ2K
+    levels; on the others the strips are those of scale 1. A value other
+    than 0, 1, 2, 4 or 8 is now an error on every codec. JPEG already
+    failed one at the first tile decode.
+  - The default (auto) was never affected, and no consumer forces the
+    scale: wsitools, OpenScope, the C API and Python leave it on auto.
+
 ### Changed
 
 - **Scaled reads enlarge at most 64× per axis** (#212). `ReadRegionScaled`,
