@@ -74,7 +74,8 @@ func TestBilinearUpscaleEdges(t *testing.T) {
 // covers, a pixel on its border weighted by the part of it inside (#200),
 // against exact integer arithmetic for every 1-D size pair up to 40, down
 // and up; so the last output ends exactly at the last source pixel (#79).
-// Where the exact mean is a half, the float sums may round either way.
+// Where the exact mean is a half, the float sums may round either way,
+// except at a whole-number ratio, which keeps Box's integer arithmetic.
 func TestBoxAreaExact(t *testing.T) {
 	for n := 1; n <= 40; n++ {
 		for out := 1; out <= 40; out++ {
@@ -95,7 +96,9 @@ func TestBoxAreaExact(t *testing.T) {
 							sum += int(src.Pix[s*bpp+c]) * (min(hi, (s+1)*out) - max(lo, s*out))
 						}
 						want := (2*sum + n) / (2 * n) // sum/n rounded half up
-						tie := (2*sum)%(2*n) == n
+						// A whole-number ratio averages whole pixels in
+						// integers, which round a half up, as Box always has.
+						tie := (2*sum)%(2*n) == n && n%out != 0
 						if got := int(dst.Pix[d*bpp+c]); got != want && !(tie && got == want-1) {
 							t.Fatalf("%v %d → %d: output %d sample %d = %d, want %d (area mean %d/%d)", f, n, out, d, c, got, want, sum, n)
 						}
