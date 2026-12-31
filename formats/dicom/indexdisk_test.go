@@ -364,6 +364,26 @@ func TestIndexDiskLimit(t *testing.T) {
 	if entries, _ := cacheFiles(t, dir); len(entries) != 2 {
 		t.Errorf("lowering the limit left %v", entries)
 	}
+	// A new entry evicts the least recently used.
+	p4, _ := writeInstance(t, src, "d.dcm", cacheFrames)
+	checkFrames(t, openFileIndex(t, p4, cacheInstance), cacheFrames)
+	entries, _ := cacheFiles(t, dir)
+	if len(entries) != 2 {
+		t.Errorf("after a new entry: %v, want 2", entries)
+	}
+	if _, err := os.Stat(entryPath(dir, absPath(t, p4))); err != nil {
+		t.Errorf("the new entry was evicted: %v", err)
+	}
+	// An entry larger than the limit isn't written, and so evicts nothing.
+	big := make([][]byte, 40) // an entry of 64 + 4·40 bytes, over the 2·92 limit
+	for i := range big {
+		big[i] = []byte{9, 9}
+	}
+	p5, _ := writeInstance(t, src, "e.dcm", big)
+	checkFrames(t, openFileIndex(t, p5, cacheInstance), big)
+	if after, _ := cacheFiles(t, dir); strings.Join(after, " ") != strings.Join(entries, " ") {
+		t.Errorf("an entry over the limit changed the folder: %v, then %v", entries, after)
+	}
 	SetIndexCacheDisk(0)
 	if entries, _ := cacheFiles(t, dir); len(entries) != 0 {
 		t.Errorf("a limit of 0 left %v", entries)
@@ -430,6 +450,15 @@ func TestIndexDiskConfig(t *testing.T) {
 	if !strings.HasSuffix(filepath.ToSlash(def), "/wsireader/dicom-index") {
 		t.Errorf("default folder %q", def)
 	}
+}
+
+func absPath(t *testing.T, p string) string {
+	t.Helper()
+	a, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func sameFile(t *testing.T, a, b string) bool {
