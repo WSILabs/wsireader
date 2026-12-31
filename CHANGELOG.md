@@ -15,6 +15,39 @@ is archived.
 
 ## [Unreleased]
 
+### Added
+
+- **DICOM frame indexes outlive the slide** (#220, for OpenScope).
+  - **Why:** a level whose instance has no usable offset table is indexed on
+    its first tile read by walking every frame's item header, which reads
+    the whole file. The index was lost on close, so OpenScope's Gallery,
+    which closes and reopens slides, indexed each one again on every switch.
+  - **Now:** a walked index stays in a process-wide cache after the slide
+    closes. Opening the same file again reads no item headers, and
+    `Level.KnownTileMaxSize` (C: `wr_level_info_get`'s `tile_max_bytes`) is
+    known at open.
+  - **Reuse:** an entry is keyed by the file's absolute path, size and
+    modification time. The SOP Instance UID and transfer syntax must also
+    match, and the item headers of the first, middle and last frames, and
+    the sequence delimiter after the last, are read back before it is used.
+    Otherwise the entry is dropped and the level indexed again. A UID alone
+    isn't the key: files sharing one can differ in their encoding (#15).
+    `Validate` still walks the items itself.
+  - **Memory:** 4 bytes per frame, at most 64 MiB by default, least recently
+    used dropped first.
+  - **Controls (decided: process-wide, on by default):**
+    `dicom.SetIndexCacheMemory` (0 turns the cache off, a negative value
+    restores the default), `dicom.IndexCacheMemory`, `dicom.ClearIndexCache`
+    and `WSIREADER_DICOM_INDEX_CACHE_MEMORY` (bytes). **C API 2.10:**
+    `wr_dicom_index_cache_memory_set`, `wr_dicom_index_cache_memory_get` and
+    `wr_dicom_index_cache_clear`.
+  - **Measured** on a WG-26 Pramana series (9 levels, 116,000 frames at
+    level 0): the first tile of every level took 830 ms from the disk cache,
+    and 0.5 ms in total when the series was opened again. Open time is
+    unchanged, and the indexes take about 0.8 MB.
+  - A disk cache, a query for whether a level is indexed, and a way to stop
+    indexing partway follow in their own changes.
+
 ## [0.104.0] — 2026-12-31
 
 ### Fixed
