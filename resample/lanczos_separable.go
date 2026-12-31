@@ -82,19 +82,6 @@ func (a Axis) lanczosWindow(d int, support float64) (center float64, i0, i1 int)
 	return center, i0, i1
 }
 
-// lanczosWeights counts the weights lanczosRows keeps for outputs [d0,
-// d1), stopping once the count passes limit, and how many of them weigh
-// source pixels outside [lo, hi).
-func (a Axis) lanczosWeights(d0, d1, lo, hi, limit int) (n, outside int) {
-	support := a.lanczosSupport()
-	for d := d0; d < d1 && n <= limit; d++ {
-		_, i0, i1 := a.lanczosWindow(d, support)
-		n += i1 - i0 + 1
-		outside += i1 - i0 + 1 - max(0, min(i1+1, hi)-max(i0, lo))
-	}
-	return n, outside
-}
-
 // lanczosSeparableInto resamples the whole of src into dst: lanczosPart
 // with ImageInto's mapping.
 func lanczosSeparableInto(src, dst *decoder.Image, done func() error) error {

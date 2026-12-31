@@ -155,7 +155,7 @@ func TestNeedsMatchesTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tb, err := a.table(k.k, d0, d1)
+		tb, err := a.table(k.k, d0, d1, k.k == Box && !a.integral())
 		if err != nil {
 			t.Fatal(err)
 		}

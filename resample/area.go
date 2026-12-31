@@ -2,10 +2,11 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
-// boxPart resamples src into dst using area-averaging (box filter).
-// Best-quality fast downsample for integer ratios (2x, 4x, 8x);
-// acceptable for arbitrary ratios. For upscaling, falls through to
-// nearest-neighbor behavior. Axis.box gives each output's source span.
+// boxPart resamples src into dst using area-averaging (box filter) where
+// every output covers whole source pixels (Axis.integral on both axes: a
+// whole-number ratio), in integers; resolve sends any other Box read to
+// the weighted kernels with area weights (Axis.areaRows, #200). Axis.box
+// gives each output's source span.
 //
 // Algorithm ported from wsitools/internal/resample/area.go.
 // The wsitools implementation performs a fixed 2×2 average (half

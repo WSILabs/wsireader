@@ -173,7 +173,7 @@ func WithScale(s int) DecodeOption {
 // Has no effect on ReadRegion (no resampling step).
 //
 //	resample.Lanczos  — best perceptual quality (default)
-//	resample.Box      — fast integer-ratio downsampling, sharp
+//	resample.Box      — the exact area average; fastest at whole-number ratios
 //	resample.Bilinear — fast, decent quality
 //	resample.Nearest  — fastest, ugly under downsampling
 func WithResampleKernel(k resample.Kernel) DecodeOption {

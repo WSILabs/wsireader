@@ -216,30 +216,52 @@ func refBilinear(src *decoder.Image, dw, dh int) []float64 {
 	return out
 }
 
-// refBoxSpan is the source range [s0, s1) that output position d averages:
-// from ⌊d·srcLen/dstLen⌋ to ⌊(d+1)·srcLen/dstLen⌋ exactly (#79), at least
-// one pixel wide and inside the image.
-func refBoxSpan(d, srcLen, dstLen int) (s0, s1 int) {
-	s0, s1 = d*srcLen/dstLen, (d+1)*srcLen/dstLen
-	return s0, min(max(s1, s0+1), srcLen)
+// refAreaTaps is the source pixels output d covers along an axis and their
+// weights: the part of each inside [d·srcLen/dstLen, (d+1)·srcLen/dstLen),
+// over the interval's length (#200).
+func refAreaTaps(d, srcLen, dstLen int) (first int, w []float64) {
+	x0 := float64(d*srcLen) / float64(dstLen)
+	x1 := float64((d+1)*srcLen) / float64(dstLen)
+	first = int(math.Floor(x0))
+	var sum float64
+	for s := first; s < min(int(math.Ceil(x1)), srcLen); s++ {
+		v := math.Min(x1, float64(s+1)) - math.Max(x0, float64(s))
+		w = append(w, v)
+		sum += v
+	}
+	for i := range w {
+		w[i] /= sum
+	}
+	return first, w
 }
 
-// refBox is the mean of the source pixels in each output pixel's box.
+// refBox is each output pixel's area average (#200): a pass along the
+// rows, then one down the columns, as the kernels do.
 func refBox(src *decoder.Image, dw, dh int) []float64 {
 	spp := int(src.Format.Samples)
+	tmp := make([]float64, src.Height*dw*spp)
+	for y := 0; y < src.Height; y++ {
+		for x := 0; x < dw; x++ {
+			first, w := refAreaTaps(x, src.Width, dw)
+			for c := 0; c < spp; c++ {
+				var acc float64
+				for k, wk := range w {
+					acc += wk * float64(get16(src, first+k, y, c))
+				}
+				tmp[(y*dw+x)*spp+c] = acc
+			}
+		}
+	}
 	var out []float64
 	for y := 0; y < dh; y++ {
-		y0, y1 := refBoxSpan(y, src.Height, dh)
+		first, w := refAreaTaps(y, src.Height, dh)
 		for x := 0; x < dw; x++ {
-			x0, x1 := refBoxSpan(x, src.Width, dw)
 			for c := 0; c < spp; c++ {
-				var sum float64
-				for sy := y0; sy < y1; sy++ {
-					for sx := x0; sx < x1; sx++ {
-						sum += float64(get16(src, sx, sy, c))
-					}
+				var acc float64
+				for k, wk := range w {
+					acc += wk * tmp[((first+k)*dw+x)*spp+c]
 				}
-				out = append(out, sum/float64((y1-y0)*(x1-x0)))
+				out = append(out, acc)
 			}
 		}
 	}
@@ -331,7 +353,7 @@ var wideRefs = []struct {
 	{"Nearest", Nearest, refNearest, false},
 	{"Bilinear", Bilinear, refBilinear, true},
 	{"Lanczos", Lanczos, refLanczos, true},
-	{"Box", Box, refBox, false},
+	{"Box", Box, refBox, true},
 }
 
 // Every kernel's 16-bit output equals its reference, sample for sample, for

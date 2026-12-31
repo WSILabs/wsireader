@@ -585,11 +585,13 @@ func wideRegions(t *testing.T, pl *wsireader.Plane) {
 	}
 }
 
-// Lanczos reads so far past the slide that matching a padded source would
+// Weighted reads (Lanczos, and Box by area where a mapping isn't whole
+// pixels, #200) so far past the slide that matching a padded source would
 // add millions of background weights per held row are refused, quickly;
-// the other kernels, linear in the slide's pixels, still read them. A
-// 2^22-pixel square onto 8×8 took 9 s, and a 2^25-row region onto 2220×2
-// would have taken minutes (#211).
+// Nearest and Bilinear, linear in the slide's pixels, still read them. A
+// 2^22-pixel square onto 8×8 took 9 s with Lanczos, and a 2^25-row region
+// onto 2220×2 would have taken minutes (#211). Box's windows are a sixth
+// of Lanczos's, so it still reads the square.
 func TestScaledReadsTooFarPastTheSlide(t *testing.T) {
 	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
 	defer s.Close()
@@ -616,7 +618,7 @@ func TestScaledReadsTooFarPastTheSlide(t *testing.T) {
 			if errors.Is(serr, io.EOF) {
 				serr = nil
 			}
-			if k.k == resample.Lanczos {
+			if k.k == resample.Lanczos || (k.k == resample.Box && c.name == "2^25 rows") {
 				for _, e := range []error{err, serr} {
 					if e == nil || !strings.Contains(e.Error(), "too far past") {
 						t.Errorf("%s %s: err %v, want too far past", c.name, k.name, e)

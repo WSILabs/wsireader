@@ -70,12 +70,12 @@ func TestBilinearUpscaleEdges(t *testing.T) {
 	}
 }
 
-// TestBoxExactSpans (#79): every Box output is the rounded mean of the
-// source pixels in [⌊d·n/out⌋, ⌊(d+1)·n/out⌋), computed exactly, for every
-// source and output length from 1 to 40, in Gray8 and RGB8. In particular
-// the last box always reaches the last source pixel; at 15 → 11 the float
-// edges stopped at 14 and dropped it.
-func TestBoxExactSpans(t *testing.T) {
+// TestBoxAreaExact: each Box output is the mean of the source area it
+// covers, a pixel on its border weighted by the part of it inside (#200),
+// against exact integer arithmetic for every 1-D size pair up to 40, down
+// and up; so the last output ends exactly at the last source pixel (#79).
+// Where the exact mean is a half, the float sums may round either way.
+func TestBoxAreaExact(t *testing.T) {
 	for n := 1; n <= 40; n++ {
 		for out := 1; out <= 40; out++ {
 			for _, f := range []decoder.PixelFormat{decoder.Gray8, decoder.RGB8} {
@@ -86,36 +86,22 @@ func TestBoxExactSpans(t *testing.T) {
 				}
 				bpp := f.BytesPerPixel()
 				for d := 0; d < out; d++ {
-					s0, s1 := d*n/out, (d+1)*n/out
-					if s1 == s0 {
-						s1 = s0 + 1
-					}
-					s1 = min(s1, n)
-					if d == out-1 && s1 != n {
-						t.Fatalf("%d → %d: last box ends at %d, want %d", n, out, s1, n)
-					}
+					// In units of 1/out, output d covers [d·n, (d+1)·n) and
+					// source pixel s covers [s·out, (s+1)·out).
+					lo, hi := d*n, (d+1)*n
 					for c := 0; c < bpp; c++ {
 						sum := 0
-						for s := s0; s < s1; s++ {
-							sum += int(src.Pix[s*bpp+c])
+						for s := lo / out; s*out < hi; s++ {
+							sum += int(src.Pix[s*bpp+c]) * (min(hi, (s+1)*out) - max(lo, s*out))
 						}
-						cnt := s1 - s0
-						if want, got := (sum+cnt/2)/cnt, int(dst.Pix[d*bpp+c]); got != want {
-							t.Fatalf("%v %d → %d: output %d sample %d = %d, want %d (mean of [%d, %d))", f, n, out, d, c, got, want, s0, s1)
+						want := (2*sum + n) / (2 * n) // sum/n rounded half up
+						tie := (2*sum)%(2*n) == n
+						if got := int(dst.Pix[d*bpp+c]); got != want && !(tie && got == want-1) {
+							t.Fatalf("%v %d → %d: output %d sample %d = %d, want %d (area mean %d/%d)", f, n, out, d, c, got, want, sum, n)
 						}
 					}
 				}
 			}
 		}
-	}
-	// The issue's case: 15 → 11, black but the last pixel white.
-	src := decoder.NewImageFormat(15, 1, decoder.RGB8)
-	src.Pix[14*3] = 255
-	dst := decoder.NewImageFormat(11, 1, decoder.RGB8)
-	if err := ImageInto(src, dst, Box); err != nil {
-		t.Fatal(err)
-	}
-	if v := dst.Pix[10*3]; v != 128 {
-		t.Errorf("15 → 11: last output %d, want 128 (mean of pixels 13 and 14)", v)
 	}
 }

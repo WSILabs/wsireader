@@ -103,11 +103,11 @@ func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) erro
 		case Bilinear:
 			return bilinearBG(src, dst, r, done)
 		case Lanczos:
-			if src.Format.Bits == 8 && src.Format.Samples > 1 {
-				return lanczosPartBG(src, dst, r, done) // lanczosPart's RGB8 and RGBA8
-			}
-			return lanczosBG(src, dst, r, done) // lanczosGray's and lanczos16's formats
+			return weightedBG(src, dst, r, done)
 		default: // Box; resolve refused any other kernel
+			if r.x.rows != nil { // by area (#200)
+				return weightedBG(src, dst, r, done)
+			}
 			return boxBG(src, dst, r, done)
 		}
 	}
@@ -125,14 +125,13 @@ func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) erro
 		}
 		return bilinearPart(src, dst, r, done)
 	case Lanczos:
-		switch {
-		case wide:
-			return lanczos16(src, dst, r, done)
-		case gray:
-			return lanczosGray(src, dst, r, done)
-		}
-		return lanczosPart(src, dst, r, done)
+		return weighted(src, dst, r, done)
 	default: // Box; resolve refused any other kernel
+		if r.x.rows != nil {
+			// By area (#200): a weighted resample, which the Lanczos
+			// kernels do for any weights.
+			return weighted(src, dst, r, done)
+		}
 		switch {
 		case wide:
 			return box16(src, dst, r, done)
@@ -141,4 +140,24 @@ func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) erro
 		}
 		return boxPart(src, dst, r, done)
 	}
+}
+
+// weighted resamples with the tables' weight rows (Lanczos, Box by area):
+// the separable kernels for each format.
+func weighted(src, dst *decoder.Image, r resolved, done func() error) error {
+	switch {
+	case src.Format.Bits == 16:
+		return lanczos16(src, dst, r, done)
+	case src.Format == decoder.Gray8:
+		return lanczosGray(src, dst, r, done)
+	}
+	return lanczosPart(src, dst, r, done)
+}
+
+// weightedBG is weighted for a piece that reads past src (background.go).
+func weightedBG(src, dst *decoder.Image, r resolved, done func() error) error {
+	if src.Format.Bits == 8 && src.Format.Samples > 1 {
+		return lanczosPartBG(src, dst, r, done) // lanczosPart's RGB8 and RGBA8
+	}
+	return lanczosBG(src, dst, r, done) // lanczosGray's and lanczos16's formats
 }
