@@ -9,6 +9,7 @@ import "testing"
 // from the start. The frame-index cache is emptied first: a level another
 // test indexed would be known from it (#220).
 func TestTileMaxBytesWaitsForTheIndex(t *testing.T) {
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_DIR", "") // never a developer's real folder
 	if st := testIndexCacheClear(); st != statusOK {
 		t.Fatalf("wr_dicom_index_cache_clear: %d", st)
 	}

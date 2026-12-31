@@ -607,6 +607,27 @@ int main(int argc, char** argv) {
         CHECK(limit == was, "index cache limit %lld after restoring %lld", (long long)limit, (long long)was);
         OK(wr_dicom_index_cache_clear());
         CHECK(wr_dicom_index_cache_memory_get(NULL) == WR_ERR_ARG, "wr_dicom_index_cache_memory_get(NULL)");
+
+        /* The disk cache: off by default (unless the environment names a
+         * folder), and never turned on here, so no folder is written. */
+        size_t n = 99;
+        OK(wr_dicom_index_cache_dir_set(NULL));
+        OK(wr_dicom_index_cache_dir_get(NULL, 0, &n));
+        CHECK(n == 0, "index cache folder of %zu bytes after turning it off", n);
+        rc = wr_dicom_index_cache_default_dir(NULL, 0, &n);
+        if (rc == WR_OK) {
+            char* dflt = (char*)malloc(n + 1);
+            OK(wr_dicom_index_cache_default_dir(dflt, n + 1, &n));
+            CHECK(strstr(dflt, "dicom-index") != NULL, "default index cache folder %s", dflt);
+            printf("default index cache folder: %s\n", dflt);
+            free(dflt);
+        }
+        int64_t disk = -1;
+        OK(wr_dicom_index_cache_disk_set(1 << 20));
+        OK(wr_dicom_index_cache_disk_get(&disk));
+        CHECK(disk == 1 << 20, "disk index cache limit %lld after setting 1 MiB", (long long)disk);
+        OK(wr_dicom_index_cache_disk_set(-1));
+        CHECK(wr_dicom_index_cache_disk_get(NULL) == WR_ERR_ARG, "wr_dicom_index_cache_disk_get(NULL)");
     }
 
     /* DICOM series. */

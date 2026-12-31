@@ -106,6 +106,46 @@ func testIndexCacheGetNull() int { return int(wr_dicom_index_cache_memory_get(ni
 
 func testIndexCacheClear() int { return int(wr_dicom_index_cache_clear()) }
 
+// testIndexCacheDirSet passes dir to wr_dicom_index_cache_dir_set, or NULL
+// when null.
+func testIndexCacheDirSet(dir string, null bool) int {
+	if null {
+		return int(wr_dicom_index_cache_dir_set(nil))
+	}
+	c := C.CString(dir)
+	defer C.free(unsafe.Pointer(c))
+	return int(wr_dicom_index_cache_dir_set(c))
+}
+
+// testIndexCacheString reads wr_dicom_index_cache_dir_get, or
+// wr_dicom_index_cache_default_dir when dflt, with a size query first.
+func testIndexCacheString(dflt bool) (string, int) {
+	call := func(dst *C.char, capacity C.size_t, n *C.size_t) C.int {
+		if dflt {
+			return wr_dicom_index_cache_default_dir(dst, capacity, n)
+		}
+		return wr_dicom_index_cache_dir_get(dst, capacity, n)
+	}
+	var n C.size_t
+	if st := call(nil, 0, &n); st != statusOK {
+		return "", int(st)
+	}
+	buf := (*C.char)(C.malloc(n + 1))
+	defer C.free(unsafe.Pointer(buf))
+	st := call(buf, n+1, &n)
+	return C.GoStringN(buf, C.int(n)), int(st)
+}
+
+func testIndexCacheDiskSet(bytes int64) int {
+	return int(wr_dicom_index_cache_disk_set(C.int64_t(bytes)))
+}
+
+func testIndexCacheDiskGet() (int64, int) {
+	var n C.int64_t
+	st := wr_dicom_index_cache_disk_get(&n)
+	return int64(n), int(st)
+}
+
 // testTileMaxNull calls wr_level_tile_max_bytes with a NULL out.
 func testTileMaxNull(lv uint64) int { return int(wr_level_tile_max_bytes(C.wr_level(lv), nil)) }
 

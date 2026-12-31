@@ -426,8 +426,9 @@ A DICOM level indexed on its first tile read keeps its index after
 `wr_close` (#220). The library holds it in a cache shared by the process, so
 opening the same file again reads back three of its item headers rather than
 every frame's, and the level's `tile_max_bytes` is known at open. On a WG-26 Pramana series (9 levels,
-116,000 frames at level 0), the first tile of every level took 830 ms from
-the disk cache, and 0.5 ms in total when the series was opened again.
+116,000 frames at level 0), the first tile of every level took 830 ms with
+the file in the OS file cache, and 0.5 ms in total when the series was
+opened again.
 
 - **Reuse:** an index is used only for the same file. Its path, size and
   modification time, SOP Instance UID and transfer syntax must match, and
@@ -441,6 +442,28 @@ the disk cache, and 0.5 ms in total when the series was opened again.
   `wr_dicom_index_cache_clear()` empties the cache. The
   `WSIREADER_DICOM_INDEX_CACHE_MEMORY` environment variable (bytes) sets the
   default.
+- **On disk (off by default):** `wr_dicom_index_cache_dir_set(dir)` also
+  writes each index to `dir`, one file per instance, so other processes
+  that use the folder skip the walk too. A viewer can index slides ahead of
+  time, and the next session opens them indexed.
+  - **The folder:** `wr_dicom_index_cache_default_dir` gives the per-user
+    one, `<user cache folder>/wsireader/dicom-index` (`%LocalAppData%` on
+    Windows). Give the cache a folder of its own: it deletes only its own
+    files, but counts and evicts them as if it owned the folder. NULL or
+    `""` turns it off; `wr_dicom_index_cache_dir_get` reads it.
+  - **Entries:** checked as in memory, deleted when they fail, and kept
+    when the slide can't be read just now. They hold 4 bytes per frame and
+    no path or UID in readable form, only a hash of them with the file's
+    size and time; someone who knows a slide's path can still tell it was
+    cached.
+  - **Limit:** `wr_dicom_index_cache_disk_set(bytes)`, 256 MiB by default,
+    least recently used deleted first; `wr_dicom_index_cache_disk_get`
+    reads it. `wr_dicom_index_cache_clear` empties the folder too.
+  - **Environment:** `WSIREADER_DICOM_INDEX_CACHE_DIR` and
+    `WSIREADER_DICOM_INDEX_CACHE_DISK` set the defaults.
+  - **Measured** on the same series: a second process opened it with every
+    level indexed, its first tiles in 0 ms in total; reading the 9 entries
+    (622 KB) added a few ms to the open.
 
 ## 16-bit channels
 

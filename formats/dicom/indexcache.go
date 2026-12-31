@@ -100,13 +100,16 @@ func IndexCacheMemory() int64 {
 	return c.limitLocked()
 }
 
-// ClearIndexCache empties the cache of DICOM frame indexes. The limit is
-// unchanged, and open slides keep their indexes.
+// ClearIndexCache empties the cache of DICOM frame indexes, in memory and,
+// when it is on, on disk (SetIndexCacheDir): it deletes the cache's own
+// files in the folder, and nothing else. The limits are unchanged, and open
+// slides keep their indexes.
 func ClearIndexCache() {
 	c := &indexCache
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.trimLocked(0)
+	c.mu.Unlock()
+	diskCache.clear()
 }
 
 func (c *frameIndexCache) limitLocked() int64 {
@@ -206,32 +209,51 @@ func fileKey(src *io.SectionReader) (indexKey, bool) {
 	return indexKey{path: p, size: n, mtime: st.ModTime().UnixNano()}, true
 }
 
-// useCache makes fi, which needs a walk, take its walk from the cache when
-// an entry for the file src reads matches instance in and reads back
-// right; otherwise its walk is stored there when it succeeds.
+// useCache makes fi, which needs a walk, take its walk from the cache, in
+// memory or else on disk, when an entry for the file src reads matches
+// instance in and reads back right; otherwise its walk is stored in both
+// when it succeeds.
 func (fi *frameIndex) useCache(src *io.SectionReader, in idicom.Instance) {
 	key, ok := fileKey(src)
 	if !ok {
 		return
 	}
 	want := &indexEntry{key: key, sopUID: in.SOPInstanceUID, syntax: in.TransferSyntax}
+	fi.storeAs = want
 	if e := indexCache.get(want); e != nil {
-		if fi.useCached(e.lengths) {
-			return
+		used, stale := fi.useCached(e.lengths)
+		if used {
+			diskCache.used(e)
+		}
+		if !stale {
+			return // used, or the slide can't be read just now: keep the entry
 		}
 		indexCache.drop(key)
 	}
-	fi.storeAs = want
+	if lengths := diskCache.load(want); lengths != nil {
+		used, stale := fi.useCached(lengths)
+		if used {
+			e := *want
+			e.lengths = lengths
+			indexCache.put(&e)
+			diskCache.used(&e)
+		}
+		if stale {
+			diskCache.remove(want)
+		}
+	}
 }
 
 // useCached rebuilds the walk from cached item lengths and checks it
 // against the file: the item headers of the first, middle and last frames,
 // and the end of the items, where the walk stopped (the end of the file or
-// a Sequence Delimitation Item). It reports whether fi took it.
-func (fi *frameIndex) useCached(lengths []uint32) bool {
+// a Sequence Delimitation Item). used reports whether fi took it, and
+// stale whether the file disagrees with it; neither, when the file can't
+// be read just now (a network drive's hiccup), so a good entry is kept.
+func (fi *frameIndex) useCached(lengths []uint32) (used, stale bool) {
 	n := len(lengths)
 	if n == 0 {
-		return false
+		return false, true
 	}
 	offs := make([]int64, n)
 	lens := make([]int64, n)
@@ -240,27 +262,30 @@ func (fi *frameIndex) useCached(lengths []uint32) bool {
 		offs[i], lens[i] = p, int64(l)
 		p += 8 + int64(l)
 	}
-	if p > fi.size {
-		return false
+	if p > fi.size || p < fi.size && p+8 > fi.size {
+		return false, true
 	}
+	var h [8]byte
 	for _, i := range []int{0, n / 2, n - 1} {
-		if l, err := readItemHeader(fi.src, fi.size, offs[i]); err != nil || l != lens[i] {
-			return false
+		if _, err := fi.src.ReadAt(h[:], offs[i]); err != nil {
+			return false, false
+		}
+		if binary.LittleEndian.Uint32(h[:]) != itemTag || int64(binary.LittleEndian.Uint32(h[4:])) != lens[i] {
+			return false, true
 		}
 	}
 	if p < fi.size {
-		var t [4]byte
-		if p+8 > fi.size {
-			return false
+		if _, err := fi.src.ReadAt(h[:4], p); err != nil {
+			return false, false
 		}
-		if _, err := fi.src.ReadAt(t[:], p); err != nil || binary.LittleEndian.Uint32(t[:]) != seqDelimTag {
-			return false
+		if binary.LittleEndian.Uint32(h[:4]) != seqDelimTag {
+			return false, true
 		}
 	}
 	fi.walkOnce.Do(func() { fi.walkOffsets, fi.walkLengths = offs, lens })
 	fi.walked.Store(true)
 	fi.cached = true
-	return true
+	return true, false
 }
 
 // store puts a successful walk in the cache, when fi has an entry to store
@@ -278,4 +303,5 @@ func (fi *frameIndex) store() {
 		e.lengths[i] = uint32(l)
 	}
 	indexCache.put(&e)
+	diskCache.save(&e)
 }
