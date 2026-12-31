@@ -6,8 +6,12 @@ import "testing"
 // whose instance has no offset table, rather than read every frame's
 // header at open; wr_level_tile_max_bytes finds it, after which both
 // report it (#213). Leica-4 has no offset table; an SVS level is known
-// from the start.
+// from the start. The frame-index cache is emptied first: a level another
+// test indexed would be known from it (#220).
 func TestTileMaxBytesWaitsForTheIndex(t *testing.T) {
+	if st := testIndexCacheClear(); st != statusOK {
+		t.Fatalf("wr_dicom_index_cache_clear: %d", st)
+	}
 	s, h := openSlide(t, "dicom/Leica-4")
 	pl, st := testDefaultPlane(h)
 	if st != statusOK {

@@ -594,6 +594,21 @@ int main(int argc, char** argv) {
         CHECK(wr_tile_decoded(dummy, 0, 0, NULL, &short_px) == WR_ERR_ARG, "wr_pixels below its 2.0 size accepted");
     }
 
+    /* The DICOM frame-index cache (since API 2.10). */
+    {
+        int64_t limit = -1, was = -1;
+        OK(wr_dicom_index_cache_memory_get(&was));
+        CHECK(was >= 0, "index cache limit %lld", (long long)was);
+        OK(wr_dicom_index_cache_memory_set(1 << 20));
+        OK(wr_dicom_index_cache_memory_get(&limit));
+        CHECK(limit == 1 << 20, "index cache limit %lld after setting 1 MiB", (long long)limit);
+        OK(wr_dicom_index_cache_memory_set(-1));
+        OK(wr_dicom_index_cache_memory_get(&limit));
+        CHECK(limit == was, "index cache limit %lld after restoring %lld", (long long)limit, (long long)was);
+        OK(wr_dicom_index_cache_clear());
+        CHECK(wr_dicom_index_cache_memory_get(NULL) == WR_ERR_ARG, "wr_dicom_index_cache_memory_get(NULL)");
+    }
+
     /* DICOM series. */
     {
         size_t n;

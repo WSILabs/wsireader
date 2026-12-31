@@ -420,6 +420,28 @@ Every other level reports it as before.
 - **Otherwise:** `wr_tile_raw`'s size query sizes each read, and a viewer
   listing levels at open pays nothing.
 
+## API 2.10: DICOM indexes outlive the slide
+
+A DICOM level indexed on its first tile read keeps its index after
+`wr_close` (#220). The library holds it in a cache shared by the process, so
+opening the same file again reads back three of its item headers rather than
+every frame's, and the level's `tile_max_bytes` is known at open. On a WG-26 Pramana series (9 levels,
+116,000 frames at level 0), the first tile of every level took 830 ms from
+the disk cache, and 0.5 ms in total when the series was opened again.
+
+- **Reuse:** an index is used only for the same file. Its path, size and
+  modification time, SOP Instance UID and transfer syntax must match, and
+  the item headers of its first, middle and last frames are read back first.
+  Otherwise the level is indexed again.
+- **Memory:** 4 bytes per frame, 0.5 MB for 116,000 frames, within a limit
+  of 64 MiB by default. The least recently used indexes go first.
+- **Controls:** `wr_dicom_index_cache_memory_set(bytes)` sets the limit (0
+  turns the cache off, a negative value restores the default);
+  `wr_dicom_index_cache_memory_get(&bytes)` reads it; and
+  `wr_dicom_index_cache_clear()` empties the cache. The
+  `WSIREADER_DICOM_INDEX_CACHE_MEMORY` environment variable (bytes) sets the
+  default.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF
@@ -466,7 +488,7 @@ uint16_t v = (uint16_t)(px.data[0] | px.data[1] << 8);  /* little-endian */
 
 A folder of `.dcm` files can hold several slides, one DICOM series each.
 `wr_dicom_list_series(path, dst, capacity, out_len)` lists them without
-opening anything: a JSON object `{"api_version": [2, 8], "series": [...]}`
+opening anything: a JSON object `{"api_version": [2, minor], "series": [...]}`
 with each series' UIDs, container / specimen identifiers, accession number,
 series description and number, instance and VOLUME-level counts, roles, an
 `open_path` and a `dominant` flag (the series `wr_open(folder)` picks). To

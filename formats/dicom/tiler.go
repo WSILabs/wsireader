@@ -142,6 +142,9 @@ func (t *Tiler) openLevel(li levelInfo, i int, open instanceOpener) (*levelEngin
 		if err != nil {
 			return nil, fmt.Errorf("dicom: level %d (%s): %w", i, part.Path, err)
 		}
+		if fi.nativeSize == 0 && fi.offsets == nil {
+			fi.useCache(src, part) // walked before in this process? (#220)
+		}
 		fi.source = len(t.sources)
 		t.sources = append(t.sources, part.Path)
 		frames.parts = append(frames.parts, fi)

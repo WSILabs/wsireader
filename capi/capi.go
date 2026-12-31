@@ -578,6 +578,27 @@ func wr_dicom_list_series(path *C.char, dst *C.char, capacity C.size_t, outLen *
 	return writeBytes(unsafe.Pointer(dst), capacity, outLen, b, true)
 }
 
+//export wr_dicom_index_cache_memory_set
+func wr_dicom_index_cache_memory_set(bytes C.int64_t) C.int {
+	dicom.SetIndexCacheMemory(int64(bytes))
+	return statusOK
+}
+
+//export wr_dicom_index_cache_memory_get
+func wr_dicom_index_cache_memory_get(out *C.int64_t) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_dicom_index_cache_memory_get: out is NULL")
+	}
+	*out = C.int64_t(dicom.IndexCacheMemory())
+	return statusOK
+}
+
+//export wr_dicom_index_cache_clear
+func wr_dicom_index_cache_clear() C.int {
+	dicom.ClearIndexCache()
+	return statusOK
+}
+
 // ---- slide metadata ----
 
 //export wr_slide_info_get

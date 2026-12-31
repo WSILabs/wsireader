@@ -8,6 +8,7 @@ import (
 	"github.com/wsilabs/wsireader"
 	_ "github.com/wsilabs/wsireader/decoder/all"
 	_ "github.com/wsilabs/wsireader/formats/all"
+	"github.com/wsilabs/wsireader/formats/dicom"
 	"github.com/wsilabs/wsireader/internal/testutil"
 )
 
@@ -52,8 +53,11 @@ func TestOpenLeica4Directory(t *testing.T) {
 
 // Leica-4's instances have no offset table. Listing the levels with
 // KnownTileMaxSize indexes none of them; TileMaxSize, or a tile read,
-// indexes one level, which then reports the same bound (#213).
+// indexes one level, which then reports the same bound (#213). The
+// frame-index cache is emptied first: a level another test indexed would
+// be known from it (#220).
 func TestKnownTileMaxSizeWaitsForTheIndex(t *testing.T) {
+	dicom.ClearIndexCache()
 	s, err := wsireader.OpenFile(leica4(t))
 	if err != nil {
 		t.Fatal(err)

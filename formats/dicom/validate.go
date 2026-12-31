@@ -396,9 +396,13 @@ func (t *Tiler) pyramidOf(plane int) (pyr, q int) {
 // in use, if any: every entry must be at a fragment item, and an Extended
 // Offset Table length must be its item's length (or one less, when the item
 // carries the even-length pad byte). It returns one message per bad entry,
-// or the walk's error.
+// or the walk's error. Validate checks the file, so a walk the frame-index
+// cache supplied (#220) is done again here.
 func (fi *frameIndex) tableMismatches() ([]string, error) {
 	offs, lens, err := fi.walk()
+	if fi.cached {
+		offs, lens, err = walkItems(fi.src, fi.size, fi.first)
+	}
 	if err != nil {
 		return nil, err
 	}
