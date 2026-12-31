@@ -3,6 +3,7 @@ package dicom
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -32,11 +33,19 @@ func freshDiskCache(t *testing.T) string {
 	return dir
 }
 
+// evict runs an eviction of dir to limit bytes, as a write does.
+func evict(dir string, limit int64) {
+	diskCache.io.Lock()
+	defer diskCache.io.Unlock()
+	diskCache.evictLocked(dir, limit, "")
+}
+
 func resetDiskCache() {
 	d := &diskCache
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dir, d.dirSet, d.limit, d.limitSet = "", false, 0, false
+	d.envRaw, d.envAbs = "", ""
 }
 
 // clearMemoryOnly empties the memory cache, leaving the disk's: as a new
@@ -172,9 +181,7 @@ func TestIndexDiskChecks(t *testing.T) {
 		{"empty", func(b []byte) []byte { return nil }},
 		{"another magic", func(b []byte) []byte { b[7] = '2'; return reseal(b) }},
 		{"another key", func(b []byte) []byte { b[8] ^= 1; return reseal(b) }},
-		{"another size", func(b []byte) []byte { b[40] ^= 1; return reseal(b) }},
-		{"another time", func(b []byte) []byte { b[48] ^= 1; return reseal(b) }},
-		{"a count that disagrees", func(b []byte) []byte { b[56]++; return reseal(b) }},
+		{"a count that disagrees", func(b []byte) []byte { b[40]++; return reseal(b) }},
 		{"too large for the slide", func(b []byte) []byte { return append(b, make([]byte, 4096)...) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -188,6 +195,13 @@ func TestIndexDiskChecks(t *testing.T) {
 		in := cacheInstance
 		in.SOPInstanceUID = "1.2.3.5"
 		refused(t, dir, p, entry, in)
+	})
+	t.Run("the slide file's size changed", func(t *testing.T) {
+		dir, p, entry, mtime := walked(t)
+		frames := append([][]byte(nil), cacheFrames...)
+		frames[6] = []byte{7, 7, 7, 7}
+		rewrite(t, p, append([]byte("HEADER"), buildEncapsulated(frames)...), mtime)
+		refused(t, dir, p, entry, cacheInstance)
 	})
 	t.Run("the slide file's time changed", func(t *testing.T) {
 		dir, p, entry, mtime := walked(t)
@@ -237,7 +251,7 @@ func TestDecodeDiskEntryBounds(t *testing.T) {
 	// A count short of the lengths that follow, resealed.
 	e.lengths = make([]uint32, 4)
 	b := encodeDiskEntry(&e)
-	b[56]--
+	b[40]--
 	if decodeDiskEntry(reseal(b), want) != nil {
 		t.Error("an entry whose count is short of its lengths decoded")
 	}
@@ -299,7 +313,7 @@ func TestIndexDiskEvict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	diskCache.evict(dir, 250)
+	evict(dir, 250)
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
 	if exists(oldest) || !exists(middle) || !exists(newest) {
 		t.Errorf("kept oldest %v, middle %v, newest %v; want only the two newest", exists(oldest), exists(middle), exists(newest))
@@ -317,7 +331,7 @@ func TestIndexDiskEvict(t *testing.T) {
 	want := &indexEntry{key: indexKey{path: "/slide.dcm"}}
 	used := put(filepath.Base(entryPath(dir, want.key.path)), 100, 4*time.Hour)
 	diskCache.used(want)
-	diskCache.evict(dir, 250)
+	evict(dir, 250)
 	if !exists(used) || exists(middle) {
 		t.Errorf("after use: used entry kept %v, the older one kept %v", exists(used), exists(middle))
 	}
@@ -541,4 +555,139 @@ func FuzzDecodeDiskEntry(f *testing.F) {
 			t.Fatal("accepted bytes that aren't the entry's encoding")
 		}
 	})
+}
+
+// failingReader fails every read, as a network drive does for a moment.
+type failingReader struct{}
+
+func (failingReader) ReadAt([]byte, int64) (int, error) {
+	return 0, errors.New("the network name is no longer available")
+}
+
+// A slide that can't be read just now keeps its entries, in memory and on
+// disk: a passing I/O error is no reason to walk the file again later.
+func TestIndexCacheUnreadableSlideKeepsEntries(t *testing.T) {
+	dir := freshDiskCache(t)
+	p, _ := writeInstance(t, t.TempDir(), "a.dcm", cacheFrames)
+	checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+
+	unreadable := func() *frameIndex {
+		t.Helper()
+		src, closeFn, err := fileOpener(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { closeFn() })
+		blob := make([]byte, src.Size())
+		src.ReadAt(blob, 0)
+		fi, err := newFrameIndex(src, src.Size(), locateBlob(blob))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi.src = failingReader{}
+		fi.useCache(src, cacheInstance)
+		return fi
+	}
+	if unreadable().cached {
+		t.Fatal("used an entry it couldn't check")
+	}
+	if n, _ := indexCacheUsage(); n != 1 {
+		t.Errorf("the memory entry was dropped: %d entries", n)
+	}
+	clearMemoryOnly()
+	if unreadable().cached {
+		t.Fatal("used a disk entry it couldn't check")
+	}
+	if entries, _ := cacheFiles(t, dir); len(entries) != 1 {
+		t.Errorf("the disk entry was deleted: %v", entries)
+	}
+	if !openFileIndex(t, p, cacheInstance).cached {
+		t.Error("readable again, the entry wasn't used")
+	}
+}
+
+// The entry just written is kept even when a coarse file clock gives it
+// the same time as, or an earlier one than, the entries it is evicting.
+func TestIndexDiskKeepsTheNewEntry(t *testing.T) {
+	dir := freshDiskCache(t)
+	entrySize := int64(diskEntryHeader + 4*len(cacheFrames) + 4)
+	SetIndexCacheDisk(2 * entrySize)
+	src := t.TempDir()
+	future := time.Now().Add(time.Hour)
+	for _, n := range []string{"a.dcm", "b.dcm"} {
+		p, _ := writeInstance(t, src, n, cacheFrames)
+		checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+		e := entryPath(dir, absPath(t, p))
+		if err := os.Chtimes(e, future, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ := writeInstance(t, src, "c.dcm", cacheFrames)
+	checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+	entries, _ := cacheFiles(t, dir)
+	if _, err := os.Stat(entryPath(dir, absPath(t, p))); err != nil || len(entries) != 2 {
+		t.Errorf("entries %v; the new one: %v", entries, err)
+	}
+}
+
+// An index the memory cache supplies is written to disk if its entry is
+// missing there: walked before the folder was set, or evicted by another
+// process.
+func TestIndexDiskWritesFromMemory(t *testing.T) {
+	dir := freshDiskCache(t)
+	if err := SetIndexCacheDir(""); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := writeInstance(t, t.TempDir(), "a.dcm", cacheFrames)
+	checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+	if err := SetIndexCacheDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !openFileIndex(t, p, cacheInstance).cached {
+		t.Fatal("the memory entry wasn't used")
+	}
+	if entries, _ := cacheFiles(t, dir); len(entries) != 1 {
+		t.Errorf("entries %v, want the memory entry written", entries)
+	}
+}
+
+// The folder is scanned on this process's first write, and after that
+// only when what it wrote since may have reached the limit.
+func TestIndexDiskScans(t *testing.T) {
+	freshDiskCache(t)
+	entrySize := int64(diskEntryHeader + 4*len(cacheFrames) + 4)
+	SetIndexCacheDisk(3 * entrySize)
+	diskCache.io.Lock()
+	diskCache.scanDir, diskCache.scans = "", 0
+	diskCache.io.Unlock()
+	src := t.TempDir()
+	for i, n := range []string{"a.dcm", "b.dcm", "c.dcm", "d.dcm"} {
+		p, _ := writeInstance(t, src, n, cacheFrames)
+		checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+		want := 1
+		if i == 3 {
+			want = 2 // the fourth entry takes the folder past three
+		}
+		if diskCache.scans != want {
+			t.Errorf("after %d writes: %d scans, want %d", i+1, diskCache.scans, want)
+		}
+	}
+}
+
+// A relative WSIREADER_DICOM_INDEX_CACHE_DIR is made absolute once: a
+// process that changes its working folder keeps its cache.
+func TestIndexDiskEnvFolderResolvedOnce(t *testing.T) {
+	freshDiskCache(t)
+	resetDiskCache()
+	first := t.TempDir()
+	t.Chdir(first)
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_DIR", "rel-cache")
+	want := IndexCacheDir()
+	if !strings.HasSuffix(want, "rel-cache") || !filepath.IsAbs(want) {
+		t.Fatalf("folder %q", want)
+	}
+	t.Chdir(t.TempDir())
+	if got := IndexCacheDir(); got != want {
+		t.Errorf("after changing folder: %q, want %q", got, want)
+	}
 }

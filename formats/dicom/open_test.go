@@ -57,6 +57,7 @@ func TestOpenLeica4Directory(t *testing.T) {
 // frame-index cache is emptied first: a level another test indexed would
 // be known from it (#220).
 func TestKnownTileMaxSizeWaitsForTheIndex(t *testing.T) {
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_DIR", "") // never a developer's real folder
 	dicom.ClearIndexCache()
 	s, err := wsireader.OpenFile(leica4(t))
 	if err != nil {

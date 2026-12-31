@@ -15,6 +15,7 @@ import (
 func TestIndexCacheReopensIndexed(t *testing.T) {
 	dir := leica4(t)
 	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_MEMORY", "")
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_DIR", "") // never a developer's real folder
 	dicom.SetIndexCacheMemory(-1)
 	dicom.ClearIndexCache()
 	t.Cleanup(func() {

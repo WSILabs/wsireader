@@ -15,9 +15,14 @@ import (
 // limit, now and when the test ends.
 func freshIndexCache(t *testing.T) {
 	t.Helper()
+	// Off the disk, so a developer's WSIREADER_DICOM_INDEX_CACHE_DIR is
+	// neither written nor cleared.
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_DIR", "")
+	resetDiskCache()
 	SetIndexCacheMemory(-1)
 	ClearIndexCache()
 	t.Cleanup(func() {
+		resetDiskCache()
 		SetIndexCacheMemory(-1)
 		ClearIndexCache()
 	})

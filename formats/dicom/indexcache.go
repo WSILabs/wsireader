@@ -219,34 +219,41 @@ func (fi *frameIndex) useCache(src *io.SectionReader, in idicom.Instance) {
 		return
 	}
 	want := &indexEntry{key: key, sopUID: in.SOPInstanceUID, syntax: in.TransferSyntax}
+	fi.storeAs = want
 	if e := indexCache.get(want); e != nil {
-		if fi.useCached(e.lengths) {
-			diskCache.used(want)
-			return
+		used, stale := fi.useCached(e.lengths)
+		if used {
+			diskCache.used(e)
+		}
+		if !stale {
+			return // used, or the slide can't be read just now: keep the entry
 		}
 		indexCache.drop(key)
 	}
 	if lengths := diskCache.load(want); lengths != nil {
-		if fi.useCached(lengths) {
+		used, stale := fi.useCached(lengths)
+		if used {
 			e := *want
 			e.lengths = lengths
 			indexCache.put(&e)
-			diskCache.used(want)
-			return
+			diskCache.used(&e)
 		}
-		diskCache.remove(want)
+		if stale {
+			diskCache.remove(want)
+		}
 	}
-	fi.storeAs = want
 }
 
 // useCached rebuilds the walk from cached item lengths and checks it
 // against the file: the item headers of the first, middle and last frames,
 // and the end of the items, where the walk stopped (the end of the file or
-// a Sequence Delimitation Item). It reports whether fi took it.
-func (fi *frameIndex) useCached(lengths []uint32) bool {
+// a Sequence Delimitation Item). used reports whether fi took it, and
+// stale whether the file disagrees with it; neither, when the file can't
+// be read just now (a network drive's hiccup), so a good entry is kept.
+func (fi *frameIndex) useCached(lengths []uint32) (used, stale bool) {
 	n := len(lengths)
 	if n == 0 {
-		return false
+		return false, true
 	}
 	offs := make([]int64, n)
 	lens := make([]int64, n)
@@ -255,27 +262,30 @@ func (fi *frameIndex) useCached(lengths []uint32) bool {
 		offs[i], lens[i] = p, int64(l)
 		p += 8 + int64(l)
 	}
-	if p > fi.size {
-		return false
+	if p > fi.size || p < fi.size && p+8 > fi.size {
+		return false, true
 	}
+	var h [8]byte
 	for _, i := range []int{0, n / 2, n - 1} {
-		if l, err := readItemHeader(fi.src, fi.size, offs[i]); err != nil || l != lens[i] {
-			return false
+		if _, err := fi.src.ReadAt(h[:], offs[i]); err != nil {
+			return false, false
+		}
+		if binary.LittleEndian.Uint32(h[:]) != itemTag || int64(binary.LittleEndian.Uint32(h[4:])) != lens[i] {
+			return false, true
 		}
 	}
 	if p < fi.size {
-		var t [4]byte
-		if p+8 > fi.size {
-			return false
+		if _, err := fi.src.ReadAt(h[:4], p); err != nil {
+			return false, false
 		}
-		if _, err := fi.src.ReadAt(t[:], p); err != nil || binary.LittleEndian.Uint32(t[:]) != seqDelimTag {
-			return false
+		if binary.LittleEndian.Uint32(h[:4]) != seqDelimTag {
+			return false, true
 		}
 	}
 	fi.walkOnce.Do(func() { fi.walkOffsets, fi.walkLengths = offs, lens })
 	fi.walked.Store(true)
 	fi.cached = true
-	return true
+	return true, false
 }
 
 // store puts a successful walk in the cache, when fi has an entry to store

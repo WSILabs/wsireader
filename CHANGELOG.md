@@ -42,8 +42,8 @@ is archived.
     `wr_dicom_index_cache_memory_set`, `wr_dicom_index_cache_memory_get` and
     `wr_dicom_index_cache_clear`.
   - **Measured** on a WG-26 Pramana series (9 levels, 116,000 frames at
-    level 0): the first tile of every level took 830 ms from the disk cache,
-    and 0.5 ms in total when the series was opened again. Open time is
+    level 0): the first tile of every level took 830 ms with the file in the
+    OS file cache, and 0.5 ms in total when the series was opened again. Open time is
     unchanged, and the indexes take about 0.8 MB.
   - **On disk, opt-in (decided):** `dicom.SetIndexCacheDir(dir)` also
     writes each index to a folder, one file per instance, so other processes
@@ -51,16 +51,26 @@ is archived.
     time, and its next session opens them indexed.
     - **The folder:** `dicom.DefaultIndexCacheDir` gives the per-user one,
       `<user cache folder>/wsireader/dicom-index` (`%LocalAppData%` on
-      Windows). It is created if missing, readable by the user only. The
-      cache deletes only its own files, never anything next to a slide.
+      Windows). It is created if missing, for the user only where Unix
+      permissions apply (on Windows it takes its parent's). The cache
+      deletes only its own files, never anything next to a slide.
     - **Entries:** checked as in memory, and deleted when they fail any
-      check: damaged, for another file, or failing the read-back. They hold
-      no paths or UIDs, only hashes of them, plus 4 bytes per frame and a
-      CRC-32C. Each is written to a temporary file and renamed, so another
-      process never reads half of one.
+      check: damaged, for another file, or failing the read-back. One that
+      can't be checked just now, as on a network drive's hiccup, is kept.
+      Each is written to a temporary file and renamed, so another process
+      never reads half of one.
+    - **What a folder shows:** no path or UID in readable form. The file
+      name is a hash of the slide's path, and the entry a hash of the path,
+      UID, transfer syntax, size and modification time, then 4 bytes per
+      frame and a CRC-32C. Someone who can read the folder and knows a
+      slide's path can still tell that it was cached, and when it was last
+      opened.
     - **Limit:** 256 MiB by default (`dicom.SetIndexCacheDisk`), least
-      recently used deleted first. `dicom.ClearIndexCache` empties the
-      folder too.
+      recently used deleted first, never the entry just written. A process
+      scans the folder on its first write, then when its own writes may have
+      reached the limit or 10 minutes have passed, so other processes'
+      entries can take the folder past the limit for a while.
+      `dicom.ClearIndexCache` empties the folder too.
     - **Environment:** `WSIREADER_DICOM_INDEX_CACHE_DIR` and
       `WSIREADER_DICOM_INDEX_CACHE_DISK` set the defaults.
     - **C API 2.10:** `wr_dicom_index_cache_dir_set`/`_get`,

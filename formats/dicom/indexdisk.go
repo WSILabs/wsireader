@@ -22,28 +22,33 @@ import (
 // or this one after the memory cache dropped it, can use it. It is opt-in
 // (decided): a library writing into the user's cache folder unasked would
 // surprise command-line callers. An entry is checked as a memory entry is
-// (indexcache.go), and an entry file that fails any check is deleted.
+// (indexcache.go), and an entry file that fails any check is deleted; one
+// that can't be read just now is left.
 //
-// Entry files hold no path or UID: the file name is a hash of the slide
-// file's path, and the entry a hash of the path, SOP Instance UID and
-// transfer syntax, so the folder doesn't record which slides were opened.
-// An entry file, little-endian:
+// Entry files hold no path or UID in readable form: the file name is a
+// hash of the slide file's path, and the entry holds a hash of the path,
+// SOP Instance UID, transfer syntax, size and modification time. Someone
+// who can read the folder and knows a slide's path can still tell whether
+// it is cached, and when it was last opened (the entry's file time). An
+// entry file, little-endian:
 //
 //	magic   8 bytes, "WRDCMIX1"
-//	key     32 bytes, SHA-256 of path, NUL, SOP Instance UID, NUL, transfer syntax
-//	size    int64, the slide file's size
-//	mtime   int64, its modification time (Unix nanoseconds)
+//	key     32 bytes, SHA-256 of path, UID, syntax, size and time (entryKeyHash)
 //	count   uint32, frames
 //	lengths count × uint32, each frame's item length
 //	crc     uint32, CRC-32C of everything before it
 //
 // It is written to a temporary file in the folder and renamed into place,
 // so a reader never sees half of one. The least recently used entries (by
-// file time, set on each use) are deleted past the folder's limit.
+// file time, set on each use) are deleted past the folder's limit. The
+// folder is scanned for that on this process's first write, then only when
+// what it has written since may have reached the limit, or after
+// rescanAge: other processes' entries can take it past the limit until
+// then.
 
 const (
 	diskEntryMagic  = "WRDCMIX1"
-	diskEntryHeader = 8 + 32 + 8 + 8 + 4
+	diskEntryHeader = 8 + 32 + 4
 	diskEntrySuffix = ".wsiidx"
 
 	// defaultIndexCacheDisk is the disk cache's limit unless
@@ -54,6 +59,9 @@ const (
 	// staleTempAge is how old a temporary entry file must be before the
 	// cache deletes it: one left by a process that stopped mid-write.
 	staleTempAge = time.Hour
+
+	// rescanAge is how long a scan of the folder's size is trusted.
+	rescanAge = 10 * time.Minute
 )
 
 var (
@@ -63,11 +71,19 @@ var (
 )
 
 type diskIndexCache struct {
-	mu       sync.Mutex // serializes writes, evictions and clears in this process
+	mu       sync.Mutex // guards the settings below; held for no I/O
 	dir      string     // set by SetIndexCacheDir when dirSet; "" = off
 	dirSet   bool
 	limit    int64 // set by SetIndexCacheDisk when limitSet
 	limitSet bool
+	envRaw   string // WSIREADER_DICOM_INDEX_CACHE_DIR as last read
+	envAbs   string // and that value made absolute, once
+
+	io       sync.Mutex // serializes this process's writes, scans and clears
+	scanDir  string     // the folder last scanned
+	scanned  time.Time  // when
+	estimate int64      // its entries' bytes then, plus what this process wrote since
+	scans    int        // scans so far (tests)
 }
 
 var diskCache diskIndexCache
@@ -80,14 +96,17 @@ var diskCache diskIndexCache
 // frame's item header. An entry is used only for the same file: path, size
 // and modification time, SOP Instance UID and transfer syntax must match,
 // and three item headers are read back first; one that fails is deleted.
-// Entries hold no paths or UIDs, only hashes of them, and 4 bytes per
-// frame.
+// Entries hold 4 bytes per frame and no path or UID in readable form, only
+// hashes; someone who can read the folder and knows a slide's path can
+// still tell whether it is cached.
 //
-// dir is created if missing (readable by the user only); it fails if it
-// can't be, leaving the setting unchanged. Use a folder of its own, such as
-// DefaultIndexCacheDir: the cache deletes only its own files, but it counts
-// and evicts them as if it owned the folder. Off by default, unless
-// WSIREADER_DICOM_INDEX_CACHE_DIR names a folder.
+// dir is created if missing, with access for the user only where the
+// system applies Unix permissions (not on Windows, where it takes its
+// parent's); an existing folder is left as it is. It fails if the folder
+// can't be created, leaving the setting unchanged. Use a folder of its
+// own, such as DefaultIndexCacheDir: the cache deletes only its own files,
+// but it counts and evicts them as if it owned the folder. Off by default,
+// unless WSIREADER_DICOM_INDEX_CACHE_DIR names a folder.
 func SetIndexCacheDir(dir string) error {
 	if dir != "" {
 		abs, err := filepath.Abs(dir)
@@ -135,7 +154,9 @@ func SetIndexCacheDisk(bytes int64) {
 	d.limit, d.limitSet = bytes, bytes >= 0
 	d.mu.Unlock()
 	if dir, limit := d.config(); dir != "" {
-		d.evict(dir, limit)
+		d.io.Lock()
+		defer d.io.Unlock()
+		d.evictLocked(dir, limit, "")
 	}
 }
 
@@ -154,9 +175,15 @@ func (d *diskIndexCache) config() (dir string, limit int64) {
 	if !d.dirSet {
 		dir = ""
 		if v := os.Getenv("WSIREADER_DICOM_INDEX_CACHE_DIR"); v != "" {
-			if abs, err := filepath.Abs(v); err == nil {
-				dir = abs
+			// Made absolute once per value, so a process that changes its
+			// working folder keeps the cache where it was.
+			if v != d.envRaw {
+				d.envRaw, d.envAbs = v, ""
+				if abs, err := filepath.Abs(v); err == nil {
+					d.envAbs = abs
+				}
 			}
+			dir = d.envAbs
 		}
 	}
 	if !d.limitSet {
@@ -176,8 +203,19 @@ func entryPath(dir, path string) string {
 	return filepath.Join(dir, hex.EncodeToString(h[:16])+diskEntrySuffix)
 }
 
+// entryKeyHash hashes everything an entry must match: the slide file's
+// path, size and modification time, and the instance's SOP Instance UID
+// and transfer syntax.
 func entryKeyHash(e *indexEntry) [32]byte {
-	return sha256.Sum256([]byte(e.key.path + "\x00" + e.sopUID + "\x00" + e.syntax))
+	h := sha256.New()
+	h.Write([]byte(e.key.path + "\x00" + e.sopUID + "\x00" + e.syntax + "\x00"))
+	var n [16]byte
+	binary.LittleEndian.PutUint64(n[:], uint64(e.key.size))
+	binary.LittleEndian.PutUint64(n[8:], uint64(e.key.mtime))
+	h.Write(n[:])
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
 }
 
 // encodeDiskEntry returns e as an entry file's bytes.
@@ -186,8 +224,6 @@ func encodeDiskEntry(e *indexEntry) []byte {
 	b = append(b, diskEntryMagic...)
 	k := entryKeyHash(e)
 	b = append(b, k[:]...)
-	b = binary.LittleEndian.AppendUint64(b, uint64(e.key.size))
-	b = binary.LittleEndian.AppendUint64(b, uint64(e.key.mtime))
 	b = binary.LittleEndian.AppendUint32(b, uint32(len(e.lengths)))
 	for _, l := range e.lengths {
 		b = binary.LittleEndian.AppendUint32(b, l)
@@ -209,10 +245,7 @@ func decodeDiskEntry(b []byte, want *indexEntry) []uint32 {
 	if k := entryKeyHash(want); string(b[8:40]) != string(k[:]) {
 		return nil
 	}
-	if int64(binary.LittleEndian.Uint64(b[40:])) != want.key.size || int64(binary.LittleEndian.Uint64(b[48:])) != want.key.mtime {
-		return nil
-	}
-	n := int(binary.LittleEndian.Uint32(b[56:]))
+	n := int(binary.LittleEndian.Uint32(b[40:]))
 	if n == 0 || n != (len(b)-diskEntryHeader-4)/4 || int64(n) > want.key.size/8 {
 		return nil
 	}
@@ -225,17 +258,18 @@ func decodeDiskEntry(b []byte, want *indexEntry) []uint32 {
 
 // load returns the item lengths the disk cache holds for want, or nil.
 // An entry file that isn't an intact entry for want is deleted: the slide
-// file changed, or the entry was damaged.
+// file changed, or the entry was damaged. One that can't be read just now
+// is left.
 func (d *diskIndexCache) load(want *indexEntry) []uint32 {
-	dir, _ := d.config()
+	dir, limit := d.config()
 	if dir == "" {
 		return nil
 	}
 	p := entryPath(dir, want.key.path)
 	// An entry holds 4 bytes per frame, and a frame takes at least 8 bytes
 	// of the slide file (its item header): a larger file is no entry for
-	// it, and isn't read.
-	b, err := readEntryFile(p, diskEntryHeader+4+want.key.size/2)
+	// it, nor is one past the folder's limit, and neither is read.
+	b, err := readEntryFile(p, min(diskEntryHeader+4+want.key.size/2, limit))
 	switch {
 	case err == nil:
 		if lengths := decodeDiskEntry(b, want); lengths != nil {
@@ -273,11 +307,17 @@ func readEntryFile(p string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-// used marks want's entry file as just used, for eviction.
-func (d *diskIndexCache) used(want *indexEntry) {
-	if dir, _ := d.config(); dir != "" {
-		now := time.Now()
-		os.Chtimes(entryPath(dir, want.key.path), now, now)
+// used marks e's entry file as just used, for eviction, and writes it if
+// it is missing: the index was walked before the folder was set, or
+// another process evicted it.
+func (d *diskIndexCache) used(e *indexEntry) {
+	dir, _ := d.config()
+	if dir == "" {
+		return
+	}
+	now := time.Now()
+	if err := os.Chtimes(entryPath(dir, e.key.path), now, now); errors.Is(err, os.ErrNotExist) && e.lengths != nil {
+		d.save(e)
 	}
 }
 
@@ -289,8 +329,8 @@ func (d *diskIndexCache) remove(want *indexEntry) {
 }
 
 // save writes e to the disk cache, if it is on and e fits its limit, then
-// evicts past the limit. Failures leave the cache as it was: it is only a
-// cache.
+// evicts past the limit when the folder may have reached it. Failures
+// leave the cache as it was: it is only a cache.
 func (d *diskIndexCache) save(e *indexEntry) {
 	dir, limit := d.config()
 	if dir == "" {
@@ -300,15 +340,21 @@ func (d *diskIndexCache) save(e *indexEntry) {
 	if int64(len(b)) > limit {
 		return
 	}
-	if err := d.write(dir, entryPath(dir, e.key.path), b); err != nil {
+	d.io.Lock()
+	defer d.io.Unlock()
+	p := entryPath(dir, e.key.path)
+	if err := writeEntryFile(dir, p, b); err != nil {
 		return
 	}
-	d.evict(dir, limit)
+	if d.scanDir == dir {
+		d.estimate += int64(len(b))
+	}
+	if d.scanDir != dir || d.estimate > limit || time.Since(d.scanned) > rescanAge {
+		d.evictLocked(dir, limit, p)
+	}
 }
 
-func (d *diskIndexCache) write(dir, p string, b []byte) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+func writeEntryFile(dir, p string, b []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -330,12 +376,13 @@ func (d *diskIndexCache) write(dir, p string, b []byte) error {
 	return err
 }
 
-// evict deletes the least recently used entry files in dir until those
-// left total at most limit bytes, and temporary files a stopped process
-// left behind. Only the cache's own file names are touched.
-func (d *diskIndexCache) evict(dir string, limit int64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// evictLocked deletes the least recently used entry files in dir, other
+// than keep (the one just written, which a coarse file clock can tie with
+// older ones), until those left total at most limit bytes; and temporary
+// files a stopped process left behind. Only the cache's own file names are
+// touched. d.io must be held.
+func (d *diskIndexCache) evictLocked(dir string, limit int64, keep string) {
+	d.scans++
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -367,34 +414,38 @@ func (d *diskIndexCache) evict(dir string, limit int64) {
 		entries = append(entries, entry{p, info.Size(), info.ModTime()})
 		total += info.Size()
 	}
-	if total <= limit {
-		return
-	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].mod.Before(entries[j].mod) })
 	for _, e := range entries {
 		if total <= limit {
 			break
 		}
+		if e.path == keep {
+			continue
+		}
 		if err := os.Remove(e.path); err == nil || errors.Is(err, os.ErrNotExist) {
 			total -= e.size
 		}
 	}
+	d.scanDir, d.scanned, d.estimate = dir, time.Now(), total
 }
 
 // clear deletes every entry file, and every temporary one, in the folder.
 func (d *diskIndexCache) clear() {
-	if dir, _ := d.config(); dir != "" {
-		d.evict(dir, -1)
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		des, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		for _, de := range des {
-			if diskTempName.MatchString(de.Name()) && de.Type().IsRegular() {
-				os.Remove(filepath.Join(dir, de.Name()))
-			}
+	dir, _ := d.config()
+	if dir == "" {
+		return
+	}
+	d.io.Lock()
+	defer d.io.Unlock()
+	d.evictLocked(dir, -1, "")
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		if diskTempName.MatchString(de.Name()) && de.Type().IsRegular() {
+			os.Remove(filepath.Join(dir, de.Name()))
 		}
 	}
+	d.estimate = 0
 }

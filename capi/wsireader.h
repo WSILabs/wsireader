@@ -479,8 +479,9 @@ WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacit
  * The disk cache (off by default) also writes each index to a folder, one
  * file per instance, so other processes using the folder skip the walk too:
  * a viewer can index slides ahead of time. Entries are checked as in memory;
- * one that fails is deleted. They hold no paths or UIDs, only hashes of
- * them, and 4 bytes per frame. wr_dicom_index_cache_dir_set(dir) turns it on
+ * one that fails is deleted. They hold 4 bytes per frame and no path or UID
+ * in readable form, only a hash of them; someone who knows a slide's path can
+ * still tell it was cached. wr_dicom_index_cache_dir_set(dir) turns it on
  * in dir, created if missing, or off with NULL or ""; WR_ERR_IO when dir
  * can't be created, leaving the setting unchanged. Give it a folder of its
  * own, such as the one wr_dicom_index_cache_default_dir gives:
