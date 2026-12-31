@@ -559,17 +559,72 @@ func wideRegions(t *testing.T, pl *wsireader.Plane) {
 	}
 	// A mapping whose source length times output length passes the largest
 	// int is refused: whole-image Nearest and Box placement wrapped, and a
-	// 2^50 × 16 region panicked.
-	long := wsireader.Region{Size: wsireader.Size{W: 1 << 50, H: 16}}
-	for _, k := range mappingKernels {
-		it := pl.ScaledStrips(long, wsireader.Size{W: 1 << 14, H: 1}, 1, wsireader.WithStripKernel(k.k), wsireader.WithStripIDCTScale(1))
-		if _, err := it.Next(); err == nil || errors.Is(err, io.EOF) {
-			t.Errorf("ScaledStrips of a 2^50-wide region onto 2^14 %s: err %v, want too large", k.name, err)
+	// 2^50 × 16 region panicked. Along y as along x: ScaledStrips checked
+	// only x and returned the y case as background.
+	for _, c := range []struct {
+		name          string
+		long          wsireader.Region
+		strips, reads wsireader.Size
+	}{
+		{"wide", wsireader.Region{Size: wsireader.Size{W: 1 << 50, H: 16}}, wsireader.Size{W: 1 << 14, H: 1}, wsireader.Size{W: 1 << 17, H: 1}},
+		{"tall", wsireader.Region{Size: wsireader.Size{W: 16, H: 1 << 50}}, wsireader.Size{W: 1, H: 1 << 14}, wsireader.Size{W: 1, H: 1 << 17}},
+		{"far up", wsireader.Region{Origin: wsireader.Point{Y: -(1 << 50)}, Size: wsireader.Size{W: 16, H: 1 << 51}}, wsireader.Size{W: 4, H: 4}, wsireader.Size{W: 1, H: 1 << 16}},
+		{"far left", wsireader.Region{Origin: wsireader.Point{X: -(1 << 50)}, Size: wsireader.Size{W: 1 << 51, H: 16}}, wsireader.Size{W: 4, H: 4}, wsireader.Size{W: 1 << 16, H: 1}},
+	} {
+		for _, k := range mappingKernels {
+			it := pl.ScaledStrips(c.long, c.strips, 1, wsireader.WithStripKernel(k.k), wsireader.WithStripIDCTScale(1))
+			if _, err := it.Next(); err == nil || errors.Is(err, io.EOF) {
+				t.Errorf("ScaledStrips of the %s region onto %v %s: err %v, want too large", c.name, c.strips, k.name, err)
+			}
+			it.Close()
+			if _, err := pl.ReadRegionScaled(c.long, c.reads, wsireader.WithResampleKernel(k.k)); err == nil {
+				t.Errorf("ReadRegionScaled of the %s region onto %v %s: no error", c.name, c.reads, k.name)
+			}
 		}
-		it.Close()
-		if _, err := pl.ReadRegionScaled(long, wsireader.Size{W: 1 << 17, H: 1}, wsireader.WithResampleKernel(k.k)); err == nil {
-			t.Errorf("ReadRegionScaled of a 2^50-wide region onto 2^17 %s: no error", k.name)
-		}
+	}
+}
+
+// A composite of a src wholly outside the image is the composite of
+// out-of-image pixels, 0 in every channel, as in any render (#211):
+// before, a channel ReadRegionScaled read with codec scaling rendered
+// black, and one without failed with ErrRegionEmpty. A window starting
+// below 0 makes those zeros light a color, the color of the columns of a
+// render half off the image that lie far past it.
+func TestRenderCompositeOffTheImage(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		open func(*testing.T) (*wsireader.Slide, *wsireader.Pyramid)
+	}{{"Leica-Fluorescence-1 (JPEG)", openSCNFluorescence}, {"XT375 (16-bit)", openXT375}} {
+		t.Run(c.name, func(t *testing.T) {
+			_, pyr := c.open(t)
+			pl, err := pyr.Plane(0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l0 := pl.Levels[0].Size
+			d := []wsireader.ChannelDisplay{{Channel: 0, Visible: true, Color: wsireader.RGB{R: 255, G: 128, B: 0}, Start: -10, End: 100}}
+			side := min(l0.W, l0.H)
+			away := wsireader.Region{Origin: wsireader.Point{X: l0.W + 100}, Size: wsireader.Size{W: side, H: side}}
+			img, err := pyr.RenderComposite(0, away, wsireader.Size{W: 32, H: 32}, d, wsireader.CombineAdd)
+			testutil.SkipIfNoDecode(t, err)
+			if err != nil {
+				t.Fatalf("a src wholly outside the image: %v", err)
+			}
+			half := wsireader.Region{Origin: wsireader.Point{X: l0.W - side/2}, Size: wsireader.Size{W: 2 * side, H: side}}
+			part, err := pyr.RenderComposite(0, half, wsireader.Size{W: 64, H: 32}, d, wsireader.CombineAdd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := part.Pix[63*3 : 64*3] // the last column of the first row, far past the image
+			if bytes.Equal(want, []byte{0, 0, 0}) {
+				t.Fatal("zeros rendered black: the window doesn't light them")
+			}
+			for i := 0; i < len(img.Pix); i += 3 {
+				if !bytes.Equal(img.Pix[i:i+3], want) {
+					t.Fatalf("pixel %d is %v, want %v, the render of out-of-image pixels", i/3, img.Pix[i:i+3], want)
+				}
+			}
+		})
 	}
 }
 

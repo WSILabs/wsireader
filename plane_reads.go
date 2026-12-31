@@ -30,8 +30,8 @@ func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
 // by a whole number n, rounded, maps by exactly n, and any other by its
 // size over level 0's. A level small enough to fit several whole numbers
 // takes the next finer level's times the step between them. The level
-// read is chosen by the same factors, not by Downsample, so it can be
-// coarser than BestLevelForDownsample's. Parts of src outside the slide
+// read is chosen by the same factors, not by Downsample, so it can differ
+// from BestLevelForDownsample's either way. Parts of src outside the slide
 // read as background, and only the slide's pixels are read and held,
 // however far past it src reaches; src more than 2^50 pixels from the
 // slide is an error.

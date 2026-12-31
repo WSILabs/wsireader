@@ -136,6 +136,11 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 	if it.mapErr = errors.Join(errX, errY, checkKernel(cfg.kernel)); it.mapErr == nil {
 		it.liveX0, it.liveX1, it.winX0, it.winX1, it.mapErr = it.columns()
 	}
+	if it.mapErr == nil && !l0Rect.Empty() && !it.isIdentity() {
+		// columns checked the X mapping; check the Y one here too, as
+		// stripWindow can only leave a strip background.
+		_, _, it.mapErr = it.mapY.Needs(cfg.kernel, 0, outSize.Y)
+	}
 
 	// Layout-aware compositing (opentile-go#60): if the reader implements regionLayout
 	// (e.g. BIF, whose tile grid is not a regular spatial partition),

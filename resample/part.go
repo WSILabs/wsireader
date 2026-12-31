@@ -55,13 +55,13 @@ func (a Axis) check() error {
 	}
 	if a.SrcLen > maxCoord || a.DstLen > maxCoord || a.SrcLen > math.MaxInt/a.DstLen ||
 		math.Abs(a.Offset) > maxCoord || a.Scale*float64(a.DstLen) > maxCoord {
-		return fmt.Errorf("resample: axis too large (source %d, output %d, offset %v, scale %v; at most 2^50 pixels)", a.SrcLen, a.DstLen, a.Offset, a.Scale)
+		return fmt.Errorf("resample: axis too large (source %d, output %d, offset %v, scale %v; at most 2^50 pixels, and source × output within an int)", a.SrcLen, a.DstLen, a.Offset, a.Scale)
 	}
 	return nil
 }
 
 // Needs returns the source range [lo, hi) that output pixels [d0, d1) of
-// a read with kernel k, within [0, SrcLen). A caller resampling those
+// a read with kernel k read, within [0, SrcLen). A caller resampling those
 // outputs with PartInto passes a source that holds at least that range,
 // or a Part.Background for the pixels it doesn't hold.
 func (a Axis) Needs(k Kernel, d0, d1 int) (lo, hi int, err error) {

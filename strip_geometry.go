@@ -127,10 +127,11 @@ func levelFactors(l0, level Level) (fx, fy axisFactor) {
 // region past the slide's edge keeps its outside pixels, which read as
 // background; at a level rounded down, so do the level-0 lines past the
 // level's last pixel in such a region (the level ends at n times its
-// size), so only a region wholly on the slide reads them as that pixel. At level 0 with no codec scale the mapping is
-// resample.FullAxis of the region, so every kernel gives exactly
-// resample.ImageInto of ReadRegion(region). A region too far from the
-// slide for an Axis (2^50 pixels) is an error.
+// size), so only a region wholly on the slide reads them as that pixel.
+// At level 0 with no codec scale the mapping is resample.FullAxis of the
+// region, so every kernel gives exactly resample.ImageInto of
+// ReadRegion(region). A region too far from the slide for an Axis (2^50
+// pixels) is an error.
 func regionAxis(l0Min, l0Max, l0Len, levelLen int, f axisFactor, es, out int) (resample.Axis, int, error) {
 	const eps = 1e-6
 	if l0Min < -maxRegionCoord || l0Min > maxRegionCoord || l0Max < -maxRegionCoord || l0Max > maxRegionCoord {

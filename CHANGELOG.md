@@ -51,7 +51,8 @@ is archived.
     - Scaled reads choose their level by the same factors. By `Downsample`,
       an exact 4× read skipped a level 4737 / 1184 = 4.0008 wide. The
       public `BestLevelForDownsample` still goes by `Downsample`, so it can
-      name a finer level than a scaled read uses.
+      name a different level from the one a scaled read uses, finer or
+      coarser.
     - A level rounded down covers a little less than the slide. A region
       of only the level-0 lines past its last pixel reads that pixel.
   - **`ReadRegionScaled`** uses the same mapping and gives the image
@@ -63,7 +64,10 @@ is archived.
     resampled. `ScaledStrips` used to stretch the inside over the whole
     output. `ReadRegionScaled` of a rectangle entirely outside the slide
     returns `ErrRegionEmpty` on every path, as documented; with codec
-    scaling it returned background.
+    scaling it returned background. `RenderComposite` of such a rectangle
+    renders black on every plane, as its documentation says
+    (out-of-image pixels are 0; decided by the user); it failed with
+    `ErrRegionEmpty` on planes without codec scaling.
     - Only the slide's pixels are read and held, however far past the
       slide a region reaches: each output adds the background's share
       from its kernel weights (the new `resample.Part.Background`).
