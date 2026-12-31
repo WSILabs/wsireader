@@ -56,3 +56,20 @@ func SetSRGBHookForTest(fn func(profile []byte, rgba bool) (apply func(pix []byt
 	srgbHook = fn
 	return func() { srgbHook = prev }
 }
+
+// PlaneFactorsForTest returns the whole-number factor of each of a plane's
+// levels along x and y, as scaled reads map them (planeFactors), or 0
+// where a level maps by its size ratio.
+func PlaneFactorsForTest(p *Plane) (fx, fy []int) {
+	ax, ay := planeFactors(p.Levels)
+	whole := func(f axisFactor) int {
+		if f.den == 1 {
+			return f.num
+		}
+		return 0
+	}
+	for i := range ax {
+		fx, fy = append(fx, whole(ax[i])), append(fy, whole(ay[i]))
+	}
+	return fx, fy
+}

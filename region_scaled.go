@@ -12,8 +12,8 @@ import (
 
 // imageReadRegionScaled is the logic-bearing scaled-region read, backing
 // (*Plane).ReadRegionScaled; image is the plane's internal image id. It
-// picks the best source level via imageBestLevelForDownsample, reads at
-// that level, then resamples to the target.
+// picks the source level by the level factors the mapping uses
+// (scaledLevel), reads at that level, then resamples to the target.
 //
 // src is at L0 (full-resolution) coordinates. out dimensions are the
 // desired final pixel size — any value, regardless of level resolutions.
@@ -26,7 +26,9 @@ import (
 // Out-of-bounds: the parts of the L0 rectangle outside the slide read as
 // the plane's background (white on an RGB plane, 0 on a single-sample
 // plane), and only output pixels that read the slide are resampled.
-// Returns ErrRegionEmpty if the L0 rectangle has no in-bounds pixels.
+// Only the slide's pixels are read and held, however far past the slide
+// the rectangle reaches. Returns ErrRegionEmpty if the L0 rectangle has no
+// in-bounds pixels.
 func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...DecodeOption) (*decoder.Image, error) {
 	l0x, l0y, l0w, l0h := src.Origin.X, src.Origin.Y, src.Size.W, src.Size.H
 	outW, outH := out.W, out.H
@@ -48,10 +50,14 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// below level 0.
 	l0Rect := imagelib.Rect(l0x, l0y, l0x+l0w, l0y+l0h)
 	outSize := imagelib.Pt(outW, outH)
-	l0, lvl, err := s.scaledLevel(image, l0Rect, outSize)
+	if err := checkKernel(cfg.kernel); err != nil {
+		return nil, fmt.Errorf("wsireader: ReadRegionScaled: %w", err) // a copy below resamples nothing
+	}
+	ss, err := s.scaledLevel(image, l0Rect, outSize)
 	if err != nil {
 		return nil, err
 	}
+	l0, lvl := ss.l0, ss.level
 	if l0Rect.Intersect(imagelib.Rect(0, 0, l0.Size.W, l0.Size.H)).Empty() {
 		return nil, ErrRegionEmpty // on either path below
 	}
@@ -66,7 +72,7 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// 64-px RGBA thumbnail of CMU-2 took ~300 ms vs 11 ms, #53.) Other
 	// cases fall through.
 	if decoder.CanConvert(native, cfg.format) &&
-		scaleCapable(lvl.Compression) && autoIDCTScale(l0, lvl, l0Rect, outSize) > 1 {
+		scaleCapable(lvl.Compression) && autoIDCTScale(ss, l0Rect, outSize) > 1 {
 		sc := newStripConfig([]StripOption{WithStripKernel(cfg.kernel)})
 		it := newStripIterator(s, image, l0Rect, outSize, outH, sc)
 		defer it.Close()
@@ -84,9 +90,11 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	// region's mapping (#211), as the strip path above does: the origin
 	// and size are fractional at a reduced level, and truncating them
 	// shifted and stretched the output.
-	fx, fy := levelFactors(l0, lvl)
-	ax, baseX := regionAxis(l0x, l0x+l0w, l0.Size.W, lvl.Size.W, fx, 1, outW)
-	ay, baseY := regionAxis(l0y, l0y+l0h, l0.Size.H, lvl.Size.H, fy, 1, outH)
+	ax, baseX, errX := regionAxis(l0x, l0x+l0w, l0.Size.W, lvl.Size.W, ss.fx, 1, outW)
+	ay, baseY, errY := regionAxis(l0y, l0y+l0h, l0.Size.H, lvl.Size.H, ss.fy, 1, outH)
+	if err := errors.Join(errX, errY); err != nil {
+		return nil, fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
+	}
 	if ax.Offset == 0 && ay.Offset == 0 && ax.SrcLen == outW && ay.SrcLen == outH && ax.Scale == 1 && ay.Scale == 1 {
 		// The region is whole level pixels at scale 1: a copy.
 		return s.imageReadRegion(image, lvl.Index, Region{Origin: Point{X: baseX, Y: baseY}, Size: out}, opts...)
@@ -109,7 +117,8 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	}
 	if x0 < x1 && y0 < y1 {
 		live := imagelib.Rect(x0, y0, x1, y1)
-		if err := s.resampleLevelPart(image, lvl.Index, dstImg, k, resample.Part{X: ax, Y: ay}, baseX, baseY, live, opts); err != nil {
+		part := resample.Part{X: ax, Y: ay, Background: backgroundPixel(native, cfg.format)}
+		if err := s.resampleLevelPart(image, lvl, dstImg, k, part, baseX, baseY, live, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -119,21 +128,24 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 // resampleLevelPart resamples the output pixels live of dst from a level:
 // it reads the level pixels they need (Axis.Needs), from the mapping's
 // source index 0 at level pixel (baseX, baseY), and resamples them in
-// place with part's mapping.
-func (s *Slide) resampleLevelPart(image, level int, dst *decoder.Image, k resample.Kernel, part resample.Part, baseX, baseY int, live imagelib.Rectangle, opts []DecodeOption) error {
+// place with part's mapping. Only the pixels on the level are read; part's
+// Background stands for the rest (#211).
+func (s *Slide) resampleLevelPart(image int, level Level, dst *decoder.Image, k resample.Kernel, part resample.Part, baseX, baseY int, live imagelib.Rectangle, opts []DecodeOption) error {
 	xlo, xhi, err := part.X.Needs(k, live.Min.X, live.Max.X)
 	if err != nil {
-		return err
+		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
 	}
 	ylo, yhi, err := part.Y.Needs(k, live.Min.Y, live.Max.Y)
 	if err != nil {
-		return err
+		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
 	}
-	src, err := s.imageReadRegion(image, level, Region{Origin: Point{X: baseX + xlo, Y: baseY + ylo}, Size: Size{W: xhi - xlo, H: yhi - ylo}}, opts...)
+	// live's outputs each read the level (reaching), so on is never empty.
+	on := imagelib.Rect(baseX+xlo, baseY+ylo, baseX+xhi, baseY+yhi).Intersect(imagelib.Rect(0, 0, level.Size.W, level.Size.H))
+	src, err := s.imageReadRegion(image, level.Index, Region{Origin: Point{X: on.Min.X, Y: on.Min.Y}, Size: Size{W: on.Dx(), H: on.Dy()}}, opts...)
 	if err != nil {
 		return err
 	}
-	part.SrcX, part.SrcY = xlo, ylo
+	part.SrcX, part.SrcY = on.Min.X-baseX, on.Min.Y-baseY
 	part.DstX, part.DstY = live.Min.X, live.Min.Y
 	if err := resample.PartInto(src, subImage(dst, live.Min.X, live.Min.Y, live.Dx(), live.Dy()), k, part); err != nil {
 		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)

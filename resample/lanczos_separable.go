@@ -20,36 +20,11 @@ type weightRow struct {
 // calls happen here, once per output position — never in the resample
 // loops. The support widens with the scale when downsampling.
 func (a Axis) lanczosRows(d0, d1 int) []weightRow {
-	scale, srcLen := a.Scale, a.SrcLen
-	support := float64(lanczosA)
-	if scale > 1 {
-		support = lanczosA * scale
-	}
+	scale := a.Scale
+	support := a.lanczosSupport()
 	rows := make([]weightRow, d1-d0)
 	for i := range rows {
-		center := (float64(d0+i)+0.5)*scale - 0.5
-		if a.Offset != 0 {
-			center += a.Offset
-		}
-		// A center more than half a pixel past the source would leave the
-		// window no weight, or one weighted only by the lobes. A whole-image
-		// mapping's centers lie strictly inside, so ImageInto never clamps.
-		if center < -0.5 {
-			center = -0.5
-		} else if c := float64(srcLen) - 0.5; center > c {
-			center = c
-		}
-		i0 := int(math.Floor(center - support))
-		i1 := int(math.Ceil(center + support))
-		if i0 < 0 {
-			i0 = 0
-		}
-		if i1 >= srcLen {
-			i1 = srcLen - 1
-		}
-		if i1 < i0 {
-			i1 = i0 // degenerate safety; srcLen >= 1
-		}
+		center, i0, i1 := a.lanczosWindow(d0+i, support)
 		n := i1 - i0 + 1
 		w := make([]float64, n)
 		var sum float64
@@ -67,6 +42,56 @@ func (a Axis) lanczosRows(d0, d1 int) []weightRow {
 		rows[i] = weightRow{start: i0, w: w}
 	}
 	return rows
+}
+
+// lanczosSupport is how far the kernel reaches from its center, in source
+// pixels: three, widened with the scale when downsampling.
+func (a Axis) lanczosSupport() float64 {
+	if a.Scale > 1 {
+		return lanczosA * a.Scale
+	}
+	return lanczosA
+}
+
+// lanczosWindow is output d's kernel center and the source pixels [i0, i1]
+// its window holds, within the source.
+func (a Axis) lanczosWindow(d int, support float64) (center float64, i0, i1 int) {
+	center = (float64(d)+0.5)*a.Scale - 0.5
+	if a.Offset != 0 {
+		center += a.Offset
+	}
+	// A center more than half a pixel past the source would leave the
+	// window no weight, or one weighted only by the lobes. A whole-image
+	// mapping's centers lie strictly inside, so ImageInto never clamps.
+	if center < -0.5 {
+		center = -0.5
+	} else if c := float64(a.SrcLen) - 0.5; center > c {
+		center = c
+	}
+	i0 = int(math.Floor(center - support))
+	i1 = int(math.Ceil(center + support))
+	if i0 < 0 {
+		i0 = 0
+	}
+	if i1 >= a.SrcLen {
+		i1 = a.SrcLen - 1
+	}
+	if i1 < i0 {
+		i1 = i0 // degenerate safety; SrcLen >= 1
+	}
+	return center, i0, i1
+}
+
+// lanczosWeights counts the weights lanczosRows keeps for outputs [d0,
+// d1), stopping once the count passes limit.
+func (a Axis) lanczosWeights(d0, d1, limit int) int {
+	support := a.lanczosSupport()
+	n := 0
+	for d := d0; d < d1 && n <= limit; d++ {
+		_, i0, i1 := a.lanczosWindow(d, support)
+		n += i1 - i0 + 1
+	}
+	return n
 }
 
 // lanczosSeparableInto resamples the whole of src into dst: lanczosPart

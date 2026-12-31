@@ -94,6 +94,20 @@ func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) erro
 	if err != nil {
 		return err
 	}
+	if r.bg != nil {
+		// The piece reads past src: background.go's kernels, one per
+		// kernel for every format.
+		switch k {
+		case Nearest:
+			return nearestBG(src, dst, r, done)
+		case Bilinear:
+			return bilinearBG(src, dst, r, done)
+		case Lanczos:
+			return lanczosBG(src, dst, r, done)
+		default: // Box; resolve refused any other kernel
+			return boxBG(src, dst, r, done)
+		}
+	}
 	// Gray8 takes the gray kernels where they exist (gray.go) and 16-bit
 	// formats the wide ones (wide.go), so the RGB and RGBA loops stay as
 	// they are. Nearest copies whole pixels, so it serves every format.

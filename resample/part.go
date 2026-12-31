@@ -40,6 +40,11 @@ func (a Axis) full() bool {
 	return a.Offset == 0 && a.Scale == float64(a.SrcLen)/float64(a.DstLen)
 }
 
+// maxCoord bounds an Axis's lengths, offset and extent (DstLen·Scale), so
+// every source position a kernel computes is an exact float64 and fits an
+// int.
+const maxCoord = 1 << 50
+
 func (a Axis) check() error {
 	if a.SrcLen < 1 || a.DstLen < 1 {
 		return fmt.Errorf("resample: axis lengths must be positive (source %d, output %d)", a.SrcLen, a.DstLen)
@@ -47,12 +52,16 @@ func (a Axis) check() error {
 	if !(a.Scale > 0) || math.IsInf(a.Scale, 0) || math.IsNaN(a.Offset) || math.IsInf(a.Offset, 0) {
 		return fmt.Errorf("resample: axis needs a finite positive scale and a finite offset (scale %v, offset %v)", a.Scale, a.Offset)
 	}
+	if a.SrcLen > maxCoord || a.DstLen > maxCoord || math.Abs(a.Offset) > maxCoord || a.Scale*float64(a.DstLen) > maxCoord {
+		return fmt.Errorf("resample: axis too large (source %d, output %d, offset %v, scale %v; at most 2^50 pixels)", a.SrcLen, a.DstLen, a.Offset, a.Scale)
+	}
 	return nil
 }
 
 // Needs returns the source range [lo, hi) that output pixels [d0, d1) of
 // a read with kernel k, within [0, SrcLen). A caller resampling those
-// outputs with PartInto passes a source that holds at least that range.
+// outputs with PartInto passes a source that holds at least that range,
+// or a Part.Background for the pixels it doesn't hold.
 func (a Axis) Needs(k Kernel, d0, d1 int) (lo, hi int, err error) {
 	if err := a.check(); err != nil {
 		return 0, 0, err
@@ -60,26 +69,69 @@ func (a Axis) Needs(k Kernel, d0, d1 int) (lo, hi int, err error) {
 	if d0 < 0 || d1 > a.DstLen || d0 >= d1 {
 		return 0, 0, fmt.Errorf("resample: output range [%d, %d) not within [0, %d)", d0, d1, a.DstLen)
 	}
-	t, err := a.table(k, d0, d1)
-	if err != nil {
+	return a.hull(k, d0, d1)
+}
+
+// hull is the source range outputs [d0, d1) read, without building their
+// table: both ends of an output's window never decrease as the output
+// moves on, so it runs from the first one's start to the last one's end.
+func (a Axis) hull(k Kernel, d0, d1 int) (lo, hi int, err error) {
+	if lo, _, err = a.window(k, d0); err != nil {
 		return 0, 0, err
 	}
-	return t.lo, t.hi, nil
+	_, hi, err = a.window(k, d1-1)
+	return lo, hi, err
+}
+
+// window is the source range [lo, hi) output d reads with kernel k: the
+// span table records for it.
+func (a Axis) window(k Kernel, d int) (lo, hi int, err error) {
+	switch k {
+	case Nearest:
+		s := a.nearest(d)
+		return s, s + 1, nil
+	case Bilinear:
+		s0, s1, _ := a.bilinear(d)
+		return s0, s1 + 1, nil // s1 is s0 or the pixel after it
+	case Box:
+		s0, s1 := a.box(d)
+		return s0, s1, nil
+	case Lanczos:
+		_, i0, i1 := a.lanczosWindow(d, a.lanczosSupport())
+		return i0, i1 + 1, nil
+	}
+	return 0, 0, fmt.Errorf("resample: unknown kernel %d", k)
 }
 
 // Part places a piece of an output and the source pixels it reads within
 // the whole: dst holds output pixels from (DstX, DstY) on, and src holds
 // source pixels from (SrcX, SrcY) on, in X's and Y's coordinates.
+//
+// Background, when set, is one pixel in src's format that every source
+// pixel outside src reads as. src then holds only the pixels there are,
+// such as the part of a slide a region covers, and the piece may read
+// past it on any side. The output is exactly what a source padded with
+// that pixel gives, without the padding being made. Without Background,
+// src must hold every pixel the piece reads (Axis.Needs).
 type Part struct {
 	X, Y       Axis
 	SrcX, SrcY int
 	DstX, DstY int
+	Background []byte
 }
+
+// With a Background, a piece's kernel windows are bounded by its mapping,
+// not by src. These keep their tables in memory: Lanczos keeps a weight
+// per window pixel, and Box sums each span in 64 bits.
+const (
+	maxBackgroundWeights = 1 << 25 // Lanczos weights for a piece's two axes: 256 MiB
+	maxBoxArea           = 1 << 46 // source pixels in one box; × 65,535 fits 64 bits
+)
 
 // PartInto resamples the piece of the output that dst holds, as Part p
 // places it, from src. src must hold every source pixel those outputs read
-// (Axis.Needs); it may hold more. src and dst share a format, as for
-// ImageInto.
+// (Axis.Needs), or p must give a Background; it may hold more. src and dst
+// share a format, as for ImageInto.
 func PartInto(src, dst *decoder.Image, k Kernel, p Part) error {
 	return partInto(src, dst, k, p, nil)
 }
@@ -149,13 +201,10 @@ func (a Axis) table(k Kernel, d0, d1 int) (axisTable, error) {
 }
 
 // shift makes the table's indexes relative to a source piece starting at
-// from and n long, checking the piece holds everything the table reads.
-func (t *axisTable) shift(from, n int) error {
-	if t.lo < from || t.hi > from+n {
-		return fmt.Errorf("%w: it reads [%d, %d), the source piece holds [%d, %d)", errNotHeld, t.lo, t.hi, from, from+n)
-	}
+// from.
+func (t *axisTable) shift(from int) {
 	if from == 0 {
-		return nil
+		return
 	}
 	t.lo -= from
 	t.hi -= from
@@ -168,7 +217,6 @@ func (t *axisTable) shift(from, n int) error {
 	for i := range t.rows {
 		t.rows[i].start -= from
 	}
-	return nil
 }
 
 // nearest is the source pixel output d copies: ⌊d·SrcLen/DstLen⌋ for a
@@ -217,12 +265,17 @@ func (a Axis) box(d int) (s0, s1 int) {
 	return s0, s1
 }
 
-// resolved is a Part resolved for one kernel and one pair of images.
+// resolved is a Part resolved for one kernel and one pair of images: both
+// axes' tables, relative to src, and the background pixel the piece reads
+// outside src (nil when src holds everything it reads).
 type resolved struct {
 	x, y axisTable
+	bg   []byte
 }
 
-// resolve checks p against src and dst and builds both axes' tables.
+// resolve checks p against src and dst and builds both axes' tables. What
+// the piece reads is checked first (Axis.hull), so a source that doesn't
+// hold it is refused before any table is made.
 func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 	if err := p.X.check(); err != nil {
 		return resolved{}, err
@@ -230,23 +283,79 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 	if err := p.Y.check(); err != nil {
 		return resolved{}, err
 	}
-	if p.DstX < 0 || p.DstY < 0 || p.DstX+dst.Width > p.X.DstLen || p.DstY+dst.Height > p.Y.DstLen {
+	x0, x1, y0, y1 := p.DstX, p.DstX+dst.Width, p.DstY, p.DstY+dst.Height
+	if x0 < 0 || y0 < 0 || x1 > p.X.DstLen || y1 > p.Y.DstLen {
 		return resolved{}, fmt.Errorf("resample: output piece %d×%d at (%d, %d) not within %d×%d",
 			dst.Width, dst.Height, p.DstX, p.DstY, p.X.DstLen, p.Y.DstLen)
 	}
-	x, err := p.X.table(k, p.DstX, p.DstX+dst.Width)
+	if p.Background != nil && len(p.Background) != src.Format.BytesPerPixel() {
+		return resolved{}, fmt.Errorf("resample: background is %d bytes, a %v pixel %d", len(p.Background), src.Format, src.Format.BytesPerPixel())
+	}
+	xlo, xhi, err := p.X.hull(k, x0, x1)
 	if err != nil {
 		return resolved{}, err
 	}
-	y, err := p.Y.table(k, p.DstY, p.DstY+dst.Height)
+	ylo, yhi, err := p.Y.hull(k, y0, y1)
 	if err != nil {
 		return resolved{}, err
 	}
-	if err := x.shift(p.SrcX, src.Width); err != nil {
+	xHeld := xlo >= p.SrcX && xhi <= p.SrcX+src.Width
+	yHeld := ylo >= p.SrcY && yhi <= p.SrcY+src.Height
+	var bg []byte
+	switch {
+	case xHeld && yHeld:
+	case p.Background == nil && !xHeld:
+		return resolved{}, fmt.Errorf("%w: it reads [%d, %d), the source piece holds [%d, %d)", errNotHeld, xlo, xhi, p.SrcX, p.SrcX+src.Width)
+	case p.Background == nil:
+		return resolved{}, fmt.Errorf("%w: it reads [%d, %d), the source piece holds [%d, %d)", errNotHeld, ylo, yhi, p.SrcY, p.SrcY+src.Height)
+	default:
+		if err := backgroundFits(k, p, x0, x1, y0, y1); err != nil {
+			return resolved{}, err
+		}
+		bg = p.Background
+	}
+	x, err := p.X.table(k, x0, x1)
+	if err != nil {
 		return resolved{}, err
 	}
-	if err := y.shift(p.SrcY, src.Height); err != nil {
+	y, err := p.Y.table(k, y0, y1)
+	if err != nil {
 		return resolved{}, err
 	}
-	return resolved{x: x, y: y}, nil
+	x.shift(p.SrcX)
+	y.shift(p.SrcY)
+	return resolved{x: x, y: y, bg: bg}, nil
+}
+
+// backgroundFits refuses a piece read partly past its source whose tables
+// wouldn't fit in memory (maxBackgroundWeights, maxBoxArea): its windows
+// are bounded only by its mapping.
+func backgroundFits(k Kernel, p Part, x0, x1, y0, y1 int) error {
+	switch k {
+	case Lanczos:
+		n := p.X.lanczosWeights(x0, x1, maxBackgroundWeights)
+		if n <= maxBackgroundWeights {
+			n += p.Y.lanczosWeights(y0, y1, maxBackgroundWeights-n)
+		}
+		if n > maxBackgroundWeights {
+			return fmt.Errorf("resample: kernel windows too large: more than %d Lanczos weights", maxBackgroundWeights)
+		}
+	case Box:
+		wx, wy := p.X.widestBox(x0, x1), p.Y.widestBox(y0, y1)
+		if wx > maxBoxArea/wy {
+			return fmt.Errorf("resample: a box of %d×%d source pixels is too large", wx, wy)
+		}
+	}
+	return nil
+}
+
+// widestBox is the most source pixels a Box output of [d0, d1) averages
+// along the axis.
+func (a Axis) widestBox(d0, d1 int) int {
+	w := 1
+	for d := d0; d < d1; d++ {
+		s0, s1 := a.box(d)
+		w = max(w, s1-s0)
+	}
+	return w
 }

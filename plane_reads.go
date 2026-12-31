@@ -28,7 +28,13 @@ func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
 // level the rectangle's edges can fall inside level pixels, and it is
 // sampled where they fall (#211): a level whose size is level 0's divided
 // by a whole number n, rounded, maps by exactly n, and any other by its
-// size over level 0's. The level read is chosen by the same factors.
+// size over level 0's. A level small enough to fit several whole numbers
+// takes the next finer level's times the step between them. The level
+// read is chosen by the same factors, not by Downsample, so it can be
+// coarser than BestLevelForDownsample's. Parts of src outside the slide
+// read as background, and only the slide's pixels are read and held,
+// however far past it src reaches; src more than 2^50 pixels from the
+// slide is an error.
 // WithFormat and WithResampleKernel apply; WithScale is ignored, because
 // the output size is fixed by out and the codec-domain scale is chosen
 // automatically.
@@ -69,7 +75,8 @@ func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...Dec
 //
 // The strips join into exactly the image one resample of src makes, so
 // stripHeight changes only how it is cut, never its pixels (#211). That
-// image is the one ReadRegionScaled returns for the same kernel. From
+// image is the one ReadRegionScaled returns for the same kernel, read from
+// the same level, with the same handling of src past the slide. From
 // level 0 without codec scaling (WithStripIDCTScale(1)), it is
 // resample.ImageInto of the region's ReadRegion pixels.
 func (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator {

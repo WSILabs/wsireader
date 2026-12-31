@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -162,24 +164,68 @@ func TestScaledStripsCodecScaleJoin(t *testing.T) {
 	}
 }
 
-// wholeFactor is a level's whole-number factor along an axis: n when the
-// level's size is l0/n rounded either way, else 0.
-func wholeFactor(l0, level int) int {
-	n := int(math.Round(float64(l0) / float64(level)))
-	if d := l0 - n*level; n >= 1 && d < n && -d < n {
-		return n
+// wholeFactor is level i's whole-number factor along x and y, as scaled
+// reads map it, or 0 where it maps by its size ratio.
+func wholeFactor(pl *wsireader.Plane, i int) (nx, ny int) {
+	fx, fy := wsireader.PlaneFactorsForTest(pl)
+	return fx[i], fy[i]
+}
+
+// Each level of a pyramid made by reducing the one before by 2 (or 4)
+// maps by 2^i (or 4^i), the coarse ones too. A level smaller than its own
+// factor fits more than one whole number, and rounding its size ratio
+// picked 257 for CMU-1.tiff's 179 × 128 level 8 (46000/256 rounded down,
+// and 46000/257 rounded up), which drifted up to a level pixel across the
+// image (#211). Leica-2.scn's stitched height isn't level 0's over a
+// whole number, so only its width is checked.
+func TestLevelFactorsFollowThePyramid(t *testing.T) {
+	for _, c := range []struct {
+		dir, file string
+		base      int
+		yToo      bool
+	}{
+		{"generic-tiff", "CMU-1.tiff", 2, true},
+		{"mrxs", "CMU-1.mrxs", 2, true},
+		{"mrxs", "CMU-1-Saved-1_2.mrxs", 2, true},
+		{"bif", "OS-1.bif", 2, true},
+		{"scn", "Leica-2.scn", 4, false},
+	} {
+		t.Run(c.file, func(t *testing.T) {
+			s := openFixture(t, c.dir, c.file)
+			defer s.Close()
+			pl := s.Default()
+			fx, fy := wsireader.PlaneFactorsForTest(pl)
+			n := 1
+			for i := range pl.Levels {
+				if fx[i] != n || (c.yToo && fy[i] != n) {
+					t.Errorf("level %d (%v of %v): factors %d × %d, want %d", i, pl.Levels[i].Size, pl.Levels[0].Size, fx[i], fy[i], n)
+				}
+				n *= c.base
+			}
+		})
 	}
-	return 0
 }
 
 // The area a reduced level covers (n level-0 pixels per level pixel, for
 // a level made by reducing level 0 by n) scaled to the level's size is
 // that level's pixels, through both APIs and every kernel (#211). Before,
-// strips were stretched by a source pixel.
+// strips were stretched by a source pixel. CMU-1.tiff's level 8 and
+// CMU-1.mrxs's level 9 are smaller than their factors (planeFactors).
 func TestLevelAreaOntoLevel(t *testing.T) {
-	s := openFixture(t, "svs", "239551.svs")
-	defer s.Close()
-	pl := s.Default()
+	for _, c := range []struct{ dir, file string }{
+		{"svs", "239551.svs"},
+		{"generic-tiff", "CMU-1.tiff"},
+		{"mrxs", "CMU-1.mrxs"},
+	} {
+		t.Run(c.file, func(t *testing.T) {
+			s := openFixture(t, c.dir, c.file)
+			defer s.Close()
+			levelAreasOntoLevels(t, s.Default())
+		})
+	}
+}
+
+func levelAreasOntoLevels(t *testing.T, pl *wsireader.Plane) {
 	l0 := pl.Levels[0].Size
 	n := 0
 	for i := 1; i < len(pl.Levels); i++ {
@@ -187,7 +233,7 @@ func TestLevelAreaOntoLevel(t *testing.T) {
 		if lv.Size.W*lv.Size.H > 4<<20 {
 			continue // keep the test small: the coarse levels show it
 		}
-		nx, ny := wholeFactor(l0.W, lv.Size.W), wholeFactor(l0.H, lv.Size.H)
+		nx, ny := wholeFactor(pl, i)
 		if nx == 0 || ny == 0 {
 			t.Fatalf("level %d (%v of %v) isn't a whole-number reduction", i, lv.Size, l0)
 		}
@@ -234,7 +280,7 @@ func TestReducedLevelRegionIsSampledInPlace(t *testing.T) {
 		t.Skip("one level")
 	}
 	l0, lv := pl.Levels[0].Size, &pl.Levels[1]
-	nx, ny := wholeFactor(l0.W, lv.Size.W), wholeFactor(l0.H, lv.Size.H)
+	nx, ny := wholeFactor(pl, 1)
 	if nx == 0 || ny == 0 {
 		t.Fatalf("level 1 (%v of %v) isn't a whole-number reduction", lv.Size, l0)
 	}
@@ -352,6 +398,167 @@ func TestReadRegionScaledCopiesOnlyAtScaleOne(t *testing.T) {
 	}
 }
 
+// A level rounded down covers a little less than the slide: CMU-1.svs's
+// level 1 has 8228 rows for level 0's 32914, so level-0 rows 32912 and
+// 32913 lie past its last pixel. A region of just those rows reads that
+// last pixel, as one of the level's last row's own level-0 rows does, not
+// background; through ReadRegionScaled it read ErrRegionEmpty (#211).
+func TestScaledReadsPastARoundedDownLevel(t *testing.T) {
+	for _, c := range []struct{ dir, file string }{
+		{"svs", "CMU-1.svs"},
+		{"svs", "JP2K-33003-1.svs"},
+		{"svs", "239551.svs"},
+	} {
+		t.Run(c.file, func(t *testing.T) {
+			s := openFixture(t, c.dir, c.file)
+			defer s.Close()
+			pl := s.Default()
+			l0 := pl.Levels[0].Size
+			checked := 0
+			for i := 1; i < len(pl.Levels); i++ {
+				lv := pl.Levels[i].Size
+				nx, ny := wholeFactor(pl, i)
+				if nx == 0 || ny == 0 {
+					continue
+				}
+				for _, side := range []struct {
+					name           string
+					past, lastLine wsireader.Region
+					out            wsireader.Size
+					rows, n        int // level-0 lines past the level, and the factor
+				}{
+					{"bottom", wsireader.Region{Origin: wsireader.Point{Y: ny * lv.H}, Size: wsireader.Size{W: l0.W, H: l0.H - ny*lv.H}},
+						wsireader.Region{Origin: wsireader.Point{Y: ny * (lv.H - 1)}, Size: wsireader.Size{W: l0.W, H: ny}}, wsireader.Size{W: lv.W, H: 1},
+						l0.H - ny*lv.H, ny},
+					{"right", wsireader.Region{Origin: wsireader.Point{X: nx * lv.W}, Size: wsireader.Size{W: l0.W - nx*lv.W, H: l0.H}},
+						wsireader.Region{Origin: wsireader.Point{X: nx * (lv.W - 1)}, Size: wsireader.Size{W: nx, H: l0.H}}, wsireader.Size{W: 1, H: lv.H},
+						l0.W - nx*lv.W, nx},
+				} {
+					if side.rows <= 0 {
+						continue // the level covers the slide on this side
+					}
+					checked++
+					for _, k := range mappingKernels {
+						if k.k == resample.Lanczos && 6*side.rows < side.n {
+							// Those lines onto one output line enlarge by
+							// n/rows, past 6×, where Lanczos gives the one
+							// pixel no weight (#212).
+							continue
+						}
+						want, err := pl.ReadRegionScaled(side.lastLine, side.out, wsireader.WithResampleKernel(k.k))
+						testutil.SkipIfNoDecode(t, err)
+						if err != nil {
+							t.Fatal(err)
+						}
+						got, err := pl.ReadRegionScaled(side.past, side.out, wsireader.WithResampleKernel(k.k))
+						if err != nil {
+							t.Fatalf("level %d %s %s: ReadRegionScaled: %v", i, side.name, k.name, err)
+						}
+						// Bilinear blends the last pixel with itself, which can
+						// round differently.
+						tol := 0
+						if k.k == resample.Bilinear {
+							tol = 1
+						}
+						if d := maxDiff(got, want); d > tol {
+							t.Errorf("level %d %s %s: ReadRegionScaled differs from the level's last line by %d", i, side.name, k.name, d)
+						}
+						strips, _ := stripsImage(t, pl, side.past, side.out, 64, wsireader.WithStripKernel(k.k))
+						if ok, desc := samePixels(strips, got); !ok {
+							t.Errorf("level %d %s %s: ScaledStrips %s from ReadRegionScaled", i, side.name, k.name, desc)
+						}
+					}
+				}
+			}
+			if checked == 0 {
+				t.Skip("no level rounded down")
+			}
+		})
+	}
+}
+
+// maxDiff is the largest difference between two same-sized images' samples.
+func maxDiff(a, b *decoder.Image) int {
+	bpp := a.Format.BytesPerPixel()
+	worst := 0
+	for y := 0; y < a.Height; y++ {
+		ra := a.Pix[y*a.Stride : y*a.Stride+a.Width*bpp]
+		rb := b.Pix[y*b.Stride : y*b.Stride+b.Width*bpp]
+		for i := range ra {
+			worst = max(worst, int(ra[i])-int(rb[i]), int(rb[i])-int(ra[i]))
+		}
+	}
+	return worst
+}
+
+// openStripped opens the stripped CMU-1-Small-Region TIFF, or returns nil
+// if it isn't there.
+func openStripped(t *testing.T) *wsireader.Slide {
+	p := filepath.Join(os.Getenv("WSIREADER_TESTDIR"), "generic-tiff", "CMU-1-Small-Region.stripped.tiff")
+	if _, err := os.Stat(p); err != nil {
+		t.Logf("not checked on a stripped TIFF: %v", err)
+		return nil
+	}
+	s, err := wsireader.OpenFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// wideRegions reads regions whose output pixels are wider than the slide:
+// every kernel's window spans much of the region, but only the slide's
+// pixels are read and held, the rest being the resample's background (#211).
+// Held as background pixels, a 30× region took 271 MB through
+// ReadRegionScaled, a 100× one would have taken 2.9 GB, and a region 2^62
+// pixels wide panicked.
+func wideRegions(t *testing.T, pl *wsireader.Plane) {
+	t.Helper()
+	l0 := pl.Levels[0].Size
+	var before, after runtime.MemStats
+	for _, c := range []struct {
+		times int
+		out   wsireader.Size
+	}{{30, wsireader.Size{W: 2, H: 2}}, {100, wsireader.Size{W: 10, H: 10}}} {
+		wide := wsireader.Region{
+			Origin: wsireader.Point{X: l0.W/2 - c.times*l0.W/2, Y: l0.H/2 - c.times*l0.H/2},
+			Size:   wsireader.Size{W: c.times * l0.W, H: c.times * l0.H},
+		}
+		for _, k := range mappingKernels {
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			rs, err := pl.ReadRegionScaled(wide, c.out, wsireader.WithResampleKernel(k.k))
+			if err != nil {
+				t.Fatalf("%d× region %s: %v", c.times, k.name, err)
+			}
+			runtime.ReadMemStats(&after)
+			mb := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+			if mb > 16 {
+				t.Errorf("%d× region onto %v, %s: ReadRegionScaled allocated %.1f MB, want at most 16", c.times, c.out, k.name, mb)
+			}
+			strips, _ := stripsImage(t, pl, wide, c.out, 1, wsireader.WithStripKernel(k.k))
+			if ok, desc := samePixels(strips, rs); !ok {
+				t.Errorf("%d× region %s: ScaledStrips %s from ReadRegionScaled", c.times, k.name, desc)
+			}
+		}
+	}
+	for _, r := range []wsireader.Region{
+		{Size: wsireader.Size{W: 1 << 62, H: 100}},
+		{Origin: wsireader.Point{X: math.MaxInt - 5}, Size: wsireader.Size{W: 100, H: 100}},
+	} {
+		for _, k := range mappingKernels {
+			if _, err := pl.ReadRegionScaled(r, wsireader.Size{W: 10, H: 10}, wsireader.WithResampleKernel(k.k)); err == nil {
+				t.Errorf("ReadRegionScaled %v %s: no error", r, k.name)
+			}
+			it := pl.ScaledStrips(r, wsireader.Size{W: 10, H: 10}, 10, wsireader.WithStripKernel(k.k))
+			if _, err := it.Next(); err == nil || errors.Is(err, io.EOF) {
+				t.Errorf("ScaledStrips %v %s: err %v, want out of range", r, k.name, err)
+			}
+			it.Close()
+		}
+	}
+}
+
 // An unknown kernel is an error from both APIs, not a white image: the
 // mapping's error used to be taken for an empty region.
 func TestScaledReadsRefuseUnknownKernel(t *testing.T) {
@@ -360,7 +567,7 @@ func TestScaledReadsRefuseUnknownKernel(t *testing.T) {
 	pl := s.Default()
 	region := wsireader.Region{Origin: wsireader.Point{X: 37, Y: 101}, Size: wsireader.Size{W: 1500, H: 1200}}
 	bad := resample.Kernel(99)
-	for _, out := range []wsireader.Size{{W: 750, H: 600}, {W: 1000, H: 800}} { // codec scale and none
+	for _, out := range []wsireader.Size{{W: 750, H: 600}, {W: 1000, H: 800}, region.Size} { // codec scale, none, and a copy
 		it := pl.ScaledStrips(region, out, 64, wsireader.WithStripKernel(bad))
 		_, err := it.Next()
 		it.Close()
@@ -378,7 +585,8 @@ func TestScaledReadsRefuseUnknownKernel(t *testing.T) {
 // resample of the whole region (TestScaledStripsAreOneResample covers a
 // region partly outside), and the cost is the slide's, not the region's:
 // an 11× region of this one-level slide allocated 52 MB through
-// ReadRegionScaled, against 5 MB before the mapping (#211).
+// ReadRegionScaled, against 5 MB before the mapping, however much wider
+// than the slide an output pixel is (#211).
 func TestScaledReadsMostlyOffSlide(t *testing.T) {
 	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
 	defer s.Close()
@@ -410,6 +618,12 @@ func TestScaledReadsMostlyOffSlide(t *testing.T) {
 	if mb > 16 {
 		t.Errorf("an 11x region allocated %.1f MB, want at most 16", mb)
 	}
+	wideRegions(t, pl)
+	if st := openStripped(t); st != nil { // a level no codec scales: ReadRegionScaled's other path
+		defer st.Close()
+		wideRegions(t, st.Default())
+	}
+
 	// Entirely outside: ErrRegionEmpty with codec scaling and without, and
 	// strips of background.
 	away := wsireader.Region{Origin: wsireader.Point{X: l0.W + 10, Y: 0}, Size: wsireader.Size{W: 600, H: 600}}
