@@ -66,6 +66,14 @@ is archived.
   - The kernels are correct past 64× too: the bound only refuses reads no
     caller makes. `resample` itself has no bound.
 
+### Tests
+
+- **`TestScaledReadsTooFarPastTheSlide` allows 30 s under the race
+  detector** (#221, after #211). Its slowest case, Box reading the
+  2^22-pixel square, takes about 1 s, and 5.5 s under `-race` on the
+  Windows dev machine, so the 5 s limit failed every `-race` run there.
+  Under a sanitizer the limit is now 30 s; without one it stays 5 s.
+
 ## [0.103.0] — 2026-12-31
 
 ### Fixed
