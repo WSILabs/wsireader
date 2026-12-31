@@ -472,11 +472,34 @@ WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacit
  * it; a negative value restores the default, the
  * WSIREADER_DICOM_INDEX_CACHE_MEMORY environment variable (bytes) when set,
  * else 64 MiB. wr_dicom_index_cache_memory_get gives the limit in effect.
- * wr_dicom_index_cache_clear empties the cache; open slides keep their
- * indexes. Safe from any thread. */
+ * wr_dicom_index_cache_clear empties the cache, in memory and on disk (it
+ * deletes only the cache's own files); open slides keep their indexes.
+ * Safe from any thread.
+ *
+ * The disk cache (off by default) also writes each index to a folder, one
+ * file per instance, so other processes using the folder skip the walk too:
+ * a viewer can index slides ahead of time. Entries are checked as in memory;
+ * one that fails is deleted. They hold no paths or UIDs, only hashes of
+ * them, and 4 bytes per frame. wr_dicom_index_cache_dir_set(dir) turns it on
+ * in dir, created if missing, or off with NULL or ""; WR_ERR_IO when dir
+ * can't be created, leaving the setting unchanged. Give it a folder of its
+ * own, such as the one wr_dicom_index_cache_default_dir gives:
+ * <user cache folder>/wsireader/dicom-index (%LocalAppData% on Windows).
+ * wr_dicom_index_cache_dir_get gives the folder in effect ("" = off), with
+ * the usual size query.
+ * wr_dicom_index_cache_disk_set sets the bytes of entries the folder may
+ * keep, deleting the least recently used first: 0 keeps none, and a
+ * negative value restores the default, WSIREADER_DICOM_INDEX_CACHE_DISK
+ * (bytes) when set, else 256 MiB. WSIREADER_DICOM_INDEX_CACHE_DIR, when
+ * set, is the folder until wr_dicom_index_cache_dir_set is called. */
 WR_API int wr_dicom_index_cache_memory_set(int64_t bytes);
 WR_API int wr_dicom_index_cache_memory_get(int64_t* out);
 WR_API int wr_dicom_index_cache_clear(void);
+WR_API int wr_dicom_index_cache_dir_set(const char* dir_utf8);
+WR_API int wr_dicom_index_cache_dir_get(char* dst, size_t capacity, size_t* out_len);
+WR_API int wr_dicom_index_cache_default_dir(char* dst, size_t capacity, size_t* out_len);
+WR_API int wr_dicom_index_cache_disk_set(int64_t bytes);
+WR_API int wr_dicom_index_cache_disk_get(int64_t* out);
 
 /* ---- slide metadata ---- */
 WR_API int wr_slide_info_get(wr_slide s, wr_slide_info* out);

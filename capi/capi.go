@@ -599,6 +599,47 @@ func wr_dicom_index_cache_clear() C.int {
 	return statusOK
 }
 
+//export wr_dicom_index_cache_dir_set
+func wr_dicom_index_cache_dir_set(dir *C.char) C.int {
+	d := ""
+	if dir != nil {
+		d = C.GoString(dir)
+	}
+	if err := dicom.SetIndexCacheDir(d); err != nil {
+		return failErr(err)
+	}
+	return statusOK
+}
+
+//export wr_dicom_index_cache_dir_get
+func wr_dicom_index_cache_dir_get(dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
+	return writeBytes(unsafe.Pointer(dst), capacity, outLen, []byte(dicom.IndexCacheDir()), true)
+}
+
+//export wr_dicom_index_cache_default_dir
+func wr_dicom_index_cache_default_dir(dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
+	d, err := dicom.DefaultIndexCacheDir()
+	if err != nil {
+		return failErr(err)
+	}
+	return writeBytes(unsafe.Pointer(dst), capacity, outLen, []byte(d), true)
+}
+
+//export wr_dicom_index_cache_disk_set
+func wr_dicom_index_cache_disk_set(bytes C.int64_t) C.int {
+	dicom.SetIndexCacheDisk(int64(bytes))
+	return statusOK
+}
+
+//export wr_dicom_index_cache_disk_get
+func wr_dicom_index_cache_disk_get(out *C.int64_t) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_dicom_index_cache_disk_get: out is NULL")
+	}
+	*out = C.int64_t(dicom.IndexCacheDisk())
+	return statusOK
+}
+
 // ---- slide metadata ----
 
 //export wr_slide_info_get

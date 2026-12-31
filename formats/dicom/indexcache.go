@@ -100,13 +100,16 @@ func IndexCacheMemory() int64 {
 	return c.limitLocked()
 }
 
-// ClearIndexCache empties the cache of DICOM frame indexes. The limit is
-// unchanged, and open slides keep their indexes.
+// ClearIndexCache empties the cache of DICOM frame indexes, in memory and,
+// when it is on, on disk (SetIndexCacheDir): it deletes the cache's own
+// files in the folder, and nothing else. The limits are unchanged, and open
+// slides keep their indexes.
 func ClearIndexCache() {
 	c := &indexCache
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.trimLocked(0)
+	c.mu.Unlock()
+	diskCache.clear()
 }
 
 func (c *frameIndexCache) limitLocked() int64 {
@@ -206,9 +209,10 @@ func fileKey(src *io.SectionReader) (indexKey, bool) {
 	return indexKey{path: p, size: n, mtime: st.ModTime().UnixNano()}, true
 }
 
-// useCache makes fi, which needs a walk, take its walk from the cache when
-// an entry for the file src reads matches instance in and reads back
-// right; otherwise its walk is stored there when it succeeds.
+// useCache makes fi, which needs a walk, take its walk from the cache, in
+// memory or else on disk, when an entry for the file src reads matches
+// instance in and reads back right; otherwise its walk is stored in both
+// when it succeeds.
 func (fi *frameIndex) useCache(src *io.SectionReader, in idicom.Instance) {
 	key, ok := fileKey(src)
 	if !ok {
@@ -217,9 +221,20 @@ func (fi *frameIndex) useCache(src *io.SectionReader, in idicom.Instance) {
 	want := &indexEntry{key: key, sopUID: in.SOPInstanceUID, syntax: in.TransferSyntax}
 	if e := indexCache.get(want); e != nil {
 		if fi.useCached(e.lengths) {
+			diskCache.used(want)
 			return
 		}
 		indexCache.drop(key)
+	}
+	if lengths := diskCache.load(want); lengths != nil {
+		if fi.useCached(lengths) {
+			e := *want
+			e.lengths = lengths
+			indexCache.put(&e)
+			diskCache.used(want)
+			return
+		}
+		diskCache.remove(want)
 	}
 	fi.storeAs = want
 }
@@ -278,4 +293,5 @@ func (fi *frameIndex) store() {
 		e.lengths[i] = uint32(l)
 	}
 	indexCache.put(&e)
+	diskCache.save(&e)
 }

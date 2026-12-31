@@ -45,8 +45,32 @@ is archived.
     level 0): the first tile of every level took 830 ms from the disk cache,
     and 0.5 ms in total when the series was opened again. Open time is
     unchanged, and the indexes take about 0.8 MB.
-  - A disk cache, a query for whether a level is indexed, and a way to stop
-    indexing partway follow in their own changes.
+  - **On disk, opt-in (decided):** `dicom.SetIndexCacheDir(dir)` also
+    writes each index to a folder, one file per instance, so other processes
+    using the folder skip the walk too: a viewer can index slides ahead of
+    time, and its next session opens them indexed.
+    - **The folder:** `dicom.DefaultIndexCacheDir` gives the per-user one,
+      `<user cache folder>/wsireader/dicom-index` (`%LocalAppData%` on
+      Windows). It is created if missing, readable by the user only. The
+      cache deletes only its own files, never anything next to a slide.
+    - **Entries:** checked as in memory, and deleted when they fail any
+      check: damaged, for another file, or failing the read-back. They hold
+      no paths or UIDs, only hashes of them, plus 4 bytes per frame and a
+      CRC-32C. Each is written to a temporary file and renamed, so another
+      process never reads half of one.
+    - **Limit:** 256 MiB by default (`dicom.SetIndexCacheDisk`), least
+      recently used deleted first. `dicom.ClearIndexCache` empties the
+      folder too.
+    - **Environment:** `WSIREADER_DICOM_INDEX_CACHE_DIR` and
+      `WSIREADER_DICOM_INDEX_CACHE_DISK` set the defaults.
+    - **C API 2.10:** `wr_dicom_index_cache_dir_set`/`_get`,
+      `wr_dicom_index_cache_default_dir`, `wr_dicom_index_cache_disk_set`/
+      `_get`.
+    - **Measured** on the same series: a second process opened it with every
+      level indexed and read its first tiles in 0 ms in total. Reading the 9
+      entries (622 KB) added a few ms to the open.
+  - A query for whether a level is indexed, and a way to stop indexing
+    partway, follow in their own changes.
 
 ## [0.104.0] — 2026-12-31
 
