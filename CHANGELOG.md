@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.105.0] — 2026-12-31
+
 ### Added
 
 - **DICOM frame indexes outlive the slide** (#220, for OpenScope).

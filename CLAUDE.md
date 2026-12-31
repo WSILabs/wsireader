@@ -1106,6 +1106,49 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       reads, not only on the case it fixes.
     - For inputs no caller sends, refuse them with a named bound measured
       against real callers, rather than review and handle each one.
+- **v0.105.0 (2026-12-31):** **DICOM frame indexes outlive the slide, in
+  memory and (opt-in) on disk** (#220 items 1–2, for OpenScope). **C API
+  2.10.**
+  - **Why:** a level with no usable offset table is indexed on its first
+    read by walking every frame's item header, which reads the whole file
+    (0.6 s for 116,000 frames from the OS file cache, 5–8 s cold). The index
+    died with the slide, and OpenScope's Gallery reopens slides on every
+    switch.
+  - **Memory (on by default):** a process LRU keyed by absolute path, size
+    and modification time; the SOP Instance UID and transfer syntax must
+    match (a UID alone isn't the key, #15). 4 bytes per frame: item lengths,
+    offsets rebuilt from where the first item is now. Before use the headers
+    of frames 0, n/2 and n−1 and the delimiter after the last are read back;
+    frame reads and `TileLocation` re-read the header at every cached
+    offset; `Validate` walks again. 64 MiB (`dicom.SetIndexCacheMemory`,
+    `WSIREADER_DICOM_INDEX_CACHE_MEMORY`).
+  - **Disk (opt-in, decided):** `dicom.SetIndexCacheDir` (e.g.
+    `DefaultIndexCacheDir`, `<user cache>/wsireader/dicom-index`), one file
+    per instance: a hash of path, UID, syntax, size and time, the lengths, a
+    CRC-32C; written by rename; LRU by file time, never the entry just
+    written; 256 MiB (`SetIndexCacheDisk`). An entry that fails a check is
+    deleted, one that can't be read just now kept; only the cache's own file
+    names are deleted. A process rescans the folder on its first write, then
+    when its writes may have reached the limit or after 10 minutes.
+  - **C API 2.10:** `wr_dicom_index_cache_memory_set`/`_get`, `_clear`,
+    `_dir_set`/`_get`, `_default_dir`, `_disk_set`/`_get`.
+  - **Measured** on a WG-26 Pramana series (9 levels): the first tile of
+    every level took 830 ms warm, 0.5 ms reopened in the same process, and
+    0 ms in a second process using the disk cache.
+  - **Lessons:**
+    - Tell an I/O error from a mismatch before dropping cached state: the
+      review found a network hiccup would delete good entries for every
+      process.
+    - A process-wide cache leaks between tests: a test that needs a cold
+      level clears it first, and tests must never write or clear a
+      developer's real cache folder (unset the environment variable).
+    - A check another check already covers survives its mutation: drop it
+      (the stored first-item offset), or test it where only it decides (a
+      size change after the last item).
+    - Coarse file clocks tie, so never evict the entry just written.
+    - Locally, the root package under `-race` sits at Go's 10-minute
+      default timeout (595–604 s): use `-timeout 30m`, and run heavy
+      packages one at a time when memory is short.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
