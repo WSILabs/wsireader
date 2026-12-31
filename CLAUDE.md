@@ -1068,6 +1068,44 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       bound the work, not just the memory.
     - Stop review rounds once findings are only inputs no caller sends:
       rounds 1–3 found real bugs, rounds 4–5 absurd regions.
+- **v0.104.0 (2026-12-31):** **Lanczos enlargement interpolates, scaled
+  reads enlarge at most 64×, a forced codec scale only where it applies**
+  (#212, #214, #221). C API unchanged (2.9).
+  - **#212:** enlarging, Lanczos divided each source pixel's distance by
+    the scale, so the kernel narrowed by the enlargement factor. A smooth
+    signal came out 6–23 levels off at 1.5–6×, and past 6× outputs between
+    source pixels were black (65,940 black pixels in a 50 × 50 region read
+    onto 400 × 400). The kernel now keeps 3 source pixels when enlarging.
+    - **Who saw it:** OpenScope's fluorescence snapshots (its 2× zoom times
+      the display's density), reads at another aspect than their region,
+      and, by a hair, one axis of rounded sizes (DZI levels, fitted
+      overviews), since the level and codec scale are chosen by the other
+      axis.
+    - **Gates:** `ImageInto`, 2,000 cases against v0.103.0: only Lanczos
+      enlargements changed (364 of 368). 179 local slides, 1,807 scaled
+      reads: DZI-sized strips 45 of 720 changed, by at most 2 levels;
+      thumbnails 1 of 344.
+  - **The 64× bound (decided):** `ReadRegionScaled`, `ScaledStrips` and
+    `RenderComposite` refuse more than 64 output pixels per level-0 pixel
+    on an axis (`decoder.ErrUnsupportedScale`, C `WR_ERR_UNSUPPORTED`).
+    Measured callers stay far below it: OpenScope at most 2× its display's
+    density, wsitools never enlarges. `resample` itself has no bound.
+  - **#214:** a forced `WithStripIDCTScale` applies only to JPEG, JPEG
+    2000 and HTJ2K levels, as documented; Deflate and the other codecs had
+    97,772 of 97,800 samples wrong at a quarter size. A value other than
+    0, 1, 2, 4 or 8 is an error. No consumer forces the scale.
+  - **#221:** `TestScaledReadsTooFarPastTheSlide` allows 30 s under a
+    sanitizer: its Box case takes 1 s, and 5.5 s under `-race` here.
+  - **Lessons:**
+    - Again, a reference that copies the code's rule passes with its bug:
+      the naive and 16-bit Lanczos references narrowed the kernel too. A
+      property that doesn't share the rule (a sampled sine stays a sine)
+      found it.
+    - Enlargement happens without a caller asking for it: a level chosen
+      by one axis enlarges the other. Gate a kernel change on ordinary
+      reads, not only on the case it fixes.
+    - For inputs no caller sends, refuse them with a named bound measured
+      against real callers, rather than review and handle each one.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

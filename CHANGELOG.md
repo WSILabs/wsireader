@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.104.0] — 2026-12-31
+
 ### Fixed
 
 - **Lanczos enlargement narrowed the kernel** (#212).
