@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 8
+#define WR_API_VERSION_MINOR 9
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -316,7 +316,9 @@ typedef struct {
     int32_t  compression;                 /* WR_COMPRESSION_* */
     double   downsample;                  /* relative to level 0 */
     double   mpp_x, mpp_y;                /* 0 = unknown */
-    uint64_t tile_max_bytes;              /* upper bound for wr_tile_raw; 0 = unknown */
+    uint64_t tile_max_bytes;              /* upper bound for wr_tile_raw; 0 = unknown:
+                                             since API 2.9, a DICOM level not yet indexed
+                                             (wr_level_tile_max_bytes) */
 } wr_level_info;
 
 typedef struct {
@@ -449,8 +451,10 @@ WR_API int wr_close(wr_slide s);
  * level's offset table, and reads tiles from the files on demand: it keeps
  * one open file per level, not a copy. A level whose instance has no usable
  * Basic or Extended Offset Table is indexed once, on its first tile read or
- * tile_max_bytes query (wr_level_info_get), by reading one 8-byte item
- * header per frame: about 0.1 s for 36,000 frames from the disk cache. */
+ * wr_level_tile_max_bytes call, by reading one 8-byte item header per
+ * frame: 0.6 s for a level of 116,000 frames in a 1.2 GB file from the disk
+ * cache, longer from a slow disk. Until then wr_level_info_get reports its
+ * tile_max_bytes as 0 (unknown) rather than index it (since API 2.9). */
 WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacity, size_t* out_len);
 
 /* ---- slide metadata ---- */
@@ -483,6 +487,11 @@ WR_API int wr_plane_info_get(wr_plane p, wr_plane_info* out);
 /* level indexes 0 .. wr_plane_info.level_count - 1 (0 = full resolution). */
 WR_API int wr_level_get(wr_plane p, int32_t level, wr_level* out);
 WR_API int wr_level_info_get(wr_level l, wr_level_info* out);
+/* The level's tile_max_bytes, found even where wr_level_info_get reports 0
+ * because finding it reads the file: a DICOM level whose instance has no
+ * offset table is indexed (see wr_dicom_list_series). 0 = unknown.
+ * Since API 2.9. */
+WR_API int wr_level_tile_max_bytes(wr_level l, uint64_t* out);
 /* WR_ERR_UNSUPPORTED for non-TIFF formats. */
 WR_API int wr_tiff_tags_json(wr_level l, char* dst, size_t capacity, size_t* out_len);
 

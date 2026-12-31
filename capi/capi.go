@@ -872,6 +872,7 @@ func wr_level_info_get(h C.wr_level, out *C.wr_level_info) C.int {
 	}
 	defer e.release()
 	sg := l.StitchedGrid()
+	tileMax, _ := l.KnownTileMaxSize() // 0 when only reading the file would tell (#213)
 	v := C.wr_level_info{
 		width: C.int32_t(l.Size.W), height: C.int32_t(l.Size.H),
 		tile_w: C.int32_t(l.TileSize.W), tile_h: C.int32_t(l.TileSize.H),
@@ -882,9 +883,23 @@ func wr_level_info_get(h C.wr_level, out *C.wr_level_info) C.int {
 		compression: C.int32_t(compressionCode(l.Compression)),
 		downsample:  C.double(l.Downsample),
 		mpp_x:       C.double(l.MPP.X), mpp_y: C.double(l.MPP.Y),
-		tile_max_bytes: C.uint64_t(max(l.TileMaxSize(), 0)),
+		tile_max_bytes: C.uint64_t(max(tileMax, 0)),
 	}
 	writeOut(unsafe.Pointer(out), unsafe.Pointer(&v), unsafe.Sizeof(v))
+	return statusOK
+}
+
+//export wr_level_tile_max_bytes
+func wr_level_tile_max_bytes(h C.wr_level, out *C.uint64_t) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_level_tile_max_bytes: out is NULL")
+	}
+	e, l, st := acquireLevel(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	*out = C.uint64_t(max(l.TileMaxSize(), 0))
 	return statusOK
 }
 

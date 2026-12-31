@@ -27,6 +27,7 @@ EXPORTS
     wr_last_error_code
     wr_level_get
     wr_level_info_get
+    wr_level_tile_max_bytes
     wr_library_version
     wr_macro
     wr_metadata_json

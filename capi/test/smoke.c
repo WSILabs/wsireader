@@ -698,6 +698,15 @@ int main(int argc, char** argv) {
     printf("raw tile (0,0) %zu bytes, first %02x %02x, sum %016llx\n", rlen, raw[0], raw[1],
            (unsigned long long)fnv(FNV_INIT, raw, rlen));
     CHECK(l0.tile_max_bytes == 0 || rlen <= l0.tile_max_bytes, "raw tile exceeds tile_max_bytes");
+    {
+        /* Since API 2.9: the bound wr_level_info_get may report as 0. */
+        uint64_t tmax = 0;
+        OK(wr_level_tile_max_bytes(lv0, &tmax));
+        CHECK(tmax == 0 || rlen <= tmax, "raw tile exceeds wr_level_tile_max_bytes");
+        CHECK(l0.tile_max_bytes == 0 || l0.tile_max_bytes == tmax, "tile_max_bytes %llu, wr_level_tile_max_bytes %llu",
+              (unsigned long long)l0.tile_max_bytes, (unsigned long long)tmax);
+        CHECK(wr_level_tile_max_bytes(lv0, NULL) == WR_ERR_ARG, "wr_level_tile_max_bytes(NULL)");
+    }
     free(raw);
     CHECK(wr_tile_raw(lv0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");
 

@@ -115,6 +115,44 @@ func TestFrameIndexWalk(t *testing.T) {
 	}
 }
 
+// The largest frame length is known without a walk wherever an offset
+// table or native Pixel Data gives it; with neither, only once the walk has
+// run, on a frame read or a maxLength call (#213).
+func TestFrameIndexKnownMaxLength(t *testing.T) {
+	walked := func() *frameIndex {
+		blob := append([]byte("HDR"), buildEncapsulated(testFrames)...)
+		return newIndex(t, blob, locate(t, blob))
+	}
+	fi := walked()
+	if n, ok := fi.knownMaxLength(); ok || n != 0 {
+		t.Errorf("no table, before any read: %d, %v, want 0, false", n, ok)
+	}
+	if fi.walkOffsets != nil {
+		t.Fatal("asking walked the items")
+	}
+	if _, err := fi.frame(1); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := fi.knownMaxLength(); !ok || n != 6 {
+		t.Errorf("no table, after a frame read: %d, %v, want 6, true", n, ok)
+	}
+	fi = walked()
+	_ = fi.maxLength()
+	if n, ok := fi.knownMaxLength(); !ok || n != 6 {
+		t.Errorf("no table, after maxLength: %d, %v, want 6, true", n, ok)
+	}
+
+	blob := append([]byte("HDR"), buildEncapsulatedBOT(testFrames, true)...)
+	fi = newIndex(t, blob, locate(t, blob))
+	if n, ok := fi.knownMaxLength(); !ok || n != 6 || fi.walkOffsets != nil {
+		t.Errorf("Basic Offset Table: %d, %v (walked %v), want 6, true without a walk", n, ok, fi.walkOffsets != nil)
+	}
+	lf := &levelFrames{parts: []*frameIndex{fi, walked()}, starts: []int{0, 3}}
+	if _, ok := lf.knownMaxLength(); ok {
+		t.Error("a concatenation with one part unindexed reports its length known")
+	}
+}
+
 // With a Basic Offset Table the offsets come from it and no walk runs.
 func TestFrameIndexBOT(t *testing.T) {
 	blob := append([]byte("HDR"), buildEncapsulatedBOT(testFrames, true)...)
