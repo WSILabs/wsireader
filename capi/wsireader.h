@@ -164,14 +164,17 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 /* Whether a level's tile positions are known (wr_level_index_state; since
  * API 2.11). */
 #define WR_INDEX_NOT_NEEDED  0  /* the file gives them: every level of every format
-                                   but DICOM, and DICOM levels with an offset table */
+                                   but DICOM, and DICOM levels with an offset table
+                                   or native (uncompressed) Pixel Data */
 #define WR_INDEX_BUILT       1  /* indexed by an earlier read, or from the DICOM
                                    frame-index cache at wr_open */
 #define WR_INDEX_NEEDED      2  /* the first tile read or wr_level_tile_max_bytes
                                    indexes the level first (a DICOM level with no
                                    usable offset table); also while it is indexed */
-#define WR_INDEX_FAILED      3  /* indexing ran and failed (a damaged or truncated
-                                   file): the level's tile reads fail */
+#define WR_INDEX_FAILED      3  /* indexing ran and failed: the file is damaged, or
+                                   couldn't be read at that moment; reads of the
+                                   frames it covers fail until the slide is
+                                   opened again */
 
 /* Convert decoded pixels to sRGB from the ICC profile that describes them.
  *  - Pyramid pixels (tiles, regions, wr_thumbnail, and the tissue of

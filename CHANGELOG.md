@@ -26,13 +26,21 @@ is archived.
     at open.
   - `IndexNeeded`: the first tile read, `TileMaxSize`, `TileLocation` or
     `Warm` reads every frame's item header first; also while that runs.
-  - `IndexFailed`: indexing ran and failed on a damaged or truncated file,
-    so the level's tile reads fail.
+  - `IndexFailed`: indexing ran and failed, because the file is damaged or
+    couldn't be read at that moment. Reads of the frames it covers fail
+    until the slide is opened again.
 
   A level stored as a concatenation reports failed if any part failed, else
   needed if any part needs it. A viewer that indexes slides ahead of time
   skips the levels that aren't needed and can show its progress. **C API
   2.11:** `wr_level_index_state` and `WR_INDEX_*`.
+
+### Fixed
+
+- **`Level.Warm` no longer fails on uncompressed DICOM levels.** It walked
+  native Pixel Data as if it held item headers, and returned "unexpected
+  item tag". Native frames need no index, so `Warm` now skips them. Found
+  in review: the new docs point callers to `Warm`.
 
 ## [0.105.0] — 2026-12-31
 

@@ -13,13 +13,17 @@ const (
 	// or at open from the DICOM frame-index cache (dicom.SetIndexCacheMemory,
 	// dicom.SetIndexCacheDir).
 	IndexBuilt IndexState = 1
-	// IndexNeeded: the level's first tile read, TileMaxSize, TileLocation
-	// or Warm indexes it first, reading every frame's 8-byte item header: a
-	// DICOM level whose instance has no usable offset table. A level being
-	// indexed reports IndexNeeded until it is done.
+	// IndexNeeded: Warm or TileMaxSize indexes the level first, reading
+	// every frame's 8-byte item header, and so does a tile read or
+	// TileLocation for the instance it reads: a DICOM level whose instance
+	// (or a part of whose concatenation) has no usable offset table. A
+	// level being indexed reports IndexNeeded until it is done.
 	IndexNeeded IndexState = 2
-	// IndexFailed: indexing ran and failed, on a damaged or truncated file;
-	// the level's tile reads fail.
+	// IndexFailed: indexing ran and failed, and reads of the frames it
+	// covers fail until the slide is opened again: the file is damaged, or
+	// couldn't be read at that moment (a network drive's hiccup). A file
+	// cut off between two frames indexes without error; only its missing
+	// tiles fail.
 	IndexFailed IndexState = 3
 )
 

@@ -472,10 +472,10 @@ are known, reading nothing (#220). It gives a `WR_INDEX_*` value:
 
 | State | Meaning |
 |---|---|
-| `WR_INDEX_NOT_NEEDED` | The file gives them: every level of every format but DICOM, and DICOM levels with an offset table. |
+| `WR_INDEX_NOT_NEEDED` | The file gives them: every level of every format but DICOM, and DICOM levels with an offset table or native (uncompressed) Pixel Data. |
 | `WR_INDEX_BUILT` | Indexed by an earlier read of this slide, or from the frame-index cache at `wr_open`. |
 | `WR_INDEX_NEEDED` | The first tile read or `wr_level_tile_max_bytes` indexes it first; also while that runs. |
-| `WR_INDEX_FAILED` | Indexing ran and failed on a damaged or truncated file; the level's tile reads fail. |
+| `WR_INDEX_FAILED` | Indexing ran and failed: the file is damaged, or couldn't be read at that moment (a network drive's hiccup). Reads of the frames it covers fail until the slide is opened again. |
 
 A viewer that indexes slides ahead of time skips the levels that aren't
 `WR_INDEX_NEEDED`, indexes the others with `wr_level_tile_max_bytes`, and

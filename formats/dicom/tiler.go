@@ -317,7 +317,7 @@ func (t *Tiler) WarmLevel(imageIdx, level int) error {
 		return err
 	}
 	for _, fi := range e.frames.parts {
-		if fi.offsets == nil {
+		if fi.nativeSize == 0 && fi.offsets == nil {
 			if _, _, err := fi.walk(); err != nil { // no offset table: index the frames now
 				return err
 			}

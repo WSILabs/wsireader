@@ -2,6 +2,7 @@ package dicom
 
 import (
 	"bytes"
+	"io"
 	"sync"
 	"testing"
 
@@ -83,33 +84,50 @@ func TestFrameIndexState(t *testing.T) {
 	}
 }
 
-// The state can be read while another goroutine walks (run under -race):
-// it is needed or built, never anything else, and built once the walk is
-// done.
-func TestFrameIndexStateDuringWalk(t *testing.T) {
-	frames := make([][]byte, 5000)
-	for i := range frames {
-		frames[i] = []byte{byte(i), byte(i >> 8)}
+// heldReader holds the walk's first read until released, so a test can
+// read the state while the walk is running.
+type heldReader struct {
+	r        io.ReaderAt
+	first    int64
+	started  chan struct{}
+	release  chan struct{}
+	holdOnce sync.Once
+}
+
+func (h *heldReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= h.first {
+		h.holdOnce.Do(func() {
+			close(h.started)
+			<-h.release
+		})
 	}
-	blob := append([]byte("HDR"), buildEncapsulated(frames)...)
-	for round := 0; round < 20; round++ {
-		fi := newIndex(t, blob, locate(t, blob))
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := fi.frame(len(frames) - 1); err != nil {
-				t.Error(err)
-			}
-		}()
-		for i := 0; i < 50; i++ {
-			if s := fi.indexState(); s != wsireader.IndexNeeded && s != wsireader.IndexBuilt {
-				t.Fatalf("during the walk: %v", s)
-			}
-		}
-		wg.Wait()
-		if s := fi.indexState(); s != wsireader.IndexBuilt {
-			t.Fatalf("after the walk: %v", s)
-		}
+	return h.r.ReadAt(p, off)
+}
+
+// The state is needed while another goroutine walks, and built once the
+// walk is done; reading it then is race-free (run under -race).
+func TestFrameIndexStateDuringWalk(t *testing.T) {
+	blob := append([]byte("HDR"), buildEncapsulated(testFrames)...)
+	pd := locate(t, blob)
+	h := &heldReader{r: bytes.NewReader(blob), first: pd.ValueOffset + 8, started: make(chan struct{}), release: make(chan struct{})}
+	fi, err := newFrameIndex(h, int64(len(blob)), pd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() {
+		_, err := fi.frame(0)
+		done <- err
+	}()
+	<-h.started
+	if s := fi.indexState(); s != wsireader.IndexNeeded {
+		t.Errorf("during the walk: %v, want needed", s)
+	}
+	close(h.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if s := fi.indexState(); s != wsireader.IndexBuilt {
+		t.Errorf("after the walk: %v, want built", s)
 	}
 }

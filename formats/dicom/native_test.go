@@ -129,6 +129,14 @@ func TestTilerNativeSeries(t *testing.T) {
 	if _, err := tl.ImageDecodedTile(0, 0, 0, 0, decoder.DecodeOptions{Scale: 2}); !errors.Is(err, decoder.ErrUnsupportedScale) {
 		t.Errorf("scale 2: %v", err)
 	}
+	// Native frames need no index: Warm reads nothing and succeeds (it
+	// walked the pixels as item headers before #220).
+	if err := tl.WarmLevel(0, 0); err != nil {
+		t.Errorf("WarmLevel: %v", err)
+	}
+	if s := tl.ImageIndexState(0, 0); s != wsireader.IndexNotNeeded {
+		t.Errorf("index state %v, want not-needed", s)
+	}
 	enc := append([]byte("HDR"), buildEncapsulated([][]byte{{0xFF, 0xD8}})...)
 	ev := vol
 	ev.TotalCols, ev.NumFrames, ev.PixelData = 2, 1, locate(t, enc)
