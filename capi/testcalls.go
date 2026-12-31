@@ -90,6 +90,22 @@ func testTileMax(lv uint64) (info uint64, infoStatus int, direct uint64, directS
 	return uint64(out.tile_max_bytes), infoStatus, uint64(n), directStatus
 }
 
+// testIndexCacheSet, testIndexCacheGet and testIndexCacheClear call the
+// frame-index cache's controls (API 2.10).
+func testIndexCacheSet(bytes int64) int {
+	return int(wr_dicom_index_cache_memory_set(C.int64_t(bytes)))
+}
+
+func testIndexCacheGet() (int64, int) {
+	var n C.int64_t
+	st := wr_dicom_index_cache_memory_get(&n)
+	return int64(n), int(st)
+}
+
+func testIndexCacheGetNull() int { return int(wr_dicom_index_cache_memory_get(nil)) }
+
+func testIndexCacheClear() int { return int(wr_dicom_index_cache_clear()) }
+
 // testTileMaxNull calls wr_level_tile_max_bytes with a NULL out.
 func testTileMaxNull(lv uint64) int { return int(wr_level_tile_max_bytes(C.wr_level(lv), nil)) }
 

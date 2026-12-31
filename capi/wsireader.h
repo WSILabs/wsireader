@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 9
+#define WR_API_VERSION_MINOR 10
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -418,7 +418,7 @@ WR_API int wr_close(wr_slide s);
 /* ---- DICOM ---- */
 /* The DICOM WSM series under path_utf8 (a folder, or one DICOM file whose series
  * alone is listed), as a JSON object, without opening a slide:
- *   {"api_version": [2, 8], "series": [ ... ]}
+ *   {"api_version": [2, minor], "series": [ ... ]}
  * one entry per series, sorted by series_uid, with keys series_uid,
  * study_uid, frame_of_reference_uid, container_identifier,
  * specimen_identifiers, accession_number, series_description,
@@ -454,8 +454,29 @@ WR_API int wr_close(wr_slide s);
  * wr_level_tile_max_bytes call, by reading one 8-byte item header per
  * frame: 0.6 s for a level of 116,000 frames in a 1.2 GB file from the disk
  * cache, longer from a slow disk. Until then wr_level_info_get reports its
- * tile_max_bytes as 0 (unknown) rather than index it (since API 2.9). */
+ * tile_max_bytes as 0 (unknown) rather than index it (since API 2.9). The
+ * index outlives the slide (see wr_dicom_index_cache_memory_set). */
 WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacity, size_t* out_len);
+
+/* The DICOM frame-index cache (since API 2.10). A level indexed as
+ * wr_dicom_list_series describes keeps its index after wr_close, in a cache
+ * shared by the process, so opening the file again doesn't read its item
+ * headers again, and its tile_max_bytes is known at open. An index is used
+ * only for the same file: path, size and modification time, SOP Instance UID
+ * and transfer syntax must match, and a few of its item headers are read
+ * back first; otherwise the level is indexed again. An index costs 4 bytes
+ * per frame: 0.5 MB for 116,000 frames.
+ *
+ * wr_dicom_index_cache_memory_set sets the bytes the cache may hold, and
+ * drops the least recently used indexes first: 0 turns it off and empties
+ * it; a negative value restores the default, the
+ * WSIREADER_DICOM_INDEX_CACHE_MEMORY environment variable (bytes) when set,
+ * else 64 MiB. wr_dicom_index_cache_memory_get gives the limit in effect.
+ * wr_dicom_index_cache_clear empties the cache; open slides keep their
+ * indexes. Safe from any thread. */
+WR_API int wr_dicom_index_cache_memory_set(int64_t bytes);
+WR_API int wr_dicom_index_cache_memory_get(int64_t* out);
+WR_API int wr_dicom_index_cache_clear(void);
 
 /* ---- slide metadata ---- */
 WR_API int wr_slide_info_get(wr_slide s, wr_slide_info* out);

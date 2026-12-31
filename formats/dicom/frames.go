@@ -24,9 +24,10 @@ const (
 // Frame positions come from, in order: the Extended Offset Table (offsets
 // and lengths), the Basic Offset Table (offsets), or, when neither is
 // present, a walk of the item headers. The walk reads one 8-byte header per
-// frame and is done once, lazily, on the first read that needs it. The
-// fields set by newFrameIndex are immutable; the walk's results sit behind
-// walkOnce, so reads are safe from many goroutines.
+// frame and is done once, lazily, on the first read that needs it, unless
+// the frame-index cache holds it from an earlier open of the file (#220).
+// The fields set by newFrameIndex are immutable; the walk's results sit
+// behind walkOnce, so reads are safe from many goroutines.
 type frameIndex struct {
 	src   io.ReaderAt
 	size  int64
@@ -57,6 +58,12 @@ type frameIndex struct {
 	walkOffsets []int64
 	walkLengths []int64
 	walkErr     error
+
+	// The frame-index cache (#220, indexcache.go): storeAs is the entry a
+	// successful walk is stored under (nil: not cached), and cached reports
+	// that the walk's results came from the cache.
+	storeAs *indexEntry
+	cached  bool
 }
 
 const (
@@ -212,50 +219,59 @@ func readItemHeader(src io.ReaderAt, size, off int64) (int64, error) {
 const walkWindow = 64 << 10
 
 // walk reads the item headers from the first frame to the Sequence
-// Delimitation Item (or end of file), once.
+// Delimitation Item (or end of file), once, and stores a successful walk in
+// the frame-index cache.
 func (fi *frameIndex) walk() ([]int64, []int64, error) {
 	fi.walkOnce.Do(func() {
 		defer fi.walked.Store(true)
-		// Headers are read through a window, so frames smaller than the
-		// window cost one read per several headers.
-		var win []byte
-		var winOff int64
-		for p := fi.first; p+8 <= fi.size; {
-			if p < winOff || p+8 > winOff+int64(len(win)) {
-				n := min(int64(walkWindow), fi.size-p)
-				if win == nil {
-					win = make([]byte, walkWindow)
-				}
-				if got, err := fi.src.ReadAt(win[:n], p); int64(got) < n {
-					fi.walkErr = fmt.Errorf("dicom: read item header at %d: %w", p, err)
-					return
-				}
-				win, winOff = win[:n], p
-			}
-			h := win[p-winOff : p-winOff+8]
-			t := binary.LittleEndian.Uint32(h[:])
-			if t == seqDelimTag {
-				break
-			}
-			if t != itemTag {
-				fi.walkErr = fmt.Errorf("dicom: unexpected item tag at %d: % x", p, h[:4])
-				return
-			}
-			l := int64(binary.LittleEndian.Uint32(h[4:]))
-			if p+8+l > fi.size {
-				fi.walkErr = fmt.Errorf("dicom: fragment at %d overruns file", p+8)
-				return
-			}
-			fi.walkOffsets = append(fi.walkOffsets, p)
-			fi.walkLengths = append(fi.walkLengths, l)
-			p += 8 + l
-			if p < fi.size && p+8 > fi.size {
-				fi.walkErr = fmt.Errorf("dicom: truncated item header at %d", p)
-				return
-			}
+		fi.walkOffsets, fi.walkLengths, fi.walkErr = walkItems(fi.src, fi.size, fi.first)
+		if fi.walkErr == nil {
+			fi.store()
 		}
 	})
 	return fi.walkOffsets, fi.walkLengths, fi.walkErr
+}
+
+// walkItems reads the item headers of src (size bytes) from first to the
+// Sequence Delimitation Item (or end of file) and returns each item's
+// offset and value length. The items are contiguous: each starts where the
+// one before it ends.
+func walkItems(src io.ReaderAt, size, first int64) (offs, lens []int64, err error) {
+	// Headers are read through a window, so frames smaller than the window
+	// cost one read per several headers.
+	var win []byte
+	var winOff int64
+	for p := first; p+8 <= size; {
+		if p < winOff || p+8 > winOff+int64(len(win)) {
+			n := min(int64(walkWindow), size-p)
+			if win == nil {
+				win = make([]byte, walkWindow)
+			}
+			if got, err := src.ReadAt(win[:n], p); int64(got) < n {
+				return nil, nil, fmt.Errorf("dicom: read item header at %d: %w", p, err)
+			}
+			win, winOff = win[:n], p
+		}
+		h := win[p-winOff : p-winOff+8]
+		t := binary.LittleEndian.Uint32(h[:])
+		if t == seqDelimTag {
+			break
+		}
+		if t != itemTag {
+			return nil, nil, fmt.Errorf("dicom: unexpected item tag at %d: % x", p, h[:4])
+		}
+		l := int64(binary.LittleEndian.Uint32(h[4:]))
+		if p+8+l > size {
+			return nil, nil, fmt.Errorf("dicom: fragment at %d overruns file", p+8)
+		}
+		offs = append(offs, p)
+		lens = append(lens, l)
+		p += 8 + l
+		if p < size && p+8 > size {
+			return nil, nil, fmt.Errorf("dicom: truncated item header at %d", p)
+		}
+	}
+	return offs, lens, nil
 }
 
 // frame returns a copy of frame i's bytes (its item's value).
