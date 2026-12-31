@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -232,6 +233,39 @@ func TestDecodeDiskEntryBounds(t *testing.T) {
 	e := *want
 	if decodeDiskEntry(encodeDiskEntry(&e), want) != nil {
 		t.Error("an entry of no frames decoded")
+	}
+	// A count short of the lengths that follow, resealed.
+	e.lengths = make([]uint32, 4)
+	b := encodeDiskEntry(&e)
+	b[56]--
+	if decodeDiskEntry(reseal(b), want) != nil {
+		t.Error("an entry whose count is short of its lengths decoded")
+	}
+}
+
+// An entry file larger than any entry for the slide file could be isn't
+// read: a 16 MiB file in its place allocates nothing like it, and is
+// deleted.
+func TestIndexDiskOversizedEntry(t *testing.T) {
+	dir := freshDiskCache(t)
+	want := &indexEntry{key: indexKey{path: filepath.Join(t.TempDir(), "x.dcm"), size: 1 << 10, mtime: 7}}
+	p := entryPath(dir, want.key.path)
+	if err := os.WriteFile(p, make([]byte, 16<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := diskCache.load(want)
+	runtime.ReadMemStats(&after)
+	if got != nil {
+		t.Fatal("decoded")
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Errorf("loading allocated %d bytes", n)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("not deleted: %v", err)
 	}
 }
 
