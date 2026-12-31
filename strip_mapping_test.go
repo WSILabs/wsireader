@@ -557,6 +557,20 @@ func wideRegions(t *testing.T, pl *wsireader.Plane) {
 			it.Close()
 		}
 	}
+	// A mapping whose source length times output length passes the largest
+	// int is refused: whole-image Nearest and Box placement wrapped, and a
+	// 2^50 × 16 region panicked.
+	long := wsireader.Region{Size: wsireader.Size{W: 1 << 50, H: 16}}
+	for _, k := range mappingKernels {
+		it := pl.ScaledStrips(long, wsireader.Size{W: 1 << 14, H: 1}, 1, wsireader.WithStripKernel(k.k), wsireader.WithStripIDCTScale(1))
+		if _, err := it.Next(); err == nil || errors.Is(err, io.EOF) {
+			t.Errorf("ScaledStrips of a 2^50-wide region onto 2^14 %s: err %v, want too large", k.name, err)
+		}
+		it.Close()
+		if _, err := pl.ReadRegionScaled(long, wsireader.Size{W: 1 << 17, H: 1}, wsireader.WithResampleKernel(k.k)); err == nil {
+			t.Errorf("ReadRegionScaled of a 2^50-wide region onto 2^17 %s: no error", k.name)
+		}
+	}
 }
 
 // An unknown kernel is an error from both APIs, not a white image: the

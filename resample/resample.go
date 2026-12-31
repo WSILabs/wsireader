@@ -103,7 +103,10 @@ func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) erro
 		case Bilinear:
 			return bilinearBG(src, dst, r, done)
 		case Lanczos:
-			return lanczosBG(src, dst, r, done)
+			if src.Format.Bits == 8 && src.Format.Samples > 1 {
+				return lanczosPartBG(src, dst, r, done) // lanczosPart's RGB8 and RGBA8
+			}
+			return lanczosBG(src, dst, r, done) // lanczosGray's and lanczos16's formats
 		default: // Box; resolve refused any other kernel
 			return boxBG(src, dst, r, done)
 		}

@@ -80,6 +80,65 @@ func TestPartBackgroundMatchesPadded(t *testing.T) {
 	t.Logf("%d cases", cases)
 }
 
+// TestPartBackgroundMatchesPaddedOnTies: as
+// TestPartBackgroundMatchesPadded, on two-valued images and white
+// backgrounds mapped at whole and half-pixel offsets and simple scales,
+// where Lanczos lands exactly halfway between two levels and rounding
+// shows any difference in how the products and sums are formed: a build
+// that fuses them (FMA, as GOAMD64=v3 does) must fuse both kernels alike
+// (#211). Random pixels almost never tie.
+func TestPartBackgroundMatchesPaddedOnTies(t *testing.T) {
+	rng := rand.New(rand.NewSource(2114))
+	scales := []float64{0.5, 1, 1.5, 2, 3, 4}
+	tieAxis := func(srcLen, dst int) Axis {
+		return Axis{SrcLen: srcLen, DstLen: dst, Offset: float64(rng.Intn(13)-6) / 2, Scale: scales[rng.Intn(len(scales))]}
+	}
+	for i := 0; i < 40000; i++ {
+		f := partFormats[rng.Intn(len(partFormats))]
+		k := partKernels[rng.Intn(len(partKernels))]
+		if i%2 == 0 {
+			k = partKernels[2] // Lanczos, the kernel whose sums are floating point
+		}
+		sw, sh := 2+rng.Intn(24), 2+rng.Intn(24)
+		x, y := tieAxis(sw, 1+rng.Intn(16)), tieAxis(sh, 1+rng.Intn(16))
+		bpp := f.BytesPerPixel()
+		bg := bytes.Repeat([]byte{0xFF}, bpp)
+		// Blocks of black or white, a block's pixels alike in every sample.
+		padded := randomImage(rng, sw, sh, f, 1)
+		block := 1 + rng.Intn(4)
+		for py := 0; py < sh; py++ {
+			for px := 0; px < sw; px++ {
+				v := byte(((px/block)*7 + (py/block)*13 + i) % 2 * 0xFF)
+				for j := 0; j < bpp; j++ {
+					padded.Pix[py*padded.Stride+px*bpp+j] = v
+				}
+			}
+		}
+		hx0, hy0 := rng.Intn(sw), rng.Intn(sh)
+		hx1, hy1 := hx0+1+rng.Intn(sw-hx0), hy0+1+rng.Intn(sh-hy0)
+		for py := 0; py < sh; py++ {
+			for px := 0; px < sw; px++ {
+				if px < hx0 || px >= hx1 || py < hy0 || py >= hy1 {
+					copy(padded.Pix[py*padded.Stride+px*bpp:], bg)
+				}
+			}
+		}
+		want := decoder.NewImageFormat(x.DstLen, y.DstLen, f)
+		if err := PartInto(padded, want, k.k, Part{X: x, Y: y}); err != nil {
+			t.Fatalf("case %d padded: %v", i, err)
+		}
+		got := decoder.NewImageFormat(x.DstLen, y.DstLen, f)
+		p := Part{X: x, Y: y, SrcX: hx0, SrcY: hy0, Background: bg}
+		if err := PartInto(crop(padded, hx0, hy0, hx1, hy1), got, k.k, p); err != nil {
+			t.Fatalf("case %d with background: %v", i, err)
+		}
+		if !bytes.Equal(rows(got), rows(want)) {
+			t.Errorf("case %d: %v %s, %d×%d source holding [%d, %d)×[%d, %d), axes %+v %+v: differs from the padded source",
+				i, f, k.name, sw, sh, hx0, hx1, hy0, hy1, x, y)
+		}
+	}
+}
+
 // TestNeedsMatchesTable: Needs, worked out from the first and last
 // outputs' windows, is the range the piece's table reads, so a source
 // holding it never fails and one holding less is refused before any table
@@ -106,7 +165,8 @@ func TestNeedsMatchesTable(t *testing.T) {
 }
 
 // TestAxisTooLarge: an axis whose positions would overflow is refused,
-// not read at a wrapped position (an offset of 1e19 read pixel 0).
+// not read at a wrapped position (an offset of 1e19 read pixel 0, and a
+// whole-image mapping of 2^50 onto 2^14 panicked).
 func TestAxisTooLarge(t *testing.T) {
 	src := decoder.NewImageFormat(8, 1, decoder.Gray8)
 	dst := decoder.NewImageFormat(4, 1, decoder.Gray8)
@@ -115,6 +175,7 @@ func TestAxisTooLarge(t *testing.T) {
 		{SrcLen: 8, DstLen: 4, Offset: -1e19, Scale: 1},
 		{SrcLen: 8, DstLen: 4, Scale: 1e19},
 		{SrcLen: 1 << 51, DstLen: 4, Scale: 2},
+		FullAxis(1<<50, 1<<14), // SrcLen·DstLen wraps: d·SrcLen/DstLen went backwards
 	} {
 		for _, k := range partKernels {
 			if _, _, err := a.Needs(k.k, 0, 4); err == nil || !strings.Contains(err.Error(), "too large") {

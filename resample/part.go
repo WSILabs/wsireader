@@ -42,7 +42,8 @@ func (a Axis) full() bool {
 
 // maxCoord bounds an Axis's lengths, offset and extent (DstLen·Scale), so
 // every source position a kernel computes is an exact float64 and fits an
-// int.
+// int. SrcLen·DstLen must fit an int too: a whole-image mapping places
+// Nearest and Box pixels with it (Axis.nearest, boxSpan).
 const maxCoord = 1 << 50
 
 func (a Axis) check() error {
@@ -52,7 +53,8 @@ func (a Axis) check() error {
 	if !(a.Scale > 0) || math.IsInf(a.Scale, 0) || math.IsNaN(a.Offset) || math.IsInf(a.Offset, 0) {
 		return fmt.Errorf("resample: axis needs a finite positive scale and a finite offset (scale %v, offset %v)", a.Scale, a.Offset)
 	}
-	if a.SrcLen > maxCoord || a.DstLen > maxCoord || math.Abs(a.Offset) > maxCoord || a.Scale*float64(a.DstLen) > maxCoord {
+	if a.SrcLen > maxCoord || a.DstLen > maxCoord || a.SrcLen > math.MaxInt/a.DstLen ||
+		math.Abs(a.Offset) > maxCoord || a.Scale*float64(a.DstLen) > maxCoord {
 		return fmt.Errorf("resample: axis too large (source %d, output %d, offset %v, scale %v; at most 2^50 pixels)", a.SrcLen, a.DstLen, a.Offset, a.Scale)
 	}
 	return nil

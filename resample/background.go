@@ -137,10 +137,111 @@ func boxBG(src, dst *decoder.Image, r resolved, done func() error) error {
 	return nil
 }
 
-// lanczosBG is lanczosPart, lanczosGray and lanczos16 over a padded source,
-// without the padding: the horizontal pass runs over the source rows src
+// lanczosPartBG is lanczosPart over a padded source, without the padding,
+// for RGB8 and RGBA8: the horizontal pass runs over the source rows src
 // holds, each window's columns past src taking the background, and once
-// over a row of background, which every source row outside src gives.
+// over a row of background, which every source row outside src gives. Its
+// loops are lanczosPart's, line for line, but for where each value comes
+// from, so a build that fuses a multiply and an add (FMA: arm64, and
+// amd64 at GOAMD64=v3) fuses both alike (TestPartBackgroundMatchesPaddedOnTies).
+func lanczosPartBG(src, dst *decoder.Image, r resolved, done func() error) error {
+	bpp := src.Format.BytesPerPixel() // 3 or 4 samples
+	bg := r.bg
+	xw, yw := r.x.rows, r.y.rows
+	lo, hi := max(r.y.lo, 0), min(r.y.hi, src.Height)
+	hi = max(hi, lo)
+
+	// Horizontal pass: source rows [lo, hi) → tmp, then the background row
+	// after them, at bgRow.
+	rowStride := dst.Width * bpp
+	tmp := make([]float64, (hi-lo+1)*rowStride)
+	bgRow := (hi - lo) * rowStride
+	for dx := 0; dx < dst.Width; dx++ {
+		wr := xw[dx]
+		var acc [4]float64
+		for _, wk := range wr.w {
+			for c := 0; c < bpp; c++ {
+				acc[c] += wk * float64(bg[c])
+			}
+		}
+		to := bgRow + dx*bpp
+		for c := 0; c < bpp; c++ {
+			tmp[to+c] = acc[c]
+		}
+	}
+	for sy := lo; sy < hi; sy++ {
+		if err := checkDone(done, sy-lo); err != nil {
+			return err
+		}
+		srcRow := sy * src.Stride
+		tmpRow := (sy - lo) * rowStride
+		for dx := 0; dx < dst.Width; dx++ {
+			wr := xw[dx]
+			a, b := held(wr.start, len(wr.w), src.Width)
+			var acc [4]float64
+			for _, wk := range wr.w[:a] {
+				for c := 0; c < bpp; c++ {
+					acc[c] += wk * float64(bg[c])
+				}
+			}
+			for k, wk := range wr.w[a:b] {
+				so := srcRow + (wr.start+a+k)*bpp
+				for c := 0; c < bpp; c++ {
+					acc[c] += wk * float64(src.Pix[so+c])
+				}
+			}
+			for _, wk := range wr.w[b:] {
+				for c := 0; c < bpp; c++ {
+					acc[c] += wk * float64(bg[c])
+				}
+			}
+			to := tmpRow + dx*bpp
+			for c := 0; c < bpp; c++ {
+				tmp[to+c] = acc[c]
+			}
+		}
+	}
+
+	// Vertical pass: tmp → dst, a source row outside src being the
+	// background row, rounding/clamping once at the end.
+	for dy := 0; dy < dst.Height; dy++ {
+		if err := checkDone(done, dy); err != nil {
+			return err
+		}
+		wr := yw[dy]
+		dstRow := dy * dst.Stride
+		for dx := 0; dx < dst.Width; dx++ {
+			col := dx * bpp
+			var acc [4]float64
+			for k, wk := range wr.w {
+				to := bgRow + col
+				if sy := wr.start + k; sy >= 0 && sy < src.Height {
+					to = (sy-lo)*rowStride + col
+				}
+				for c := 0; c < bpp; c++ {
+					acc[c] += wk * tmp[to+c]
+				}
+			}
+			do := dstRow + col
+			for c := 0; c < bpp; c++ {
+				v := acc[c] + 0.5
+				if v < 0 {
+					v = 0
+				} else if v > 255 {
+					v = 255
+				}
+				dst.Pix[do+c] = byte(v)
+			}
+		}
+	}
+	return nil
+}
+
+// lanczosBG is lanczosGray and lanczos16 over a padded source, without
+// the padding, as lanczosPartBG is lanczosPart: the horizontal pass runs
+// over the source rows src holds, each window's columns past src taking
+// the background, and once over a row of background, which every source
+// row outside src gives.
 func lanczosBG(src, dst *decoder.Image, r resolved, done func() error) error {
 	wide := src.Format.Bits == 16
 	spp := int(src.Format.Samples)

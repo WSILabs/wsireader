@@ -81,9 +81,11 @@ is archived.
   - **Checked:**
     - new gates on CI fixtures, which fail on v0.102.0;
     - the background read is byte-identical to a padded source on 3,000
-      random pieces of every format and kernel;
+      random pieces and 40,000 that round on exact halves, of every format
+      and kernel, on the default amd64 build and at GOAMD64=v3 (whose fused
+      multiply-adds the RGB Lanczos kernels share, as on arm64);
     - every mutation caught;
-    - two rounds of independent review.
+    - three rounds of independent review.
   - **Found, not fixed:** Lanczos enlargement past 6× gives black pixels,
     on v0.102.0 too (#212).
 
