@@ -2,34 +2,20 @@ package resample
 
 import "github.com/wsilabs/wsireader/decoder"
 
-// bilinearInto resamples 8-bit formats; imageInto sends 16-bit ones to
-// bilinear16. Sample coordinates are clamped to the image, so an upsample's
-// first row and column take the edge pixel (#77): the weights stay in
-// [0, 1] and the result in [0, 255]. It rounds half up (v+0.5, truncated).
-func bilinearInto(src, dst *decoder.Image, done func() error) error {
-	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by imageInto
-	sx := float64(src.Width) / float64(dst.Width)
-	sy := float64(src.Height) / float64(dst.Height)
+// bilinearPart resamples 8-bit formats; partInto sends 16-bit ones to
+// bilinear16. Sample coordinates are clamped to the image (Axis.bilinear),
+// so an upsample's first row and column take the edge pixel (#77): the
+// weights stay in [0, 1] and the result in [0, 255]. It rounds half up
+// (v+0.5, truncated).
+func bilinearPart(src, dst *decoder.Image, r resolved, done func() error) error {
+	bpp := src.Format.BytesPerPixel() // 1, 3 or 4 samples, checked by partInto
 	for dy := 0; dy < dst.Height; dy++ {
 		if err := checkDone(done, dy); err != nil {
 			return err
 		}
-		fy := max((float64(dy)+0.5)*sy-0.5, 0) // clamp to the first row (#77)
-		y0 := int(fy)
-		y1 := y0 + 1
-		if y1 >= src.Height {
-			y1 = src.Height - 1
-		}
-		wy := fy - float64(y0)
+		y0, y1, wy := r.y.idx[dy], r.y.end[dy], r.y.w[dy]
 		for dx := 0; dx < dst.Width; dx++ {
-			fx := max((float64(dx)+0.5)*sx-0.5, 0) // clamp to the first column (#77)
-			x0 := int(fx)
-			x1 := x0 + 1
-			if x1 >= src.Width {
-				x1 = src.Width - 1
-			}
-			wx := fx - float64(x0)
-
+			x0, x1, wx := r.x.idx[dx], r.x.end[dx], r.x.w[dx]
 			for c := 0; c < bpp; c++ {
 				p00 := float64(src.Pix[y0*src.Stride+x0*bpp+c])
 				p10 := float64(src.Pix[y0*src.Stride+x1*bpp+c])

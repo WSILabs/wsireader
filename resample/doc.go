@@ -8,6 +8,13 @@
 // (best for arbitrary ratios), Box (area-averaging, best for integer
 // downsampling).
 //
+// ImageInto resamples a whole image. An output made in pieces, such as
+// strips, maps each axis once with an Axis and resamples each piece with
+// PartInto, giving it the source pixels Axis.Needs names: the pieces then
+// join into exactly the image one call makes. An Axis can also start and
+// end inside source pixels (its Offset and Scale), as a region does on a
+// reduced pyramid level.
+//
 // Future Go-assembly acceleration is possible but out of scope for
 // v0.22; the public API stays stable.
 package resample

@@ -2,6 +2,7 @@ package wsireader
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
@@ -75,9 +76,10 @@ const maxParallelPlanes = 8
 //
 // Each visible entry's plane (Channel, z) is read with
 // Plane.ReadRegionScaled(src, out) in its native format and the default
-// (Lanczos) kernel, so out-of-image pixels are 0; reads of different
-// channels run concurrently, and an entry that repeats a channel reuses
-// its read. Then, for each output pixel and each color component k (R, G,
+// (Lanczos) kernel, so out-of-image pixels are 0, a src wholly outside the
+// image included (where ReadRegionScaled returns ErrRegionEmpty); reads
+// of different channels run concurrently, and an entry that repeats a
+// channel reuses its read. Then, for each output pixel and each color component k (R, G,
 // B), in float64:
 //
 //	acc[k] = 0
@@ -181,6 +183,11 @@ func (pyr *Pyramid) renderComposite(z int, src Region, out Size, d []ChannelDisp
 	errs := make([]error, len(planes))
 	parallelFor(len(planes), func(j int) {
 		imgs[j], errs[j] = planes[j].ReadRegionScaled(src, out, WithResampleKernel(kernel))
+		if errors.Is(errs[j], ErrRegionEmpty) {
+			// src is wholly outside the image (an empty src failed above): its
+			// pixels are 0, as out-of-image pixels are in any render (#211).
+			imgs[j], errs[j] = decoder.NewImageFormat(out.W, out.H, planes[j].Format()), nil
+		}
 	})
 	// Report the failing channel that comes first in d, not the first to
 	// fail, so the error doesn't depend on scheduling.

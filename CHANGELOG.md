@@ -15,6 +15,97 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ScaledStrips` resampled each strip on its own** (#211).
+  - **The bug:** each strip's source window started at a truncated row and
+    column and took one extra row and column, and the whole window was
+    resampled onto the strip. For every kernel the output was stretched by
+    about one source pixel and changed with the strip height.
+    - On a 2048 × 2048 JPEG region without codec scaling, 50–60% of bytes
+      differed from the same kernel on the full-resolution region, by up to
+      63–133 levels at edges. Box at 2× wasn't exact either.
+    - Lanczos is the default, so everything built on `ScaledStrips` was
+      affected (DZI and SZI conversion, thumbnails, scaled regions), since
+      it shipped in v0.26.
+  - **The fix:** a region gets one mapping per axis, and each strip
+    resamples its part of it, from the source pixels the mapping names (the
+    new `resample.PartInto`). The strips join into exactly the image one
+    resample makes, whatever their height. From level 0 without codec
+    scaling, that is `resample.ImageInto` of `ReadRegion(region)`, for
+    every kernel.
+  - **Reduced levels** (decided by the user): a level whose size is level
+    0's divided by a whole number n, rounded either way, maps by exactly n.
+    - Its pixels then line up with level 0's. On CMU-1.svs (8228 rows =
+      32914 / 4 rounded down), dividing by 4 registers best against level
+      0, where the size ratio was 0.25 level px off mid-slide. BIF and MRXS
+      place their tiles at exactly 2^i.
+    - A level smaller than its own factor fits more than one whole number:
+      CMU-1.tiff's 179-pixel level 8 is 46000 / 256 rounded down and
+      46000 / 257 rounded up. It takes the next finer level's number times
+      the whole-number step between the two. Of 932 levels on 221 local
+      slides, this settles 34, each at its pyramid's 2^i or 4^i, where
+      rounding the size ratio drifted by up to a level pixel.
+    - Any other level maps by its size over level 0's. A reader's
+      `Downsample` is from the widths alone for most readers.
+    - Scaled reads choose their level by the same factors. By `Downsample`,
+      an exact 4× read skipped a level 4737 / 1184 = 4.0008 wide. The
+      public `BestLevelForDownsample` still goes by `Downsample`, so it can
+      name a different level from the one a scaled read uses, finer or
+      coarser.
+    - A level rounded down covers a little less than the slide. A region
+      of only the level-0 lines past its last pixel reads that pixel.
+  - **`ReadRegionScaled`** uses the same mapping and gives the image
+    `ScaledStrips` gives. Without codec scaling it truncated a region's
+    origin and size on a reduced level, which put 5,089 samples of one
+    test region up to 89 levels away from where they belong.
+  - **Past the slide's edge,** a region's outside reads as background, as
+    in `ReadRegion`, and only output pixels that read the slide are
+    resampled. `ScaledStrips` used to stretch the inside over the whole
+    output. `ReadRegionScaled` of a rectangle entirely outside the slide
+    returns `ErrRegionEmpty` on every path, as documented; with codec
+    scaling it returned background. `RenderComposite` of such a rectangle
+    renders black on every plane, as its documentation says
+    (out-of-image pixels are 0; decided by the user); it failed with
+    `ErrRegionEmpty` on planes without codec scaling.
+    - Only the slide's pixels are read and held, however far past the
+      slide a region reaches: each output adds the background's share
+      from its kernel weights (the new `resample.Part.Background`).
+      Holding the background as pixels, a region 30 times the slide's
+      size onto 2 × 2 took 271 MB, where v0.102.0 took 4 MB.
+    - A region more than 2^50 pixels from the slide is an error. One
+      2^62 pixels wide panicked.
+    - A Lanczos read so far past the slide that matching a padded source
+      would take more than 2^26 multiply-adds of background per piece is
+      an error, returned at once: a 2^22-pixel square onto 8 × 8 took 9 s,
+      and a 2^25-row region onto 2220 × 2 minutes. The other kernels still
+      read it. Regions up to 100 times the slide's size stay well under it.
+    - An unknown kernel is an error even when the read is a copy at
+      scale 1.
+  - **What changes:** every scaled read except a copy (scale 1, or a
+    level's own area at its size) changes slightly. `resample.ImageInto`
+    is unchanged: byte-identical on 2,000 cases of every format, kernel
+    and size pair, and on 22,964 random cases in the review. An empty
+    source now returns an error instead of panicking.
+  - **Checked:**
+    - new gates on CI fixtures, which fail on v0.102.0;
+    - the background read is byte-identical to a padded source on 3,000
+      random pieces and 40,000 that round on exact halves, of every format
+      and kernel, on the default amd64 build and at GOAMD64=v3 (whose fused
+      multiply-adds the RGB Lanczos kernels share, as on arm64);
+    - every mutation caught;
+    - three rounds of independent review.
+  - **Found, not fixed:** Lanczos enlargement past 6× gives black pixels,
+    on v0.102.0 too (#212).
+
+### Added
+
+- **`resample.Axis`, `FullAxis`, `Part`, `PartInto`, `PartIntoContext`
+  and `Axis.Needs`** (#211): resample an output in pieces that join into
+  exactly the image one call makes. An `Axis` can start and end inside
+  source pixels. With `Part.Background`, a piece's source holds only the
+  pixels there are, and the rest read as that pixel.
+
 ## [0.102.0] — 2026-12-30
 
 ### Added

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/wsilabs/wsireader/decoder"
+	"github.com/wsilabs/wsireader/resample"
 )
 
 // StripIterator yields horizontal strips of a slide scaled to a
@@ -36,11 +37,25 @@ type StripIterator struct {
 	// at the level resolution / s. All strip geometry (region clip, tile
 	// selection, blit) runs on this virtual s-times-coarser level so the
 	// unscaled blit math stays correct for scaled tiles.
-	effDownsample float64
-	effLevelW     int
-	effLevelH     int
-	effTileW      int
-	effTileH      int
+	effLevelW int
+	effLevelH int
+	effTileW  int
+	effTileH  int
+
+	// The output's mapping onto the effective level (#211): output pixel
+	// (x, y) reads around source coordinate (mapX, mapY) of it, whose
+	// source index 0 is effective-level pixel (baseX, baseY). Every strip
+	// resamples with this one mapping, so the strips join into exactly the
+	// image a single resample of the region makes, whatever their height.
+	// Output columns [liveX0, liveX1) read the level, from its columns
+	// [winX0, winX1); the others read only background beyond it, and stay
+	// background. mapErr is the mapping's or the kernel's error, which Next
+	// returns.
+	mapX, mapY     resample.Axis
+	baseX, baseY   int
+	liveX0, liveX1 int
+	winX0, winX1   int
+	mapErr         error
 
 	// Runtime state.
 	mu        sync.Mutex
@@ -91,15 +106,16 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 
 	it.stripsTotal = (outSize.Y + stripHeight - 1) / stripHeight
 
-	// Select source level.
-	level := s.bestLevelForRegion(imageIdx, l0Rect, outSize)
+	// Select the source level, by the factors the mapping uses (#211).
+	src, _ := s.scaledLevel(imageIdx, l0Rect, outSize)
+	level := src.level
 	it.sourceLevel = level
 
 	// Select IDCT scale.
 	if cfg.idctScale != 0 {
 		it.idctScale = cfg.idctScale
 	} else {
-		it.idctScale = autoIDCTScale(level, l0Rect, outSize)
+		it.idctScale = autoIDCTScale(src, l0Rect, outSize)
 	}
 	if it.idctScale == 0 {
 		it.idctScale = 1
@@ -107,11 +123,24 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 
 	// Effective (s-times-coarser) source geometry for the scaled tiles.
 	es := it.idctScale
-	it.effDownsample = level.Downsample * float64(es)
 	it.effLevelW = (level.Size.W + es - 1) / es
 	it.effLevelH = (level.Size.H + es - 1) / es
 	it.effTileW = (level.TileSize.W + es - 1) / es
 	it.effTileH = (level.TileSize.H + es - 1) / es
+
+	// The mapping (#211): each axis at the level's factor (planeFactors).
+	// An unknown kernel fails even where the strips are copied.
+	var errX, errY error
+	it.mapX, it.baseX, errX = regionAxis(l0Rect.Min.X, l0Rect.Max.X, src.l0.Size.W, level.Size.W, src.fx, es, outSize.X)
+	it.mapY, it.baseY, errY = regionAxis(l0Rect.Min.Y, l0Rect.Max.Y, src.l0.Size.H, level.Size.H, src.fy, es, outSize.Y)
+	if it.mapErr = errors.Join(errX, errY, checkKernel(cfg.kernel)); it.mapErr == nil {
+		it.liveX0, it.liveX1, it.winX0, it.winX1, it.mapErr = it.columns()
+	}
+	if it.mapErr == nil && !l0Rect.Empty() && !it.isIdentity() {
+		// columns checked the X mapping; check the Y one here too, as
+		// stripWindow can only leave a strip background.
+		_, _, it.mapErr = it.mapY.Needs(cfg.kernel, 0, outSize.Y)
+	}
 
 	// Layout-aware compositing (opentile-go#60): if the reader implements regionLayout
 	// (e.g. BIF, whose tile grid is not a regular spatial partition),
@@ -229,54 +258,39 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 		outY1 = it.outSize.Y
 	}
 	stripH := outY1 - outY0
-	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
-	fillBackground(stripImg, it.format)
+	if it.mapErr != nil {
+		return nil, fmt.Errorf("wsireader: ScaledStrips: %w", it.mapErr)
+	}
 
-	// Compute source-level region covering this strip, in EFFECTIVE
-	// (codec-scaled) coordinates so scaled tiles blit correctly. A resample
-	// gets one extra source row and column of context; at identity scale the
-	// strip is a plain copy of the source, so there is none (#14).
-	identity := it.isIdentity()
-	margin := 1
-	if identity {
-		margin = 0
-	}
-	scaleY := float64(it.l0Rect.Dy()) / (it.effDownsample * float64(it.outSize.Y))
-	levelY0 := int(float64(outY0)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample)
-	levelY1 := int(float64(outY1)*scaleY) + int(float64(it.l0Rect.Min.Y)/it.effDownsample) + margin
-	scaleX := 1.0 / it.effDownsample
-	levelX0 := int(float64(it.l0Rect.Min.X) * scaleX)
-	levelX1 := int(float64(it.l0Rect.Max.X)*scaleX) + margin
-
-	// Clip to effective level bounds.
-	cy0 := levelY0
-	cy1 := levelY1
-	cx0 := levelX0
-	cx1 := levelX1
-	if cy0 < 0 {
-		cy0 = 0
-	}
-	if cy1 > it.effLevelH {
-		cy1 = it.effLevelH
-	}
-	if cx0 < 0 {
-		cx0 = 0
-	}
-	if cx1 > it.effLevelW {
-		cx1 = it.effLevelW
-	}
-	if cy0 >= cy1 || cx0 >= cx1 {
+	// The effective-level pixels this strip reads (#211): what the
+	// region's mapping needs for its output pixels that read the level
+	// (live), so every kernel sees the source it would in a single
+	// resample of the region. win may reach past the level by a kernel's
+	// support, or much further when an output pixel is wider than the
+	// level; those pixels read as background.
+	win, live := it.stripWindow(outY0, outY1)
+	clip := win.Intersect(image.Rect(0, 0, it.effLevelW, it.effLevelH))
+	if clip.Empty() {
 		// Entirely out of bounds; strip stays all background.
+		stripImg := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
+		fillBackground(stripImg, it.format)
 		return stripImg, nil
 	}
+	cx0, cy0, cx1, cy1 := clip.Min.X, clip.Min.Y, clip.Max.X, clip.Max.Y
 
-	// Allocate an intermediate image at the EFFECTIVE (codec-scaled) level
-	// resolution for this strip's region. We'll blit tiles into it then
-	// resample to output.
-	intermediateW := cx1 - cx0
-	intermediateH := cy1 - cy0
-	intermediate := decoder.NewImageFormat(intermediateW, intermediateH, it.format)
-	fillBackground(intermediate, it.format)
+	// The level pixels the strip reads, at the EFFECTIVE (codec-scaled)
+	// level resolution: tiles are blitted into it, then it is resampled to
+	// the strip. The window's pixels past the level are the resample's
+	// Background, never stored, so memory follows the level however far
+	// past it the region reaches (#211). An identity strip is its whole
+	// window, those pixels background.
+	identity := it.isIdentity()
+	held := clip
+	if identity {
+		held = win
+	}
+	intermediate := decoder.NewImageFormat(held.Dx(), held.Dy(), it.format)
+	fillBackground(intermediate, it.format) // a sparse cell or a gap reads as background too
 
 	tileW := it.effTileW
 	tileH := it.effTileH
@@ -331,7 +345,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 			return nil
 		}
 		return blitInto(tileImg, cropX+(ax0-tileLevelX), cropY+(ay0-tileLevelY), ax1-ax0, ay1-ay0,
-			intermediate, ax0-cx0, ay0-cy0)
+			intermediate, ax0-held.Min.X, ay0-held.Min.Y)
 	}
 
 	// Layout-aware tile iteration (opentile-go#60): for readers with a non-regular tile
@@ -391,37 +405,91 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	}
 
 	if identity {
-		// Output pixel (x, y) is source pixel (x, y) of the strip's region:
-		// copy the gathered pixels into place, whatever the kernel. Resampling
-		// here was slow (seconds per wide strip) and, with the context margin,
-		// not exact (Lanczos changed most rows).
-		if err := blitInto(intermediate, 0, 0, intermediate.Width, intermediate.Height, stripImg, cx0-levelX0, cy0-levelY0); err != nil {
-			return nil, err
-		}
-		return stripImg, nil
+		// Output pixel (x, y) is source pixel (x, y) of the strip's region,
+		// and win is exactly the strip's rows: the gathered pixels are the
+		// strip, whatever the kernel (#14).
+		return intermediate, nil
 	}
 
-	// Resample intermediate → stripImg's dimensions.
+	// Resample the window into the strip's live pixels, placed in the
+	// whole output; the rest of the strip is background.
 	if err := it.cancelCtx.Err(); err != nil {
 		return nil, err
 	}
-	scratch := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
-	fillBackground(scratch, it.format)
-	if intermediate.Width > 0 && intermediate.Height > 0 {
-		if err := resampleImageIntoUsing(it.cancelCtx, intermediate, scratch, it.cfg.kernel); err != nil {
-			return nil, fmt.Errorf("wsireader: ScaledStrips: resample: %w", err)
-		}
+	stripImg := decoder.NewImageFormat(it.outSize.X, stripH, it.format)
+	if live != image.Rect(0, outY0, it.outSize.X, outY1) {
+		fillBackground(stripImg, it.format)
 	}
-	// Copy scratch into stripImg verbatim.
-	copy(stripImg.Pix, scratch.Pix)
-
+	part := resample.Part{
+		X: it.mapX, Y: it.mapY,
+		SrcX: held.Min.X - it.baseX, SrcY: held.Min.Y - it.baseY,
+		DstX: live.Min.X, DstY: live.Min.Y,
+		Background: backgroundPixel(it.format, it.format),
+	}
+	view := subImage(stripImg, live.Min.X, live.Min.Y-outY0, live.Dx(), live.Dy())
+	if err := resample.PartIntoContext(it.cancelCtx, intermediate, view, it.cfg.kernel, part); err != nil {
+		return nil, fmt.Errorf("wsireader: ScaledStrips: resample: %w", err)
+	}
 	return stripImg, nil
+}
+
+// subImage is the w×h part of img at (x, y), sharing its pixels.
+func subImage(img *decoder.Image, x, y, w, h int) *decoder.Image {
+	off := y*img.Stride + x*img.Format.BytesPerPixel()
+	return &decoder.Image{Width: w, Height: h, Stride: img.Stride, Format: img.Format, Pix: img.Pix[off:]}
+}
+
+// columns resolves the output columns that read the level, [live0,
+// live1), and the effective-level columns [win0, win1) they read (#211).
+// The others read only background beyond the level (reaching). An empty
+// region reads nothing; an error is the kernel's.
+func (it *StripIterator) columns() (live0, live1, win0, win1 int, err error) {
+	if it.l0Rect.Empty() {
+		return 0, 0, 0, 0, nil
+	}
+	if it.isIdentity() {
+		return 0, it.outSize.X, it.baseX, it.baseX + it.outSize.X, nil
+	}
+	k := it.cfg.kernel
+	live0, live1, err = reaching(it.mapX, k, 0, it.outSize.X, -it.baseX, it.effLevelW-it.baseX)
+	if err != nil || live0 >= live1 {
+		return 0, 0, 0, 0, err
+	}
+	lo, hi, err := it.mapX.Needs(k, live0, live1)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	return live0, live1, it.baseX + lo, it.baseX + hi, nil
+}
+
+// stripWindow is, for output rows [outY0, outY1), the effective-level
+// pixels the strip reads (win) and the output pixels that read the level
+// (live, in output coordinates) (#211). Next gathers win, and the
+// lookahead prefetches its tiles. Both are empty when no output pixel of
+// the strip reads the level.
+func (it *StripIterator) stripWindow(outY0, outY1 int) (win, live image.Rectangle) {
+	if it.liveX0 >= it.liveX1 {
+		return image.Rectangle{}, image.Rectangle{}
+	}
+	if it.isIdentity() {
+		return image.Rect(it.winX0, it.baseY+outY0, it.winX1, it.baseY+outY1), image.Rect(0, outY0, it.outSize.X, outY1)
+	}
+	k := it.cfg.kernel
+	y0, y1, err := reaching(it.mapY, k, outY0, outY1, -it.baseY, it.effLevelH-it.baseY)
+	if err != nil || y0 >= y1 {
+		return image.Rectangle{}, image.Rectangle{}
+	}
+	lo, hi, err := it.mapY.Needs(k, y0, y1)
+	if err != nil {
+		return image.Rectangle{}, image.Rectangle{}
+	}
+	return image.Rect(it.winX0, it.baseY+lo, it.winX1, it.baseY+hi), image.Rect(it.liveX0, y0, it.liveX1, y1)
 }
 
 // isIdentity reports whether the output is the source at scale 1: read from
 // level 0 without codec scaling, at the region's own size.
 func (it *StripIterator) isIdentity() bool {
-	return it.effDownsample == 1 && it.outSize.X == it.l0Rect.Dx() && it.outSize.Y == it.l0Rect.Dy()
+	return it.sourceLevel.Index == 0 && it.idctScale == 1 && it.outSize.X == it.l0Rect.Dx() && it.outSize.Y == it.l0Rect.Dy()
 }
 
 // Close releases the iterator's workers + cache, and returns once the

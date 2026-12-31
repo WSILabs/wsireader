@@ -69,6 +69,15 @@ func checkFormat(f decoder.PixelFormat) error {
 }
 
 func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
+	return partInto(src, dst, k, fullPart(src, dst), done)
+}
+
+// fullPart maps the whole of src onto the whole of dst, as ImageInto does.
+func fullPart(src, dst *decoder.Image) Part {
+	return Part{X: FullAxis(src.Width, dst.Width), Y: FullAxis(src.Height, dst.Height)}
+}
+
+func partInto(src, dst *decoder.Image, k Kernel, p Part, done func() error) error {
 	if err := checkFormat(src.Format); err != nil {
 		return fmt.Errorf("resample: src: %w", err)
 	}
@@ -78,6 +87,30 @@ func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
 	if src.Format != dst.Format {
 		return fmt.Errorf("resample: format mismatch: src=%v dst=%v", src.Format, dst.Format)
 	}
+	if dst.Width <= 0 || dst.Height <= 0 {
+		return nil // nothing to write
+	}
+	r, err := resolve(src, dst, k, p)
+	if err != nil {
+		return err
+	}
+	if r.bg != nil {
+		// The piece reads past src: background.go's kernels, one per
+		// kernel for every format.
+		switch k {
+		case Nearest:
+			return nearestBG(src, dst, r, done)
+		case Bilinear:
+			return bilinearBG(src, dst, r, done)
+		case Lanczos:
+			if src.Format.Bits == 8 && src.Format.Samples > 1 {
+				return lanczosPartBG(src, dst, r, done) // lanczosPart's RGB8 and RGBA8
+			}
+			return lanczosBG(src, dst, r, done) // lanczosGray's and lanczos16's formats
+		default: // Box; resolve refused any other kernel
+			return boxBG(src, dst, r, done)
+		}
+	}
 	// Gray8 takes the gray kernels where they exist (gray.go) and 16-bit
 	// formats the wide ones (wide.go), so the RGB and RGBA loops stay as
 	// they are. Nearest copies whole pixels, so it serves every format.
@@ -85,29 +118,27 @@ func imageInto(src, dst *decoder.Image, k Kernel, done func() error) error {
 	wide := src.Format.Bits == 16
 	switch k {
 	case Nearest:
-		return nearestInto(src, dst, done)
+		return nearestPart(src, dst, r, done)
 	case Bilinear:
 		if wide {
-			return bilinear16(src, dst, done)
+			return bilinear16(src, dst, r, done)
 		}
-		return bilinearInto(src, dst, done)
+		return bilinearPart(src, dst, r, done)
 	case Lanczos:
 		switch {
 		case wide:
-			return lanczos16(src, dst, done)
+			return lanczos16(src, dst, r, done)
 		case gray:
-			return lanczosGray(src, dst, done)
+			return lanczosGray(src, dst, r, done)
 		}
-		return lanczosInto(src, dst, done)
-	case Box:
+		return lanczosPart(src, dst, r, done)
+	default: // Box; resolve refused any other kernel
 		switch {
 		case wide:
-			return box16(src, dst, done)
+			return box16(src, dst, r, done)
 		case gray:
-			return boxGray(src, dst, done)
+			return boxGray(src, dst, r, done)
 		}
-		return boxInto(src, dst, done)
-	default:
-		return fmt.Errorf("resample: unknown kernel %d", k)
+		return boxPart(src, dst, r, done)
 	}
 }

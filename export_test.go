@@ -24,6 +24,9 @@ func (s *Slide) HandleCountForTest() int {
 // codec-scale gate engages for JP2K/HTJ2K sources.
 func (it *StripIterator) IDCTScaleForTest() int { return it.idctScale }
 
+// SourceLevelForTest returns the index of the level the iterator reads.
+func (it *StripIterator) SourceLevelForTest() int { return it.sourceLevel.Index }
+
 // FailMmapForTest makes every OpenFile mapping attempt fail, as on a
 // filesystem without mmap support, until the returned restore is called.
 func FailMmapForTest() (restore func()) {
@@ -52,4 +55,21 @@ func SetSRGBHookForTest(fn func(profile []byte, rgba bool) (apply func(pix []byt
 	prev := srgbHook
 	srgbHook = fn
 	return func() { srgbHook = prev }
+}
+
+// PlaneFactorsForTest returns the whole-number factor of each of a plane's
+// levels along x and y, as scaled reads map them (planeFactors), or 0
+// where a level maps by its size ratio.
+func PlaneFactorsForTest(p *Plane) (fx, fy []int) {
+	ax, ay := planeFactors(p.Levels)
+	whole := func(f axisFactor) int {
+		if f.den == 1 {
+			return f.num
+		}
+		return 0
+	}
+	for i := range ax {
+		fx, fy = append(fx, whole(ax[i])), append(fy, whole(ay[i]))
+	}
+	return fx, fy
 }

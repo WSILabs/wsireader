@@ -9,10 +9,10 @@ import (
 // (internal image id), returning horizontal strips of stripHeight rows
 // scaled to outSize.
 //
-// Strips are in the plane's native format (Plane.Format). Out-of-bounds
-// l0Rect: auto-clipped to slide bounds; entirely out-of-bounds yields
-// strips of the plane's background (white on an RGB plane, 0 on a
-// single-sample plane).
+// Strips are in the plane's native format (Plane.Format). The parts of
+// l0Rect outside the slide read as the plane's background (white on an RGB
+// plane, 0 on a single-sample plane); an l0Rect entirely outside yields
+// strips of background.
 //
 // Internally manages parallel decode workers + a per-iterator tile
 // cache + lookahead pre-fetch. Caller must call Close on the
