@@ -965,6 +965,20 @@ func wr_level_tile_max_bytes(h C.wr_level, out *C.uint64_t) C.int {
 	return statusOK
 }
 
+//export wr_level_index_state
+func wr_level_index_state(h C.wr_level, out *C.int32_t) C.int {
+	if out == nil {
+		return fail(errArg, "wsireader: wr_level_index_state: out is NULL")
+	}
+	e, l, st := acquireLevel(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	*out = C.int32_t(indexStateCodes[l.IndexState()])
+	return statusOK
+}
+
 //export wr_tiff_tags_json
 func wr_tiff_tags_json(h C.wr_level, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
 	e, l, st := acquireLevel(h)

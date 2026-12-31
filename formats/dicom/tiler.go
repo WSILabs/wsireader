@@ -284,6 +284,16 @@ func (t *Tiler) ImageKnownTileMaxSize(imageIdx, level int) (int, bool) {
 	return e.frames.knownMaxLength()
 }
 
+// ImageIndexState reports whether the level's frame positions are known,
+// reading nothing (#220). Level.IndexState calls it.
+func (t *Tiler) ImageIndexState(imageIdx, level int) wsireader.IndexState {
+	e, err := t.engine(imageIdx, level)
+	if err != nil {
+		return wsireader.IndexNotNeeded // as ImageKnownTileMaxSize: nothing to read
+	}
+	return e.frames.indexState()
+}
+
 // DICOM frames are self-contained JPEGs: no shared prefix.
 func (t *Tiler) ImageTilePrefix(imageIdx, level int) []byte { return nil }
 func (t *Tiler) ImageTileBodyMaxSize(imageIdx, level int) int {

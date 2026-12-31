@@ -66,6 +66,15 @@ var rotationSourceCodes = map[wsireader.RotationSource]int32{
 	wsireader.RotationSourceConvention: 2,
 }
 
+// indexStateCodes are the WR_INDEX_* values of wr_level_index_state
+// (API 2.11).
+var indexStateCodes = map[wsireader.IndexState]int32{
+	wsireader.IndexNotNeeded: 0,
+	wsireader.IndexBuilt:     1,
+	wsireader.IndexNeeded:    2,
+	wsireader.IndexFailed:    3,
+}
+
 // combineCodes are the WR_COMBINE_* modes of wr_render_composite (API 2.1).
 var combineCodes = map[wsireader.Combine]int32{
 	wsireader.CombineAdd: 0,

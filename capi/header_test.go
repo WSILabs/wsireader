@@ -166,6 +166,15 @@ func TestHeaderConstants(t *testing.T) {
 	for c, v := range combineCodes {
 		wantDefine(t, d, "WR_COMBINE_"+strings.ToUpper(c.String()), int64(v))
 	}
+	for s, v := range indexStateCodes {
+		wantDefine(t, d, "WR_INDEX_"+strings.ToUpper(strings.ReplaceAll(s.String(), "-", "_")), int64(v))
+	}
+	// Every index state up to the last known one must have a code.
+	for s := wsireader.IndexNotNeeded; s <= wsireader.IndexFailed; s++ {
+		if _, ok := indexStateCodes[s]; !ok {
+			t.Errorf("index state %v has no WR_INDEX_ code", s)
+		}
+	}
 	// Every combine mode up to the last known one must have a code.
 	for c := wsireader.CombineAdd; c <= wsireader.CombineMax; c++ {
 		if _, ok := combineCodes[c]; !ok {
