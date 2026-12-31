@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.103.0] — 2026-12-31
+
 ### Fixed
 
 - **`ScaledStrips` resampled each strip on its own** (#211).
@@ -94,7 +96,7 @@ is archived.
       and kernel, on the default amd64 build and at GOAMD64=v3 (whose fused
       multiply-adds the RGB Lanczos kernels share, as on arm64);
     - every mutation caught;
-    - three rounds of independent review.
+    - five rounds of independent review.
   - **Found, not fixed:** Lanczos enlargement past 6× gives black pixels,
     on v0.102.0 too (#212).
 

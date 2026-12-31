@@ -1020,6 +1020,54 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
       was safe.
     - A session's WSL VM counts against everyone's memory: 11 GB of
       vmmemWSL stopped a background task here.
+- **v0.103.0 (2026-12-31):** **scaled reads map the region once, Box is
+  the exact area average, DICOM levels list without indexing** (#211,
+  #200, #213).
+  - **#211:** `ScaledStrips` resampled each strip on its own (truncated
+    window plus a margin row, stretched about a source pixel, changing
+    with strip height, every kernel, since v0.26), and `ReadRegionScaled`
+    truncated a region's origin and size on reduced levels. Found while
+    planning #200 by checking that strips join. Now one `resample.Axis`
+    per axis for the region and `resample.PartInto` per strip: strips join
+    byte for byte into one resample, both APIs agree, and from level 0
+    without codec scaling it is `ImageInto(ReadRegion(region))`.
+    - **New public resample API:** `Axis`, `FullAxis`, `Needs`, `Part`
+      (`Background`: off-source pixels read as that pixel, byte-identical
+      to a padded source, memory follows the slide), `PartInto`.
+    - **Level factors (decided):** a level of size l0/n rounded maps by
+      exactly n; one smaller than its own factor chains from the finer
+      level's n times the step (34 of 932 local levels settle at 2^i or
+      4^i); else the size ratio. Scaled reads pick levels by these, not
+      `Downsample`.
+    - **Guards** for inputs no real read makes: Axis sizes past 2^50 or
+      overflowing products, regions 2^50 px from the slide, Lanczos
+      weights past 2^25 and background work past 2^26 per piece.
+    - `ReadRegionScaled` of a rect wholly off the slide is
+      `ErrRegionEmpty` on every path; `RenderComposite` renders black.
+  - **#200 (for wsitools):** Box weighs border pixels by their part
+    inside the output's area. Whole-number ratios keep the integer path,
+    byte for byte; others go through the separable weighted kernels.
+    Zone-plate blur at 1.5× 36.2 → 11.2 levels; 1.3–2.7× the old Box's
+    time at fractional ratios. Lanczos stays the default.
+  - **#213 (for OpenScope):** `wr_level_info_get` reports
+    `tile_max_bytes` 0 for a DICOM level with no offset table until its
+    first tile read, instead of walking every frame header at open (0.6 s
+    warm, 5.9 s cold for 116k frames). **C API 2.9** adds
+    `wr_level_tile_max_bytes`; Go adds `Level.KnownTileMaxSize`.
+  - **Found, filed:** #212 (Lanczos enlargement past 6× is black), #214
+    (`WithStripIDCTScale` forced on codecs that can't scale gives wrong
+    pixels), both on v0.102.0 too.
+  - **Lessons:**
+    - A test helper that copies the code's rule passes with the code's
+      bug: the level-area test used the same rounding as the reader, so
+      the 257-vs-256 levels showed only when real coarse levels were run.
+    - A kernel meant to equal another byte for byte must share its loop
+      shape: at GOAMD64=v3 the compiler fused one into FMA and not the
+      other. Random data almost never ties; test on tie-heavy data.
+    - Matching a padded source exactly costs work per background weight;
+      bound the work, not just the memory.
+    - Stop review rounds once findings are only inputs no caller sends:
+      rounds 1–3 found real bugs, rounds 4–5 absurd regions.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 
