@@ -65,7 +65,8 @@ func WithStripLookahead(strips int) StripOption {
 // WithStripIDCTScale overrides the auto-selected codec-domain downscale
 // factor. Valid: 1, 2, 4, 8. Default 0 = auto-select based on output
 // downsample. Honored by scale-capable codecs (jpeg, jpeg2000, htj2k);
-// other codecs ignore it (decode at full level resolution).
+// other codecs ignore it (decode at full level resolution). Any other
+// value makes Next return an error.
 func WithStripIDCTScale(scale int) StripOption {
 	return func(c *stripConfig) { c.idctScale = scale }
 }
