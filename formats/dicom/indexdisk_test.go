@@ -197,10 +197,14 @@ func TestIndexDiskChecks(t *testing.T) {
 		refused(t, dir, p, entry, in)
 	})
 	t.Run("the slide file's size changed", func(t *testing.T) {
+		// Two bytes after the sequence delimiter: the items read back the
+		// same, but a file of another size is another file.
 		dir, p, entry, mtime := walked(t)
-		frames := append([][]byte(nil), cacheFrames...)
-		frames[6] = []byte{7, 7, 7, 7}
-		rewrite(t, p, append([]byte("HEADER"), buildEncapsulated(frames)...), mtime)
+		blob, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rewrite(t, p, append(blob, 0, 0), mtime)
 		refused(t, dir, p, entry, cacheInstance)
 	})
 	t.Run("the slide file's time changed", func(t *testing.T) {
