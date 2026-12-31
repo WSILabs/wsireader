@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wsilabs/wsireader/decoder"
 )
@@ -238,6 +239,25 @@ func TestPartBackgroundMemory(t *testing.T) {
 	}
 	if a := testing.AllocsPerRun(10, func() { _, _, _ = huge.Needs(Lanczos, 0, 10) }); a != 0 {
 		t.Errorf("Needs on a 2^49-pixel axis allocated %v times, want 0", a)
+	}
+
+	// Windows that fit in memory but would take each of src's rows through
+	// millions of background weights: refused, before any table is made,
+	// rather than run for seconds per output (a 2^24-pixel square onto 8×8
+	// took 32 s).
+	far := Part{X: Axis{SrcLen: 1 << 20, DstLen: 4, Scale: 1 << 18}, Y: FullAxis(64, 4), Background: white}
+	start := time.Now()
+	err := PartInto(src, decoder.NewImageFormat(4, 4, decoder.RGB8), Lanczos, far)
+	if err == nil || !strings.Contains(err.Error(), "too far past") {
+		t.Errorf("Lanczos windows of 2^20 past a 64-row source: err %v, want too far past", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("refusing took %v", d)
+	}
+	for _, k := range []Kernel{Nearest, Bilinear, Box} {
+		if err := PartInto(src, decoder.NewImageFormat(4, 4, decoder.RGB8), k, far); err != nil {
+			t.Errorf("kernel %d, linear in the source: %v", k, err)
+		}
 	}
 }
 

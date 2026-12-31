@@ -123,10 +123,13 @@ type Part struct {
 }
 
 // With a Background, a piece's kernel windows are bounded by its mapping,
-// not by src. These keep their tables in memory: Lanczos keeps a weight
-// per window pixel, and Box sums each span in 64 bits.
+// not by src. These keep their tables in memory and their time in hand:
+// Lanczos keeps a weight per window pixel, and to give exactly what a
+// padded source gives it adds the background one weight at a time, in
+// both passes; Box sums each span in 64 bits.
 const (
 	maxBackgroundWeights = 1 << 25 // Lanczos weights for a piece's two axes: 256 MiB
+	maxBackgroundWork    = 1 << 26 // Lanczos multiply-adds of background per piece, per sample: under a second
 	maxBoxArea           = 1 << 46 // source pixels in one box; × 65,535 fits 64 bits
 )
 
@@ -311,7 +314,7 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 	case p.Background == nil:
 		return resolved{}, fmt.Errorf("%w: it reads [%d, %d), the source piece holds [%d, %d)", errNotHeld, ylo, yhi, p.SrcY, p.SrcY+src.Height)
 	default:
-		if err := backgroundFits(k, p, x0, x1, y0, y1); err != nil {
+		if err := backgroundFits(k, p, src, dst, x0, x1, y0, y1, ylo, yhi); err != nil {
 			return resolved{}, err
 		}
 		bg = p.Background
@@ -330,17 +333,27 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 }
 
 // backgroundFits refuses a piece read partly past its source whose tables
-// wouldn't fit in memory (maxBackgroundWeights, maxBoxArea): its windows
-// are bounded only by its mapping.
-func backgroundFits(k Kernel, p Part, x0, x1, y0, y1 int) error {
+// wouldn't fit in memory (maxBackgroundWeights, maxBoxArea), or whose
+// Lanczos passes would spend too long on the background
+// (maxBackgroundWork): its windows are bounded only by its mapping. The
+// piece reads source rows [ylo, yhi).
+func backgroundFits(k Kernel, p Part, src, dst *decoder.Image, x0, x1, y0, y1, ylo, yhi int) error {
 	switch k {
 	case Lanczos:
-		n := p.X.lanczosWeights(x0, x1, maxBackgroundWeights)
-		if n <= maxBackgroundWeights {
-			n += p.Y.lanczosWeights(y0, y1, maxBackgroundWeights-n)
+		nx, bx := p.X.lanczosWeights(x0, x1, p.SrcX, p.SrcX+src.Width, maxBackgroundWeights)
+		ny, by := 0, 0
+		if nx <= maxBackgroundWeights {
+			ny, by = p.Y.lanczosWeights(y0, y1, p.SrcY, p.SrcY+src.Height, maxBackgroundWeights-nx)
 		}
-		if n > maxBackgroundWeights {
+		if nx+ny > maxBackgroundWeights {
 			return fmt.Errorf("resample: kernel windows too large: more than %d Lanczos weights", maxBackgroundWeights)
+		}
+		// Each source row src holds takes the horizontal pass, over its
+		// columns past src too, and each output column the vertical one,
+		// over its rows past src.
+		rows := max(0, min(yhi, p.SrcY+src.Height)-max(ylo, p.SrcY))
+		if work := bx*rows + by*dst.Width; work > maxBackgroundWork {
+			return fmt.Errorf("resample: kernel windows reach too far past the source: %d multiply-adds of background, at most %d", work, maxBackgroundWork)
 		}
 	case Box:
 		wx, wy := p.X.widestBox(x0, x1), p.Y.widestBox(y0, y1)

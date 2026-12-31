@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/decoder"
@@ -579,6 +580,53 @@ func wideRegions(t *testing.T, pl *wsireader.Plane) {
 			it.Close()
 			if _, err := pl.ReadRegionScaled(c.long, c.reads, wsireader.WithResampleKernel(k.k)); err == nil {
 				t.Errorf("ReadRegionScaled of the %s region onto %v %s: no error", c.name, c.reads, k.name)
+			}
+		}
+	}
+}
+
+// Lanczos reads so far past the slide that matching a padded source would
+// add millions of background weights per held row are refused, quickly;
+// the other kernels, linear in the slide's pixels, still read them. A
+// 2^22-pixel square onto 8×8 took 9 s, and a 2^25-row region onto 2220×2
+// would have taken minutes (#211).
+func TestScaledReadsTooFarPastTheSlide(t *testing.T) {
+	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
+	defer s.Close()
+	pl := s.Default()
+	l0 := pl.Levels[0].Size
+	for _, c := range []struct {
+		name string
+		r    wsireader.Region
+		out  wsireader.Size
+	}{
+		{"2^22 square", wsireader.Region{Origin: wsireader.Point{X: l0.W/2 - 1<<21, Y: l0.H/2 - 1<<21}, Size: wsireader.Size{W: 1 << 22, H: 1 << 22}}, wsireader.Size{W: 8, H: 8}},
+		{"2^25 rows", wsireader.Region{Origin: wsireader.Point{Y: -(1 << 24)}, Size: wsireader.Size{W: l0.W, H: 1 << 25}}, wsireader.Size{W: 2220, H: 2}},
+	} {
+		for _, k := range mappingKernels {
+			start := time.Now()
+			_, err := pl.ReadRegionScaled(c.r, c.out, wsireader.WithResampleKernel(k.k))
+			testutil.SkipIfNoDecode(t, err)
+			it := pl.ScaledStrips(c.r, c.out, 1, wsireader.WithStripKernel(k.k))
+			var serr error
+			for serr == nil {
+				_, serr = it.Next()
+			}
+			it.Close()
+			if errors.Is(serr, io.EOF) {
+				serr = nil
+			}
+			if k.k == resample.Lanczos {
+				for _, e := range []error{err, serr} {
+					if e == nil || !strings.Contains(e.Error(), "too far past") {
+						t.Errorf("%s %s: err %v, want too far past", c.name, k.name, e)
+					}
+				}
+			} else if err != nil || serr != nil {
+				t.Errorf("%s %s: ReadRegionScaled %v, ScaledStrips %v", c.name, k.name, err, serr)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Errorf("%s %s took %v", c.name, k.name, d)
 			}
 		}
 	}

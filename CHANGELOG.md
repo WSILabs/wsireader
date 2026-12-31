@@ -75,6 +75,11 @@ is archived.
       size onto 2 × 2 took 271 MB, where v0.102.0 took 4 MB.
     - A region more than 2^50 pixels from the slide is an error. One
       2^62 pixels wide panicked.
+    - A Lanczos read so far past the slide that matching a padded source
+      would take more than 2^26 multiply-adds of background per piece is
+      an error, returned at once: a 2^22-pixel square onto 8 × 8 took 9 s,
+      and a 2^25-row region onto 2220 × 2 minutes. The other kernels still
+      read it. Regions up to 100 times the slide's size stay well under it.
     - An unknown kernel is an error even when the read is a copy at
       scale 1.
   - **What changes:** every scaled read except a copy (scale 1, or a
