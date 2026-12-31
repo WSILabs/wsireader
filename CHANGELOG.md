@@ -15,6 +15,57 @@ is archived.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Lanczos enlargement narrowed the kernel** (#212).
+  - **The bug:** enlarging, Lanczos divided each source pixel's distance
+    by the scale, which narrowed the kernel by the enlargement factor.
+    From 1.5× to 6×, a smooth signal came out 6–23 levels off. Past 6×,
+    outputs between source pixels got no weight and were black: a 50 × 50
+    region read onto 400 × 400 had 65,940 black pixels where the slide
+    isn't dark.
+  - **Who saw it:** any Lanczos read with an enlarged axis, in
+    `resample.Image`, `ImageInto` and `PartInto`, `ReadRegionScaled`,
+    `ScaledStrips` and `RenderComposite`.
+    - OpenScope's fluorescence snapshots enlarge 2–4× when zoomed in.
+    - An output whose aspect differs from its region's enlarges one axis.
+      The level and codec scale are chosen by the other axis.
+    - Rounded output sizes, such as DZI levels and fitted overviews, can
+      enlarge one axis by a hair when the other matches the level's factor
+      exactly.
+  - **The fix:** when enlarging, the kernel keeps its width of 3 source
+    pixels and interpolates them. A smooth signal now stays within about 1
+    level at every factor. Reductions are unchanged.
+  - **What changed (hash gates):**
+    - **`ImageInto`, 2,000 cases against v0.103.0:** only Lanczos cases
+      with an enlarged axis changed, 364 of 368. The other 4 enlarge a
+      source 1 pixel wide. No other kernel changed, nor any reduction.
+    - **179 local slides, 1,807 scaled reads.** One axis was enlarged by
+      a hair here:
+      - thumbnails: 1 of 344 changed, 1,991 bytes by 1;
+      - DZI-sized whole-slide strips: 45 of 720 changed, and the 16
+        checked differ by at most 2 levels.
+    - **Real enlargements changed as expected:**
+      - fitted overviews of images smaller than the read: 13 of 360 (test
+        crops of 1000 × 1000 and less, and small fluorescence series);
+      - composites of such images: 5 of 16;
+      - a region read at another aspect: 116 of 180, by up to 69 levels in
+        the four checked.
+    - Twelve golden hashes are re-recorded: the six Lanczos enlargements
+      and their naive-reference twins.
+
+### Changed
+
+- **Scaled reads enlarge at most 64× per axis** (#212). `ReadRegionScaled`,
+  `ScaledStrips` and `RenderComposite` refuse more than 64 output pixels
+  per level-0 pixel on an axis, with an error matching
+  `decoder.ErrUnsupportedScale` (C: `WR_ERR_UNSUPPORTED`).
+  - **Why 64×:** real reads stay far below it. OpenScope's snapshots
+    enlarge at most its 2× zoom times the display's pixel density, and
+    wsitools never enlarges.
+  - The kernels are correct past 64× too: the bound only refuses reads no
+    caller makes. `resample` itself has no bound.
+
 ## [0.103.0] — 2026-12-31
 
 ### Fixed

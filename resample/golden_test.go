@@ -114,8 +114,10 @@ func TestResampleGolden(t *testing.T) {
 // mixed) were re-recorded when bilinear stopped extrapolating past the
 // first row and column (#77), and the eight Box cases at ratios that
 // aren't whole numbers (down_frac_odd, down_frac_padded, up_frac_padded,
-// mixed) when Box became the exact area average (#200); every other hash
-// is unchanged.
+// mixed) when Box became the exact area average (#200), and the six
+// Lanczos cases with an enlarged axis (up2x_odd, up_frac_padded, mixed)
+// and their naive-reference twins when enlarging stopped narrowing the
+// kernel (#212); every other hash is unchanged.
 var resampleGolden = map[string]string{
 	"Nearest/RGB8/down2x":                 "1bf871e3f670284f456f30df4a28e1f10fde28f2ba3badb3bc4c460479c72e82",
 	"Nearest/RGB8/down4x":                 "7a71ab97fe7ef0b20cfd2ac0058fc2817be6ba59389b630629a40e40ff1374c9",
@@ -161,9 +163,9 @@ var resampleGolden = map[string]string{
 	"Lanczos/RGB8/down4x":                 "dfb389a4224f6e38bd3d00f48756636d56d913b6ef114a1c2be3f1f7d65bda87",
 	"Lanczos/RGB8/down_frac_odd":          "2d32e26df4844000eba5b34d70229dcd7742deb902269b2837a9cd27440df314",
 	"Lanczos/RGB8/down_frac_padded":       "dab394cabf41ce3c4afa738ac0ea353d9ff9488438e96d9d6f4d6e00fe736e02",
-	"Lanczos/RGB8/up2x_odd":               "bb726dcc05bdaf8f0c4cefabdf9dbc0c2a65b3102eec7c1dbc94c063be41c024",
-	"Lanczos/RGB8/up_frac_padded":         "25810c70c2086bd56307d96a16195d292dee92280496b42d406193e29347d401",
-	"Lanczos/RGB8/mixed":                  "5c35f37698ebfb53935623ad31b1fc5e7c94ff6f746545064cc6145e602f1c79",
+	"Lanczos/RGB8/up2x_odd":               "ba9082a0cdff65b0d2f28845f8f3439e90b6f949484e89e54d6707df7e723576",
+	"Lanczos/RGB8/up_frac_padded":         "e4c675a6db0b35df6848eaa10c8a0e7fbd16b8f3f54eff0c916dc43743a283c0",
+	"Lanczos/RGB8/mixed":                  "7f03368538547e440f60678dae4c5ef8460af1b00133a09840ef8b4293c319f8",
 	"Lanczos/RGB8/identity":               "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
 	"Lanczos/RGB8/to1x1":                  "cd97cc1798a41f1a5b57f92771f63d345a35ec89d6c354d48a4fb1ea6ba78aa3",
 	"Lanczos/RGB8/from1x1":                "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
@@ -171,9 +173,9 @@ var resampleGolden = map[string]string{
 	"Lanczos/RGBA8/down4x":                "158456679d0cf58aa9b329d34c4384c2ea7a92b5d91bc46b1216c92f680ff92e",
 	"Lanczos/RGBA8/down_frac_odd":         "f27e0e74ec114712520fc12ac77bb5625e3af9a4563c6cb1b0115294a1152d8b",
 	"Lanczos/RGBA8/down_frac_padded":      "a6b23d9f2097cafbc8d9fd96b9671cd2110261fce3d15fdfbebbe0f1022b2606",
-	"Lanczos/RGBA8/up2x_odd":              "bf75e87eed01bd00c57678a201dd0fac88cb097d8317a74873eb5fef4f037885",
-	"Lanczos/RGBA8/up_frac_padded":        "02e1416a6c7fc61e8f7c43db111cad186cccee4f95ee5970bef198feb4d333af",
-	"Lanczos/RGBA8/mixed":                 "06f9a57d45454c71a1dc138eb19176ea502decc30d50c048adede2493f38ee61",
+	"Lanczos/RGBA8/up2x_odd":              "3daa56e3793cbd6fbbc7d6fca577c71868c2e1aef19627d8386d7ead39d985b0",
+	"Lanczos/RGBA8/up_frac_padded":        "0c62eabcaaf92108e41dbb297831da592560ec07700e98e37abe499f257e75d0",
+	"Lanczos/RGBA8/mixed":                 "aeafa4ff1af00c9a6ba5e4a2228b61f939a4fe0c4f9651a5e4016dbc629f7445",
 	"Lanczos/RGBA8/identity":              "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
 	"Lanczos/RGBA8/to1x1":                 "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
 	"Lanczos/RGBA8/from1x1":               "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
@@ -201,9 +203,9 @@ var resampleGolden = map[string]string{
 	"LanczosNaive/RGB8/down4x":            "dfb389a4224f6e38bd3d00f48756636d56d913b6ef114a1c2be3f1f7d65bda87",
 	"LanczosNaive/RGB8/down_frac_odd":     "2d32e26df4844000eba5b34d70229dcd7742deb902269b2837a9cd27440df314",
 	"LanczosNaive/RGB8/down_frac_padded":  "dab394cabf41ce3c4afa738ac0ea353d9ff9488438e96d9d6f4d6e00fe736e02",
-	"LanczosNaive/RGB8/up2x_odd":          "bb726dcc05bdaf8f0c4cefabdf9dbc0c2a65b3102eec7c1dbc94c063be41c024",
-	"LanczosNaive/RGB8/up_frac_padded":    "25810c70c2086bd56307d96a16195d292dee92280496b42d406193e29347d401",
-	"LanczosNaive/RGB8/mixed":             "5c35f37698ebfb53935623ad31b1fc5e7c94ff6f746545064cc6145e602f1c79",
+	"LanczosNaive/RGB8/up2x_odd":          "ba9082a0cdff65b0d2f28845f8f3439e90b6f949484e89e54d6707df7e723576",
+	"LanczosNaive/RGB8/up_frac_padded":    "e4c675a6db0b35df6848eaa10c8a0e7fbd16b8f3f54eff0c916dc43743a283c0",
+	"LanczosNaive/RGB8/mixed":             "7f03368538547e440f60678dae4c5ef8460af1b00133a09840ef8b4293c319f8",
 	"LanczosNaive/RGB8/identity":          "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
 	"LanczosNaive/RGB8/to1x1":             "cd97cc1798a41f1a5b57f92771f63d345a35ec89d6c354d48a4fb1ea6ba78aa3",
 	"LanczosNaive/RGB8/from1x1":           "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
@@ -211,9 +213,9 @@ var resampleGolden = map[string]string{
 	"LanczosNaive/RGBA8/down4x":           "158456679d0cf58aa9b329d34c4384c2ea7a92b5d91bc46b1216c92f680ff92e",
 	"LanczosNaive/RGBA8/down_frac_odd":    "f27e0e74ec114712520fc12ac77bb5625e3af9a4563c6cb1b0115294a1152d8b",
 	"LanczosNaive/RGBA8/down_frac_padded": "a6b23d9f2097cafbc8d9fd96b9671cd2110261fce3d15fdfbebbe0f1022b2606",
-	"LanczosNaive/RGBA8/up2x_odd":         "2cab5837932e57f82bc43e29d7208937264b1c76bbc2e33b1dde50ccea260d8b",
-	"LanczosNaive/RGBA8/up_frac_padded":   "02e1416a6c7fc61e8f7c43db111cad186cccee4f95ee5970bef198feb4d333af",
-	"LanczosNaive/RGBA8/mixed":            "06f9a57d45454c71a1dc138eb19176ea502decc30d50c048adede2493f38ee61",
+	"LanczosNaive/RGBA8/up2x_odd":         "3daa56e3793cbd6fbbc7d6fca577c71868c2e1aef19627d8386d7ead39d985b0",
+	"LanczosNaive/RGBA8/up_frac_padded":   "0c62eabcaaf92108e41dbb297831da592560ec07700e98e37abe499f257e75d0",
+	"LanczosNaive/RGBA8/mixed":            "aeafa4ff1af00c9a6ba5e4a2228b61f939a4fe0c4f9651a5e4016dbc629f7445",
 	"LanczosNaive/RGBA8/identity":         "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
 	"LanczosNaive/RGBA8/to1x1":            "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
 	"LanczosNaive/RGBA8/from1x1":          "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",

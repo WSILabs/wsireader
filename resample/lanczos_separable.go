@@ -18,9 +18,10 @@ type weightRow struct {
 // Normalizing per axis is exactly equivalent to the naive 2-D convolution's
 // single wSum = (Σwx)(Σwy) normalization, so output is preserved. All sin()
 // calls happen here, once per output position — never in the resample
-// loops. The support widens with the scale when downsampling.
+// loops. The kernel widens with the scale when downsampling; enlarging, it
+// keeps its width in source pixels, interpolating them (#212).
 func (a Axis) lanczosRows(d0, d1 int) []weightRow {
-	scale := a.Scale
+	scale := max(a.Scale, 1)
 	support := a.lanczosSupport()
 	rows := make([]weightRow, d1-d0)
 	for i := range rows {
