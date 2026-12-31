@@ -111,11 +111,17 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 	level := src.level
 	it.sourceLevel = level
 
-	// Select IDCT scale.
-	if cfg.idctScale != 0 {
-		it.idctScale = cfg.idctScale
-	} else {
+	// Select IDCT scale. A forced scale applies only where the codec can
+	// scale: other codecs decode tiles at full size, and a scaled geometry
+	// placed them wrongly with no error (#214).
+	var scaleErr error
+	switch v := cfg.idctScale; {
+	case v == 0:
 		it.idctScale = autoIDCTScale(src, l0Rect, outSize)
+	case v != 1 && v != 2 && v != 4 && v != 8:
+		scaleErr = fmt.Errorf("WithStripIDCTScale(%d): want 0 (auto), 1, 2, 4 or 8", v)
+	case scaleCapable(level.Compression):
+		it.idctScale = v
 	}
 	if it.idctScale == 0 {
 		it.idctScale = 1
@@ -133,7 +139,7 @@ func newStripIterator(s *Slide, imageIdx int, l0Rect image.Rectangle, outSize im
 	var errX, errY error
 	it.mapX, it.baseX, errX = regionAxis(l0Rect.Min.X, l0Rect.Max.X, src.l0.Size.W, level.Size.W, src.fx, es, outSize.X)
 	it.mapY, it.baseY, errY = regionAxis(l0Rect.Min.Y, l0Rect.Max.Y, src.l0.Size.H, level.Size.H, src.fy, es, outSize.Y)
-	if it.mapErr = errors.Join(errX, errY, checkKernel(cfg.kernel)); it.mapErr == nil {
+	if it.mapErr = errors.Join(scaleErr, errX, errY, checkKernel(cfg.kernel)); it.mapErr == nil {
 		it.liveX0, it.liveX1, it.winX0, it.winX1, it.mapErr = it.columns()
 	}
 	if it.mapErr == nil && !l0Rect.Empty() && !it.isIdentity() {
