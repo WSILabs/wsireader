@@ -104,8 +104,9 @@ const maxParallelPlanes = 8
 // entry whose plane isn't 1-sample (Gray8 or Gray16) wraps
 // decoder.ErrUnsupportedPixelFormat; an unknown mode, a non-positive out,
 // or a visible entry whose Start or End isn't finite fails; an empty src
-// returns ErrRegionEmpty; a failed channel read fails the render, naming
-// the channel.
+// returns ErrRegionEmpty; an out more than 64 times src on an axis wraps
+// decoder.ErrUnsupportedScale, as with ReadRegionScaled; a failed channel
+// read fails the render, naming the channel.
 func (pyr *Pyramid) RenderComposite(z int, src Region, out Size, d []ChannelDisplay, mode Combine) (*decoder.Image, error) {
 	return pyr.renderComposite(z, src, out, d, mode, resample.Lanczos)
 }

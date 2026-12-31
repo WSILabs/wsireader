@@ -34,7 +34,9 @@ func (p *Plane) BestLevelForDownsample(downsample float64) *Level {
 // from BestLevelForDownsample's either way. Parts of src outside the slide
 // read as background, and only the slide's pixels are read and held,
 // however far past it src reaches; src more than 2^50 pixels from the
-// slide is an error.
+// slide is an error. An out more than 64 times src on an axis (64 output
+// pixels per level-0 pixel) is refused with an error matching
+// decoder.ErrUnsupportedScale.
 // WithFormat and WithResampleKernel apply; WithScale is ignored, because
 // the output size is fixed by out and the codec-domain scale is chosen
 // automatically.
@@ -78,7 +80,9 @@ func (p *Plane) ReadRegionScaledInto(src Region, dst *decoder.Image, opts ...Dec
 // image is the one ReadRegionScaled returns for the same kernel, read from
 // the same level, with the same handling of src past the slide. From
 // level 0 without codec scaling (WithStripIDCTScale(1)), it is
-// resample.ImageInto of the region's ReadRegion pixels.
+// resample.ImageInto of the region's ReadRegion pixels. As there, an out
+// more than 64 times src on an axis is refused: Next returns an error
+// matching decoder.ErrUnsupportedScale.
 func (p *Plane) ScaledStrips(src Region, out Size, stripHeight int, opts ...StripOption) *StripIterator {
 	return p.slide.imageScaledStrips(p.id, src, out, stripHeight, opts...)
 }

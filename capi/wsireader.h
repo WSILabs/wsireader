@@ -530,7 +530,8 @@ WR_API int wr_read_region(wr_level l, int64_t x, int64_t y, int32_t w, int32_t h
                           const wr_decode_opts* opts, wr_pixels* px);
 /* Region of the plane in level-0 coordinates, resampled to out_w x out_h from
  * the best level. opts->scale is ignored: the output size is fixed and the
- * codec scale is chosen automatically. */
+ * codec scale is chosen automatically. An output more than 64 times the
+ * region on an axis (64 output pixels per level-0 pixel) -> WR_ERR_UNSUPPORTED. */
 WR_API int wr_read_region_scaled(wr_plane p, int64_t x, int64_t y, int64_t w, int64_t h,
                                  int32_t out_w, int32_t out_h,
                                  const wr_decode_opts* opts, wr_pixels* px);
@@ -572,7 +573,7 @@ WR_API int wr_display_defaults(wr_slide s, int32_t pyramid, int32_t z,
  * WR_ERR_RANGE: pyramid or z out of range, or an entry's channel (visible or
  * not) out of range. WR_ERR_UNSUPPORTED: a visible channel that isn't gray
  * (1 x 8 or 1 x 16; a 16-bit channel's window is in its stored 16-bit
- * units). */
+ * units), or an output more than 64 times the region on an axis. */
 WR_API int wr_render_composite(wr_slide s, int32_t pyramid, int32_t z,
                                int64_t x, int64_t y, int64_t w, int64_t h,
                                int32_t out_w, int32_t out_h,

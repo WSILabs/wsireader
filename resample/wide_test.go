@@ -283,8 +283,8 @@ func refLanczos3(x float64) float64 {
 // refLanczosTaps returns the first source position and the weights of
 // output position d along one axis: every source position within the
 // support of d's center (3, widened by the scale when downsampling), clipped
-// to the image, weighted by the window at the distance in output units and
-// normalized to sum 1.
+// to the image, weighted by the window at the distance in source pixels
+// (divided by the scale when downsampling) and normalized to sum 1.
 func refLanczosTaps(d, srcLen, dstLen int) (first int, w []float64) {
 	scale := float64(srcLen) / float64(dstLen)
 	support := 3.0
@@ -296,7 +296,7 @@ func refLanczosTaps(d, srcLen, dstLen int) (first int, w []float64) {
 	hi := max(min(int(math.Ceil(center+support)), srcLen-1), lo)
 	var sum float64
 	for i := lo; i <= hi; i++ {
-		w = append(w, refLanczos3((float64(i)-center)/scale))
+		w = append(w, refLanczos3((float64(i)-center)/max(scale, 1)))
 		sum += w[len(w)-1]
 	}
 	if sum == 0 {

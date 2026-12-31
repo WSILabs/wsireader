@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/wsilabs/wsireader/decoder"
 	"github.com/wsilabs/wsireader/resample"
 )
 
@@ -131,11 +132,15 @@ func levelFactors(l0, level Level) (fx, fy axisFactor) {
 // At level 0 with no codec scale the mapping is resample.FullAxis of the
 // region, so every kernel gives exactly resample.ImageInto of
 // ReadRegion(region). A region too far from the slide for an Axis (2^50
-// pixels) is an error.
+// pixels) is an error, as is an output more than maxEnlargement times the
+// region.
 func regionAxis(l0Min, l0Max, l0Len, levelLen int, f axisFactor, es, out int) (resample.Axis, int, error) {
 	const eps = 1e-6
 	if l0Min < -maxRegionCoord || l0Min > maxRegionCoord || l0Max < -maxRegionCoord || l0Max > maxRegionCoord {
 		return resample.Axis{}, 0, fmt.Errorf("region [%d, %d) out of range (at most 2^50 pixels from the slide)", l0Min, l0Max)
+	}
+	if n := l0Max - l0Min; n > 0 && int64(out) > int64(n)*maxEnlargement {
+		return resample.Axis{}, 0, enlargementError{out: out, region: n}
 	}
 	x0, x1 := f.at(l0Min, es), f.at(l0Max, es)
 	base := int(math.Floor(x0 + eps))
@@ -159,6 +164,23 @@ func regionAxis(l0Min, l0Max, l0Len, levelLen int, f axisFactor, es, out int) (r
 // maxRegionCoord bounds the L0 coordinates of a scaled read's region, so
 // its mapping fits a resample.Axis.
 const maxRegionCoord = 1 << 50
+
+// maxEnlargement bounds the output pixels per level-0 pixel of a scaled
+// read, on each axis. Real reads stay far below it: OpenScope's snapshots
+// enlarge at most its 2× zoom times the display's pixel density (4× at
+// 200%), and wsitools never enlarges. The kernels are right past it too;
+// the bound only refuses what no real read asks for.
+const maxEnlargement = 64
+
+// enlargementError is a scaled read's output more than maxEnlargement
+// times its region on an axis. It matches decoder.ErrUnsupportedScale.
+type enlargementError struct{ out, region int }
+
+func (e enlargementError) Error() string {
+	return fmt.Sprintf("%d output pixels for %d level-0 pixels: scaled reads enlarge at most %d×", e.out, e.region, maxEnlargement)
+}
+
+func (e enlargementError) Is(target error) bool { return target == decoder.ErrUnsupportedScale }
 
 // checkKernel is resample's refusal of an unknown kernel, for a read that
 // copies its pixels at scale 1 rather than resampling them.

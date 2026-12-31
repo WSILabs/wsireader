@@ -426,26 +426,24 @@ func TestScaledReadsPastARoundedDownLevel(t *testing.T) {
 					name           string
 					past, lastLine wsireader.Region
 					out            wsireader.Size
-					rows, n        int // level-0 lines past the level, and the factor
+					rows           int // level-0 lines past the level
 				}{
 					{"bottom", wsireader.Region{Origin: wsireader.Point{Y: ny * lv.H}, Size: wsireader.Size{W: l0.W, H: l0.H - ny*lv.H}},
 						wsireader.Region{Origin: wsireader.Point{Y: ny * (lv.H - 1)}, Size: wsireader.Size{W: l0.W, H: ny}}, wsireader.Size{W: lv.W, H: 1},
-						l0.H - ny*lv.H, ny},
+						l0.H - ny*lv.H},
 					{"right", wsireader.Region{Origin: wsireader.Point{X: nx * lv.W}, Size: wsireader.Size{W: l0.W - nx*lv.W, H: l0.H}},
 						wsireader.Region{Origin: wsireader.Point{X: nx * (lv.W - 1)}, Size: wsireader.Size{W: nx, H: l0.H}}, wsireader.Size{W: 1, H: lv.H},
-						l0.W - nx*lv.W, nx},
+						l0.W - nx*lv.W},
 				} {
 					if side.rows <= 0 {
 						continue // the level covers the slide on this side
 					}
 					checked++
 					for _, k := range mappingKernels {
-						if k.k == resample.Lanczos && 6*side.rows < side.n {
-							// Those lines onto one output line enlarge by
-							// n/rows, past 6×, where Lanczos gives the one
-							// pixel no weight (#212).
-							continue
-						}
+						// Those lines onto one output line enlarge by the
+						// level's factor over rows, often past 6×, where
+						// Lanczos used to give the one pixel no weight
+						// (#212).
 						want, err := pl.ReadRegionScaled(side.lastLine, side.out, wsireader.WithResampleKernel(k.k))
 						testutil.SkipIfNoDecode(t, err)
 						if err != nil {

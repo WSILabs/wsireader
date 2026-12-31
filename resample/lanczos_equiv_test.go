@@ -54,9 +54,9 @@ func lanczosNaiveRef(src, dst *decoder.Image) error {
 			var acc [4]float64
 			var wSum float64
 			for sy := y0; sy <= y1; sy++ {
-				wy := lanczosWeight((float64(sy) - centerY) / scaleY)
+				wy := lanczosWeight((float64(sy) - centerY) / max(scaleY, 1))
 				for sx := x0; sx <= x1; sx++ {
-					wx := lanczosWeight((float64(sx) - centerX) / scaleX)
+					wx := lanczosWeight((float64(sx) - centerX) / max(scaleX, 1))
 					w := wx * wy
 					off := sy*src.Stride + sx*bpp
 					for c := 0; c < spp; c++ {
