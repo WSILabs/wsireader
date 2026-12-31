@@ -174,7 +174,8 @@ func TestIndexCacheChecks(t *testing.T) {
 	})
 	t.Run("another first item", func(t *testing.T) {
 		// The same size and time, with the header two bytes longer and
-		// the last frame two bytes shorter: the first item moves.
+		// the last frame two bytes shorter: the first item moves, and the
+		// read-back of the last frame sees its length change.
 		p, mtime := walked(t)
 		frames := append([][]byte(nil), cacheFrames...)
 		frames[6] = []byte{}
@@ -184,6 +185,28 @@ func TestIndexCacheChecks(t *testing.T) {
 			t.Error("used")
 		}
 		checkFrames(t, fi, frames)
+	})
+	t.Run("trailing bytes moved into the header", func(t *testing.T) {
+		// The same size and time, and the same items two bytes later in
+		// the file: the offsets follow the first item, so the index is
+		// right and used.
+		freshIndexCache(t)
+		p := filepath.Join(t.TempDir(), "a.dcm")
+		items := buildEncapsulated(cacheFrames)
+		if err := os.WriteFile(p, append(append([]byte("HEADER"), items...), 0, 0), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFrames(t, openFileIndex(t, p, cacheInstance), cacheFrames)
+		rewrite(t, p, append([]byte("HEADER\x00\x00"), items...), st.ModTime())
+		fi := openFileIndex(t, p, cacheInstance)
+		if !fi.cached {
+			t.Error("not used")
+		}
+		checkFrames(t, fi, cacheFrames)
 	})
 	t.Run("rewritten with the same size and time", func(t *testing.T) {
 		// Frames 0 and 1 trade lengths: the file's size is unchanged, and

@@ -19,15 +19,16 @@ import (
 // slide closes, so opening the file again in the same process skips it.
 //
 // An entry is keyed by the file's absolute path, size and modification
-// time. It also records the instance's SOP Instance UID, transfer syntax and
-// first item offset, which must match at open, and before it is used the
-// item headers of its first, middle and last frames, and what follows the
-// last, are read back (frameIndex.useCached). A UID alone doesn't key it:
-// files sharing one can differ in their encoding (#15). An entry that fails
-// any check is dropped, and the level is walked again.
+// time. It also records the instance's SOP Instance UID and transfer
+// syntax, which must match at open, and before it is used the item headers
+// of its first, middle and last frames, and what follows the last, are read
+// back (frameIndex.useCached). A UID alone doesn't key it: files sharing one
+// can differ in their encoding (#15). An entry that fails any check is
+// dropped, and the level is walked again.
 //
 // An entry holds each frame's item length, 4 bytes per frame: the walk's
-// items are contiguous from the first, so their offsets follow.
+// items are contiguous from the first item after the Basic Offset Table, so
+// their offsets follow from where that item is in the file now.
 
 // defaultIndexCacheMemory is the cache's limit unless SetIndexCacheMemory
 // or WSIREADER_DICOM_INDEX_CACHE_MEMORY sets one: room for about 16 million
@@ -50,7 +51,6 @@ type indexEntry struct {
 	key     indexKey
 	sopUID  string
 	syntax  string
-	first   int64
 	lengths []uint32
 }
 
@@ -59,7 +59,7 @@ func (e *indexEntry) cost() int64 {
 }
 
 func (e *indexEntry) matches(want *indexEntry) bool {
-	return e.key == want.key && e.sopUID == want.sopUID && e.syntax == want.syntax && e.first == want.first
+	return e.key == want.key && e.sopUID == want.sopUID && e.syntax == want.syntax
 }
 
 type frameIndexCache struct {
@@ -213,7 +213,7 @@ func (fi *frameIndex) useCache(src *io.SectionReader, in idicom.Instance) {
 	if !ok {
 		return
 	}
-	want := &indexEntry{key: key, sopUID: in.SOPInstanceUID, syntax: in.TransferSyntax, first: fi.first}
+	want := &indexEntry{key: key, sopUID: in.SOPInstanceUID, syntax: in.TransferSyntax}
 	if e := indexCache.get(want); e != nil {
 		if fi.useCached(e.lengths) {
 			return

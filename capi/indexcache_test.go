@@ -70,6 +70,12 @@ func TestIndexCacheOutlivesTheSlide(t *testing.T) {
 	if atOpen, _ := level1(); atOpen != want {
 		t.Errorf("opened again: %d at open, want %d from the cache", atOpen, want)
 	}
+	if st := testIndexCacheClear(); st != statusOK {
+		t.Fatalf("wr_dicom_index_cache_clear: %d", st)
+	}
+	if atOpen, _ := level1(); atOpen != 0 {
+		t.Errorf("after wr_dicom_index_cache_clear: %d at open, want 0", atOpen)
+	}
 
 	if st := testIndexCacheSet(0); st != statusOK {
 		t.Fatalf("wr_dicom_index_cache_memory_set(0): %d", st)
