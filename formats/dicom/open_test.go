@@ -50,6 +50,39 @@ func TestOpenLeica4Directory(t *testing.T) {
 	}
 }
 
+// Leica-4's instances have no offset table. Listing the levels with
+// KnownTileMaxSize indexes none of them; TileMaxSize, or a tile read,
+// indexes one level, which then reports the same bound (#213).
+func TestKnownTileMaxSizeWaitsForTheIndex(t *testing.T) {
+	s, err := wsireader.OpenFile(leica4(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	levels := s.Default().Levels
+	for i := range levels {
+		if n, ok := levels[i].KnownTileMaxSize(); ok || n != 0 {
+			t.Errorf("level %d before any read: %d, %v, want 0, false", i, n, ok)
+		}
+	}
+	want := levels[0].TileMaxSize()
+	if want <= 0 {
+		t.Fatalf("TileMaxSize = %d", want)
+	}
+	if n, ok := levels[0].KnownTileMaxSize(); !ok || n != want {
+		t.Errorf("level 0 after TileMaxSize: %d, %v, want %d, true", n, ok, want)
+	}
+	if _, ok := levels[1].KnownTileMaxSize(); ok {
+		t.Error("indexing level 0 indexed level 1")
+	}
+	if _, err := levels[1].Tile(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := levels[1].KnownTileMaxSize(); !ok || n != levels[1].TileMaxSize() {
+		t.Errorf("level 1 after a tile read: %d, %v, want %d, true", n, ok, levels[1].TileMaxSize())
+	}
+}
+
 func TestOpenSingleDcmExpandsToSeries(t *testing.T) {
 	dir := leica4(t)
 	one, _ := filepath.Glob(filepath.Join(dir, "*.dcm"))

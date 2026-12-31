@@ -51,6 +51,42 @@ func (l *Level) TileMaxSize() int {
 	return l.slide.r.ImageTileMaxSize(l.image(), l.Index)
 }
 
+// KnownTileMaxSize returns TileMaxSize when finding it reads nothing more
+// from the file, and 0, false when it would (#213): a DICOM level whose
+// instance has no offset table, until its frames are indexed by its first
+// tile read or a TileMaxSize call. TileMaxSize then reads every frame's
+// 8-byte item header, 0.6 s for a level of 116,000 frames. Every other
+// level reports true. A caller that only lists levels uses this, and
+// leaves the reading for when it reads tiles.
+func (l *Level) KnownTileMaxSize() (int, bool) {
+	if k, ok := knownTileMaxSizerOf(l.slide.r); ok {
+		return k.ImageKnownTileMaxSize(l.image(), l.Index)
+	}
+	return l.TileMaxSize(), true
+}
+
+// knownTileMaxSizer is a reader whose ImageTileMaxSize may read the file
+// (DICOM's frame walk): it says when it wouldn't (Level.KnownTileMaxSize).
+type knownTileMaxSizer interface {
+	ImageKnownTileMaxSize(image, level int) (int, bool)
+}
+
+// knownTileMaxSizerOf finds a knownTileMaxSizer through the UnwrapReader
+// chain, as regionLayoutOf does.
+func knownTileMaxSizerOf(v any) (knownTileMaxSizer, bool) {
+	for i := 0; v != nil && i <= regionLayoutMaxHops; i++ {
+		if k, ok := v.(knownTileMaxSizer); ok {
+			return k, true
+		}
+		u, ok := v.(interface{ UnwrapReader() any })
+		if !ok {
+			return nil, false
+		}
+		v = u.UnwrapReader()
+	}
+	return nil, false
+}
+
 // TilePrefix returns the shared codec prefix (e.g. JPEG tables) for this
 // level, or nil if the codec has no prefix.
 func (l *Level) TilePrefix() []byte {

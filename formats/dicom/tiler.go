@@ -269,6 +269,18 @@ func (t *Tiler) ImageTileMaxSize(imageIdx, level int) int {
 	return e.frames.maxLength()
 }
 
+// ImageKnownTileMaxSize is ImageTileMaxSize when it needs no walk of the
+// item headers: false for a level of an instance with no offset table
+// until its frames are indexed, by its first tile read or TileMaxSize
+// (#213). Level.KnownTileMaxSize calls it.
+func (t *Tiler) ImageKnownTileMaxSize(imageIdx, level int) (int, bool) {
+	e, err := t.engine(imageIdx, level)
+	if err != nil {
+		return 0, true // as ImageTileMaxSize: nothing to read
+	}
+	return e.frames.knownMaxLength()
+}
+
 // DICOM frames are self-contained JPEGs: no shared prefix.
 func (t *Tiler) ImageTilePrefix(imageIdx, level int) []byte { return nil }
 func (t *Tiler) ImageTileBodyMaxSize(imageIdx, level int) int {

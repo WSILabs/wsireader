@@ -405,6 +405,21 @@ usual size query.
 
 A NULL input with a nonzero length is `WR_ERR_ARG`.
 
+## API 2.9: tile_max_bytes without reading the file
+
+`wr_level_info_get` no longer indexes a DICOM level whose instance has no
+offset table to fill `tile_max_bytes` (#213). Indexing reads every frame's
+8-byte item header: 0.6 s for a level of 116,000 frames from the disk
+cache, several seconds cold. Such a level reports `tile_max_bytes` as 0
+(unknown) until its first tile read indexes it, and from then on its bound.
+Every other level reports it as before.
+
+- **`wr_level_tile_max_bytes(level, &out)`:** the bound, indexing the
+  level if it has to. Call it only when a buffer must be sized before any
+  tile is read.
+- **Otherwise:** `wr_tile_raw`'s size query sizes each read, and a viewer
+  listing levels at open pays nothing.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF

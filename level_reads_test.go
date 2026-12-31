@@ -39,6 +39,9 @@ func TestLevelReadMethods(t *testing.T) {
 	if max := lvl.TileMaxSize(); max <= 0 {
 		t.Errorf("Level.TileMaxSize() = %d, want > 0", max)
 	}
+	if n, ok := lvl.KnownTileMaxSize(); !ok || n != lvl.TileMaxSize() {
+		t.Errorf("Level.KnownTileMaxSize() = %d, %v, want TileMaxSize, true", n, ok)
+	}
 
 	// DecodedTile returns a tile-sized decoded image.
 	img, err := lvl.DecodedTile(0, 0)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
@@ -52,6 +53,7 @@ type frameIndex struct {
 	source int
 
 	walkOnce    sync.Once
+	walked      atomic.Bool // the walk has run (knownMaxLength)
 	walkOffsets []int64
 	walkLengths []int64
 	walkErr     error
@@ -213,6 +215,7 @@ const walkWindow = 64 << 10
 // Delimitation Item (or end of file), once.
 func (fi *frameIndex) walk() ([]int64, []int64, error) {
 	fi.walkOnce.Do(func() {
+		defer fi.walked.Store(true)
 		// Headers are read through a window, so frames smaller than the
 		// window cost one read per several headers.
 		var win []byte
@@ -393,6 +396,17 @@ func (fi *frameIndex) maxLength() int {
 	return int(m)
 }
 
+// knownMaxLength is maxLength when finding it reads no more than one item
+// header: with an offset table, for native Pixel Data, or once the walk
+// has run (#213). Otherwise it is 0, false: maxLength would walk every
+// frame's header, 0.6 s for 116,000 frames.
+func (fi *frameIndex) knownMaxLength() (int, bool) {
+	if fi.nativeSize == 0 && fi.offsets == nil && !fi.walked.Load() {
+		return 0, false
+	}
+	return fi.maxLength(), true
+}
+
 // readFirstFrame returns the bytes of an instance's first (or only) frame:
 // for encapsulated Pixel Data, the first fragment, or every fragment
 // joined when the instance has one frame (numFrames ≤ 1: PS3.5 §A.4 lets a
@@ -484,4 +498,18 @@ func (lf *levelFrames) maxLength() int {
 		m = max(m, fi.maxLength())
 	}
 	return m
+}
+
+// knownMaxLength is maxLength when every part knows its own without a walk
+// (frameIndex.knownMaxLength).
+func (lf *levelFrames) knownMaxLength() (int, bool) {
+	m := 0
+	for _, fi := range lf.parts {
+		n, ok := fi.knownMaxLength()
+		if !ok {
+			return 0, false
+		}
+		m = max(m, n)
+	}
+	return m, true
 }

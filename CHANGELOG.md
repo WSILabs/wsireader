@@ -98,7 +98,29 @@ is archived.
   - **Found, not fixed:** Lanczos enlargement past 6× gives black pixels,
     on v0.102.0 too (#212).
 
+- **`wr_level_info_get` indexed every frame of a DICOM level with no offset
+  table** (#213, for OpenScope).
+  - **The bug:** it filled `tile_max_bytes` by walking every frame's item
+    header, which the frame index otherwise leaves for the level's first
+    tile read. OpenScope calls `wr_level_info_get` for every level at open
+    and never reads `tile_max_bytes`. On a WG-26 Pramana series (level 0:
+    116,358 frames in a 1.2 GB instance), level 0 took 607 ms from the disk
+    cache and 5.9 s cold, so the slide took about 0.9 s to open in
+    OpenScope.
+  - **The fix:** `wr_level_info_get` reports `tile_max_bytes` as 0
+    (unknown, as documented) for such a level until its frames are
+    indexed, by its first tile read or the new `wr_level_tile_max_bytes`.
+    Listing that series' 9 levels now reads nothing past the open (96 ms).
+    Every other level, DICOM with an offset table included, reports
+    `tile_max_bytes` as before. Go's `Level.TileMaxSize` is unchanged.
+
 ### Added
+
+- **`Level.KnownTileMaxSize`** (#213): `TileMaxSize` when finding it reads
+  nothing more from the file, else 0, false.
+- **C API 2.9:** `wr_level_tile_max_bytes` returns a level's
+  `tile_max_bytes` even where `wr_level_info_get` reports 0, indexing the
+  level if it has to (#213).
 
 - **`resample.Axis`, `FullAxis`, `Part`, `PartInto`, `PartIntoContext`
   and `Axis.Needs`** (#211): resample an output in pieces that join into

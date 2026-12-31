@@ -78,6 +78,21 @@ func testLevelGet(pl uint64, level int32) (uint64, int) {
 	return uint64(lv), int(st)
 }
 
+// testTileMax returns tile_max_bytes from wr_level_info_get, then from
+// wr_level_tile_max_bytes, with each call's status.
+func testTileMax(lv uint64) (info uint64, infoStatus int, direct uint64, directStatus int) {
+	out := (*C.wr_level_info)(C.calloc(1, C.size_t(unsafe.Sizeof(C.wr_level_info{}))))
+	defer C.free(unsafe.Pointer(out))
+	out.struct_size = C.uint32_t(unsafe.Sizeof(*out))
+	infoStatus = int(wr_level_info_get(C.wr_level(lv), out))
+	var n C.uint64_t
+	directStatus = int(wr_level_tile_max_bytes(C.wr_level(lv), &n))
+	return uint64(out.tile_max_bytes), infoStatus, uint64(n), directStatus
+}
+
+// testTileMaxNull calls wr_level_tile_max_bytes with a NULL out.
+func testTileMaxNull(lv uint64) int { return int(wr_level_tile_max_bytes(C.wr_level(lv), nil)) }
+
 func testReadRegion(lv uint64, x, y int64, w, h int32, o *testOpts, capacity int) testPixels {
 	return testReadRegionStride(lv, x, y, w, h, o, capacity, 0)
 }
