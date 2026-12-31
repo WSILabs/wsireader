@@ -428,7 +428,7 @@ func (it *StripIterator) Next() (*decoder.Image, error) {
 	}
 	view := subImage(stripImg, live.Min.X, live.Min.Y-outY0, live.Dx(), live.Dy())
 	if err := resample.PartIntoContext(it.cancelCtx, intermediate, view, it.cfg.kernel, part); err != nil {
-		return nil, fmt.Errorf("wsireader: ScaledStrips: resample: %w", err)
+		return nil, fmt.Errorf("wsireader: ScaledStrips: %w", err)
 	}
 	return stripImg, nil
 }

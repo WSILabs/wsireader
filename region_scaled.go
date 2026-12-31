@@ -105,11 +105,11 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 	k := cfg.kernel
 	x0, x1, err := reaching(ax, k, 0, outW, -baseX, lvl.Size.W-baseX)
 	if err != nil {
-		return nil, fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+		return nil, fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
 	}
 	y0, y1, err := reaching(ay, k, 0, outH, -baseY, lvl.Size.H-baseY)
 	if err != nil {
-		return nil, fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+		return nil, fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
 	}
 	dstImg := decoder.NewImageFormat(outW, outH, cfg.format)
 	if x0 != 0 || x1 != outW || y0 != 0 || y1 != outH {
@@ -133,11 +133,11 @@ func (s *Slide) imageReadRegionScaled(image int, src Region, out Size, opts ...D
 func (s *Slide) resampleLevelPart(image int, level Level, dst *decoder.Image, k resample.Kernel, part resample.Part, baseX, baseY int, live imagelib.Rectangle, opts []DecodeOption) error {
 	xlo, xhi, err := part.X.Needs(k, live.Min.X, live.Max.X)
 	if err != nil {
-		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+		return fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
 	}
 	ylo, yhi, err := part.Y.Needs(k, live.Min.Y, live.Max.Y)
 	if err != nil {
-		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+		return fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
 	}
 	// live's outputs each read the level (reaching), so on is never empty.
 	on := imagelib.Rect(baseX+xlo, baseY+ylo, baseX+xhi, baseY+yhi).Intersect(imagelib.Rect(0, 0, level.Size.W, level.Size.H))
@@ -148,7 +148,7 @@ func (s *Slide) resampleLevelPart(image int, level Level, dst *decoder.Image, k 
 	part.SrcX, part.SrcY = on.Min.X-baseX, on.Min.Y-baseY
 	part.DstX, part.DstY = live.Min.X, live.Min.Y
 	if err := resample.PartInto(src, subImage(dst, live.Min.X, live.Min.Y, live.Dx(), live.Dy()), k, part); err != nil {
-		return fmt.Errorf("wsireader: ReadRegionScaled resample: %w", err)
+		return fmt.Errorf("wsireader: ReadRegionScaled: %w", err)
 	}
 	return nil
 }

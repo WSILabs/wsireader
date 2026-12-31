@@ -5,8 +5,9 @@
 // standalone primitives for ad-hoc callers.
 //
 // Kernels: Nearest (cheap, ugly for downsampling), Bilinear, Lanczos
-// (best for arbitrary ratios), Box (area-averaging, best for integer
-// downsampling).
+// (sharpest, with some overshoot at edges), Box (the exact area average:
+// each output pixel is the mean of the source area it covers, a pixel on
+// its border weighted by the part of it inside, #200; no overshoot).
 //
 // ImageInto resamples a whole image. An output made in pieces, such as
 // strips, maps each axis once with an Axis and resamples each piece with

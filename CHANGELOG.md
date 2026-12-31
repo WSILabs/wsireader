@@ -114,6 +114,43 @@ is archived.
     Every other level, DICOM with an offset table included, reports
     `tile_max_bytes` as before. Go's `Level.TileMaxSize` is unchanged.
 
+### Changed
+
+- **`resample.Box` is the exact area average at every ratio** (#200, for
+  wsitools). Each output pixel is the mean of the source area it covers,
+  a source pixel on its border weighted by the part of it inside, with one
+  rounding. It averaged whole pixels only, so at 3.33× its boxes were 3 or
+  4 pixels wide.
+  - **Unchanged where every output covers whole pixels** (a whole-number
+    ratio on both axes, 2×, 4×, 8×): the same integer arithmetic, byte for
+    byte. Other ratios go through the separable weighted kernels Lanczos
+    uses, with area weights, background reads included.
+  - **Quality, measured on a 2048 × 2048 zone plate** (RMS levels, as in
+    #200):
+
+    | Shrink | Box blur before → after | Box aliasing before → after | Lanczos blur, aliasing |
+    |---|---|---|---|
+    | 1.5× | 36.2 → 11.2 | 46.0 → 27.3 | 1.3, 27.8 |
+    | 2.5× | 22.1 → 9.1 | 27.9 → 19.4 | 1.2, 7.0 |
+    | 3.33× | 17.9 → 8.4 | 17.4 → 13.1 | 1.2, 4.3 |
+    | 2×, 4×, 8× | unchanged | unchanged | |
+
+    Lanczos stays the default; Box doesn't overshoot at edges.
+  - **Speed:** unchanged at whole-number ratios; at others, 1.3–1.9× the
+    old Box's time for Gray8 and Gray16 and 2.6× for RGB8 (2048 × 2048
+    sources).
+  - **`ScaledStrips` with Box** equals the exact area average of the
+    full-resolution pixels without codec scaling, and is within 0.01
+    levels on average with it (a 4096 × 4096 CMU-1.svs region at 1.5×,
+    2×, 2.5× and 3.33×).
+  - **Reads far past the slide** with Box at a ratio that isn't a whole
+    number take the weighted kernels' background bound (#211).
+  - **Checked:** against exact integer arithmetic for every 1-D size pair
+    up to 40, and a 2-D 16-bit reference; the 2,000-case hash gate changed
+    only Box cases at ratios that aren't whole numbers (437 of 482; none
+    of the 18 whole-ratio ones, nor any other kernel's).
+  - Error messages no longer say "resample:" twice.
+
 ### Added
 
 - **`Level.KnownTileMaxSize`** (#213): `TileMaxSize` when finding it reads

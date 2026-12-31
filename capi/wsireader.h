@@ -133,7 +133,7 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_KERNEL_NEAREST   1
 #define WR_KERNEL_BILINEAR  2
 #define WR_KERNEL_LANCZOS   3
-#define WR_KERNEL_BOX       4
+#define WR_KERNEL_BOX       4  /* the exact area average (#200) */
 
 #define WR_BACKING_DEFAULT  0  /* mmap, falling back to pread if mapping fails */
 #define WR_BACKING_MMAP     1  /* mmap only */

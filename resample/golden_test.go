@@ -112,7 +112,10 @@ func TestResampleGolden(t *testing.T) {
 // case of TestResampleGolden, recorded on the code before Gray8 support.
 // The six Bilinear cases with an upscaled axis (up2x_odd, up_frac_padded,
 // mixed) were re-recorded when bilinear stopped extrapolating past the
-// first row and column (#77); every other hash is unchanged.
+// first row and column (#77), and the eight Box cases at ratios that
+// aren't whole numbers (down_frac_odd, down_frac_padded, up_frac_padded,
+// mixed) when Box became the exact area average (#200); every other hash
+// is unchanged.
 var resampleGolden = map[string]string{
 	"Nearest/RGB8/down2x":                 "1bf871e3f670284f456f30df4a28e1f10fde28f2ba3badb3bc4c460479c72e82",
 	"Nearest/RGB8/down4x":                 "7a71ab97fe7ef0b20cfd2ac0058fc2817be6ba59389b630629a40e40ff1374c9",
@@ -176,21 +179,21 @@ var resampleGolden = map[string]string{
 	"Lanczos/RGBA8/from1x1":               "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",
 	"Box/RGB8/down2x":                     "53009bae5f5b03051dba1bfc7d45fce8015bc588bdafab902c95a55d0386f74a",
 	"Box/RGB8/down4x":                     "0eb868c1e0e9c6d8a654896cc8e41e882e9d9a6691672e970919b38824f86d27",
-	"Box/RGB8/down_frac_odd":              "d994795466822862597c3724599e0d641c5a2a69a01466bd13385e0135695488",
-	"Box/RGB8/down_frac_padded":           "524ace30bfd3a4e760e368a9e9ee330f3ee5e6c7e8dfce073299018dc184d0b0",
+	"Box/RGB8/down_frac_odd":              "3c1cbe9f878d205da37c0924b157e169fc4a60e6ec0ba732c05e5f7e076f6844",
+	"Box/RGB8/down_frac_padded":           "464ba02b6e5d46e029fcf2adcdd45d31fed8a7999f4fe05d69e459783b242e66",
 	"Box/RGB8/up2x_odd":                   "5a20da8c3759a222861234fecebef7d06f65728156c759abeacd32669a8085e0",
-	"Box/RGB8/up_frac_padded":             "91715abf292bbbfcc5de6ded337f627ce18514ff975555119827d7585e1c44d1",
-	"Box/RGB8/mixed":                      "1946749c7339bb45ca44a7545bd0df3711c46c4654db8ed821b3e24928151328",
+	"Box/RGB8/up_frac_padded":             "857071810f84f604be31fa2e56c51ef2b547c016821639888c3a6c8533858d63",
+	"Box/RGB8/mixed":                      "c9fb7262865ffe0b85390ff6c7ce182ca118821d1730594e4e1d9c3f7979eb57",
 	"Box/RGB8/identity":                   "fe527ad0c36d409bb6c066ade015dabdaec13f70560f92b7158c3c0296d26c14",
 	"Box/RGB8/to1x1":                      "b03256ba20cace04f110a6341390d8283789a96c79598ea85ca6f275bd0601cb",
 	"Box/RGB8/from1x1":                    "de46737fe8cdce01e0c770fa44bb5ff8578fe083f58ebb6239eec6b0acc8d238",
 	"Box/RGBA8/down2x":                    "ec002fd2e703201c6556438d42049007ce236f1ae114083a46eacda7f71e1f73",
 	"Box/RGBA8/down4x":                    "6d8f0cebd5528aba1f16d8a13cf2eabdd6fb7227d86eb803c23131bb23af96f0",
-	"Box/RGBA8/down_frac_odd":             "ef88b451cb3ab0a440c5d366484d381b3be4682ea562ab757983ea28cb33609d",
-	"Box/RGBA8/down_frac_padded":          "3e19a4ec644d5dc11b62c94e3034a3e244cd25f13f2f12593f6041726cb2ada4",
+	"Box/RGBA8/down_frac_odd":             "41aeadc6f3a96283cfdf0410088a4c456a36faca6007d654d1189f8be3917467",
+	"Box/RGBA8/down_frac_padded":          "423ec4ad6345be2e7295738f9ab94c0ff5bd07f672b279ff8accb557b97c077f",
 	"Box/RGBA8/up2x_odd":                  "63e9f456fbb888d1283075acad261e2f92c10c6a428b5a44369f47debb5f875e",
-	"Box/RGBA8/up_frac_padded":            "b1df6facb1ee3f9bca4384e40926cfec50eecbdb50a12498f4cbdd892b247cec",
-	"Box/RGBA8/mixed":                     "346c91d13654b716948a00dd2d1a9942df6aaa8d0ad5a399459a05a91d2edb28",
+	"Box/RGBA8/up_frac_padded":            "1b54f97d6e8608f94639ab84a5fcb786036406f08faf5bb75962e2429ba5ddb9",
+	"Box/RGBA8/mixed":                     "8dc2231e118cbd9ecc22f98e711012d506b8081d722228898b8e3044b9cf7295",
 	"Box/RGBA8/identity":                  "d6007ad4d2f7f21298ced49c5ba06a3541f9118e8c786911976571eac86c69a5",
 	"Box/RGBA8/to1x1":                     "db66989eeaf14f2a6124679bdf4bfebc78a4cf27d3ee8eef90553875bce9be53",
 	"Box/RGBA8/from1x1":                   "7c11b30275e187d67084fca3d513d108451a488a5205930f144b8c08b09d6eb0",

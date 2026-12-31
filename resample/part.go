@@ -13,9 +13,9 @@ import (
 // for d in [0, DstLen), covers source coordinates [Offset + d·Scale,
 // Offset + (d+1)·Scale), so its center lies at Offset + (d+0.5)·Scale − 0.5
 // in source pixel indexes. The source has SrcLen pixels. At its edges
-// each kernel does what ImageInto does at an image's: Nearest, Bilinear
-// and Box take the edge pixels, and Lanczos keeps the part of its window
-// on the source, its weights renormalized. An output centered more than
+// each kernel does what ImageInto does at an image's: Nearest and Bilinear
+// take the edge pixels, and Lanczos and Box keep the part of their window
+// on the source, their weights renormalized. An output centered more than
 // half a pixel past the source reads as one centered half a pixel past it.
 //
 // ImageInto maps the whole source onto the whole output (FullAxis). An
@@ -38,6 +38,66 @@ func FullAxis(srcLen, dstLen int) Axis {
 // piece of a whole-image mapping matches ImageInto byte for byte.
 func (a Axis) full() bool {
 	return a.Offset == 0 && a.Scale == float64(a.SrcLen)/float64(a.DstLen)
+}
+
+// integral reports whether every output of a covers whole source pixels:
+// a whole-number offset and scale (for a whole-image mapping, a source a
+// whole number of times the output). Box then averages whole pixels with
+// the integer arithmetic it always has (#200).
+func (a Axis) integral() bool {
+	if a.full() {
+		return a.SrcLen%a.DstLen == 0
+	}
+	return a.Offset == math.Trunc(a.Offset) && a.Scale == math.Trunc(a.Scale)
+}
+
+// area is the source interval [lo, hi) output d covers, within the source,
+// and the pixels [i0, i1) it overlaps (#200). An output wholly outside the
+// source covers its nearest edge pixel, as Box's spans always have.
+func (a Axis) area(d int) (lo, hi float64, i0, i1 int) {
+	var x0, x1 float64
+	if a.full() {
+		// From the exact integer products: one rounding each.
+		x0 = float64(int64(d)*int64(a.SrcLen)) / float64(a.DstLen)
+		x1 = float64(int64(d+1)*int64(a.SrcLen)) / float64(a.DstLen)
+	} else {
+		// Rounded products: no platform fuses them (as FMA) with the add.
+		x0 = a.Offset + float64(float64(d)*a.Scale)
+		x1 = a.Offset + float64(float64(d+1)*a.Scale)
+	}
+	n := float64(a.SrcLen)
+	lo, hi = max(x0, 0), min(x1, n)
+	if !(lo < hi) {
+		e := 0
+		if x0 >= n {
+			e = a.SrcLen - 1
+		}
+		return float64(e), float64(e + 1), e, e + 1
+	}
+	return lo, hi, int(math.Floor(lo)), min(int(math.Ceil(hi)), a.SrcLen)
+}
+
+// areaRows is, for outputs [d0, d1) of a, the pixels each covers and their
+// weights: the part of each pixel inside the output's interval, over the
+// interval's length, so a pixel on its border counts for the part of it
+// that falls inside (#200).
+func (a Axis) areaRows(d0, d1 int) []weightRow {
+	rows := make([]weightRow, d1-d0)
+	for i := range rows {
+		lo, hi, i0, i1 := a.area(d0 + i)
+		w := make([]float64, i1-i0)
+		var sum float64
+		for k := range w {
+			p := float64(i0 + k)
+			w[k] = min(hi, p+1) - max(lo, p)
+			sum += w[k]
+		}
+		for k := range w {
+			w[k] /= sum
+		}
+		rows[i] = weightRow{start: i0, w: w}
+	}
+	return rows
 }
 
 // maxCoord bounds an Axis's lengths, offset and extent (DstLen·Scale), so
@@ -96,13 +156,29 @@ func (a Axis) window(k Kernel, d int) (lo, hi int, err error) {
 		s0, s1, _ := a.bilinear(d)
 		return s0, s1 + 1, nil // s1 is s0 or the pixel after it
 	case Box:
-		s0, s1 := a.box(d)
-		return s0, s1, nil
+		if a.integral() {
+			s0, s1 := a.box(d)
+			return s0, s1, nil
+		}
+		_, _, i0, i1 := a.area(d)
+		return i0, i1, nil
 	case Lanczos:
 		_, i0, i1 := a.lanczosWindow(d, a.lanczosSupport())
 		return i0, i1 + 1, nil
 	}
 	return 0, 0, fmt.Errorf("resample: unknown kernel %d", k)
+}
+
+// weights counts the weights a weighted table (Lanczos, or Box by area)
+// keeps for outputs [d0, d1), stopping once the count passes limit, and how
+// many of them weigh source pixels outside [lo, hi).
+func (a Axis) weights(k Kernel, d0, d1, lo, hi, limit int) (n, outside int) {
+	for d := d0; d < d1 && n <= limit; d++ {
+		i0, i1, _ := a.window(k, d)
+		n += i1 - i0
+		outside += i1 - i0 - max(0, min(i1, hi)-max(i0, lo))
+	}
+	return n, outside
 }
 
 // Part places a piece of an output and the source pixels it reads within
@@ -165,7 +241,7 @@ type axisTable struct {
 }
 
 // table resolves outputs [d0, d1) of a for kernel k, in Axis coordinates.
-func (a Axis) table(k Kernel, d0, d1 int) (axisTable, error) {
+func (a Axis) table(k Kernel, d0, d1 int, byArea bool) (axisTable, error) {
 	n := d1 - d0
 	t := axisTable{lo: a.SrcLen, hi: 0}
 	span := func(s0, s1 int) {
@@ -188,6 +264,13 @@ func (a Axis) table(k Kernel, d0, d1 int) (axisTable, error) {
 			span(min(s0, s1), max(s0, s1)+1)
 		}
 	case Box:
+		if byArea {
+			t.rows = a.areaRows(d0, d1)
+			for _, r := range t.rows {
+				span(r.start, r.start+len(r.w))
+			}
+			break
+		}
 		t.idx, t.end = make([]int, n), make([]int, n)
 		for i := range t.idx {
 			s0, s1 := a.box(d0 + i)
@@ -304,6 +387,10 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 	if err != nil {
 		return resolved{}, err
 	}
+	// Box averages whole pixels in integers where both axes allow it, and
+	// weights each pixel by its part of the output's area otherwise, on both
+	// axes (#200).
+	byArea := k == Box && !(p.X.integral() && p.Y.integral())
 	xHeld := xlo >= p.SrcX && xhi <= p.SrcX+src.Width
 	yHeld := ylo >= p.SrcY && yhi <= p.SrcY+src.Height
 	var bg []byte
@@ -314,16 +401,16 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 	case p.Background == nil:
 		return resolved{}, fmt.Errorf("%w: it reads [%d, %d), the source piece holds [%d, %d)", errNotHeld, ylo, yhi, p.SrcY, p.SrcY+src.Height)
 	default:
-		if err := backgroundFits(k, p, src, dst, x0, x1, y0, y1, ylo, yhi); err != nil {
+		if err := backgroundFits(k, byArea, p, src, dst, x0, x1, y0, y1, ylo, yhi); err != nil {
 			return resolved{}, err
 		}
 		bg = p.Background
 	}
-	x, err := p.X.table(k, x0, x1)
+	x, err := p.X.table(k, x0, x1, byArea)
 	if err != nil {
 		return resolved{}, err
 	}
-	y, err := p.Y.table(k, y0, y1)
+	y, err := p.Y.table(k, y0, y1, byArea)
 	if err != nil {
 		return resolved{}, err
 	}
@@ -334,19 +421,19 @@ func resolve(src, dst *decoder.Image, k Kernel, p Part) (resolved, error) {
 
 // backgroundFits refuses a piece read partly past its source whose tables
 // wouldn't fit in memory (maxBackgroundWeights, maxBoxArea), or whose
-// Lanczos passes would spend too long on the background
-// (maxBackgroundWork): its windows are bounded only by its mapping. The
-// piece reads source rows [ylo, yhi).
-func backgroundFits(k Kernel, p Part, src, dst *decoder.Image, x0, x1, y0, y1, ylo, yhi int) error {
-	switch k {
-	case Lanczos:
-		nx, bx := p.X.lanczosWeights(x0, x1, p.SrcX, p.SrcX+src.Width, maxBackgroundWeights)
+// weighted passes (Lanczos, Box by area) would spend too long on the
+// background (maxBackgroundWork): its windows are bounded only by its
+// mapping. The piece reads source rows [ylo, yhi).
+func backgroundFits(k Kernel, byArea bool, p Part, src, dst *decoder.Image, x0, x1, y0, y1, ylo, yhi int) error {
+	switch {
+	case k == Lanczos || byArea:
+		nx, bx := p.X.weights(k, x0, x1, p.SrcX, p.SrcX+src.Width, maxBackgroundWeights)
 		ny, by := 0, 0
 		if nx <= maxBackgroundWeights {
-			ny, by = p.Y.lanczosWeights(y0, y1, p.SrcY, p.SrcY+src.Height, maxBackgroundWeights-nx)
+			ny, by = p.Y.weights(k, y0, y1, p.SrcY, p.SrcY+src.Height, maxBackgroundWeights-nx)
 		}
 		if nx+ny > maxBackgroundWeights {
-			return fmt.Errorf("resample: kernel windows too large: more than %d Lanczos weights", maxBackgroundWeights)
+			return fmt.Errorf("resample: kernel windows too large: more than %d weights", maxBackgroundWeights)
 		}
 		// Each source row src holds takes the horizontal pass, over its
 		// columns past src too, and each output column the vertical one,
@@ -355,7 +442,7 @@ func backgroundFits(k Kernel, p Part, src, dst *decoder.Image, x0, x1, y0, y1, y
 		if work := bx*rows + by*dst.Width; work > maxBackgroundWork {
 			return fmt.Errorf("resample: kernel windows reach too far past the source: %d multiply-adds of background, at most %d", work, maxBackgroundWork)
 		}
-	case Box:
+	case k == Box:
 		wx, wy := p.X.widestBox(x0, x1), p.Y.widestBox(y0, y1)
 		if wx > maxBoxArea/wy {
 			return fmt.Errorf("resample: a box of %d×%d source pixels is too large", wx, wy)
