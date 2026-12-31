@@ -589,8 +589,13 @@ func wideRegions(t *testing.T, pl *wsireader.Plane) {
 // Nearest and Bilinear, linear in the slide's pixels, still read them. A
 // 2^22-pixel square onto 8×8 took 9 s with Lanczos, and a 2^25-row region
 // onto 2220×2 would have taken minutes (#211). Box's windows are a sixth
-// of Lanczos's, so it still reads the square.
+// of Lanczos's, so it still reads the square: about 1 s, the slowest
+// case, and 5.5 s under the race detector, which slows it about 5×.
 func TestScaledReadsTooFarPastTheSlide(t *testing.T) {
+	limit := 5 * time.Second
+	if testutil.Sanitized {
+		limit = 30 * time.Second
+	}
 	s := openFixture(t, "svs", "CMU-1-Small-Region.svs")
 	defer s.Close()
 	pl := s.Default()
@@ -625,8 +630,8 @@ func TestScaledReadsTooFarPastTheSlide(t *testing.T) {
 			} else if err != nil || serr != nil {
 				t.Errorf("%s %s: ReadRegionScaled %v, ScaledStrips %v", c.name, k.name, err, serr)
 			}
-			if d := time.Since(start); d > 5*time.Second {
-				t.Errorf("%s %s took %v", c.name, k.name, d)
+			if d := time.Since(start); d > limit {
+				t.Errorf("%s %s took %v, want at most %v", c.name, k.name, d, limit)
 			}
 		}
 	}
