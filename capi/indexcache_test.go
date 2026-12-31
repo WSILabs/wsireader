@@ -83,8 +83,11 @@ func TestIndexCacheOutlivesTheSlide(t *testing.T) {
 	if n, _ := testIndexCacheGet(); n != 0 {
 		t.Errorf("limit %d after turning the cache off", n)
 	}
-	if atOpen, _ := level1(); atOpen != 0 {
-		t.Errorf("cache off: %d at open, want 0", atOpen)
+	// Turning it off empties it, so the second open tells off from empty.
+	for i := 0; i < 2; i++ {
+		if atOpen, _ := level1(); atOpen != 0 {
+			t.Errorf("cache off, open %d: %d at open, want 0", i+1, atOpen)
+		}
 	}
 	if st := testIndexCacheGetNull(); st != errArg {
 		t.Errorf("NULL out: status %d, want %d", st, errArg)

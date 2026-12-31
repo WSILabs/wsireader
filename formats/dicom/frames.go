@@ -337,7 +337,9 @@ func (fi *frameIndex) frame(i int) ([]byte, error) {
 // location returns where frame i's bytes lie in the file: the bytes frame
 // returns. Native frames are computed; an encapsulated frame is its item's
 // value, whose length comes from the walk or from reading the 8-byte item
-// header (an offset table's lengths aren't trusted for this).
+// header (an offset table's lengths aren't trusted for this). A walk from
+// the frame-index cache (#220) is checked like a table: its item header is
+// read, as frame reads it.
 func (fi *frameIndex) location(i int) (int64, int64, error) {
 	if fi.nativeSize > 0 {
 		if i < 0 || i >= fi.nativeCount {
@@ -353,6 +355,15 @@ func (fi *frameIndex) location(i int) (int64, int64, error) {
 		}
 		if i < 0 || i >= len(walkOffs) {
 			return 0, 0, fmt.Errorf("dicom: frame %d out of range (%d frames)", i, len(walkOffs))
+		}
+		if fi.cached {
+			l, err := readItemHeader(fi.src, fi.size, walkOffs[i])
+			if err != nil {
+				return 0, 0, fmt.Errorf("dicom: frame %d: %w", i, err)
+			}
+			if l != walkLens[i] {
+				return 0, 0, fmt.Errorf("dicom: frame %d: the item at %d holds %d bytes, not the %d indexed", i, walkOffs[i], l, walkLens[i])
+			}
 		}
 		return walkOffs[i] + 8, walkLens[i], nil
 	}

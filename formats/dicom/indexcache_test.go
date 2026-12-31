@@ -252,6 +252,12 @@ func TestIndexCacheChecks(t *testing.T) {
 		if _, err := fi.frame(1); err == nil {
 			t.Error("frame 1: no error")
 		}
+		if _, _, err := fi.location(1); err == nil {
+			t.Error("location of frame 1: no error")
+		}
+		if _, _, err := fi.location(0); err != nil {
+			t.Errorf("location of frame 0: %v", err)
+		}
 		if _, err := fi.tableMismatches(); err == nil {
 			t.Error("Validate's walk: no error")
 		}

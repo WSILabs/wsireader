@@ -11,9 +11,11 @@ import (
 // Leica-4's instances have no offset table. Once a slide has indexed its
 // levels, closing it keeps the indexes: the file opened again knows every
 // level's largest tile before any read, and reads the same tiles. With the
-// cache off it indexes again (#220).
+// cache off it indexes again, on every open (#220).
 func TestIndexCacheReopensIndexed(t *testing.T) {
 	dir := leica4(t)
+	t.Setenv("WSIREADER_DICOM_INDEX_CACHE_MEMORY", "")
+	dicom.SetIndexCacheMemory(-1)
 	dicom.ClearIndexCache()
 	t.Cleanup(func() {
 		dicom.SetIndexCacheMemory(-1)
@@ -63,6 +65,7 @@ func TestIndexCacheReopensIndexed(t *testing.T) {
 	first := read(nil)
 	read(first)
 
-	dicom.SetIndexCacheMemory(0)
+	dicom.SetIndexCacheMemory(0) // which also empties it: the second read tells off from empty
+	read(nil)
 	read(nil)
 }

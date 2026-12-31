@@ -23,9 +23,9 @@ is archived.
     the whole file. The index was lost on close, so OpenScope's Gallery,
     which closes and reopens slides, indexed each one again on every switch.
   - **Now:** a walked index stays in a process-wide cache after the slide
-    closes. Opening the same file again reads no item headers, and
-    `Level.KnownTileMaxSize` (C: `wr_level_info_get`'s `tile_max_bytes`) is
-    known at open.
+    closes. Opening the same file again reads back three item headers rather
+    than every frame's, and `Level.KnownTileMaxSize` (C: `wr_level_info_get`'s
+    `tile_max_bytes`) is known at open.
   - **Reuse:** an entry is keyed by the file's absolute path, size and
     modification time. The SOP Instance UID and transfer syntax must also
     match, and the item headers of the first, middle and last frames, and

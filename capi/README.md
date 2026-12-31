@@ -424,8 +424,8 @@ Every other level reports it as before.
 
 A DICOM level indexed on its first tile read keeps its index after
 `wr_close` (#220). The library holds it in a cache shared by the process, so
-opening the same file again reads none of its item headers, and the level's
-`tile_max_bytes` is known at open. On a WG-26 Pramana series (9 levels,
+opening the same file again reads back three of its item headers rather than
+every frame's, and the level's `tile_max_bytes` is known at open. On a WG-26 Pramana series (9 levels,
 116,000 frames at level 0), the first tile of every level took 830 ms from
 the disk cache, and 0.5 ms in total when the series was opened again.
 

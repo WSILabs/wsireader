@@ -460,12 +460,12 @@ WR_API int wr_dicom_list_series(const char* path_utf8, char* dst, size_t capacit
 
 /* The DICOM frame-index cache (since API 2.10). A level indexed as
  * wr_dicom_list_series describes keeps its index after wr_close, in a cache
- * shared by the process, so opening the file again doesn't read its item
- * headers again, and its tile_max_bytes is known at open. An index is used
- * only for the same file: path, size and modification time, SOP Instance UID
- * and transfer syntax must match, and a few of its item headers are read
- * back first; otherwise the level is indexed again. An index costs 4 bytes
- * per frame: 0.5 MB for 116,000 frames.
+ * shared by the process, so opening the file again reads back three of its
+ * item headers rather than every frame's, and its tile_max_bytes is known at
+ * open. An index is used only for the same file: path, size and
+ * modification time, SOP Instance UID and transfer syntax must match, and
+ * the headers read back must agree; otherwise the level is indexed again.
+ * An index costs 4 bytes per frame: 0.5 MB for 116,000 frames.
  *
  * wr_dicom_index_cache_memory_set sets the bytes the cache may hold, and
  * drops the least recently used indexes first: 0 turns it off and empties

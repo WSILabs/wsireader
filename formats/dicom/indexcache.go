@@ -75,9 +75,10 @@ var indexCache frameIndexCache
 
 // SetIndexCacheMemory sets how many bytes the process-wide cache of DICOM
 // frame indexes may hold. The cache keeps the index of a level whose
-// instance has no usable Basic or Extended Offset Table, built on the
-// level's first tile read, after the slide closes, so opening the file
-// again in the same process doesn't read every frame's item header again.
+// instance has no usable Basic or Extended Offset Table, built the first
+// time the level needs it (a tile read, TileMaxSize, TileLocation,
+// WarmLevel), after the slide closes, so opening the file again in the
+// same process reads back three item headers rather than every frame's.
 // 0 turns the cache off and empties it; a negative value restores the
 // default: WSIREADER_DICOM_INDEX_CACHE_MEMORY (bytes) when set, else 64 MiB.
 // The least recently used indexes are dropped first. An index costs 4 bytes
