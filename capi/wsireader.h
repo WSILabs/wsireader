@@ -93,6 +93,7 @@ typedef uint64_t wr_level;                /* since API 2.0 */
                                    allowed */
 #define WR_ERR_SPARSE      -11  /* no stored tile at this position */
 #define WR_ERR_NOT_STORED  -12  /* tile not stored as one byte range (since API 1.4) */
+#define WR_ERR_CANCELLED   -13  /* stopped by the caller (wr_level_index; since API 2.11) */
 
 /* ---- enums ---- */
 #define WR_FORMAT_UNKNOWN       0
@@ -558,6 +559,16 @@ WR_API int wr_level_tile_max_bytes(wr_level l, uint64_t* out);
  * wr_level_tile_max_bytes; the states also show its progress. Since API
  * 2.11. */
 WR_API int wr_level_index_state(wr_level l, int32_t* out);
+/* Indexes the level if it needs it (WR_INDEX_NEEDED), as
+ * wr_level_tile_max_bytes does, and otherwise returns at once. With cancel
+ * not NULL, the walk checks *cancel as it reads (about every 2 ms): set it
+ * nonzero from another thread to stop, for instance when the user starts
+ * viewing tiles, or before wr_close, which waits for calls in flight. A
+ * stopped walk returns WR_ERR_CANCELLED and leaves the level
+ * WR_INDEX_NEEDED: the next tile read or wr_level_index starts over. A flag
+ * already set returns WR_ERR_CANCELLED before any reading. The library
+ * reads *cancel only until the call returns. Since API 2.11. */
+WR_API int wr_level_index(wr_level l, const volatile int32_t* cancel);
 /* WR_ERR_UNSUPPORTED for non-TIFF formats. */
 WR_API int wr_tiff_tags_json(wr_level l, char* dst, size_t capacity, size_t* out_len);
 

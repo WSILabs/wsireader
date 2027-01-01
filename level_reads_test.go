@@ -2,6 +2,8 @@ package wsireader_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"github.com/wsilabs/wsireader/internal/testutil"
 	"testing"
 
@@ -44,6 +46,14 @@ func TestLevelReadMethods(t *testing.T) {
 	}
 	if st := lvl.IndexState(); st != wsireader.IndexNotNeeded {
 		t.Errorf("Level.IndexState() = %v, want not-needed for an SVS level", st)
+	}
+	if err := lvl.WarmContext(context.Background()); err != nil {
+		t.Errorf("Level.WarmContext: %v", err)
+	}
+	done, stop := context.WithCancel(context.Background())
+	stop()
+	if err := lvl.WarmContext(done); !errors.Is(err, context.Canceled) {
+		t.Errorf("Level.WarmContext with a done ctx = %v, want context.Canceled", err)
 	}
 
 	// DecodedTile returns a tile-sized decoded image.

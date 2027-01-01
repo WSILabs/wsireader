@@ -1,6 +1,8 @@
 package dicom_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
@@ -51,6 +53,18 @@ func TestLevelIndexState(t *testing.T) {
 	}
 	if got := levels[0].IndexState(); got != wsireader.IndexNeeded {
 		t.Errorf("level 0 after level 1's read: %v", got)
+	}
+	// WarmContext with a done ctx stops before reading (#220 item 5).
+	done, stop := context.WithCancel(context.Background())
+	stop()
+	if err := levels[0].WarmContext(done); !errors.Is(err, context.Canceled) {
+		t.Errorf("WarmContext with a done ctx: %v", err)
+	}
+	if got := levels[0].IndexState(); got != wsireader.IndexNeeded {
+		t.Errorf("level 0 after a stopped WarmContext: %v", got)
+	}
+	if err := levels[0].WarmContext(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	for i := range levels {
 		if err := levels[i].Warm(); err != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 
@@ -24,6 +25,7 @@ const (
 	errUnsupported = -10
 	errSparse      = -11
 	errNotStored   = -12
+	errCancelled   = -13
 )
 
 // errorCodes maps Go errors to status codes; first errors.Is match wins.
@@ -58,6 +60,8 @@ var errorCodes = []struct {
 	{wsireader.ErrICCProfileUnusable, errUnsupported},
 	{wsireader.ErrSparseTile, errSparse},
 	{wsireader.ErrTileNotStored, errNotStored},
+	{context.Canceled, errCancelled},
+	{context.DeadlineExceeded, errCancelled},
 }
 
 // codeOf classifies err into a status code.

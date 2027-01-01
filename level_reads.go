@@ -173,9 +173,48 @@ func (l *Level) Tiles(ctx context.Context) iter.Seq2[Point, TileResult] {
 	return l.slide.r.ImageRangeTiles(ctx, l.image(), l.Index)
 }
 
-// Warm pre-warms the page cache for this level. Hint-only.
+// Warm pre-warms the page cache for this level, a hint, and indexes a
+// DICOM level that needs it (IndexState), reading every frame's item
+// header.
 func (l *Level) Warm() error {
 	return l.slide.r.WarmLevel(l.image(), l.Index)
+}
+
+// WarmContext is Warm, stopped when ctx is done (#220). A DICOM level's
+// index walk (see IndexState) checks ctx as it reads; stopped partway, it
+// returns ctx's error and leaves the level IndexNeeded, and the next read
+// or Warm starts over. Other formats' Warm isn't stopped once begun; a ctx
+// already done returns its error before any reading.
+func (l *Level) WarmContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w, ok := contextWarmerOf(l.slide.r); ok {
+		return w.WarmLevelContext(ctx, l.image(), l.Index)
+	}
+	return l.Warm()
+}
+
+// contextWarmer is a reader whose WarmLevel can be stopped partway
+// (DICOM's frame walk).
+type contextWarmer interface {
+	WarmLevelContext(ctx context.Context, image, level int) error
+}
+
+// contextWarmerOf finds a contextWarmer through the UnwrapReader chain,
+// as knownTileMaxSizerOf does.
+func contextWarmerOf(v any) (contextWarmer, bool) {
+	for i := 0; v != nil && i <= regionLayoutMaxHops; i++ {
+		if w, ok := v.(contextWarmer); ok {
+			return w, true
+		}
+		u, ok := v.(interface{ UnwrapReader() any })
+		if !ok {
+			return nil, false
+		}
+		v = u.UnwrapReader()
+	}
+	return nil, false
 }
 
 // TIFFTags returns the parsed TIFF tags of this level's backing IFD.
