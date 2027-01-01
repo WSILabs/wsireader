@@ -1149,6 +1149,39 @@ Design: `docs/superpowers/specs/2026-11-23-capi-design.md`.
     - Locally, the root package under `-race` sits at Go's 10-minute
       default timeout (595–604 s): use `-timeout 30m`, and run heavy
       packages one at a time when memory is short.
+- **v0.106.0 (2026-12-31):** **ask whether a DICOM level is indexed, and
+  stop its walk partway** (#220 items 4–5, for OpenScope's background
+  indexer; #220 is complete). **C API 2.11.**
+  - **`Level.IndexState`** (#224) reads nothing: `IndexNotNeeded` (every
+    non-DICOM level; DICOM with an offset table or native Pixel Data),
+    `IndexBuilt` (an earlier read, or the cache at open), `IndexNeeded`
+    (also while the walk runs), `IndexFailed` (the walk failed, damaged or
+    unreadable at that moment, until the slide is reopened). A
+    concatenation: failed, else needed, else built. C
+    `wr_level_index_state`, `WR_INDEX_*`.
+  - **`Level.WarmContext`** (#225): the walk checks `ctx` before each
+    64 KiB read; a stopped walk records nothing for its instance (not
+    walked, not cached), so the next starts over (decided), and a read
+    waiting behind it walks itself. The walk's `sync.Once` became a mutex
+    plus the atomic `walked` flag. C `wr_level_index(level, &cancel)`
+    indexes only levels that need it (others `WR_OK` at once, no page
+    warming), watching the flag every 2 ms from a goroutine that stops
+    before the call returns; `WR_ERR_CANCELLED` (-13).
+  - **Fixed:** `Level.Warm` walked native DICOM Pixel Data as item headers
+    and failed.
+  - **Measured** on the Pramana series' level 0 (116,000 frames): a
+    deadline of 20–200 ms stopped the walk within 1 ms of it.
+  - **Lessons:**
+    - A mutation the race detector can't see needs something observable:
+      count the live flag watchers rather than hope for a race report.
+    - A context whose `Err` turns on at its nth call stops a walk at the
+      same point every run: a partway test without timing.
+    - A "do it if needed" call must not fall back to a broader operation
+      for the cases where nothing is needed: `wr_level_index` went through
+      `Warm`'s page warming on SVS (review).
+    - Before a release in the middle of a multi-PR issue, say what is
+      still open: v0.105.0 shipped #220's first two items when the user
+      thought all four were done.
 
 ## Previous milestone — DecodedColorSpace on CodestreamInfo (shipped 2026-07-21, v0.62.0)
 

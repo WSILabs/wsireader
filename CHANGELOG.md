@@ -15,6 +15,8 @@ is archived.
 
 ## [Unreleased]
 
+## [0.106.0] — 2026-12-31
+
 ### Added
 
 - **Ask whether a level is indexed, without indexing it** (#220 item 4, for
