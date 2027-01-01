@@ -42,6 +42,9 @@ func TestLevelReadMethods(t *testing.T) {
 	if n, ok := lvl.KnownTileMaxSize(); !ok || n != lvl.TileMaxSize() {
 		t.Errorf("Level.KnownTileMaxSize() = %d, %v, want TileMaxSize, true", n, ok)
 	}
+	if st := lvl.IndexState(); st != wsireader.IndexNotNeeded {
+		t.Errorf("Level.IndexState() = %v, want not-needed for an SVS level", st)
+	}
 
 	// DecodedTile returns a tile-sized decoded image.
 	img, err := lvl.DecodedTile(0, 0)

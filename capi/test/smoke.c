@@ -726,6 +726,14 @@ int main(int argc, char** argv) {
     CHECK(rc == WR_OK || rc == WR_ERR_UNSUPPORTED, "tiff tags rc %d", rc);
     if (rc == WR_OK) printf("tiff tags json %zu bytes\n", jlen);
 
+    /* Since API 2.11: whether level 0 is indexed, before any tile read. */
+    int32_t ist = -1;
+    OK(wr_level_index_state(lv0, &ist));
+    CHECK(ist == WR_INDEX_NOT_NEEDED || ist == WR_INDEX_BUILT || ist == WR_INDEX_NEEDED,
+          "level 0 index state %d before any read", (int)ist);
+    printf("level 0 index state before any read: %d\n", (int)ist);
+    CHECK(wr_level_index_state(lv0, NULL) == WR_ERR_ARG, "wr_level_index_state(NULL)");
+
     /* raw tile */
     size_t rlen;
     OK(wr_tile_raw(lv0, 0, 0, NULL, 0, &rlen));
@@ -742,6 +750,8 @@ int main(int argc, char** argv) {
         CHECK(l0.tile_max_bytes == 0 || l0.tile_max_bytes == tmax, "tile_max_bytes %llu, wr_level_tile_max_bytes %llu",
               (unsigned long long)l0.tile_max_bytes, (unsigned long long)tmax);
         CHECK(wr_level_tile_max_bytes(lv0, NULL) == WR_ERR_ARG, "wr_level_tile_max_bytes(NULL)");
+        OK(wr_level_index_state(lv0, &ist));
+        CHECK(ist == WR_INDEX_NOT_NEEDED || ist == WR_INDEX_BUILT, "level 0 index state %d after reading", (int)ist);
     }
     free(raw);
     CHECK(wr_tile_raw(lv0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");

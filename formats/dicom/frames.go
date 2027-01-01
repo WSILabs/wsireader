@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/wsilabs/wsireader"
 	idicom "github.com/wsilabs/wsireader/internal/dicom"
 )
 
@@ -423,6 +424,24 @@ func (fi *frameIndex) maxLength() int {
 	return int(m)
 }
 
+// indexState reports whether fi's frame positions are known (#220):
+// IndexNotNeeded with an offset table or native Pixel Data; else
+// IndexNeeded until the walk (or the frame-index cache) has run, then
+// IndexBuilt, or IndexFailed if the walk failed. It reads nothing. walked
+// is stored after walkErr, so a true walked orders the read of walkErr.
+func (fi *frameIndex) indexState() wsireader.IndexState {
+	switch {
+	case fi.nativeSize > 0 || fi.offsets != nil:
+		return wsireader.IndexNotNeeded
+	case !fi.walked.Load():
+		return wsireader.IndexNeeded
+	case fi.walkErr != nil:
+		return wsireader.IndexFailed
+	default:
+		return wsireader.IndexBuilt
+	}
+}
+
 // knownMaxLength is maxLength when finding it reads no more than one item
 // header: with an offset table, for native Pixel Data, or once the walk
 // has run (#213). Otherwise it is 0, false: maxLength would walk every
@@ -525,6 +544,25 @@ func (lf *levelFrames) maxLength() int {
 		m = max(m, fi.maxLength())
 	}
 	return m
+}
+
+// indexState is the level's state over its parts (several for a
+// concatenation): IndexFailed if any part failed, else IndexNeeded if any
+// part needs a walk, else IndexBuilt if any was walked, else
+// IndexNotNeeded.
+func (lf *levelFrames) indexState() wsireader.IndexState {
+	s := wsireader.IndexNotNeeded
+	for _, fi := range lf.parts {
+		switch p := fi.indexState(); {
+		case p == wsireader.IndexFailed:
+			return p
+		case p == wsireader.IndexNeeded:
+			s = p
+		case p == wsireader.IndexBuilt && s == wsireader.IndexNotNeeded:
+			s = p
+		}
+	}
+	return s
 }
 
 // knownMaxLength is maxLength when every part knows its own without a walk

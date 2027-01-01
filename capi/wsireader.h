@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 #define WR_API_VERSION_MAJOR 2
-#define WR_API_VERSION_MINOR 10
+#define WR_API_VERSION_MINOR 11
 
 typedef uint64_t wr_slide;
 typedef uint64_t wr_plane;                /* since API 2.0 */
@@ -160,6 +160,21 @@ typedef uint64_t wr_level;                /* since API 2.0 */
 #define WR_ROTATION_SOURCE_NONE        0  /* nothing known (no information, or no label); 0 */
 #define WR_ROTATION_SOURCE_FILE        1  /* what the file records (MIRAX VIMSLIDE_SLIDE_ROTATION) */
 #define WR_ROTATION_SOURCE_CONVENTION  2  /* the format's usual layout, not recorded in the file */
+
+/* Whether a level's tile positions are known (wr_level_index_state; since
+ * API 2.11). */
+#define WR_INDEX_NOT_NEEDED  0  /* the file gives them: every level of every format
+                                   but DICOM, and DICOM levels with an offset table
+                                   or native (uncompressed) Pixel Data */
+#define WR_INDEX_BUILT       1  /* indexed by an earlier read, or from the DICOM
+                                   frame-index cache at wr_open */
+#define WR_INDEX_NEEDED      2  /* the first tile read or wr_level_tile_max_bytes
+                                   indexes the level first (a DICOM level with no
+                                   usable offset table); also while it is indexed */
+#define WR_INDEX_FAILED      3  /* indexing ran and failed: the file is damaged, or
+                                   couldn't be read at that moment; reads of the
+                                   frames it covers fail until the slide is
+                                   opened again */
 
 /* Convert decoded pixels to sRGB from the ICC profile that describes them.
  *  - Pyramid pixels (tiles, regions, wr_thumbnail, and the tissue of
@@ -537,6 +552,12 @@ WR_API int wr_level_info_get(wr_level l, wr_level_info* out);
  * offset table is indexed (see wr_dicom_list_series). 0 = unknown.
  * Since API 2.9. */
 WR_API int wr_level_tile_max_bytes(wr_level l, uint64_t* out);
+/* Whether the level's tile positions are known, a WR_INDEX_* value, reading
+ * nothing. A caller indexing slides ahead of time skips the levels that
+ * aren't WR_INDEX_NEEDED, and indexes the others with
+ * wr_level_tile_max_bytes; the states also show its progress. Since API
+ * 2.11. */
+WR_API int wr_level_index_state(wr_level l, int32_t* out);
 /* WR_ERR_UNSUPPORTED for non-TIFF formats. */
 WR_API int wr_tiff_tags_json(wr_level l, char* dst, size_t capacity, size_t* out_len);
 

@@ -465,6 +465,22 @@ opened again.
     level indexed, its first tiles in 0 ms in total; reading the 9 entries
     (622 KB) added a few ms to the open.
 
+## API 2.11: is a level indexed?
+
+`wr_level_index_state(level, &state)` says whether a level's tile positions
+are known, reading nothing (#220). It gives a `WR_INDEX_*` value:
+
+| State | Meaning |
+|---|---|
+| `WR_INDEX_NOT_NEEDED` | The file gives them: every level of every format but DICOM, and DICOM levels with an offset table or native (uncompressed) Pixel Data. |
+| `WR_INDEX_BUILT` | Indexed by an earlier read of this slide, or from the frame-index cache at `wr_open`. |
+| `WR_INDEX_NEEDED` | The first tile read or `wr_level_tile_max_bytes` indexes it first; also while that runs. |
+| `WR_INDEX_FAILED` | Indexing ran and failed: the file is damaged, or couldn't be read at that moment (a network drive's hiccup). Reads of the frames it covers fail until the slide is opened again. |
+
+A viewer that indexes slides ahead of time skips the levels that aren't
+`WR_INDEX_NEEDED`, indexes the others with `wr_level_tile_max_bytes`, and
+can show its progress from the states.
+
 ## 16-bit channels
 
 A fluorescence OME-TIFF whose channels are 16-bit (`uint16`, e.g. a CyCIF

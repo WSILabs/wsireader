@@ -146,6 +146,15 @@ func testIndexCacheDiskGet() (int64, int) {
 	return int64(n), int(st)
 }
 
+// testIndexState calls wr_level_index_state.
+func testIndexState(lv uint64) (int32, int) {
+	var s C.int32_t
+	st := wr_level_index_state(C.wr_level(lv), &s)
+	return int32(s), int(st)
+}
+
+func testIndexStateNull(lv uint64) int { return int(wr_level_index_state(C.wr_level(lv), nil)) }
+
 // testTileMaxNull calls wr_level_tile_max_bytes with a NULL out.
 func testTileMaxNull(lv uint64) int { return int(wr_level_tile_max_bytes(C.wr_level(lv), nil)) }
 
