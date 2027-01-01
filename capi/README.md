@@ -478,8 +478,17 @@ are known, reading nothing (#220). It gives a `WR_INDEX_*` value:
 | `WR_INDEX_FAILED` | Indexing ran and failed: the file is damaged, or couldn't be read at that moment (a network drive's hiccup). Reads of the frames it covers fail until the slide is opened again. |
 
 A viewer that indexes slides ahead of time skips the levels that aren't
-`WR_INDEX_NEEDED`, indexes the others with `wr_level_tile_max_bytes`, and
-can show its progress from the states.
+`WR_INDEX_NEEDED`, indexes the others, and can show its progress from the
+states.
+
+**Stopping partway:** `wr_level_index(level, &cancel)` indexes a level that
+needs it, checking `cancel` as it reads, about every 2 ms; any other level
+returns at once. Another thread sets `cancel` nonzero to stop it: when the
+user starts viewing tiles, or before `wr_close`, which waits for calls in
+flight. A stopped walk returns `WR_ERR_CANCELLED` (-13) and leaves the level
+`WR_INDEX_NEEDED`; the next tile read or `wr_level_index` starts over, except
+that the files of a concatenation already walked keep their index (#220).
+`NULL` indexes without a flag, as `wr_level_tile_max_bytes` does.
 
 ## 16-bit channels
 

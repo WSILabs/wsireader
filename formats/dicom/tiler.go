@@ -312,18 +312,18 @@ func (t *Tiler) ImageTileReader(imageIdx, level, tx, ty int) (io.ReadCloser, err
 }
 
 func (t *Tiler) WarmLevel(imageIdx, level int) error {
+	return t.WarmLevelContext(context.Background(), imageIdx, level)
+}
+
+// WarmLevelContext is WarmLevel, stopped when ctx is done (#220): a walk
+// stopped partway returns ctx's error and leaves the level IndexNeeded,
+// and the next one starts over. Level.WarmContext calls it.
+func (t *Tiler) WarmLevelContext(ctx context.Context, imageIdx, level int) error {
 	e, err := t.engine(imageIdx, level)
 	if err != nil {
 		return err
 	}
-	for _, fi := range e.frames.parts {
-		if fi.nativeSize == 0 && fi.offsets == nil {
-			if _, _, err := fi.walk(); err != nil { // no offset table: index the frames now
-				return err
-			}
-		}
-	}
-	return nil
+	return e.frames.warm(ctx)
 }
 
 func (t *Tiler) ImageRangeTiles(ctx context.Context, imageIdx, level int) iter.Seq2[wsireader.Point, wsireader.TileResult] {

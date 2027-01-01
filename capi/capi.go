@@ -16,8 +16,11 @@ package main
 import "C"
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/wsilabs/wsireader"
@@ -978,6 +981,68 @@ func wr_level_index_state(h C.wr_level, out *C.int32_t) C.int {
 	*out = C.int32_t(indexStateCodes[l.IndexState()])
 	return statusOK
 }
+
+//export wr_level_index
+func wr_level_index(h C.wr_level, cancel *C.int32_t) C.int {
+	e, l, st := acquireLevel(h)
+	if st != statusOK {
+		return st
+	}
+	defer e.release()
+	if l.IndexState() != wsireader.IndexNeeded {
+		return statusOK // nothing to index; Warm's page warming isn't this call's
+	}
+	ctx := context.Background()
+	if cancel != nil {
+		var stop func()
+		ctx, stop = cancelOnFlag((*int32)(unsafe.Pointer(cancel)))
+		defer stop()
+	}
+	if err := l.WarmContext(ctx); err != nil {
+		return failErr(err)
+	}
+	return statusOK
+}
+
+// cancelOnFlag returns a context cancelled once *flag is nonzero, which a
+// goroutine checks every cancelPoll until stop. stop waits for that
+// goroutine, so the C caller's flag is never read after the call returns.
+func cancelOnFlag(flag *int32) (ctx context.Context, stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if atomic.LoadInt32(flag) != 0 {
+		cancel()
+		return ctx, func() {}
+	}
+	exited := make(chan struct{})
+	cancelWatchers.Add(1)
+	go func() {
+		defer close(exited)
+		defer cancelWatchers.Add(-1)
+		t := time.NewTicker(cancelPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if atomic.LoadInt32(flag) != 0 {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() {
+		cancel()
+		<-exited
+	}
+}
+
+// cancelPoll is how often wr_level_index checks its cancel flag.
+const cancelPoll = 2 * time.Millisecond
+
+// cancelWatchers counts the flag watchers running (tests: none after stop).
+var cancelWatchers atomic.Int32
 
 //export wr_tiff_tags_json
 func wr_tiff_tags_json(h C.wr_level, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {

@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -27,8 +28,10 @@ const (
 // present, a walk of the item headers. The walk reads one 8-byte header per
 // frame and is done once, lazily, on the first read that needs it, unless
 // the frame-index cache holds it from an earlier open of the file (#220).
-// The fields set by newFrameIndex are immutable; the walk's results sit
-// behind walkOnce, so reads are safe from many goroutines.
+// The fields set by newFrameIndex are immutable; the walk's results are
+// written once, under walkMu, before walked is set, so reads are safe from
+// many goroutines. A walk can be stopped partway (walkContext), which
+// records nothing: the next walk starts over.
 type frameIndex struct {
 	src   io.ReaderAt
 	size  int64
@@ -54,8 +57,8 @@ type frameIndex struct {
 	// source indexes Tiler.sources: the file this index reads (#24).
 	source int
 
-	walkOnce    sync.Once
-	walked      atomic.Bool // the walk has run (knownMaxLength)
+	walkMu      sync.Mutex  // held by the walk; readers wait on it
+	walked      atomic.Bool // the walk has run to the end, or failed (knownMaxLength)
 	walkOffsets []int64
 	walkLengths []int64
 	walkErr     error
@@ -223,27 +226,47 @@ const walkWindow = 64 << 10
 // Delimitation Item (or end of file), once, and stores a successful walk in
 // the frame-index cache.
 func (fi *frameIndex) walk() ([]int64, []int64, error) {
-	fi.walkOnce.Do(func() {
-		defer fi.walked.Store(true)
-		fi.walkOffsets, fi.walkLengths, fi.walkErr = walkItems(fi.src, fi.size, fi.first)
-		if fi.walkErr == nil {
-			fi.store()
+	return fi.walkContext(context.Background())
+}
+
+// walkContext is walk, stopped when ctx is done (#220). A stopped walk
+// returns ctx's error and records nothing: the level still needs a walk,
+// and the next one starts over (decided). A reader waiting for it walks
+// then itself.
+func (fi *frameIndex) walkContext(ctx context.Context) ([]int64, []int64, error) {
+	if !fi.walked.Load() {
+		fi.walkMu.Lock()
+		defer fi.walkMu.Unlock()
+		if !fi.walked.Load() {
+			offs, lens, err := walkItems(ctx, fi.src, fi.size, fi.first)
+			if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+				return nil, nil, err
+			}
+			fi.walkOffsets, fi.walkLengths, fi.walkErr = offs, lens, err
+			if err == nil {
+				fi.store()
+			}
+			fi.walked.Store(true)
 		}
-	})
+	}
 	return fi.walkOffsets, fi.walkLengths, fi.walkErr
 }
 
 // walkItems reads the item headers of src (size bytes) from first to the
 // Sequence Delimitation Item (or end of file) and returns each item's
 // offset and value length. The items are contiguous: each starts where the
-// one before it ends.
-func walkItems(src io.ReaderAt, size, first int64) (offs, lens []int64, err error) {
+// one before it ends. It stops with ctx's error when ctx is done, checked
+// before each read.
+func walkItems(ctx context.Context, src io.ReaderAt, size, first int64) (offs, lens []int64, err error) {
 	// Headers are read through a window, so frames smaller than the window
 	// cost one read per several headers.
 	var win []byte
 	var winOff int64
 	for p := first; p+8 <= size; {
 		if p < winOff || p+8 > winOff+int64(len(win)) {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
 			n := min(int64(walkWindow), size-p)
 			if win == nil {
 				win = make([]byte, walkWindow)
@@ -544,6 +567,18 @@ func (lf *levelFrames) maxLength() int {
 		m = max(m, fi.maxLength())
 	}
 	return m
+}
+
+// warm walks every part that needs it, stopping when ctx is done.
+func (lf *levelFrames) warm(ctx context.Context) error {
+	for _, fi := range lf.parts {
+		if fi.nativeSize == 0 && fi.offsets == nil {
+			if _, _, err := fi.walkContext(ctx); err != nil { // no offset table: index the frames now
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // indexState is the level's state over its parts (several for a

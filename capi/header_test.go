@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -137,6 +138,7 @@ func TestHeaderConstants(t *testing.T) {
 		"WR_ERR_BUFFER": errBuffer, "WR_ERR_RANGE": errRange, "WR_ERR_FORMAT": errFormat,
 		"WR_ERR_IO": errIO, "WR_ERR_CODEC": errCodec, "WR_ERR_CORRUPT": errCorrupt,
 		"WR_ERR_UNSUPPORTED": errUnsupported, "WR_ERR_SPARSE": errSparse, "WR_ERR_NOT_STORED": errNotStored,
+		"WR_ERR_CANCELLED":   errCancelled,
 		"WR_BACKING_DEFAULT": backingDefault, "WR_BACKING_MMAP": backingMmap, "WR_BACKING_PREAD": backingPread,
 		"WR_CORRUPT_TILE_ERROR": corruptTileError, "WR_CORRUPT_TILE_BLANK": corruptTileBlank,
 		"WR_DECODE_SRGB":    decodeSRGB,
@@ -353,6 +355,8 @@ func TestCodeOf(t *testing.T) {
 		{wsireader.ErrUnsupportedFormat, errFormat},
 		{fmt.Errorf("x: %w", wsireader.ErrUnknownFormat), errFormat}, // #109: was WR_ERR
 		{&os.PathError{Op: "open", Path: "x", Err: os.ErrNotExist}, errIO},
+		{context.Canceled, errCancelled},
+		{fmt.Errorf("x: %w", context.DeadlineExceeded), errCancelled},
 		{os.ErrClosed, errGeneric},
 	}
 	for _, c := range cases {

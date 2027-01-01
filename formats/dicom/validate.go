@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -401,7 +402,7 @@ func (t *Tiler) pyramidOf(plane int) (pyr, q int) {
 func (fi *frameIndex) tableMismatches() ([]string, error) {
 	offs, lens, err := fi.walk()
 	if fi.cached {
-		offs, lens, err = walkItems(fi.src, fi.size, fi.first)
+		offs, lens, err = walkItems(context.Background(), fi.src, fi.size, fi.first)
 	}
 	if err != nil {
 		return nil, err

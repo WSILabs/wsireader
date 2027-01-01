@@ -282,8 +282,10 @@ func (fi *frameIndex) useCached(lengths []uint32) (used, stale bool) {
 			return false, true
 		}
 	}
-	fi.walkOnce.Do(func() { fi.walkOffsets, fi.walkLengths = offs, lens })
+	fi.walkMu.Lock()
+	fi.walkOffsets, fi.walkLengths = offs, lens
 	fi.walked.Store(true)
+	fi.walkMu.Unlock()
 	fi.cached = true
 	return true, false
 }

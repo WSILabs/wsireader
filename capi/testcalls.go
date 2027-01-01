@@ -155,6 +155,18 @@ func testIndexState(lv uint64) (int32, int) {
 
 func testIndexStateNull(lv uint64) int { return int(wr_level_index_state(C.wr_level(lv), nil)) }
 
+// testLevelIndex calls wr_level_index with a cancel flag in C memory, set
+// to flag, or NULL when null.
+func testLevelIndex(lv uint64, flag int32, null bool) int {
+	if null {
+		return int(wr_level_index(C.wr_level(lv), nil))
+	}
+	p := (*C.int32_t)(C.malloc(C.size_t(unsafe.Sizeof(C.int32_t(0)))))
+	defer C.free(unsafe.Pointer(p))
+	*p = C.int32_t(flag)
+	return int(wr_level_index(C.wr_level(lv), p))
+}
+
 // testTileMaxNull calls wr_level_tile_max_bytes with a NULL out.
 func testTileMaxNull(lv uint64) int { return int(wr_level_tile_max_bytes(C.wr_level(lv), nil)) }
 
