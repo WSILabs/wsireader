@@ -80,8 +80,18 @@ func TestCancelOnFlag(t *testing.T) {
 	}
 	stop()
 
+	// stop returns only once the watcher has stopped reading the flag,
+	// which the C caller may free as soon as wr_level_index returns.
 	flag = 0
-	_, stop = cancelOnFlag(&flag)
-	stop() // returns only once the watcher has stopped reading flag
+	for i := 0; i < 100; i++ {
+		_, stop = cancelOnFlag(&flag)
+		if i%10 == 0 {
+			time.Sleep(5 * time.Millisecond) // let it poll
+		}
+		stop()
+		if n := cancelWatchers.Load(); n != 0 {
+			t.Fatalf("round %d: %d watchers left after stop", i, n)
+		}
+	}
 	flag = 1
 }

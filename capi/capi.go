@@ -1011,8 +1011,10 @@ func cancelOnFlag(flag *int32) (ctx context.Context, stop func()) {
 		return ctx, func() {}
 	}
 	exited := make(chan struct{})
+	cancelWatchers.Add(1)
 	go func() {
 		defer close(exited)
+		defer cancelWatchers.Add(-1)
 		t := time.NewTicker(cancelPoll)
 		defer t.Stop()
 		for {
@@ -1035,6 +1037,9 @@ func cancelOnFlag(flag *int32) (ctx context.Context, stop func()) {
 
 // cancelPoll is how often wr_level_index checks its cancel flag.
 const cancelPoll = 2 * time.Millisecond
+
+// cancelWatchers counts the flag watchers running (tests: none after stop).
+var cancelWatchers atomic.Int32
 
 //export wr_tiff_tags_json
 func wr_tiff_tags_json(h C.wr_level, dst *C.char, capacity C.size_t, outLen *C.size_t) C.int {
