@@ -78,8 +78,9 @@ func TestWalkStoppedPartway(t *testing.T) {
 	}
 }
 
-// A reader waiting for a walk that is then stopped walks itself, and gets
-// its frame (run under -race).
+// A read that comes while a walk is held, and then stopped, walks the
+// level itself and gets its frame, whether it waited on the walk's lock or
+// came after it (run under -race).
 func TestReadAfterStoppedWalk(t *testing.T) {
 	frames, blob := manyFrames()
 	pd := locate(t, blob)

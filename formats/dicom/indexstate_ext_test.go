@@ -3,11 +3,28 @@ package dicom_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/wsilabs/wsireader"
 	"github.com/wsilabs/wsireader/formats/dicom"
 )
+
+// stopAfter is a context whose Err is context.Canceled from its nth call:
+// the walk checks it before each read, so it stops the walk partway, the
+// same way every run.
+type stopAfter struct {
+	context.Context
+	n     int32
+	calls atomic.Int32
+}
+
+func (c *stopAfter) Err() error {
+	if c.calls.Add(1) >= c.n {
+		return context.Canceled
+	}
+	return nil
+}
 
 // Leica-4's levels have no offset table: each reports IndexNeeded until a
 // read or Warm indexes it, and IndexBuilt after, also when the file is
@@ -54,7 +71,16 @@ func TestLevelIndexState(t *testing.T) {
 	if got := levels[0].IndexState(); got != wsireader.IndexNeeded {
 		t.Errorf("level 0 after level 1's read: %v", got)
 	}
-	// WarmContext with a done ctx stops before reading (#220 item 5).
+	// A walk stopped partway, before its third read: the level is still
+	// needed, and the next Warm indexes it in full (#220 item 5).
+	partway := &stopAfter{Context: context.Background(), n: 4}
+	if err := levels[0].WarmContext(partway); !errors.Is(err, context.Canceled) {
+		t.Errorf("WarmContext stopped partway: %v", err)
+	}
+	if got := levels[0].IndexState(); got != wsireader.IndexNeeded {
+		t.Errorf("level 0 after a walk stopped partway: %v", got)
+	}
+	// WarmContext with a done ctx stops before reading.
 	done, stop := context.WithCancel(context.Background())
 	stop()
 	if err := levels[0].WarmContext(done); !errors.Is(err, context.Canceled) {

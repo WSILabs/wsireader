@@ -26,25 +26,33 @@ func TestLevelIndex(t *testing.T) {
 	pl, _ := testDefaultPlane(h)
 	lv1, _ := testLevelGet(pl, 1)
 	lv2, _ := testLevelGet(pl, 2)
-	if st := testLevelIndex(lv1, 1, false, nil); st != errCancelled {
+	if st := testLevelIndex(lv1, 1, false); st != errCancelled {
 		t.Errorf("flag set: status %d, want WR_ERR_CANCELLED (%d)", st, errCancelled)
 	}
 	if s, _ := testIndexState(lv1); s != needed {
 		t.Errorf("after the stopped call: state %d, want WR_INDEX_NEEDED", s)
 	}
-	if st := testLevelIndex(lv1, 0, false, nil); st != statusOK {
+	if st := testLevelIndex(lv1, 0, false); st != statusOK {
 		t.Errorf("flag clear: status %d", st)
 	}
 	if s, _ := testIndexState(lv1); s != built {
 		t.Errorf("after indexing: state %d, want WR_INDEX_BUILT", s)
 	}
-	if st := testLevelIndex(lv2, 0, true, nil); st != statusOK {
+	if st := testLevelIndex(lv2, 0, true); st != statusOK {
 		t.Errorf("NULL flag: status %d", st)
 	}
 	if s, _ := testIndexState(lv2); s != built {
 		t.Errorf("after indexing with NULL: state %d, want WR_INDEX_BUILT", s)
 	}
-	if st := testLevelIndex(0, 0, true, nil); st != errHandle {
+	// A level that needs no index returns at once, whatever the flag: no
+	// page warming, as Warm would do on SVS.
+	_, sh := openSlide(t, brightfieldSample)
+	spl, _ := testDefaultPlane(sh)
+	slv, _ := testLevelGet(spl, 0)
+	if st := testLevelIndex(slv, 1, false); st != statusOK {
+		t.Errorf("an SVS level with the flag set: status %d, want WR_OK", st)
+	}
+	if st := testLevelIndex(0, 0, true); st != errHandle {
 		t.Errorf("handle 0: status %d, want %d", st, errHandle)
 	}
 	if testLastError() == "" {

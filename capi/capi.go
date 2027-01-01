@@ -989,6 +989,9 @@ func wr_level_index(h C.wr_level, cancel *C.int32_t) C.int {
 		return st
 	}
 	defer e.release()
+	if l.IndexState() != wsireader.IndexNeeded {
+		return statusOK // nothing to index; Warm's page warming isn't this call's
+	}
 	ctx := context.Background()
 	if cancel != nil {
 		var stop func()

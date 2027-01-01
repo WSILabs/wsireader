@@ -38,15 +38,17 @@ is archived.
   `Level.WarmContext(ctx)` is `Warm` stopped when `ctx` is done. A DICOM
   level's walk of its item headers checks `ctx` before each read.
   - **Stopped partway:** it returns `ctx`'s error and leaves the level
-    `IndexNeeded`. Nothing is recorded or cached, and the next read or
-    `Warm` starts over (decided).
+    `IndexNeeded`. Nothing is recorded or cached for the instance it was
+    walking, and the next read or `Warm` starts that instance over
+    (decided). The files of a concatenation already walked keep their index.
   - **Readers waiting on it:** a tile read waiting for the stopped walk
     walks the level itself.
   - **Other formats:** their `Warm` isn't stopped once begun. A `ctx` already
     done returns its error before any reading.
   - **C API 2.11:** `wr_level_index(level, &cancel)` indexes a level that
-    needs it, checking `cancel` about every 2 ms; another thread sets it to
-    stop, for instance before `wr_close`, which waits for calls in flight.
+    needs it, checking `cancel` about every 2 ms, and returns at once for any
+    other level; another thread sets it to stop, for instance before
+    `wr_close`, which waits for calls in flight.
     It returns the new `WR_ERR_CANCELLED` (-13), which `context.Canceled`
     and `context.DeadlineExceeded` now map to.
   - **Measured** on the WG-26 Pramana series' level 0 (116,000 frames): a

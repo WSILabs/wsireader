@@ -752,14 +752,13 @@ int main(int argc, char** argv) {
         CHECK(wr_level_tile_max_bytes(lv0, NULL) == WR_ERR_ARG, "wr_level_tile_max_bytes(NULL)");
         OK(wr_level_index_state(lv0, &ist));
         CHECK(ist == WR_INDEX_NOT_NEEDED || ist == WR_INDEX_BUILT, "level 0 index state %d after reading", (int)ist);
-        /* Since API 2.11: an indexed level returns at once; a flag already
-         * set is WR_ERR_CANCELLED. */
+        /* Since API 2.11: a level that needs no index returns at once,
+         * whatever the flag. */
         volatile int32_t stop = 0;
         OK(wr_level_index(lv0, &stop));
         OK(wr_level_index(lv0, NULL));
         stop = 1;
-        rc = wr_level_index(lv0, &stop);
-        CHECK(rc == WR_ERR_CANCELLED, "wr_level_index with the flag set: rc %d", rc);
+        OK(wr_level_index(lv0, &stop));
     }
     free(raw);
     CHECK(wr_tile_raw(lv0, l0.grid_w, 0, NULL, 0, &rlen) == WR_ERR_RANGE, "tile OOR");
